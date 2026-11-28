@@ -1,9 +1,9 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "schema": 59,
-  "verified": "2026-11-28"
+  "verified": "2026-11-29"
  },
  "groups": {
   "clients": {
