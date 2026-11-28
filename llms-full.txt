@@ -2949,9 +2949,9 @@ For an important document, do both: distil the key facts into memory *and*
 `document_ingest` the file itself.
 
 > **Scope of the server-side parser.** Extraction is intentionally minimal:
-> the embedded text layer only, via Chromium's PDFium (`pypdfium2`,
-> installed by default and copyleft-free; `pypdf` is the fallback when it
-> cannot be imported). There is **no OCR** — a scanned, image-only PDF ingests
+> the embedded text layer only, via Chromium's PDFium, which the daemon
+> provisions (the Docker image ships it). There is no fallback parser: if PDFium cannot load, a PDF ingest
+> is refused as `pdf_engine_unavailable`. There is **no OCR** — a scanned, image-only PDF ingests
 > as empty text; have the agent read it and store the distillate instead.
 > Paths resolve on the **server's** filesystem, and `document_ingest` reads
 > only from its **documents directories**: with the Docker install, copy the
@@ -2969,7 +2969,10 @@ For an important document, do both: distil the key facts into memory *and*
 > `not_a_regular_file`, naming what the path is, and a larger file as
 > `document_too_large`, with its size and the cap, before anything is read;
 > split such a document or ingest the part you need. A file that grows past
-> the cap while it is read is refused the same way.
+> the cap while it is read is refused the same way. A PDF with more than
+> 10,000 pages, or whose extracted text passes 64 MiB, is refused
+> (`Failed to read PDF: …; split it into smaller files`) rather than
+> truncated, even when the file itself is under the cap.
 
 ## Sense of time + multi-writer attribution (schema v11)
 
@@ -3767,8 +3770,11 @@ an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
 set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start) and run `python ops/shim_autostart.py
-restart claude` — no re-registration, once the task or unit
+and unit read it at every start) and restart the shim the way the first
+line of that file's shim block says (`systemctl --user restart` on Linux;
+on Windows the `pseudolife-mcp extractor-shim install-autostart` command it
+names), or, for an autostart the Python runner registered, run `python
+ops/shim_autostart.py restart claude` — no re-registration, once the task or unit
 runs the runner (an install registered before 2026-09-29 still carries
 the prompt file on its command line: `show claude` says so, `restart`
 refuses until then — `--force` restarts from `ops/.env` anyway, and the
@@ -4030,7 +4036,8 @@ steps:
    `extractor` keep the launch model.
    - Linux: `ops/install-shim-autostart.sh` (systemd `--user` unit, same
      `--model` choice; binds the docker bridge IP so the daemon container
-     can reach it — `host-gateway` routes container→host traffic to the
+     can reach it (the native registration binds loopback on a host
+     without a `docker0` bridge) — `host-gateway` routes container→host traffic to the
      bridge, where a loopback bind is invisible).
    - With the native client, the task or unit runs `pseudolife-mcp
      extractor-shim claude --env-file <checkout>/ops/.env`, which reads its
@@ -4058,10 +4065,18 @@ steps:
      installer once to switch it; if it reports that Administrators own
      the task, run the one elevated line it prints first). The Codex shim
      is the same with `codex` and `PSEUDOLIFE_CODEX_SHIM_*`
-     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set the
-     shim's own lookup applies (`PSEUDOLIFE_SHIM_CLAUDE_CLI` /
-     `PSEUDOLIFE_SHIM_CODEX_CLI`, then `PATH`).
-   - The unit's (or task's) interpreter must import `pseudolife_memory`
+     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set, the
+     native shim looks a bare `claude` / `codex` up only in `PATH`'s
+     absolute directories, never the working folder or the `--repo`
+     checkout, and on Linux and macOS skips a file without its execute
+     bit; pass `--cli` with a full path to name another. The Python shim
+     reads `PSEUDOLIFE_SHIM_CLAUDE_CLI` / `PSEUDOLIFE_SHIM_CODEX_CLI`
+     first, then `PATH`.
+   - With neither `--native` nor `--python` (`-NativeExe` / `-PythonExe`),
+     the scripts register through the installed native client when no
+     Python is on `PATH`, and otherwise keep the Python runner and print
+     the command that switches to the native one.
+   - With the Python runner, the unit's (or task's) interpreter must import `pseudolife_memory`
      with its dependencies: the shim imports the dream system prompt from
      it, and a bare `python3` registered a unit that exited 1 in a restart
      loop on a Docker-tier Debian 13 host with no checkout `.venv`
@@ -4135,13 +4150,14 @@ Luna), registers the
 shim to start automatically (`ops/install-codex-shim-autostart.ps1` — Task
 Scheduler, a normal pwsh window, a task for your user only, and the same
 note as the Claude shim above for a task registered earlier from an
-elevated PowerShell; `.sh` — systemd `--user`, docker-bridge bind; both pick
+elevated PowerShell; `.sh` — systemd `--user`, docker-bridge bind; both
+register through the native client or, with the Python runner, pick
 and verify the unit's interpreter exactly as the Claude shim's autostart
 does, `--python` / `-PythonExe` naming one), and writes the env triple for
-you. Like the Claude shim's installer, the Windows Codex installer stops
-the shim its runner recorded before it starts the new task, refuses when
-anything else holds the port, and waits for a `codex_shim.py` to listen
-before it reports success, so a re-run with new flags restarts the shim
+you. With the Python runner, like the Claude shim's installer, the Windows
+Codex installer stops the shim its runner recorded before it starts the new
+task, refuses when anything else holds the port, and waits for a
+`codex_shim.py` to listen before it reports success, so a re-run with new flags restarts the shim
 on them. The autostart raises the shim's
 health-probe interval to 1800 s (`--health-ttl`) because every `/health`
 refresh is a real CLI call — metered spend on a free ChatGPT tier; a
@@ -9407,6 +9423,20 @@ that others may write, otherwise replacing the link with a folder you own
 and moving what it led to there). The frozen Python client refuses every
 link.
 
+The installers and `pseudolife-mcp update` apply the same rule to a
+client's config file (Claude Code, Codex, Claude Desktop) before they edit
+it. A config file that is itself your link (one kept with dotfiles) is
+edited in place, with the folders along each of its links checked the same
+way. On Linux one more case is followed for these config files: a link in
+a folder that only its group may also write, when that group is your own
+private group (your primary group, named as you are, with no other member
+and no other account's primary group), as `umask 002` leaves `~/.config`
+on user-private-group systems. That holds only while `nsswitch.conf` takes
+accounts and groups from the local files, or also from `systemd` while
+systemd's user database adds nothing to them; with any other account
+source (systemd-homed, containers, LDAP, SSSD) the table above applies
+unchanged.
+
 ### Where the plugin lives: one cache folder per commit
 
 The plugin (`plugin/`, served by the `pseudolife-mcp` marketplace straight
@@ -9902,6 +9932,27 @@ Free space on the named filesystem and rerun the same command. These
 checks precede bank replacement; a first checkout build without a current
 container or image can only check the host and warns that Docker storage
 could not be checked.
+
+### A bank named by a database URL
+
+With `PSEUDOLIFE_MCP_DATABASE_URL` set, on a host without a Docker bank or
+with `--data-dir` given, `pseudolife-mcp backup` dumps that bank with the host's `pg_dump` (looked
+up only in `PATH`'s absolute directories) and archives the data directory
+(`--data-dir`, else `PSEUDOLIFE_MCP_DATA_DIR`, else `./data`). On Linux and
+macOS the URL's password reaches `pg_dump` through its environment
+(`PGPASSWORD`), not its command line, so other accounts on the host cannot
+read it in the process list. A URL that would still put a secret on that
+command line is refused before `pg_dump` starts, and the message names the
+fix: an `sslpassword` or `oauth_client_secret` belongs in a
+`pg_service.conf` entry named with `service=<name>`, and a password beside
+`service=` or `PGSERVICE` belongs in that service's entry.
+`migrate-flat --apply` applies the same rule. Each run writes its dump and
+state archive under partial names of its own, so two backups started in
+the same second do not overwrite each other. On Linux and macOS both files
+are created owner-only (`0600`), and a backup directory the run creates is
+`0700`; an existing directory keeps its mode. Windows passes the URL as
+before, since it shows a command line only to its own account and
+administrators.
 
 ### Checkout backup scripts and rehearsals
 

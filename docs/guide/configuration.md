@@ -4062,6 +4062,20 @@ that others may write, otherwise replacing the link with a folder you own
 and moving what it led to there). The frozen Python client refuses every
 link.
 
+The installers and `pseudolife-mcp update` apply the same rule to a
+client's config file (Claude Code, Codex, Claude Desktop) before they edit
+it. A config file that is itself your link (one kept with dotfiles) is
+edited in place, with the folders along each of its links checked the same
+way. On Linux one more case is followed for these config files: a link in
+a folder that only its group may also write, when that group is your own
+private group (your primary group, named as you are, with no other member
+and no other account's primary group), as `umask 002` leaves `~/.config`
+on user-private-group systems. That holds only while `nsswitch.conf` takes
+accounts and groups from the local files, or also from `systemd` while
+systemd's user database adds nothing to them; with any other account
+source (systemd-homed, containers, LDAP, SSSD) the table above applies
+unchanged.
+
 ### Where the plugin lives: one cache folder per commit
 
 The plugin (`plugin/`, served by the `pseudolife-mcp` marketplace straight
@@ -4557,6 +4571,27 @@ Free space on the named filesystem and rerun the same command. These
 checks precede bank replacement; a first checkout build without a current
 container or image can only check the host and warns that Docker storage
 could not be checked.
+
+### A bank named by a database URL
+
+With `PSEUDOLIFE_MCP_DATABASE_URL` set, on a host without a Docker bank or
+with `--data-dir` given, `pseudolife-mcp backup` dumps that bank with the host's `pg_dump` (looked
+up only in `PATH`'s absolute directories) and archives the data directory
+(`--data-dir`, else `PSEUDOLIFE_MCP_DATA_DIR`, else `./data`). On Linux and
+macOS the URL's password reaches `pg_dump` through its environment
+(`PGPASSWORD`), not its command line, so other accounts on the host cannot
+read it in the process list. A URL that would still put a secret on that
+command line is refused before `pg_dump` starts, and the message names the
+fix: an `sslpassword` or `oauth_client_secret` belongs in a
+`pg_service.conf` entry named with `service=<name>`, and a password beside
+`service=` or `PGSERVICE` belongs in that service's entry.
+`migrate-flat --apply` applies the same rule. Each run writes its dump and
+state archive under partial names of its own, so two backups started in
+the same second do not overwrite each other. On Linux and macOS both files
+are created owner-only (`0600`), and a backup directory the run creates is
+`0700`; an existing directory keeps its mode. Windows passes the URL as
+before, since it shows a command line only to its own account and
+administrators.
 
 ### Checkout backup scripts and rehearsals
 

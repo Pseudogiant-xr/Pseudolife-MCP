@@ -201,8 +201,11 @@ an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
 set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start) and run `python ops/shim_autostart.py
-restart claude` — no re-registration, once the task or unit
+and unit read it at every start) and restart the shim the way the first
+line of that file's shim block says (`systemctl --user restart` on Linux;
+on Windows the `pseudolife-mcp extractor-shim install-autostart` command it
+names), or, for an autostart the Python runner registered, run `python
+ops/shim_autostart.py restart claude` — no re-registration, once the task or unit
 runs the runner (an install registered before 2026-09-29 still carries
 the prompt file on its command line: `show claude` says so, `restart`
 refuses until then — `--force` restarts from `ops/.env` anyway, and the
@@ -464,7 +467,8 @@ steps:
    `extractor` keep the launch model.
    - Linux: `ops/install-shim-autostart.sh` (systemd `--user` unit, same
      `--model` choice; binds the docker bridge IP so the daemon container
-     can reach it — `host-gateway` routes container→host traffic to the
+     can reach it (the native registration binds loopback on a host
+     without a `docker0` bridge) — `host-gateway` routes container→host traffic to the
      bridge, where a loopback bind is invisible).
    - With the native client, the task or unit runs `pseudolife-mcp
      extractor-shim claude --env-file <checkout>/ops/.env`, which reads its
@@ -492,10 +496,18 @@ steps:
      installer once to switch it; if it reports that Administrators own
      the task, run the one elevated line it prints first). The Codex shim
      is the same with `codex` and `PSEUDOLIFE_CODEX_SHIM_*`
-     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set the
-     shim's own lookup applies (`PSEUDOLIFE_SHIM_CLAUDE_CLI` /
-     `PSEUDOLIFE_SHIM_CODEX_CLI`, then `PATH`).
-   - The unit's (or task's) interpreter must import `pseudolife_memory`
+     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set, the
+     native shim looks a bare `claude` / `codex` up only in `PATH`'s
+     absolute directories, never the working folder or the `--repo`
+     checkout, and on Linux and macOS skips a file without its execute
+     bit; pass `--cli` with a full path to name another. The Python shim
+     reads `PSEUDOLIFE_SHIM_CLAUDE_CLI` / `PSEUDOLIFE_SHIM_CODEX_CLI`
+     first, then `PATH`.
+   - With neither `--native` nor `--python` (`-NativeExe` / `-PythonExe`),
+     the scripts register through the installed native client when no
+     Python is on `PATH`, and otherwise keep the Python runner and print
+     the command that switches to the native one.
+   - With the Python runner, the unit's (or task's) interpreter must import `pseudolife_memory`
      with its dependencies: the shim imports the dream system prompt from
      it, and a bare `python3` registered a unit that exited 1 in a restart
      loop on a Docker-tier Debian 13 host with no checkout `.venv`
@@ -569,13 +581,14 @@ Luna), registers the
 shim to start automatically (`ops/install-codex-shim-autostart.ps1` — Task
 Scheduler, a normal pwsh window, a task for your user only, and the same
 note as the Claude shim above for a task registered earlier from an
-elevated PowerShell; `.sh` — systemd `--user`, docker-bridge bind; both pick
+elevated PowerShell; `.sh` — systemd `--user`, docker-bridge bind; both
+register through the native client or, with the Python runner, pick
 and verify the unit's interpreter exactly as the Claude shim's autostart
 does, `--python` / `-PythonExe` naming one), and writes the env triple for
-you. Like the Claude shim's installer, the Windows Codex installer stops
-the shim its runner recorded before it starts the new task, refuses when
-anything else holds the port, and waits for a `codex_shim.py` to listen
-before it reports success, so a re-run with new flags restarts the shim
+you. With the Python runner, like the Claude shim's installer, the Windows
+Codex installer stops the shim its runner recorded before it starts the new
+task, refuses when anything else holds the port, and waits for a
+`codex_shim.py` to listen before it reports success, so a re-run with new flags restarts the shim
 on them. The autostart raises the shim's
 health-probe interval to 1800 s (`--health-ttl`) because every `/health`
 refresh is a real CLI call — metered spend on a free ChatGPT tier; a
