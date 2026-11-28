@@ -201,11 +201,14 @@ an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
 set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start) and restart the shim the way the first
-line of that file's shim block says (`systemctl --user restart` on Linux;
-on Windows the `pseudolife-mcp extractor-shim install-autostart` command it
-names), or, for an autostart the Python runner registered, run `python
-ops/shim_autostart.py restart claude` — no re-registration, once the task or unit
+and unit read it at every start), then restart the shim. For an autostart
+the native client registered, that is `systemctl --user restart` on Linux
+and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
+install-autostart` command the first line of that file's shim block names
+(a block an earlier native release wrote still names the Python runner's
+command; rerun `install-autostart` once to rewrite it). For one the Python
+runner registered, run `python ops/shim_autostart.py restart claude` — no
+re-registration, once the task or unit
 runs the runner (an install registered before 2026-09-29 still carries
 the prompt file on its command line: `show claude` says so, `restart`
 refuses until then — `--force` restarts from `ops/.env` anyway, and the
@@ -496,13 +499,14 @@ steps:
      installer once to switch it; if it reports that Administrators own
      the task, run the one elevated line it prints first). The Codex shim
      is the same with `codex` and `PSEUDOLIFE_CODEX_SHIM_*`
-     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set, the
-     native shim looks a bare `claude` / `codex` up only in `PATH`'s
-     absolute directories, never the working folder or the `--repo`
-     checkout, and on Linux and macOS skips a file without its execute
-     bit; pass `--cli` with a full path to name another. The Python shim
-     reads `PSEUDOLIFE_SHIM_CLAUDE_CLI` / `PSEUDOLIFE_SHIM_CODEX_CLI`
-     first, then `PATH`.
+     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set the
+     shim's own lookup applies (`PSEUDOLIFE_SHIM_CLAUDE_CLI` /
+     `PSEUDOLIFE_SHIM_CODEX_CLI`, then the bare `claude` / `codex`). The
+     native shim looks a bare name up only in `PATH`'s absolute
+     directories (on Windows, Codex also in its own install folder), never
+     the working folder or the `--repo` checkout, and on Linux and macOS
+     skips a file without its execute bit; pass `--cli` with a full path
+     to name another.
    - With neither `--native` nor `--python` (`-NativeExe` / `-PythonExe`),
      the scripts register through the installed native client when no
      Python is on `PATH`, and otherwise keep the Python runner and print

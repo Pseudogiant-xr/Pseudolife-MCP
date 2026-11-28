@@ -54,7 +54,7 @@ older than 0.26.0 does not move a host that chose the Python daemon to
 0.26.0: it stops at the pull of a Python image 0.26.0 does not publish,
 with nothing changed. Run
 `pseudolife-mcp update --clients-only && pseudolife-mcp update` there; the
-first command installs the 0.26.0 updater, and the second moves the host.
+first command installs a 0.26.0 or later updater, and the second moves the host.
 A machine that keeps the Python client (`PSEUDOLIFE_SHIM_ENGINE=python`, a
 tunnel the Python client registered to start by itself, or no native
 client for the platform) keeps the frozen Python updater, which stays on
