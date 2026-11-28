@@ -552,6 +552,13 @@ impl Service {
         self.inner.lock().await
     }
 
+    /// Test seam: the embedder the next initialization uses, as tests in
+    /// other modules load the offline fixture model.
+    #[cfg(test)]
+    pub(crate) async fn use_embedder(&self, embedder: Arc<Embedder>) {
+        self.inner.lock().await.embedder = Some(embedder);
+    }
+
     pub async fn ensure_init(self: &Arc<Self>) -> Result<Arc<Ready>, String> {
         let me = self.clone();
         tokio::spawn(async move { me.init(false).await })
@@ -1411,7 +1418,13 @@ impl Service {
         })
         .await
         {
+            // Retried by the next autosave even when nothing else changed:
+            // the fingerprint leaves access counts out, so recording it here
+            // would skip the sync until some other write.
+            self.counters_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             eprintln!("access-count sync failed: {error}");
+            return;
         }
         *self.last_saved.lock().expect("last saved lock") = Some(fp);
     }
@@ -1530,10 +1543,16 @@ impl crate::background::Duties for Service {
             {
                 self.compact_superseded(&ready, keep, min_age).await;
             }
+            // The prunes' statements run through `txn` like every other
+            // writer statement, so once the service is initialized `inner`
+            // is released first: holding it would make every tool call's
+            // init wait out a large first prune. Before that, initialization
+            // still reads the same session outside `txn`, so it keeps waiting.
             let inner = self.inner.lock().await;
-            let Some(storage) = &inner.storage else {
+            let Some(storage) = inner.storage.clone() else {
                 return Ok(());
             };
+            let init_fence = inner.ready.is_none().then_some(inner);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(|e| e.to_string())?
@@ -1546,7 +1565,7 @@ impl crate::background::Duties for Service {
                 now - config.memory.retrieval_retention_days * 86400.0,
             )
             .await?;
-            drop(inner);
+            drop((init_fence, storage));
             if runs > 0 || retrieval > 0 {
                 eprintln!("sweep maintenance: runs_pruned={runs} retrieval_pruned={retrieval}");
             }
@@ -1756,6 +1775,114 @@ mod tests {
         ] {
             assert!(!message.contains(gone), "{gone}: {message}");
         }
+    }
+
+    /// An access-count sync the bank refuses is retried by the next
+    /// autosave even when nothing else changed: the fingerprint leaves
+    /// access counts out, so recording it after the failure skipped the
+    /// retry until some other write.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn a_refused_access_count_sync_is_retried_by_the_next_autosave() {
+        use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
+
+        let dsn = identity_test_dsn();
+        let model =
+            PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+        let mut config = Config::default();
+        config.embedding.model_name = "pseudolife-test/access-count-fixture".into();
+        let service = Arc::new(Service::new(
+            config,
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            model.parent().unwrap().to_owned(),
+            dsn.clone(),
+            false,
+        ));
+        service.inner.lock().await.embedder = Some(Arc::new(
+            Embedder::load_config(&service.config.embedding, Some(&model), 1).unwrap(),
+        ));
+        let principals = Arc::new(crate::auth::PrincipalStore::new());
+        let board = Arc::new(crate::board::Board::new(
+            service.config.coordination.clone(),
+            dsn.clone(),
+            service.clone(),
+            principals.clone(),
+        ));
+        service.install(&board);
+        let app = crate::http::App::new(
+            service.clone(),
+            crate::auth::EnvTokens::from_lookup(&|_| None),
+            principals,
+            None,
+            board,
+        );
+        let ident = CallIdentity {
+            principal: "default".into(),
+            writer: "fixture".into(),
+            header_session: None,
+            transport_session: None,
+            headers: Default::default(),
+        };
+        let text = "The access count fixture remembers one entry.";
+        for (tool, args) in [
+            ("memory_store", json!({"text": text})),
+            ("memory_search", json!({"query": text, "top_k": 5})),
+        ] {
+            registry()[tool](
+                &app,
+                ToolCall {
+                    args: args.as_object().unwrap(),
+                    ident: &ident,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let ready = service.ensure_init().await.unwrap();
+        let resident = ready
+            .bank
+            .read()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.text == text)
+            .map(|e| {
+                (
+                    e.id,
+                    e.access_count.load(std::sync::atomic::Ordering::Relaxed),
+                )
+            })
+            .unwrap();
+        assert!(resident.1 > 0, "the search accrued no access count");
+        let mut side = crate::board::db::Conn::new(dsn);
+        let side = side.client().await.unwrap();
+        side.batch_execute(
+            "CREATE FUNCTION refuse_access_counts() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'fixture refuses access counts'; END $$;
+            CREATE TRIGGER refuse_access_counts BEFORE UPDATE OF access_count ON public.entries
+            FOR EACH ROW EXECUTE FUNCTION refuse_access_counts()",
+        )
+        .await
+        .unwrap();
+        service.autosave_if_changed().await.unwrap();
+        side.batch_execute("DROP TRIGGER refuse_access_counts ON public.entries")
+            .await
+            .unwrap();
+        // Nothing changed since: only the refused sync is left to save.
+        service.autosave_if_changed().await.unwrap();
+        let stored: i32 = side
+            .query_one(
+                "SELECT access_count FROM public.entries WHERE id = $1",
+                &[&resident.0],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            i64::from(stored),
+            resident.1,
+            "the refused access-count sync was never retried"
+        );
     }
 
     fn identity_test_dsn() -> String {
@@ -2049,6 +2176,137 @@ mod tests {
         );
         stop.send_replace(true);
         identity.await.unwrap();
+    }
+
+    /// A store (with its auto-promoted slot), a fact write, a set add, a
+    /// world fact, a supersede and a consolidation embed their text before
+    /// taking the write lock: with the lock held elsewhere, all eight forward
+    /// passes (the fact write embeds the claim and the slot) still run, and
+    /// the writes finish once it is released.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn writes_embed_before_taking_the_write_lock() {
+        use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
+
+        let dsn = identity_test_dsn();
+        let model =
+            PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+        let mut config = Config::default();
+        config.embedding.model_name = "pseudolife-test/write-lock-fixture".into();
+        // The store's derived slot is promoted too (one more pass).
+        config.memory.cortex_auto_promote = true;
+        let service = Arc::new(Service::new(
+            config,
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            model.parent().unwrap().to_owned(),
+            dsn.clone(),
+            false,
+        ));
+        service.inner.lock().await.embedder = Some(Arc::new(
+            Embedder::load_config(&service.config.embedding, Some(&model), 1).unwrap(),
+        ));
+        let principals = Arc::new(crate::auth::PrincipalStore::new());
+        let board = Arc::new(crate::board::Board::new(
+            service.config.coordination.clone(),
+            dsn,
+            service.clone(),
+            principals.clone(),
+        ));
+        service.install(&board);
+        let app = Arc::new(crate::http::App::new(
+            service.clone(),
+            crate::auth::EnvTokens::from_lookup(&|_| None),
+            principals,
+            None,
+            board,
+        ));
+        let ready = service.ensure_init().await.unwrap();
+        let held = ready.write.lock().await;
+        let before = ready.embedder.forwards().unwrap();
+        let call = |tool: &'static str, args: Value| {
+            let app = app.clone();
+            tokio::spawn(async move {
+                let ident = CallIdentity {
+                    principal: "default".into(),
+                    writer: "fixture".into(),
+                    header_session: None,
+                    transport_session: None,
+                    headers: Default::default(),
+                };
+                registry()[tool](
+                    &app,
+                    ToolCall {
+                        args: args.as_object().unwrap(),
+                        ident: &ident,
+                    },
+                )
+                .await
+            })
+        };
+        // A correction's argument error answers before its embedding, so
+        // without a forward pass and without waiting for the lock.
+        let refused = tokio::time::timeout(
+            Duration::from_secs(10),
+            call(
+                "memory_supersede",
+                json!({"new_text": "A replacement nobody selected."}),
+            ),
+        )
+        .await
+        .expect("a correction with no selector waited for the write lock")
+        .unwrap()
+        .unwrap();
+        assert_eq!(refused["reason"], "invalid_selector");
+        assert_eq!(ready.embedder.forwards().unwrap(), before);
+        let writes = [
+            call("memory_store", json!({"text": "I have a cat named Jacque"})),
+            call(
+                "memory_fact_set",
+                json!({"entity": "Lock Fixture", "attribute": "owner", "value": "nobody"}),
+            ),
+            call(
+                "memory_set_add",
+                json!({"entity": "Lock Fixture", "attribute": "members", "member": "first"}),
+            ),
+            call(
+                "memory_world_set",
+                json!({"entity": "Lock Fixture", "attribute": "site", "value": "example",
+                       "source_url": "https://example.com/fixture", "source_quote": "example"}),
+            ),
+            // The replacement is embedded before its targets are looked up,
+            // so a missing target still costs its pass.
+            call(
+                "memory_supersede",
+                json!({"old_text": "No entry has this text.", "new_text": "A replacement."}),
+            ),
+            call(
+                "memory_consolidate",
+                json!({"replaces": ["No entry has this text either."],
+                       "new_text": "A consolidation."}),
+            ),
+        ];
+        // store 2 (entry, promoted slot), fact_set 2, set_add, world_set,
+        // supersede and consolidate 1 each.
+        let embedded = tokio::time::timeout(Duration::from_secs(20), async {
+            while ready.embedder.forwards().unwrap() < before + 8 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        drop(held);
+        for write in writes {
+            write.await.unwrap().unwrap();
+        }
+        embedded.expect("a write waited for the write lock before embedding its text");
+        // A lock holder's embedding never queues on the write embedding gate.
+        let _gate = crate::fact_set::admit_write_embed().await;
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            crate::fact_set::embed_held(&ready, "A lock holder's text.".into()),
+        )
+        .await
+        .expect("embed_held waited for the write embedding gate")
+        .unwrap();
     }
 
     #[tokio::test]

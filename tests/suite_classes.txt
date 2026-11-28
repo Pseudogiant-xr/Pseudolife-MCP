@@ -285,11 +285,13 @@ frozen test_health_last_backup.py
 live test_heap_trim.py
 frozen test_hlc.py
 live test_hook_glob_ranges.py
+live test_hook_input_hygiene.py
 frozen test_hook_probe_budget.py
 live test_hooks_digest.py
 frozen test_hybrid_default.py
 frozen test_hydrate_capacity.py
 live test_i18n_readme.py
+live test_image_supply_chain_pins.py
 frozen test_init_retry_model_reuse.py
 live test_installed_acceptance.py
 live test_installer_bank_question.py
@@ -511,6 +513,7 @@ frozen test_session_title.py
 live test_shared_embedding_weights.py
 live test_shim.py
 live test_shim_autostart.py
+live test_shim_autostart_native_default.py
 live test_shim_autostart_refs.py
 frozen test_shim_board_retry.py
 frozen test_shim_channel.py
