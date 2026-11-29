@@ -17,8 +17,7 @@ tests"); the walkthrough is `docs/dev/merge-batches.md`.
                                               # no suite ("After a drop")
     python ops/integrate.py suite             # its full suite on the remote machine
     python ops/integrate.py harness
-    python ops/integrate.py shim-tests
-    python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>
+    python ops/integrate.py open --suite <suite.json> --harness <harness.json>
                                               # push it, open its PR
     python ops/integrate.py merge             # merge the open batch PR, once green
     python ops/integrate.py merge-docs <pr>   # merge an independent docs-only PR
@@ -202,18 +201,13 @@ RUST_HARNESS_REMOTE_TIMEOUT = 5400
 # Where `harness` writes its result, beside the suite's (ops/remote-suite.ps1).
 SUITE_RESULTS = Path.home() / ".pseudolife-mcp" / "suite-results"
 HARNESS_RESULT_KIND = "rust-harness"
+HARNESS_ROLE = "Windows dev VM"
 PYTEST_SUMMARY_RE = re.compile(r"^=*\s*(\d+ (passed|failed|errors?|skipped)\b.* in [\d.]+s.*?)\s*=*$")
-SHIM_TESTS_REMOTE = Path.home() / ".pseudolife-mcp" / "locks" / "shim-tests.remote"
-SHIM_TESTS_ARGS = ("nextest", "run", "--locked", "-p", "pseudolife-stdio", "--lib", "--bins",
-                   "-j", "4", "--no-fail-fast")
-SHIM_TESTS_COMMAND = "cargo " + " ".join(SHIM_TESTS_ARGS)
 try:
-    SHIM_TESTS_REMOTE_SCRIPT = Path(__file__).with_name("shim-tests-remote.sh").read_text(encoding="utf-8")
-    TMP_SPACE_SCRIPT = Path(__file__).with_name("dev-tmp-space.sh").read_text(encoding="utf-8")
-    SHIM_TESTS_REMOTE_SCRIPT = SHIM_TESTS_REMOTE_SCRIPT.replace('# LOAD_TMP_GUARD', TMP_SPACE_SCRIPT)
-    DATABASE_LOCK_SCRIPT = Path(__file__).with_name("dev-database-lock.ps1").read_text(encoding="utf-8")
+    DATABASE_LOCK_SCRIPT: str | None = (
+        Path(__file__).with_name("dev-database-lock.ps1").read_text(encoding="utf-8"))
 except OSError:
-    SHIM_TESTS_REMOTE_SCRIPT = DATABASE_LOCK_SCRIPT = None
+    DATABASE_LOCK_SCRIPT = None
 
 # The command ssh runs there: read the script from stdin's first line and
 # run it, leaving the rest of stdin (the bundle) to the script. Measured
@@ -2629,9 +2623,9 @@ def _ps_literal(value: str) -> str:
 
 
 def _remote_far(plan: Plan, cfg: dict[str, str], script_text: str, name: str,
-                params: str, timeout: int, *, shell: str = "pwsh",
+                params: str, timeout: int, *,
                 log_path: Path | None = None) -> tuple[int | None, str, list[str]]:
-    """Run a far half (ops/rust-harness-remote.ps1, ops/shim-tests-remote.sh)
+    """Run a far half (ops/rust-harness-remote.ps1)
     on the dev machine `cfg` names, with the batch as a git bundle on ssh's
     stdin (`<branch> ^<base>`: everything master lacks), so nothing is pushed.
     Returns the far half's exit code from its own verdict line (None when it
@@ -2654,10 +2648,6 @@ def _remote_far(plan: Plan, cfg: dict[str, str], script_text: str, name: str,
     script = ("& {\n" + script_text + "\n} -Repo " + _ps_literal(cfg["repo"])
               + " -Base " + _ps_literal(plan.bundle_base) + " -Head " + _ps_literal(plan.head)
               + " -Ref " + _ps_literal(ref) + params + " -Nonce " + _ps_literal(nonce))
-    if shell == "bash":
-        import shlex
-        script = "set -- " + " ".join(shlex.quote(x) for x in
-            (cfg["repo"], plan.bundle_base, plan.head, ref, nonce, params)) + "\n" + script_text
     # stdin carries the script (its first line) and then the bundle; the
     # command line carries only RUST_CHECK_BOOTSTRAP, since an encoded
     # command past about 8 KB is refused through Windows' ssh.exe.
@@ -2666,9 +2656,6 @@ def _remote_far(plan: Plan, cfg: dict[str, str], script_text: str, name: str,
             "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4",
             "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ForwardX11=no", cfg["ssh"],
             f"pwsh -NoProfile -NonInteractive -EncodedCommand {RUST_CHECK_BOOTSTRAP}"]
-    if shell == "bash":
-        import shlex
-        argv[-1] = "bash -c " + shlex.quote('IFS= read -r script; exec bash -c "$(printf %s "$script" | base64 -d)"')
     try:
         proc = _gate_ssh(argv, data, timeout, log_path)
     except Refusal as exc:
@@ -2681,7 +2668,7 @@ def _remote_far(plan: Plan, cfg: dict[str, str], script_text: str, name: str,
     # Only the far half's own last line decides; a run cut short has none.
     tag = f"{name} {nonce}: "
     said = last.removeprefix(tag) if last.startswith(tag) else None
-    exited = re.fullmatch(r"(?:cargo|pytest|nextest) exit (-?\d+)", said) if said is not None else None
+    exited = re.fullmatch(r"(?:cargo|pytest) exit (-?\d+)", said) if said is not None else None
     if exited and proc.returncode == int(exited.group(1)):
         return int(exited.group(1)), "", lines
     if said is not None and said.startswith("not run: "):
@@ -3225,7 +3212,7 @@ def _after_drop_rulings(test: str | None, scope: str | None, summaries: list[tup
     # None requests the pre-open local-gate ruling. The compile verdict is
     # always required; the whole remaining off-PC gate is waived after a drop.
     if test is None:
-        note = (f"not run: a batch built after a drop skips the suite, harness and shim tests ({AFTER_DROP_DOC})"
+        note = (f"not run: a batch built after a drop skips the suite and harness ({AFTER_DROP_DOC})"
                 if plan.after_drop else "")
         return None, [], [note] if note else []
     notes = [f"{name} did not pass on #{plan.after_drop.get('batch')}'s head, so it must pass "
@@ -3425,8 +3412,7 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
     return waiting, report, notes
 
 
-def body(plan: Plan, suite: str | None = None, harness: str | None = None,
-         shim: str | None = None) -> str:
+def body(plan: Plan, suite: str | None = None, harness: str | None = None) -> str:
     lines = [
         f"Integration batch of {len(plan.merged)} reviewed pull requests, built by "
         f"`python ops/integrate.py build` from `{BASE}` at `{plan.base_sha}`. "
@@ -3461,7 +3447,7 @@ def body(plan: Plan, suite: str | None = None, harness: str | None = None,
     if plan.after_drop:
         lines += ["", "## After a drop", "",
                   f"Built with `build --after-drop {plan.after_drop['batch']}` "
-                  f"({AFTER_DROP_DOC}): no local suite, harness or shim run, and `merge` waits "
+                  f"({AFTER_DROP_DOC}): no local suite or harness run, and `merge` waits "
                   "for `test` on this head, carrying the closed batch's other passes. "
                   "What it relied on, checked by the tool:", "",
                   *_after_drop_lines(plan.after_drop)]
@@ -3482,7 +3468,6 @@ def body(plan: Plan, suite: str | None = None, harness: str | None = None,
         f"suite does not collect): {harness or '<filled in by `open`>'}",
         f"- Rust compile check (`{RUST_CHECK_COMMAND}` in `{RUST_CHECK_DIR}/`, which "
         f"checks all workspace targets): {_rust_check_cell(plan)}",
-        f"- Shim unit tests (`{SHIM_TESTS_COMMAND}`): {shim or '<filled in by `open`>'}",
         "- CI: this pull request's run is the combined check of its members, "
         "and their first full one: a pull request from any branch but "
         "`integrate/*` runs only the fast lanes.",
@@ -3853,13 +3838,13 @@ def build(args: argparse.Namespace) -> int:
     if plan.after_drop:
         print(f"built {plan.branch} at {plan.head[:12]} after a drop, relying on:\n"
               + "\n".join(_after_drop_lines(plan.after_drop))
-              + f"\nNo local suite, harness or shim run is needed ({AFTER_DROP_DOC}). Next, on "
+              + f"\nNo local suite or harness run is needed ({AFTER_DROP_DOC}). Next, on "
               "this checkout: python ops/integrate.py open; then `merge` once `test` "
               "passes on the new head.")
         return 0
     if parent:
-        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run `suite`, `harness` "
-              f"and `shim-tests` here. After #{parent.pr} merges, switch a clean worktree to "
+        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run `suite` and "
+              f"`harness` here. After #{parent.pr} merges, switch a clean worktree to "
               f"{REMOTE}/{BASE} and run `build --from-stacked {plan.branch}`.")
         return 0
     print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
@@ -3868,8 +3853,7 @@ def build(args: argparse.Namespace) -> int:
           "head carried as a bundle; writes ~/.pseudolife-mcp/suite-results/*.json;\n"
           f"     {REAL_CLIENT_NOTE}; {SUITE_LOCAL_NOTE})\n"
           f"  2. python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} on the Windows dev VM)\n"
-          f"  3. python ops/integrate.py shim-tests   ({SHIM_TESTS_COMMAND} on the second Linux dev box)\n"
-          "  4. python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>\n"
+          "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
           "A red suite: bisect locally, drop the culprit, switch back with "
           f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
           "again.")
@@ -3945,7 +3929,7 @@ def suite(args: argparse.Namespace) -> int:
             print(f"keep the result for `build --from-stacked {branch}` after the parent merges")
         else:
             print(f"next: python ops/integrate.py open --suite {results[-1]} "
-                  f"--harness <harness.json> --shim-tests <shim-tests.json>")
+                  "--harness <harness.json>")
     return code
 
 
@@ -3970,10 +3954,11 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
                 "does not", head)
         return f"{args.suite_note} (stated by the operator, not checked)"
     if not args.suite:
-        raise Refusal("give the local full suite's result for this head: "
-                      "`--suite <~/.pseudolife-mcp/suite-results/*.json>` from "
-                      "`ops/remote-suite.ps1`, or `--suite-note \"<machine role, "
-                      "commit, result>\"` for a run that wrote no JSON")
+        raise Refusal("give the local full suite's result for this head: run "
+                      f"`{SUITE_COMMAND}` (it runs `ops/remote-suite.ps1`) and give "
+                      "`--suite <~/.pseudolife-mcp/suite-results/*.json>`, or "
+                      "`--suite-note \"<machine role, commit, result>\"` for a run "
+                      "that wrote no JSON")
     try:
         # utf-8-sig: Windows PowerShell 5 writes the result with a BOM.
         result = json.loads(Path(args.suite).read_text(encoding="utf-8-sig"))
@@ -4014,14 +3999,11 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
     return _same_tree_note(note, head, source)
 
 
-def _gate_result_line(path: str | None, head: str, kind: str, source: StackSource | None = None) -> str:
-    """Accept a completed run of the entire required selection at this head."""
-    harness = kind == HARNESS_RESULT_KIND
-    name = "harness" if harness else "shim-tests"
-    role = "Windows dev VM" if harness else "second Linux dev box"
-    recipe = _harness_recipe(head) if harness else None
-    command = recipe.display() if harness else SHIM_TESTS_COMMAND
-    selection = recipe.record() if harness else list(SHIM_TESTS_ARGS)
+def _gate_result_line(path: str | None, head: str, source: StackSource | None = None) -> str:
+    """Accept a completed harness run of the entire required selection at this head."""
+    kind, name, role = HARNESS_RESULT_KIND, "harness", HARNESS_ROLE
+    recipe = _harness_recipe(head)
+    command, selection = recipe.display(), recipe.record()
     again = f"run `python ops/integrate.py {name}` and give `open --{name} <result.json>` for {head[:8]}"
     if not path:
         raise Refusal(f"give the {name} result: {again}")
@@ -4126,45 +4108,30 @@ def _built_batch() -> tuple[str, Plan, str]:
     return branch, plan, head
 
 def harness(args: argparse.Namespace) -> int:
-    return _run_gate(args, HARNESS_RESULT_KIND)
-
-
-def shim_tests(args: argparse.Namespace) -> int:
-    return _run_gate(args, "shim-tests")
-
-
-def _run_gate(args: argparse.Namespace, kind: str) -> int:
     branch, plan, head = _built_batch()
     if plan.rust_check not in RUST_CHECK_OK:
         raise Refusal(_rust_check_refusal(plan))
-    harness = kind == HARNESS_RESULT_KIND
-    name = "harness" if harness else "shim-tests"
-    config = RUST_CHECK_REMOTE if harness else SHIM_TESTS_REMOTE
-    role = "Windows dev VM" if harness else "second Linux dev box"
-    recipe = _harness_recipe(head) if harness else None
-    command = recipe.display() if harness else SHIM_TESTS_COMMAND
-    selection = recipe.record() if harness else list(SHIM_TESTS_ARGS)
+    kind, name, config, role = HARNESS_RESULT_KIND, "harness", RUST_CHECK_REMOTE, HARNESS_ROLE
+    recipe = _harness_recipe(head)
+    command, selection = recipe.display(), recipe.record()
     cfg, cause = _remote_config(config, (role,), role)
     if not cfg:
         raise Refusal(f"{cause or 'no dev machine configured'}; configure {config.name} (docs/dev/dev-machines.md); no local fallback")
-    script = RUST_HARNESS_REMOTE_SCRIPT if harness else SHIM_TESTS_REMOTE_SCRIPT
-    if not script or (harness and not DATABASE_LOCK_SCRIPT):
+    script = RUST_HARNESS_REMOTE_SCRIPT
+    if not script or not DATABASE_LOCK_SCRIPT:
         raise Refusal(f"the {name} far half or its lock helper is missing from this checkout")
-    if harness:
-        # Ship the helper already read by this controller, not one loaded
-        # from the remote checkout after it changes to the batch head.
-        helper = base64.b64encode(DATABASE_LOCK_SCRIPT.encode("utf-8")).decode("ascii")
-        script = script.replace('# LOAD_DATABASE_LOCK',
-            f". ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{helper}'))))")
-        params = " -PytestArgs @(" + ", ".join(_ps_literal(p) for p in recipe.commands[0].paths) + ")"
-        unit_commands = base64.b64encode(json.dumps(selection[1:]).encode("utf-8")).decode("ascii")
-        params += " -UnitCommands " + _ps_literal(unit_commands)
-        requirements = base64.b64encode(json.dumps(recipe.requirements).encode("utf-8")).decode("ascii")
-        params += " -ExtraRequirements " + _ps_literal(requirements)
-        params += f" -LockWaitSeconds {args.lock_wait_seconds}"
-        params += f" -DatabaseTurnWaitSeconds {args.database_turn_wait_seconds}"
-    else:
-        params = str(args.lock_wait_seconds)
+    # Ship the helper already read by this controller, not one loaded
+    # from the remote checkout after it changes to the batch head.
+    helper = base64.b64encode(DATABASE_LOCK_SCRIPT.encode("utf-8")).decode("ascii")
+    script = script.replace('# LOAD_DATABASE_LOCK',
+        f". ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{helper}'))))")
+    params = " -PytestArgs @(" + ", ".join(_ps_literal(p) for p in recipe.commands[0].paths) + ")"
+    unit_commands = base64.b64encode(json.dumps(selection[1:]).encode("utf-8")).decode("ascii")
+    params += " -UnitCommands " + _ps_literal(unit_commands)
+    requirements = base64.b64encode(json.dumps(recipe.requirements).encode("utf-8")).decode("ascii")
+    params += " -ExtraRequirements " + _ps_literal(requirements)
+    params += f" -LockWaitSeconds {args.lock_wait_seconds}"
+    params += f" -DatabaseTurnWaitSeconds {args.database_turn_wait_seconds}"
     started = dt.datetime.now().astimezone()
     SUITE_RESULTS.mkdir(parents=True, exist_ok=True)
     stem = SUITE_RESULTS / f"{started:%Y%m%d-%H%M%S-%f}-{name}-{head[:8]}"
@@ -4172,10 +4139,8 @@ def _run_gate(args: argparse.Namespace, kind: str) -> int:
     print(f"integrate: {name} at {head[:12]} on the {role}; bundle only, nothing pushed", flush=True)
     print(f"log {log}", flush=True)
     code, cause, lines = _remote_far(plan, cfg, script, kind, params,
-                                   RUST_HARNESS_REMOTE_TIMEOUT, shell="pwsh" if harness else "bash", log_path=log)
-    summaries = ([m.group(1) for m in map(PYTEST_SUMMARY_RE.match, lines) if m] if harness else
-                 [line.strip() for line in lines if "Summary [" in line])
-    summary = "; ".join(summaries) if harness else summaries[-1] if summaries else ""
+                                   RUST_HARNESS_REMOTE_TIMEOUT, log_path=log)
+    summary = "; ".join(m.group(1) for m in map(PYTEST_SUMMARY_RE.match, lines) if m)
     log.write_text("\n".join(lines) + "\n", encoding="utf-8")
     result = {"kind": kind, "machine": role, "commit": head, "branch": branch,
               "command": command, "selection": selection, "exit_code": code,
@@ -4234,13 +4199,11 @@ def open_(args: argparse.Namespace) -> int:
     suite = (skipped if skipped and args.suite is None and args.suite_note is None
              else _suite_line(args, head, source))
     harness = (skipped if skipped and args.harness is None
-               else _gate_result_line(args.harness, head, HARNESS_RESULT_KIND, source))
-    shim = (skipped if skipped and args.shim_tests is None
-            else _gate_result_line(args.shim_tests, head, "shim-tests", source))
+               else _gate_result_line(args.harness, head, source))
     if plan.after_drop:
         print(f"integrate: opening {plan.branch} after a drop, relying on:\n"
               + "\n".join(_after_drop_lines(plan.after_drop)))
-    text = body(plan, suite, harness, shim)
+    text = body(plan, suite, harness)
     url = None
     if own:
         number, url, sha = own[0]
@@ -4965,14 +4928,11 @@ def main(argv: list[str] | None = None) -> int:
     evidence.add_argument("--suite-note",
                           help="the suite result in words, for a run without a JSON")
     o.add_argument("--harness", help="the matching successful harness result JSON")
-    o.add_argument("--shim-tests", help="the matching successful shim-tests result JSON")
-    for name in ("harness", "shim-tests"):
-        gate = sub.add_parser(name, help=f"run the built batch's {name} gate on its dev machine")
-        gate.add_argument("--lock-wait-seconds", type=int, default=1200,
-                          help="maximum wait for the machine's locks (default 1200)")
-        if name == "harness":
-            gate.add_argument("--database-turn-wait-seconds", type=int, default=0,
-                              help="explicit bounded wait for a held database turn (default: refuse immediately)")
+    gate = sub.add_parser("harness", help="run the built batch's harness gate on its dev machine")
+    gate.add_argument("--lock-wait-seconds", type=int, default=1200,
+                      help="maximum wait for the machine's locks (default 1200)")
+    gate.add_argument("--database-turn-wait-seconds", type=int, default=0,
+                      help="explicit bounded wait for a held database turn (default: refuse immediately)")
     sub.add_parser("suite", help="run the built batch's full suite on the remote "
                                  "machine (its head travels as a bundle)")
     sub.add_parser("merge", help="merge the published batch pull request once its checks passed")
@@ -4986,7 +4946,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "merge-docs" and args.pr < 1:
         parser.error("PR must be a positive pull request number")
     commands = {"status": status, "build": build, "suite": suite, "open": open_, "merge": merge,
-                "merge-docs": merge_docs, "harness": harness, "shim-tests": shim_tests}
+                "merge-docs": merge_docs, "harness": harness}
     try:
         return commands[args.command](args)
     except Refusal as exc:

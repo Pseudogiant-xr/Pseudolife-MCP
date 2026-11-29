@@ -397,8 +397,7 @@ python ops/integrate.py build --dry-run
 python ops/integrate.py build            # with the Rust compile check when rust/ changed
 python ops/integrate.py suite > <log> 2>&1   # the full suite on the box, with the native client
 python ops/integrate.py harness > <harness.log> 2>&1
-python ops/integrate.py shim-tests > <shim.log> 2>&1
-python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>
+python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
@@ -454,8 +453,8 @@ another still succeeds and gates the wrong set.
   was not checked. A result for a selected run, or one from a launcher too
   old to record its pytest arguments or the real client, is refused, so a
   batch suite run before this rule needs a rerun.
-  `--harness` and `--shim-tests` take the result JSON their commands write.
-  Each must bind the exact full head, gate kind, complete command and selection,
+  `--harness` takes the result JSON `harness` writes.
+  It must bind the exact full head, gate kind, complete command and selection,
   designated machine role, exit 0, a positive passing count without failures,
   and valid start/end timestamps. An interrupted, partial, wrong-head or
   not-run result refuses publication. There is no `--harness-note` bypass.
@@ -555,7 +554,7 @@ member. A legacy branch changing the parity resolver must first merge
 master and use acceptance fragments, since its resolver is not executed
 inside the batch controller.
 
-The suite's client build and the shim unit tests do not compile every
+The suite's client build does not compile every
 workspace target, so two members that each compile alone can break the
 batch together: on
 2026-10-28 #991 changed `record()`'s signature, #994 called it the old way,
@@ -802,18 +801,13 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    - Offline, busy past the wait, missing tools/services, or less than 8 GB
      free beside the worktree produces **not run**, never a local fallback.
 
-   `python ops/integrate.py shim-tests` separately runs
-   `cargo nextest run --locked -p pseudolife-stdio --lib --bins -j 4 --no-fail-fast`
-   on the **second Linux dev box**, configured by `shim-tests.remote`. It
-   sends the unpushed head as a bundle to its own clone/worktree and target,
-   under that box's full-suite lock. A bounded lock wait, offline machine,
-   missing cargo/nextest or less than 8 GB free on the work/cache filesystem
-   gives **not run**, with no local fallback. Both commands print the result
-   JSON paths to give `open`; failed tests keep their actual exit codes.
-   They are separate commands so the conductor can take each machine by turn
-   without exceeding the hypervisor's two-heavy-run limit.
+   `harness` prints the result JSON path to give `open`; failed tests keep
+   their actual exit codes. It is a separate command from `suite` so the
+   conductor can take each machine by turn without exceeding the
+   hypervisor's two-heavy-run limit. The shim's own tests are not a local
+   gate: hosted CI runs them on Linux and Windows in every batch that changes `rust/`.
 
-3. A red suite, harness, shim test run or Rust compile check is bisected locally:
+3. A red suite, harness or Rust compile check is bisected locally:
    test master plus half
    the members, then the half that fails, until one member is left. Drop
    that culprit with a comment on its pull request and remove its label,
@@ -854,7 +848,6 @@ at `origin/master`. Keep the open batch's original build worktree and plan.
 python ops/integrate.py build --stacked
 python ops/integrate.py suite
 python ops/integrate.py harness
-python ops/integrate.py shim-tests
 ```
 
 `build --stacked` verifies the sole open batch's plan, local branch, and
@@ -871,7 +864,7 @@ Once the parent merges, fetch master and switch a clean worktree to
 
 ```bash
 python ops/integrate.py build --from-stacked stacked/<date>-batch-N
-python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>
+python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 ```
 
 The first command rebuilds the integration batch on current master. It
@@ -910,8 +903,8 @@ python ops/integrate.py merge   # once `test` passed on the new head
 ```
 
 **What it skips.** The whole off-PC gate except the compile check: the
-local full suite, the Rust harness and the shim unit tests. `open` requires
-none of those three results when absent, and the body says they were not run.
+local full suite and the Rust harness. `open` requires
+neither result when absent, and the body says they were not run.
 Any supplied result is checked exactly as for an ordinary batch: it must
 pass on this head, and its passing evidence is recorded in the body. A
 failed, not-run or mismatched supplied result refuses the open. This is
