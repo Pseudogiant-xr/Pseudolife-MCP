@@ -1,5 +1,6 @@
-"""Tests for evals/lme_v2_adapter.py bid->label resolution + page context, and
-evals/lme_v2_smoke.py's cross-trajectory synthesis pass.
+"""Tests for evals/lme_v2_adapter.py bid->label resolution + page context.
+
+The cross-trajectory synthesis tests went with the frozen smoke harness.
 
 Pure-function tests only: no endpoints, no GPU, no Postgres, no data files.
 Small inline accessibility-tree fixtures stand in for the 171 MB corpus.

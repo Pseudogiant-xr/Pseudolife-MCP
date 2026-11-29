@@ -3,7 +3,8 @@
 The project's "fewer tokens" claim only ever counted served *benchmark*
 context (``evals/ladder_sweep.py``'s ``tokens_per_query``). Nothing measured
 what a real MCP client reads back from a tool call. ``evals/
-agent_token_ledger.py`` measures it; these tests pin the cuts it justified:
+agent_token_ledger.py`` measured it on the frozen Python engine (deleted on
+29 November 2026); these tests pin the cuts it justified:
 
 * ``memory_search`` entry ``text`` truncated to ``memory.mcp.
   entry_text_chars`` with a ``truncated: true`` marker (``memory_get``
@@ -437,15 +438,12 @@ def test_eval_harness_does_not_read_the_mcp_projection() -> None:
     rather than asserted in a commit message."""
     import re
     root = Path(__file__).resolve().parents[1] / "evals"
-    # The two PAYLOAD probes are the deliberate exceptions: measuring the
-    # projection is their entire job and neither answers an accuracy
-    # question. Every other harness must reach the bank through the
-    # service, so a payload cut can never move a published number.
-    payload_probes = {"agent_token_ledger.py", "recall_cap_probe.py"}
+    # The two payload probes that measured the projection on purpose were
+    # deleted with the frozen Python evals, so no harness is exempt now: each
+    # must reach the bank through the service, so a payload cut can never
+    # move a published number.
     offenders = []
     for p in sorted(root.rglob("*.py")):
-        if p.name in payload_probes:
-            continue
         text = p.read_text(encoding="utf-8", errors="ignore")
         if re.search(r"\bfrom pseudolife_memory import mcp_server\b", text) \
                 or re.search(r"\bimport pseudolife_memory\.mcp_server\b", text):
