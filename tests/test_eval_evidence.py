@@ -17,6 +17,7 @@ rather than quietly stopping guarding.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -7316,11 +7317,23 @@ CLAIMS.append(Claim(
     stated=0.4, places=3))
 
 
+# The epistemic bench's value matcher, copied verbatim from the frozen
+# harness (evals/epistemic_bench.py) when it was deleted with the Python
+# evals: its committed rows can no longer be re-scored by anything else, so
+# the copy cannot drift from a matcher that still runs.
+def _epi_value_present(text: str, value: str) -> bool:
+    if not text or not value:
+        return False
+    pattern = (r"(?<!\w)(?<!\d\.)" + re.escape(str(value))
+               + r"(?!\w)(?!\.\d)")
+    return re.search(pattern, str(text), re.IGNORECASE) is not None
+
+
 def _epi_rag_serves_both(rows):
     """Rows where the rag context carried BOTH the superseded value and the
     current one — the reason stale_serving cannot fire on this corpus.
-    Recomputed with the harness's own matcher, not a local copy of it."""
-    from epistemic_bench import value_present
+    Recomputed with the harness's own matcher."""
+    value_present = _epi_value_present
 
     return sum(1 for r in rows if r["superseded_values"]
                and value_present(r["rag_context"], r["current_value"])
@@ -7419,9 +7432,9 @@ def _epi_serves_both(arm: str):
     This is the reason `stale_serving` cannot fire for the raw-turn arms
     on this source, so the docs quote it as the explanation and it has to
     be recomputed from the persisted contexts — with the harness's own
-    matcher, never a local copy of it.
+    matcher (``_epi_value_present``).
     """
-    from epistemic_bench import value_present
+    value_present = _epi_value_present
 
     def count(rows):
         return sum(1 for r in rows if r["superseded_values"]
@@ -7975,7 +7988,7 @@ def _epi_decoys_in_cortex(rows) -> float:
     """Decoy values that reached the cortex context on the never-stated
     questions — the arithmetic under D4's cortex 0.000, recomputed with
     the harness's own matcher."""
-    from epistemic_bench import value_present
+    value_present = _epi_value_present
 
     return sum(1 for r in rows if r["kind"] == "unstated"
                for v in r["decoy_values"]

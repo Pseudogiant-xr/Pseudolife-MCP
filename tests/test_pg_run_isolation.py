@@ -111,87 +111,6 @@ def test_wsl_is_detected_without_microsoft_in_the_kernel_release(tmp_path):
 # with a bare pid from a WSL run is one a Windows run's pruner would drop as
 # a dead run's (and an untagged one could collide with a Windows pid).
 
-def _eval_module(name):
-    import importlib
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    return importlib.import_module(name)
-
-
-def _windows_pruner_spares(name: str) -> bool:
-    return pg_defaults.own_run_pid(name.rsplit("_", 1)[1], namespace="") is None
-
-
-def test_the_epistemic_bench_names_its_database_in_the_run_namespace(monkeypatch):
-    eb = _eval_module("epistemic_bench")
-    monkeypatch.setattr(pg_defaults, "PID_NAMESPACE", "wsl")
-    name = eb._bench_db_name()
-    assert name == f"pseudolife_memory_bench_wsl{os.getpid()}"
-    assert _windows_pruner_spares(name)
-    # Its drop guard follows the tagged name, and a bare-pid twin (a
-    # Windows run's) is not this run's to drop.
-    with __import__("pytest").raises(SystemExit, match="did not create it"):
-        eb.drop_bench_db(f"pseudolife_memory_bench_{os.getpid()}")
-
-
-def test_the_audit_volume_scratch_database_is_named_in_the_run_namespace(monkeypatch):
-    from contextlib import contextmanager
-
-    import pytest
-
-    from evals import coordination_audit_volume as harness
-
-    monkeypatch.setattr(pg_defaults, "PID_NAMESPACE", "wsl")
-    executed, connects = [], []
-
-    class Admin:
-        def execute(self, statement):
-            executed.append(statement.as_string())
-
-    @contextmanager
-    def connect(dsn, **kwargs):
-        connects.append(dsn)
-        if len(connects) == 2:  # the scratch database itself: stop here
-            raise RuntimeError("stop before the schema")
-        yield Admin()
-
-    monkeypatch.setattr(harness.psycopg, "connect", connect)
-    with pytest.raises(RuntimeError, match="stop before the schema"):
-        with harness.scratch_database("host=127.0.0.1 port=6543 dbname=postgres"):
-            pass
-    name = f"pseudolife_memory_bench_audit_wsl{os.getpid()}"
-    assert executed == [f'CREATE DATABASE "{name}"',
-                        f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)']
-    assert _windows_pruner_spares(name)
-
-
-def test_the_coordination_bench_database_is_named_in_the_run_namespace(monkeypatch):
-    from contextlib import contextmanager
-
-    from psycopg.conninfo import conninfo_to_dict
-
-    from evals import coordination_bench as harness
-
-    monkeypatch.setattr(pg_defaults, "PID_NAMESPACE", "wsl")
-    monkeypatch.delenv("PSEUDOLIFE_TEST_DATABASE_URL", raising=False)
-    monkeypatch.delenv("PSEUDOLIFE_MCP_DATABASE_URL", raising=False)
-
-    class Admin:
-        def execute(self, statement):
-            pass
-
-    @contextmanager
-    def connect(dsn, **kwargs):
-        yield Admin()
-
-    monkeypatch.setattr(harness.psycopg, "connect", connect)
-    with harness.disposable_database("host=127.0.0.1 port=6543 dbname=postgres") as dsn:
-        name = conninfo_to_dict(dsn)["dbname"]
-    assert name.startswith(f"coordination_bench_wsl{os.getpid()}_")
-
-
 def test_env_override_wins_verbatim(monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.setenv(
@@ -239,21 +158,6 @@ def test_admin_url_targets_postgres_db(monkeypatch):
         "postgresql://u:p@10.0.0.5:5432/ci_fixed_db",
     )
     assert pg_fixtures._admin_url().endswith("/postgres")
-
-
-def test_bench_db_is_private_to_this_run():
-    """evals' reset_bench() reaps every backend on its database — the same
-    crossfire class as pg_conn, on a second shared database. conftest pins a
-    per-run bench name before any test imports ladder_sweep."""
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_ladder_sweep as ladder_sweep
-    from psycopg.conninfo import conninfo_to_dict
-
-    assert conninfo_to_dict(ladder_sweep.bench_url())["dbname"] == (
-        f"pseudolife_memory_bench_{pg_defaults.run_suffix()}")
 
 
 # ── In-process reaper victim: the end-of-session dream thread ───────────────

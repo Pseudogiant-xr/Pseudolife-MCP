@@ -888,44 +888,6 @@ def test_derived_flagged_names_the_current_value_and_marks_dead_slots(svc):
 
 # ── downstream surfaces ───────────────────────────────────────────────────
 
-@pytest.mark.parametrize("which", ["lme", "beam"])
-def test_bank_dumps_drop_the_read_time_annotation(tmp_path, which):
-    """Both bank dumps strip ``source_entries`` because a read-time key that
-    is not part of the offline replay makes committed bank artifacts churn.
-    The two new keys ride the same surface and get the same treatment — in
-    BOTH dumps, which carry the pops independently."""
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-    class _Svc:
-        def cortex_dump(self):
-            return {"entries": [{
-                "entity": "payments-db", "attribute": "host",
-                "value": "db-prod-1", "source_entries": [1, 2],
-                "re_verify": True, "re_verify_reason": "corrected since"}]}
-
-        def history(self, *a, **k):
-            return {"versions": [{"value": "db-prod-1"}]}
-
-    svc = _Svc()
-    if which == "lme":
-        from evals._python_longmemeval_bench import dump_bank
-        facts = dump_bank(svc, {"question_id": "q1", "question": "?",
-                                "answer": "a", "question_date": "2026-01-01"},
-                          tmp_path / "bank.json.gz")
-    else:
-        from evals.beam_adapter import dump_chat_bank
-        # ``dump_chat_bank`` returns None; it mutates the dicts in place.
-        facts = svc.cortex_dump()["entries"]
-        dump_chat_bank(type("S", (), {
-            "cortex_dump": lambda self_: {"entries": facts},
-            "history": svc.history})(), "chat-1", {},
-            tmp_path / "bank.json.gz")
-    assert "source_entries" not in facts[0]
-    assert "re_verify" not in facts[0] and "re_verify_reason" not in facts[0]
-
-
 def test_set_slot_lookup_pays_nothing_when_the_cross_index_is_off(svc):
     """``test_flag_off_when_the_cross_index_is_disabled`` states the rule:
     with the cross-index off "the read surface must not pay for one". The

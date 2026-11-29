@@ -16,8 +16,9 @@ each one is REDIRECTABLE, and that the set of such entries is exactly the
 declared set — so a new rung added on :8082 with no override fails here rather
 than silently benchmarking production.
 
-Both harnesses reuse the SAME variable names, so one export covers a run that
-crosses them (``evals/bench_diffusiongemma.ps1`` drives both).
+The frozen Python ladder and LongMemEval harnesses this guard also covered
+were deleted with the Python evals; the retained tau2-bench adapter is the
+harness left, and it declares no production-port entry at all.
 """
 import contextlib
 import importlib
@@ -29,8 +30,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
-import _python_ladder_sweep as ladder            # noqa: E402
-import _python_longmemeval_bench as lme          # noqa: E402
 import taubench_adapter as taubench      # noqa: E402
 
 PRODUCTION_PORTS = {
@@ -38,20 +37,6 @@ PRODUCTION_PORTS = {
     ":8086": "deployed Codex shim (ops/install.ps1)",
 }
 
-# entry name -> the env var that must redirect it. terra/luna share one var
-# because they share one shim launch; sonnet-5 and diffusiongemma get separate
-# vars because they are different shims (claude_shim.py vs dg_shim.py) that
-# merely collide on a port, so redirecting one must not move the other.
-LADDER_EXPECTED = {
-    "sonnet-5": "PSEUDOLIFE_BENCH_SONNET_URL",
-    "diffusiongemma": "PSEUDOLIFE_BENCH_DG_URL",
-    "terra": "PSEUDOLIFE_BENCH_CODEX_URL",
-    "luna": "PSEUDOLIFE_BENCH_CODEX_URL",
-}
-LME_EXPECTED = {
-    "sonnet-5": "PSEUDOLIFE_BENCH_SONNET_URL",
-    "diffusiongemma": "PSEUDOLIFE_BENCH_DG_URL",
-}
 # The tau2-bench adapter has NO entry on a production port and must never
 # gain one: its agent endpoint is the emulating Claude shim launched on the
 # eval port :8092, redirectable via PSEUDOLIFE_BENCH_TAUBENCH_AGENT_URL, and
@@ -61,8 +46,7 @@ LME_EXPECTED = {
 TAUBENCH_EXPECTED: dict[str, str] = {}
 TAUBENCH_VARS = ("PSEUDOLIFE_BENCH_TAUBENCH_AGENT_URL",
                  "PSEUDOLIFE_BENCH_QWEN_URL")
-ALL_VARS = sorted(set(LADDER_EXPECTED.values()) | set(LME_EXPECTED.values())
-                  | set(TAUBENCH_VARS))
+ALL_VARS = sorted(TAUBENCH_VARS)
 
 SENTINEL = "http://127.0.0.1:9099/v1"
 
@@ -75,7 +59,7 @@ def _on_production_port(url: str) -> bool:
 def _reloaded(module, **env):
     """Reimport ``module`` under a controlled endpoint env.
 
-    Both harnesses resolve their overrides at import time (matching the
+    The harness resolves its overrides at import time (matching the
     long-standing ``PSEUDOLIFE_BENCH_QWEN_URL`` convention), so exercising an
     override means reimporting. Restores both the env and the module.
     """
@@ -94,23 +78,11 @@ def _reloaded(module, **env):
         importlib.reload(module)
 
 
-def _ladder_endpoints(mod):
-    return {n: r["base_url"] for n, r in mod.RUNGS.items() if "base_url" in r}
-
-
-def _lme_endpoints(mod):
-    return dict(mod.EXTRACTORS)
-
-
 def _taubench_endpoints(mod):
     return {"agent": mod.AGENT_URL, "user": mod.USER_URL}
 
 
 HARNESSES = [
-    pytest.param(ladder, _ladder_endpoints, LADDER_EXPECTED,
-                 id="ladder_sweep.RUNGS"),
-    pytest.param(lme, _lme_endpoints, LME_EXPECTED,
-                 id="longmemeval_bench.EXTRACTORS"),
     pytest.param(taubench, _taubench_endpoints, TAUBENCH_EXPECTED,
                  id="taubench_adapter.endpoints"),
 ]
@@ -146,31 +118,6 @@ def test_defaults_are_unchanged_when_no_var_is_set(
     with _reloaded(module) as mod:
         for name in expected:
             assert _on_production_port(endpoints(mod)[name])
-
-
-def test_the_two_8082_shims_move_independently():
-    """claude_shim.py and dg_shim.py merely collide on :8082."""
-    for module, endpoints in ((ladder, _ladder_endpoints),
-                              (lme, _lme_endpoints)):
-        with _reloaded(module, PSEUDOLIFE_BENCH_SONNET_URL=SENTINEL) as mod:
-            eps = endpoints(mod)
-            assert eps["sonnet-5"] == SENTINEL
-            assert ":8082" in eps["diffusiongemma"]
-
-
-def test_one_codex_var_moves_both_gpt_rungs():
-    """terra/luna share a shim launch, so one var must move both — redirecting
-    only one would leave the other pointed at production."""
-    with _reloaded(ladder, PSEUDOLIFE_BENCH_CODEX_URL=SENTINEL) as mod:
-        assert mod.RUNGS["terra"]["base_url"] == SENTINEL
-        assert mod.RUNGS["luna"]["base_url"] == SENTINEL
-
-
-def test_both_harnesses_share_variable_names():
-    """evals/bench_diffusiongemma.ps1 drives ladder AND lme in one run, so a
-    single export must redirect both or the run is half-fixed."""
-    for name, var in LME_EXPECTED.items():
-        assert LADDER_EXPECTED[name] == var
 
 
 def test_taubench_agent_endpoint_is_redirectable_and_off_production():

@@ -831,19 +831,6 @@ _SHARED = {
 }
 
 
-@pytest.mark.parametrize("origin,names", sorted(_SHARED.items()))
-def test_any_duplicated_helper_is_ast_identical_to_its_origin(origin, names):
-    adapter = _top_nodes(_ADAPTER.read_text(encoding="utf-8"))
-    src = _top_nodes((_EVALS / origin).read_text(encoding="utf-8"))
-    for name in names:
-        if name not in adapter:
-            continue
-        assert name in src, f"{name} no longer exists in {origin}"
-        assert ast.dump(adapter[name]) == ast.dump(src[name]), (
-            f"taubench_adapter.{name} has drifted from {origin} — copy the "
-            "origin verbatim or stop duplicating it")
-
-
 def test_probe_is_the_one_helper_copied(tb):
     """Recorded so the pin above is not vacuous: if this list changes, the
     pin's coverage changed with it."""
