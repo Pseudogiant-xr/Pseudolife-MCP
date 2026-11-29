@@ -94,14 +94,14 @@ def repo(tmp_path, monkeypatch):
     return root, base, commit
 
 
-def ci_outputs(root, tmp_path, env, before, weekly=""):
+def ci_outputs(root, tmp_path, env, before):
     job = workflow("ci.yml")["jobs"]["scope"]
     output = tmp_path / "ci-output"
     step_outputs = {}
     for step in job["steps"]:
         if step.get("id") == "scope":
             subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=root,
-                           env={**os.environ, **env, "BEFORE": before, "WEEKLY_FROZEN": weekly,
+                           env={**os.environ, **env, "BEFORE": before,
                                 "GITHUB_OUTPUT": str(output)}, check=True, capture_output=True, text=True)
             step_outputs["scope"] = dict(line.split("=", 1) for line in output.read_text().splitlines())
         if step.get("id") == "docs" and env["EVENT_NAME"] in ("push", "pull_request"):
@@ -116,7 +116,7 @@ def ci_outputs(root, tmp_path, env, before, weekly=""):
 
     evaluator = JobOutputs(env["EVENT_NAME"], {})
     resolved = {name: evaluator.run(condition_text(job["outputs"][name]))
-                for name in ("python", "rust_only", "include_frozen", "docs")}
+                for name in ("python", "rust_only", "docs")}
     if resolved["docs"] != "docs":
         resolved.pop("docs")
     return {name: value for name, value in resolved.items() if value}, step_outputs.get("docs", {}).get("decision")
@@ -284,8 +284,6 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
     assert selected_lanes("rust.yml", RUST_JOBS, "push", rust_outputs) == (
         set() if expected == "docs" else set(RUST_JOBS))
     assert reports == ([env] if expected == "docs" else [])
-    if case in ("missing-shallow-base", "rust-multiple-shallow"):
-        assert ci["include_frozen"] == "true"
 
 
 def test_rust_only_batch_pull_request_keeps_its_reader_guards(repo, tmp_path):
@@ -297,12 +295,11 @@ def test_rust_only_batch_pull_request_keeps_its_reader_guards(repo, tmp_path):
     assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "lock-resolve", "frontend"}
 
 
-@pytest.mark.parametrize("weekly", ["", "true"])
-def test_scheduled_scope_keeps_the_full_lanes(repo, tmp_path, weekly):
+def test_scheduled_scope_keeps_the_full_lanes(repo, tmp_path):
     root, before, _ = repo
     env = {"EVENT_NAME": "schedule"}
-    ci, _ = ci_outputs(root, tmp_path, env, before, weekly=weekly)
-    assert ci == ({"python": "true", "include_frozen": "true"} if weekly else {"python": "true"})
+    ci, _ = ci_outputs(root, tmp_path, env, before)
+    assert ci == {"python": "true"}
     assert selected_lanes("ci.yml", CI_JOBS, "schedule", ci) == set(CI_JOBS) - {"guards"}
     assert docs_scope.rust_scope(env) == (True, True)
     assert selected_lanes("rust.yml", RUST_JOBS, "schedule", {"full": "true", "rust": "true"}) == set(RUST_JOBS)
@@ -348,12 +345,10 @@ def test_docs_guard_selection_keeps_the_named_guards_and_touched_readers(repo, t
     root, before, commit = repo
     files = {"test_reader.py": "def test_doc(): assert 'guide-page.md'\n",
              "test_unrelated.py": "def test_example(): assert 'other-page.md'\n",
-             "test_frozen.py": "def test_doc(): assert 'guide-page.md'\n",
              "test_synthetic.py": "def fixture(tmp_path): (tmp_path / 'guide-page.md').write_text('fixture')\n"}
     (root / "tests").mkdir()
     for name, source in files.items():
         (root / "tests" / name).write_text(source, encoding="utf-8")
-    (root / "tests/suite_classes.txt").write_text("frozen test_frozen.py\n", encoding="utf-8")
     commit("initial-two.txt")
     head = commit("docs/guide/guide-page.md")
     env = {"EVENT_NAME": "pull_request", "HEAD_REF": "docs/example", "GITHUB_SHA": head}

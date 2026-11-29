@@ -934,14 +934,18 @@ def test_leftovers_of_an_owner_run_are_handed_over_and_refused_meanwhile(provisi
 
 
 # A slice of the real suite under the login: the per-run database fixtures
-# (create, reset, prune, drop), storage, the coordination store, principals,
-# a daemon on its own database, and backend reaping.
+# (create, reset, prune, drop), storage, the coordination store, the lease
+# CLI on the real board, schema stamping, and backend reaping. The files it
+# named first for storage, principals, a daemon on its own database and
+# leases (test_pg_storage, test_principal_store_pg,
+# test_connection_loss_recovery, test_coordination_leases) were deleted with
+# the frozen package's tests on 29 November 2026.
 SLICE = (
     "tests/test_pg_run_isolation.py",
-    "tests/test_pg_storage.py",
-    "tests/test_principal_store_pg.py",
-    "tests/test_connection_loss_recovery.py",
-    "tests/test_coordination_leases.py",
+    "tests/test_trace_invalidations_storage.py",
+    "tests/test_coordination_receive_ack.py",
+    "tests/test_lease_cli_board.py",
+    "tests/test_schema_version_guard.py",
 )
 
 
@@ -960,9 +964,7 @@ def test_a_slice_of_the_suite_passes_under_the_login(provisioned, tmp_path):
     log = tmp_path / "slice.log"
     with log.open("w", encoding="utf-8") as fh:
         proc = subprocess.run(
-            # The slice names frozen files on purpose (the storage paths the
-            # login must be able to run), so it opts back in to them.
-            [sys.executable, "-m", "pytest", "--include-frozen", *SLICE, "-q", "-p", "no:cacheprovider",
+            [sys.executable, "-m", "pytest", *SLICE, "-q", "-p", "no:cacheprovider",
              "-p", "no:xdist", "-rs"],
             cwd=ROOT, env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=1800)
     text = log.read_text(encoding="utf-8", errors="replace")

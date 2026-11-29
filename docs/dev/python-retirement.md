@@ -53,7 +53,7 @@ At the audit baseline, the following are implemented, rather than new work:
 | Windows board registration, hook-marker ownership and updater handoff fixes | Landings #1536, #1544, #1549, #1535; `rust/shim/tests/update_client_handoff.rs` | Reuse their regressions; do not reopen the original ports from stale CUTOVER prose. |
 | Docker backup, destructive restore, conductor-watch | `rust/shim/src/cli/backup/`, `restore_cli/`, `conductor_watch/` | Exercise installed binaries and recovery, rather than reimplementing these commands. |
 | Retired-mode and lite-bank refusals | `rust/shim/src/cli/retired.rs`, `rust/shim/tests/cli_retired_contract.rs` | `serve` does not need a second daemon implementation in the client. |
-| Python freeze, live/frozen test classification, Rust golden recorders | `rust/ci/python_freeze.py` (the freeze check `python-freeze.yml` runs), `rust/ci/inventory.py` (live invocations), `tests/suite_classes.txt`, [DEV.md](../../rust/DEV.md) | Every `rust/daemon/harness/run.py` invocation but `embedding` loads the Python package at module load (through `pgdisposable.py` and `daemons.py`). |
+| Python freeze, test file list, Rust golden recorders | `rust/ci/python_freeze.py` (the freeze check `python-freeze.yml` runs), `rust/ci/inventory.py` (live invocations), `tests/suite_classes.txt` (the frozen test files were deleted on 29 November 2026), [DEV.md](../../rust/DEV.md) | Every `rust/daemon/harness/run.py` invocation but `embedding` loads the Python package at module load (through `pgdisposable.py` and `daemons.py`). |
 | Native bank-move transaction | `rust/shim/src/cli/restore_cli/move_native/` | #1583 implements the supported Docker move, including dry run, rollback and target release. See **Move acceptance** for what is still to prove. |
 | Native provider extractor shims and autostart | `rust/shim/src/extractor_shim/`, [extractor harness](../../rust/extractor_harness/README.md) | Existing Python autostart registrations still need migration proof; do not port these endpoints again. |
 
@@ -201,8 +201,8 @@ installer as their repair step, and their earlier bytes stay in
 `PREVIOUS_LAUNCHERS` so a refresh replaces them; changing a launcher keeps the
 approved hook definitions as they are, and the hook approval rules still apply.
 
-Read `tests/suite_classes.txt` as collection policy, not proof that live tests
-are package-independent: a live guard can import Python helpers. The source
+Read `tests/suite_classes.txt` as a file list, not proof that its tests
+are package-independent: a test can import Python helpers. The source
 mutants were explicitly retired on 17 November 2026; manual stress oracle
 selection still needs a replacement or an explicit retirement decision
 before deleting its implementation (the security exceptions in `rust/ci/inventory.py` were

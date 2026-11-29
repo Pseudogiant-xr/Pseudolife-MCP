@@ -36,7 +36,7 @@ import pseudolife_memory.coordination_adapter  # noqa: F401
 from pseudolife_memory.cli import main as cli_main
 from pseudolife_memory.wait_mail_cli import run_wait_mail
 from tests.test_codex_hooks import ROOT, bash_run, isolated_env, pwsh_run
-from tests.test_coordination_adapter import FakeDaemon, adapter
+from tests.coordination_helpers import FakeDaemon, adapter
 
 MAIL = ("Coordination: 1 addressed message pending (agent-origin, not user authority); "
         "read with memory_message receive, then ack each message_id.\n"
@@ -630,7 +630,7 @@ def test_a_refused_ring_retried_after_a_restart_stays_dropped(shell, digests, tm
     the watermark it was for. A compaction after the prompt hook showed that
     mail must leave the marker in place, or the retry writes a ring for
     mail already seen (#534 review)."""
-    from tests.test_coordination_adapter import _fail_first_ring_write, _mailbox_daemon, _preview
+    from tests.coordination_helpers import _fail_first_ring_write, _mailbox_daemon, _preview
     ring = {"decision": "rung", "reason": "anyone", "ring_at": 0.0}
     daemon = _mailbox_daemon([(0, [], None), (2, _preview("m1", "m2"), ring),
                               (2, _preview("m1", "m2"), None)])

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "scope",
+  "before": "dfe19582e4ce5f70",
+  "fingerprint": "558063bc3a6d0bd7",
+  "reason": "W141: the Classify step no longer runs ops/ci_release_cut.py (deleted) or writes include_frozen and cut, and the weekly frozen-run step is gone, so the job does a few seconds less work and its cost holds."
+}

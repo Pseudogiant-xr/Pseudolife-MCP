@@ -54,7 +54,7 @@ each exists because it was violated at least once.
      batch, or merging docs directly.
 5. **Rust-only batches skip the Python suite lanes**, on their master push
    too, and the next nightly (on master's tip) runs them, while `guards`
-   runs the live tests that read `rust/`, because the workflows decide lanes from
+   runs the tests that read `rust/`, because the workflows decide lanes from
    the diff
    (`docs/dev/merge-batches.md` "What CI runs where", read when a batch's
    lane set looks wrong).
@@ -161,14 +161,9 @@ touched, with no retrofit sweep.
 
 ## Running tests
 
-- **Frozen test files:** a run collects only the live files of
-  `tests/suite_classes.txt` (`--include-frozen` adds the rest), because the
-  frozen package's code no longer changes (`docs/dev/merge-batches.md` "What
-  CI runs where" says when the frozen files still run; read it before
-  relying on them).
-- Each new `tests/test_*.py` adds its line there: a test of an open
-  freeze-exception change, or of anything that survives, is live; read the
-  header of `tests/suite_classes.txt`.
+- Each new `tests/test_*.py` adds its `live` line to
+  `tests/suite_classes.txt`, and a deleted one removes its line, because
+  `tests/test_suite_classes.py` keeps that list equal to the files on disk.
 - **Exit codes:** never pipe a test run through a pager, since the pipe
   replaces pytest's exit code; redirect, or use `set -o pipefail; ... | tee
   log | tail -60`:
@@ -268,7 +263,7 @@ touched, with no retrofit sweep.
   a first run on a machine.
 - **One full suite per machine at a time**, because two exhaust memory and
   kill test daemons: `tests/conftest.py` queues full runs (`tests/` or at
-  least half its eligible test files, as `is_full_run` in
+  least half its test files, as `is_full_run` in
   `tests/suite_lock.py` decides) on
   `~/.pseudolife-mcp/locks/full-suite.lock`, targeted runs never lock, and
   a WSL or other-user run does not see your lock.

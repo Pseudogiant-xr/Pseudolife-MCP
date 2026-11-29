@@ -24,9 +24,9 @@ import pytest
 from pseudolife_memory.coordination import dispatch
 from tests.pg_fixtures import pg_conn, pg_service, pg_url  # noqa: F401
 from tests.test_codex_hooks import ROOT, bash_exe, bash_run, isolated_env, pwsh_run
-from tests.test_coordination_adapter import FakeDaemon, adapter
-from tests.test_coordination_dispatch_isolation import PRINCIPAL, coordinating  # noqa: F401
-from tests.test_coordination_roster_hygiene import _heartbeats, _wait_for
+from tests.coordination_helpers import FakeDaemon, adapter
+from tests.coordination_helpers import PRINCIPAL, coordinating  # noqa: F401
+from tests.coordination_helpers import _heartbeats, _wait_for
 from tests.test_coordination_storage import creds, store  # noqa: F401
 
 STATIC_LINE = "Memory (PseudoLife) mid-session discipline"
@@ -545,7 +545,7 @@ def test_codex_tool_result_carries_the_digest_exactly_once(monkeypatch):
     for a missing adapter must not be fetched through the delivering path."""
     import uuid
     from pseudolife_memory import shim
-    from tests.test_coordination_roster_hygiene import _proxy_fixture
+    from tests.coordination_helpers import _proxy_fixture
     seen = {"calls": []}
     Server, types = _proxy_fixture(monkeypatch, seen)
     thread = str(uuid.uuid4())
@@ -682,7 +682,7 @@ def test_codex_threads_get_one_digest_file_each(monkeypatch, tmp_path):
 
 def test_shim_attaches_the_delivered_hint_not_the_raw_one(monkeypatch):
     from pseudolife_memory import shim
-    from tests.test_coordination_roster_hygiene import _proxy_fixture
+    from tests.coordination_helpers import _proxy_fixture
     seen = {"calls": []}
     Server, types = _proxy_fixture(monkeypatch, seen)
     delivered = iter(["Coordination: change", None])

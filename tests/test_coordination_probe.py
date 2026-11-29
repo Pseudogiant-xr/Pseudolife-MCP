@@ -7,7 +7,7 @@ import platform
 
 import pytest
 
-from tests.test_channel import channel_wire, handshake, initialized, request
+from tests.coordination_helpers import channel_wire, handshake, initialized, request
 
 
 def test_probe_requires_emission_then_exact_id_and_nonce(tmp_path):
