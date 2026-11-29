@@ -155,21 +155,42 @@ def test_an_ordinary_pr_replays_no_golden_on_windows(files):
     assert plan["linux"] and plan["windows"] == []
 
 
-@pytest.mark.parametrize("files", WINDOWS_RECORDING_DIFFS)
-def test_the_batch_replays_on_both_systems_every_row_the_pr_replays_on_linux(files):
-    # A Windows-only recording difference now shows at the batch: its parity
-    # matrix (a pull_request from integrate/*, so not the ordinary precheck)
-    # runs, on both hosted systems, the shard of every row this diff makes
-    # the ordinary PR replay on Linux.
-    from parity_scope import ROW_SUITES, SYSTEMS, matrix, select
+def batch_replays_on_both_systems(files):
+    """The suites a batch with this diff runs in its parity matrix (a
+    pull_request from integrate/*, never the ordinary precheck), after
+    checking that matrix crosses every suite with both hosted systems."""
+    import yaml
+    from parity_scope import EXCLUDE_EXPRESSION, SYSTEMS, matrix, select
+    jobs = yaml.safe_load((precheck.ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8"))["jobs"]
+    axes = jobs["parity-checks"]["strategy"]["matrix"]
+    assert axes["os"] == list(SYSTEMS) == ["ubuntu-latest", "windows-latest"]
+    assert axes["exclude"] == EXCLUDE_EXPRESSION
     suites, _ = select("pull_request", files)
-    values = matrix(suites)
+    assert matrix(suites)["exclude"] == []
+    return suites
+
+
+@pytest.mark.parametrize("files", WINDOWS_RECORDING_DIFFS)
+def test_the_batch_replays_these_diffs_rows_on_both_systems(files):
+    # A Windows-only recording difference now shows at the batch: for each
+    # of these diffs, its parity matrix runs, on both hosted systems, the
+    # shard of every row the ordinary PR replays on Linux.
+    from parity_scope import ROW_SUITES
+    suites = batch_replays_on_both_systems(files)
     for row in precheck.select(files)["linux"]:
         assert ROW_SUITES[row] in suites, row
-        for system in SYSTEMS:
-            assert not any(pair.get("suite") == ROW_SUITES[row] and pair.get("os") == system
-                           for pair in values["exclude"]), (row, system)
-    assert "windows-latest" in SYSTEMS
+
+
+def test_a_windows_recording_edit_reaches_its_rows_batch_shard():
+    # Every replayable row: a diff of its Windows recording alone, the kind
+    # only the Windows replay used to read, runs that row's shard in the batch.
+    from parity_scope import ROW_SUITES, UNREPLAYED_ROWS
+    rows = [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
+    assert rows
+    for row in rows:
+        files = [f"rust/cli_harness/goldens/{row}.windows.json"]
+        assert precheck.select(files) == {"schema": 1, "linux": [row], "windows": [], "judges": []}
+        assert ROW_SUITES[row] in batch_replays_on_both_systems(files), row
 
 
 def test_every_replayable_row_has_a_batch_shard_and_full_runs_take_them_all():
