@@ -111,6 +111,15 @@ def test_exact_replay_step_controls_admission(integrate, actions, conclusion, st
     assert (integrate._not_ready(value) is None) is (state == "satisfied")
 
 
+def test_windows_job_that_replays_no_goldens_satisfies_admission(integrate, actions):
+    # Since 30 November 2026 an ordinary PR's Windows job skips the selector,
+    # so its setup steps and the replay step all complete skipped.
+    rollup, jobs, _, _ = actions
+    windows = next(job for job in jobs.values() if job["name"] == "Rust / windows-latest")
+    windows["steps"][0]["conclusion"] = windows["steps"][1]["conclusion"] = "skipped"
+    assert integrate._snapshot_state(SHA, rollup, True) == ("satisfied", "")
+
+
 def test_no_rows_needs_no_actions_metadata(integrate, monkeypatch):
     monkeypatch.setattr(integrate, "gh", lambda *a: pytest.fail("no-row PR queried Actions"))
     assert integrate._snapshot_state(SHA, [], False) == ("not required", "")

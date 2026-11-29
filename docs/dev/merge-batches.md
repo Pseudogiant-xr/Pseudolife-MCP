@@ -33,15 +33,18 @@ Each change waits for hosted CI once, on its batch:
   by the PR's diff before batching. Python ownership follows command
   modules and their static first-party imports; Rust command ownership uses
   the existing parity map, and unknown runtime inputs select
-  conservatively. Ubuntu runs each selected row; Windows runs rows whose
-  recorded observations or case sets differ, ignoring only recording clocks
-  and arm metadata. Lease, lease-operator, transfer, maintainer and invite
-  use an owned PostgreSQL fixture for their database-backed cases. Stale
-  records fail on the PR before Nextest. The native candidate shares the
+  conservatively. Only the Ubuntu job replays them, each selected row; the
+  Windows job replays none, even of a Windows recording the PR edits, and
+  skips the step. The batch's parity matrix replays, on both systems, every
+  row the batch's diff reaches, so a Windows-only recording difference shows
+  at the batch; the master push that merges it replays the rest on both.
+  Lease, lease-operator, transfer, maintainer and invite use an owned
+  PostgreSQL fixture for their database-backed cases. Stale Linux records
+  fail on the PR before Nextest. The native candidate shares the
   Rust job's debug dependencies and the daemon it already built for PDF
   provisioning; Python dependencies remain in a separate runtime and reuse
   the existing wheel cache. The job summary and its artifact
-  (`pr-parity-precheck-<OS>`) name each failed case with its phase; golden
+  (`pr-parity-precheck-Linux`) name each failed case with its phase; golden
   replay failures fail `Rust` and its `Parity` gate. Batches retain their
   parity matrix and do not repeat this ordinary-PR path.
 
@@ -302,12 +305,13 @@ both `Rust / ubuntu-latest` and `Rust / windows-latest` jobs from
 and step metadata, never log output, and verifies the PR head SHA, workflow
 path, pull-request event and latest run attempt. Similarly named checks
 and results from another head or workflow cannot satisfy the checkpoint.
-Each replay must be completed with a passing or skipped conclusion;
-a skip after a prerequisite failure waits for the job's verdict, since
-report-only setup steps can fail under `continue-on-error` when no goldens
-are selected on that OS. A passing job satisfies that skip; a failing job
-is red. Cancellation before replay leaves it pending. Remaining Rust
-steps and other CI may still be running.
+Each replay must be completed with a passing or skipped conclusion (the
+Windows job's is always skipped, since it replays no goldens on an ordinary
+pull request); a skip after a prerequisite failure waits for the job's
+verdict, since report-only setup steps can fail under `continue-on-error`
+when no goldens are selected on that OS. A passing job satisfies that skip;
+a failing job is red. Cancellation before replay leaves it pending.
+Remaining Rust steps and other CI may still be running.
 
 The frozen batch base's early-replay selector determines whether any
 changed file reaches snapshot rows, using the net merge-tree diff against
