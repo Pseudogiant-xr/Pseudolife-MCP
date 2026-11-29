@@ -46,7 +46,7 @@ services:
       timeout: 5s
       retries: 5
   pseudolife-daemon:
-    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.26.0}
+    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.27.0}
     container_name: pseudolife-mcp-daemon
     labels:
       org.pseudolife.engine: rust

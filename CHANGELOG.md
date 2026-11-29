@@ -6,6 +6,154 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-11-30 — Hardening across the daemon, the native client and the installers, and writes no longer hold up searches while they embed
+
+### Changed (2026-11-28 — one red Rust CI run reports every lint and test failure)
+- The `Rust / <os>` jobs in `rust.yml` keep running their checks after a lint fails. A Clippy or format failure used to skip Nextest, and Nextest stopped at its first failing test. Now the compile checks, Clippy, the PDFium provision and both Nextest passes run whenever every earlier step (the Python checks included) and the compile check they need succeeded, and Nextest uses a new `ci` profile in `rust/.config/nextest.toml` that does not fail fast. The job still fails when any of these steps fails. The goldens replay, the Windows DLL import check and the override builds are still skipped after a failure.
+- Agent behaviour that changes: when a run fails, an agent reruns the failing step or slice with fail-fast off on the platform that failed and fixes the whole list in one round. A change merged without hosted CI, from a private fork, first runs every hosted job's commands on the dev machines for each platform it touches; macOS has no dev machine, so the change notes that macOS is untested before merge.
+
+### Fixed (2026-11-28 — the batch harness no longer refuses a run when an unrelated process exits during its cleanup scan)
+- `ops/rust-harness-remote.ps1` scans `/proc/*/cmdline` before it removes the run's environment. A process reaped between the listing and the read failed with "No such process", which refused the whole run (exit 3) and could redden a batch's `test` job or harness gate. A read that fails once the process's directory is gone now counts that process as gone; a failed read of a process that is still listed, and a live process naming the environment, are still refused.
+
+### Fixed (2026-11-28 — a first install that approves the Codex hooks no longer reports them broken)
+- On a first install, the installers set up the Codex hooks before they register the pseudolife-memory server with Codex. The hook check then read the daemon with no token, so a daemon that needs one (every client-only or paired install, and a local install with a token) refused it.
+- The native installer reported Codex setup incomplete ("The memory daemon did not list its episodes; check daemon access") and exited 5. The Python client's installer printed "Hook setup failed (HTTPError)". In both cases the hooks were installed and working.
+- This hit installs that approved the hooks, interactively or with `--codex-hook-trust yes`, on a Codex with no earlier Pseudolife registration.
+- The check now reads the daemon with the hooks' own credential, the token and URL in Codex's managed connection. It refuses an exported `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon before any request, as the hooks do.
+- Rerunning an affected install already passed, and still does.
+
+### Fixed (2026-11-27 — the PostgreSQL default user works for a Windows account with a non-ASCII name)
+- On Windows, a database address with no user name takes the account name as the PostgreSQL user, as libpq does. For an account named with characters outside ASCII (`José`, `李雷`), the native client found no user and refused to connect, or used the wrong name. When the profile folder's name had characters outside the system code page, it also looked for the default password file (`%APPDATA%\postgresql\pgpass.conf`) in a folder that does not exist. Both now come from the Windows wide-character calls, so the account's real name and profile folder are used.
+
+### Fixed (2026-11-27 — fewer stalls behind daemon locks, and three request panics become errors)
+- An access-count sync the database refuses is now retried by the next autosave. Before, the daemon recorded the save as done, so counts accrued by searches stayed unsaved until some other write, and a restart in between lost them.
+- The sweep's run and retrieval-log prunes no longer hold the service's init lock, so a tool call that arrives during a large first prune is not made to wait for it. A Console config save (`POST /api/config`) now runs its file backup, replace and fsync on the blocking pool instead of an async worker. Revoking a passkey drops its sessions and the key in one step, so no request can see the key gone while one of its sessions still signs in.
+- Three panics are now answers: a modern MCP request whose task failed returns the JSON-RPC internal error (`-32603`) instead of dropping the connection; a static file whose platform MIME type holds a control character is served as `application/octet-stream`; and re-judging review proposals no longer panics on a hand-edited, non-object judgments memo in `meta` (it starts a fresh memo).
+
+### Fixed (2026-11-27 — the shim autostart scripts work on a machine without Python)
+- `ops/install-shim-autostart.sh` / `.ps1` and `ops/install-codex-shim-autostart.sh` / `.ps1` refused on a machine with no Python unless `--native` / `-NativeExe` named the native client, and told the user to install Python. They now find the native client where the installers put it (or `PSEUDOLIFE_SHIM_LAUNCHER`) and register the shim through it, as the installers do; `--python` / `-PythonExe` still picks the Python runner. When neither is available, the refusal names the native install. Without systemd, the `.sh` scripts now print the native `pseudolife-mcp extractor-shim` command to run by hand, and a host without a `docker0` bridge no longer stops them before they register anything. The guides no longer tell users to run the Python shims, and `ops/update.sh` / `ops/update.ps1` name `pseudolife-mcp update --clients-only` for updating the clients alone.
+
+### Fixed (2026-11-27 — old native runtimes are cleaned up on ordinary Linux and macOS machines)
+- After an update, the native client removes the runtimes it no longer uses. On Linux it gave up whenever one of the account's own processes hid its executable path, as ssh-agent and browser sandboxes do. On macOS it gave up whenever `ps` named a process without a full path, which it does for programs started from a shell, system daemons and zombies. Old runtimes therefore piled up under the runtimes folder. Such a process now counts as running without a known path, as on Windows, and the runtime's usage lock decides whether a runtime is still in use, so only unused runtimes are removed.
+
+### Changed (2026-11-27 — the release workflow verifies mcp-publisher and always publishes the Rust image)
+- The registry job checks the downloaded `mcp-publisher` tarball against a
+  SHA-256 pinned beside `PUBLISHER_VERSION` before it unpacks or runs it, so a
+  replaced upstream asset fails the job instead of running with the job's OIDC
+  token.
+- The Rust daemon image job no longer depends on the
+  `PSEUDOLIFE_PUBLISH_RUST_DAEMON` repository variable. An unset variable used
+  to skip the image and `RELEASE-READY.json` without failing the run, so
+  native clients never saw a release that PyPI and GHCR already served.
+
+### Performance (2026-11-27 — world facts, corrections and auto-promoted slots embed before the write lock)
+- `memory_world_set`, `memory_supersede` and `memory_consolidate`, and with the opt-in `memory.cortex.auto_promote` a store's promoted slots, now compute their embeddings before taking the daemon's write lock, as `memory_store` and `memory_fact_set` already do. Requests that need the lock no longer wait out these writes' forward passes.
+- A correction still answers a missing or malformed selector at once, without embedding. A correction whose target is not found embeds its replacement before the lookup, so it now spends that forward pass.
+- The restore of a lesson or world fact from a curation audit snapshot still embeds under the lock, because it reads its snapshot under it.
+- Stored rows, vectors and answers are unchanged.
+
+### Changed (2026-11-27 — MCP sessions belong to the principal that opened them, and idle ones are dropped)
+- The daemon's `/mcp` endpoint now ties each session to the principal whose bearer opened it: a request, event stream or `DELETE` that carries the session id under another principal gets `404 Session not found`, as for an unknown id, and leaves the session alone. Tool calls already took their identity from each request's own bearer; this keeps one principal from ending or attaching to another's session.
+- A session with no request for 12 hours and no open event stream is dropped (the client opens a new one, as MCP clients do on a 404), and each principal keeps at most 1,000, its own least recently used going first, so no principal can push out another's. A session that has an open event stream or a request in flight is evicted only after the principal's idle ones, and an opening request that is refused never displaces anyone. Tier overrides (one per principal or writer) are capped at 10,000 beside their existing 12-hour expiry, the oldest going first.
+
+### Fixed (2026-11-27 — size bounds on extractor, release and PDF reads, and stricter bracketed-host parsing)
+- The extractor shim answers 413 to a `/chat/completions` body over 16 MiB
+  instead of buffering it whole.
+- `pseudolife-mcp update` refuses a Compose release archive that unpacks to
+  more than 8 MiB, which no Compose bundle does.
+- The daemon reads at most 32 MiB of a dream extractor's answer or probe
+  body and at most 1 MiB of GitHub's latest-release document.
+- PDF ingest refuses a PDF with more than 10,000 pages or more than 64 MiB of
+  text, naming the bound, instead of extracting without limit; a page whose
+  text alone would pass the budget is refused before its buffer is allocated.
+- A daemon URL such as `http://evil.example[::1]` or `http://[::1]x` is no
+  longer accepted or read as loopback: a bracketed host must be the whole
+  host, then nothing or `:<port>`, in the native client and in the daemon's
+  browser gate. The daemon's MCP Host and Origin checks accept only a numeric
+  port after the allowlisted host (`localhost:1.evil.example` passed before).
+
+### Changed (2026-11-27 — the extractor image's inputs and the Rust daemon image's ONNX Runtime are pinned and hash-checked)
+- `ops/Dockerfile.extractor` pins both base images by digest
+  (`curlimages/curl:8.23.0`, `ghcr.io/ggml-org/llama.cpp:server-b12767`) and
+  the default GGUF by Hugging Face revision, and checks the download against
+  `MODEL_SHA256`. Baking a different model (the documented Gemma 4 E2B QAT
+  alternative included) now takes `--build-arg MODEL_SHA256=<sha256>` beside
+  `MODEL_URL`; a mismatch stops the build and names that argument. The
+  benchmark build commands in `evals/README.md` carry pinned revisions and
+  hashes too.
+- `ops/Dockerfile.daemon-rust` no longer has a Python stage: it downloads the
+  ONNX Runtime 1.27.0 wheel for the build platform (amd64 or arm64), checks
+  its PyPI SHA-256 and unzips the native library. Other platforms stop with
+  their name. The unused `CUDA_VISIBLE_DEVICES`, `HF_HUB_OFFLINE` and
+  `TRANSFORMERS_OFFLINE` variables are gone from the image.
+
+### Fixed (2026-11-27 — the plugin hooks accept a CRLF credential file and send only id-shaped session fields)
+- The bash hooks read a credential file saved with a Windows line end
+  (Notepad, `Set-Content`) as its token instead of reporting the file
+  invalid; a carriage return or newline anywhere else in the token still
+  refuses it.
+- `session-start.sh`, `session-end.sh` and `coordination-start.sh` put the
+  session id and start source into requests only when they use the character
+  set `coordination-prompt.sh` already required.
+- Under Git Bash, `session-start.sh` and `coordination-prompt.sh` find the
+  native launcher where the Windows installers put it (`%LOCALAPPDATA%`), so
+  update notices name it by its drive path (forward slashes, which run as
+  typed in Git Bash and PowerShell) instead of a bare command.
+- `lifecycle.ps1` refuses a credential or Codex connection file below a
+  symlink or junction unless the native client's `private-path-check` trusts
+  it, as the bash hooks already did.
+
+### Performance (2026-11-27 — the Console's facts list no longer stalls the daemon)
+- `GET /api/facts` and `/api/overview` read every fact's source entries in one query instead of one query per fact. The dump holds the daemon's write lock, which every search and write also waits on, so on a bank of thousands of facts each Console page load or review action no longer holds up memory calls for over a second. The output is unchanged.
+
+### Changed (2026-11-27 — the extractor shim runs the `claude` or `codex` on your PATH, not one in the working folder)
+- `pseudolife-mcp extractor-shim` (and its `install-autostart`) now looks a bare `--cli claude` or `--cli codex` (the default) up only in `PATH`'s absolute directories, the same rule SECURITY.md promises for `pg_dump` and `tailscale`. Before, a file of that name in the working folder, the `--repo` checkout or the settings file's folder was tried first, so a checkout could carry its own `claude`. A path you pass yourself (`--cli ./claude`, `--cli /opt/claude/bin/claude`) works as before, and Windows still finds the newest Codex in its install folder.
+- On Linux and macOS a file that is not executable is no longer taken for the CLI, and the error for a missing CLI says where it was looked for and how to point at it.
+
+### Fixed (2026-11-27 — extractor shim autostart works from a profile path with a curly apostrophe)
+- `pseudolife-mcp extractor-shim install-autostart` on Windows now escapes all five characters PowerShell takes as a single quote (`'` and the curly `‘ ’ ‚ ‛`) in the scheduled task's code, so a path with a folder such as `O’Brien` in it (a profile or install folder) no longer breaks the task; a task already registered with plain paths is recognised as before.
+- It refuses, before anything is written, any path or value it would put into the systemd unit or the scheduled task (`--env-file`, `--repo`, `--cli`, `--log`, `--native-exe`, the host, and the rest) that holds a line break or NUL, naming the setting.
+- Its health check brackets an IPv6 host (`--host ::1`), on Linux and Windows.
+
+### Performance (2026-11-27 — writes no longer hold the write lock while they embed)
+- `memory_store`, `memory_fact_set` and `memory_set_add` (and the dream's claim writes, its batch hints, slot resolution, session digests and lesson synthesis) now compute their embeddings before taking the daemon's write lock, since each embedding depends only on the call's own text. Requests that need the lock, such as a search's ranking, the Console's reads and other writes, no longer wait out a write's model forward pass. A search whose query is not cached still embeds it on the same model, one pass at a time. With the opt-in `memory.cortex.auto_promote`, a store's per-slot promotion embeddings still run under the lock. The embeddings that still run under the lock never queue behind writers waiting to embed, so they don't keep the lock through those writers' passes. Stored rows, vectors and answers are unchanged.
+
+### Fixed (2026-11-27 — a dream rollback reverses the fact the dream actually replaced)
+- A dream pass journals, for each fact it writes, what the slot held before, so `memory_dream(action="rollback")` can put it back. It read that state before its write took the daemon's write lock, so a fact forgotten or rewritten in between was journaled as the slot's previous state. A rollback then reversed the wrong state: a dreamed fact written into a just-emptied slot was left in place (`skipped:no_reversal`). The journaled state is now read by the write itself, under the lock, just before it changes the slot.
+
+### Changed (2026-11-27 — release downloads stay on HTTPS, and the daemon spawn lock is private to its account)
+- `pseudolife-mcp update`'s Compose download and the native client's archive
+  download refuse a redirect from HTTPS to plain HTTP. Only an explicit
+  `http://` `PSEUDOLIFE_RELEASE_BASE_URL` or `PSEUDOLIFE_NATIVE_ARCHIVE_URL`
+  (a loopback fixture or a trusted mirror) still fetches over HTTP.
+- On Linux and macOS the native client takes its daemon spawn lock in
+  `~/.pseudolife-mcp/spawn-locks`, a folder only its account can use (made
+  only when the client starts a daemon, not when one already answers), so
+  another account on the host can no longer hold the shared `/tmp` lock and
+  stall the daemon start until it times out (Windows' `%TEMP%` is already
+  per-user, so its lock is unchanged). The temporary-folder lock older clients
+  take is still held beside it when no other account can hold it (owned by
+  this account, owner-only, one link, no symlink), so two client versions
+  starting at once still start one daemon. A `/tmp` file older clients left
+  readable by others is skipped instead; if both versions then start a daemon,
+  the second fails to bind the port and the first one serves.
+- On Windows the tunnel profile reader opens a profile without following a
+  link swapped in after its path check, as the credential reader already did.
+
+### Changed (2026-11-27 — client config edits check linked folders before following them)
+- When the installer or `update` edits a client's config file (Claude Code, Codex, Claude Desktop), a symlinked or junctioned folder on the way to it is now checked before it is followed, by the same rule as Pseudolife's private files: a link no other account can change (your own, as with a home or config folder moved to another disk) works as before, and one in a folder other accounts can write is refused, naming the folder and the fix. A config file that is itself your link (kept with dotfiles) is still edited in place, with the folders along its own links checked the same way.
+- On Linux, a link in a folder that only its group may also write is trusted when that group is your own private group (your primary group, named as you are, with no other member and no other account's primary group), as umask 002 leaves `~/.config` on user-private-group systems, and only while `nsswitch.conf` takes accounts and groups from the local files, or also from `systemd` (as Debian and Ubuntu do) while systemd's user database adds nothing to them. A group shared with anyone else, a system that also takes accounts from systemd-homed, containers, LDAP, SSSD or other directories, and every other platform keep the plain rule.
+
+### Fixed (2026-11-27 — a dead database connection no longer hangs the board)
+- The daemon's board connection now sends TCP keepalives after 10 s idle (every 5 s, three tries) and, on Linux, caps unacknowledged writes at 30 s, the values the principal refresher already used. A connection whose PostgreSQL host or a NAT vanished without a reset now fails in about 30 s and the next board call reconnects, instead of every board call hanging behind it until the operating system gave up (about 15 minutes on Linux). On Windows the system's keepalive probe count applies, and only Linux caps a request already in flight.
+- The memory writer connection gets the same protection, matched to the server-side keepalive its writer lease already sets (60 s idle, every 10 s, three tries, and a 90 s cap on Linux), so a short network pause still heals by itself instead of ending in a reconnect the old session refuses the lease.
+- The board connection also bounds each statement at 60 s, unless the database or role already sets a tighter `statement_timeout`, which is kept. Reads that already set a 5 s bound keep it. The writer connection sets no statement timeout.
+
+### Changed (2026-11-27 — `backup` keeps its dump password and files private to you)
+- On Linux and macOS, `pseudolife-mcp backup` with `PSEUDOLIFE_MCP_DATABASE_URL` now hands `pg_dump` the database password through its environment (`PGPASSWORD`) instead of its command line, so other accounts on a shared host no longer see it in the process list. Everything else in the connection string reaches `pg_dump` unchanged. Windows, which shows a command line only to its own account and administrators, passes the string as before.
+- There, a connection string that would still need a secret on the command line is refused before `pg_dump` starts, with the fix: an `sslpassword` or `oauth_client_secret` (move it into a `pg_service.conf` entry and name it with `service=`), or a password next to a `service=` or `PGSERVICE`, whose entry's own password would otherwise be used (put the password in that entry). `migrate-flat --apply` reports the same reason.
+- Each run writes its dump and state archive to partial files of its own, so two backups started in the same second no longer write into the same file while they run (their finished files still share names, and the later replaces the earlier: give concurrent backups separate `--out` directories); on Linux and macOS they are created owner-only (`0600`), and a backup directory the run creates is `0700`. An existing directory keeps the mode you gave it.
+
 ## [0.26.0] - 2026-11-28 — The installers and update set up the native client by default and move every Docker host to the Rust daemon, so a new machine needs no host Python
 
 ### Changed (2026-11-27 — document ingest reads from configured directories)

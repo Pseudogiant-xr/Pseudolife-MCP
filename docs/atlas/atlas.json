@@ -1,9 +1,9 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "schema": 59,
-  "verified": "2026-11-28"
+  "verified": "2026-11-29"
  },
  "groups": {
   "clients": {
@@ -1215,7 +1215,7 @@
    "p": "ops/install-shim-autostart.ps1",
    "d": [
     "Task Scheduler AtLogOn task (Pseudolife Claude Shim), console-less detached launch",
-    "The task runs ops/shim_autostart.py run claude, which reads model, prompt, port and paths from ops/.env (PSEUDOLIFE_CLAUDE_SHIM_*) at every start: a change is an edit plus restart, no elevation"
+    "With the Python runner the task runs ops/shim_autostart.py run claude; registered through the native client (the default where no Python is on PATH) it runs pseudolife-mcp extractor-shim claude --env-file <checkout>/ops/.env. Both read model, prompt, port and paths from ops/.env (PSEUDOLIFE_CLAUDE_SHIM_*) at every start: a change is an edit plus restart, no elevation"
    ]
   },
   {
