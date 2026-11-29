@@ -17,13 +17,11 @@ Normalizers (declared, added to ``w2e.py``'s list):
 * in a ``document_search`` answer, an entry's ``timestamp`` equal to a
   chunk's ``ingested_at`` on the same side becomes that clock's rank token.
 
-The oracle must run without BeautifulSoup, as the daemon image does (the
-HTML fixture then takes ``_extract_html``'s regex fallback);
-``require_document_oracles`` refuses a run whose interpreter has it. PDFs
-are read by PDFium on both sides: the oracle needs the pypdfium2 the image
-locks, and the Rust daemon the pinned library under
+The Rust daemon reads PDFs with the pinned PDFium under
 ``PSEUDOLIFE_DAEMON_PDFIUM_DIR`` (``pseudolife-daemon provision pdfium``);
-the same guard refuses a run without either.
+``require_document_pdfium`` refuses a run without it. The checks that the
+Python oracle ran as the daemon image did (no BeautifulSoup, the locked
+pypdfium2) left with the oracle's goldens recorders.
 """
 from __future__ import annotations
 
@@ -206,26 +204,8 @@ def metadata_clocks(t: dict, ranks: dict[float, str], ordered) -> None:
             row[mi] = {**m, "timestamp": ordered(m["timestamp"], ranks, False)}
 
 
-def require_document_oracles() -> None:
-    """The oracle daemon runs on this interpreter (``daemons.python_daemon``):
-    without BeautifulSoup and with the locked pypdfium2, as in the image;
-    the Rust daemon reads PDFs from the provisioned PDFium root."""
-    import importlib.util
-    if importlib.util.find_spec("bs4") is not None:
-        raise SystemExit("documents scenarios: this interpreter has BeautifulSoup, which the "
-                         "daemon image lacks; run from an environment without bs4")
-    lock = Path(__file__).resolve().parents[3] / "ops" / "requirements.lock.txt"
-    locked = next((line.split("==", 1)[1].strip() for line in
-                   lock.read_text(encoding="utf-8").splitlines()
-                   if line.lower().startswith("pypdfium2==")), None)
-    try:
-        import pypdfium2.version as v
-        found = v.PYPDFIUM_INFO.version
-    except ImportError:
-        found = None
-    if found != locked:
-        raise SystemExit(f"documents scenarios: the oracle needs pypdfium2 {locked} (the "
-                         f"image lock), found {found}")
+def require_document_pdfium() -> None:
+    """The Rust daemon reads PDFs from the provisioned PDFium root."""
     if not os.environ.get("PSEUDOLIFE_DAEMON_PDFIUM_DIR"):
         raise SystemExit("documents scenarios: set PSEUDOLIFE_DAEMON_PDFIUM_DIR to a root "
                          "`pseudolife-daemon provision pdfium` installed into")

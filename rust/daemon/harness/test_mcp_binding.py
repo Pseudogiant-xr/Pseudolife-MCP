@@ -1,6 +1,9 @@
-"""The binding table and sweep: currency, coverage and comparison strictness.
+"""The binding table and sweep: coverage and comparison strictness.
 
-Run with the pinned pydantic (2.14.0 / core 2.50.0) the generator asserts.
+The table (``src/mcp/binding.json``) was generated from the frozen Python
+MCP server by ``mcp_binding_table.py``; that generator and its currency and
+Python-binding checks left with the Python oracle, so the committed table is
+now the Rust daemon's own input.
 """
 from __future__ import annotations
 
@@ -13,29 +16,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import mcp_binding_sweep as sweep  # noqa: E402
-import mcp_binding_table as table  # noqa: E402
+
+BINDING_TABLE = HERE.parent / "src" / "mcp" / "binding.json"
 
 SRC = HERE.parent / "src" / "mcp"
 
 
-def test_committed_table_matches_the_registered_tools():
-    assert table.TARGET.read_text(encoding="utf-8") == table.render(), (
-        "run python rust/daemon/harness/mcp_binding_table.py")
-
-
-def test_every_required_baseline_binds_in_python():
-    # mcp_compare's stub calls and the sweep's cases start from these.
-    from pseudolife_memory import mcp_server
-    tools = mcp_server.mcp._tool_manager._tools
-    tables = json.loads(table.TARGET.read_text(encoding="utf-8"))["tools"]
-    for name, entry in tables.items():
-        args = {p["name"]: sweep.baseline(p["schema"])
-                for p in entry["params"] if "default" not in p}
-        assert "bound" in sweep.python_bind(tools[name].fn_metadata, json.dumps(args)), name
-
-
 def test_corpus_varies_every_parameter_of_every_tool():
-    tables = json.loads(table.TARGET.read_text(encoding="utf-8"))["tools"]
+    tables = json.loads(BINDING_TABLE.read_text(encoding="utf-8"))["tools"]
     for name, entry in tables.items():
         texts = [json.loads(t, parse_int=str) for t in sweep.cases_for(name, entry)]
         for param in entry["params"]:

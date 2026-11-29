@@ -1,5 +1,6 @@
 """Write the hand-made files of the PDF corpus (``pdf_corpus/``), whose text
-the Rust daemon must read as the Python daemon does (``gen_pdf_goldens.py``).
+the Rust daemon must read as the Python daemon did (its goldens were
+recorded from the frozen oracle by the retired ``gen_pdf_goldens.py``).
 
 Every file is small and built here, so the corpus can be committed: PDF
 syntax written by hand (one font, text placed line by line), plus pypdf's
