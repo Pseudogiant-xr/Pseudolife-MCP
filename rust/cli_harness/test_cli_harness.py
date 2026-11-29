@@ -2350,3 +2350,44 @@ assert not any(name == "pseudolife_memory" or name.startswith("pseudolife_memory
     child = subprocess.run([sys.executable, "-I", "-c", script, str(repo)],
                            capture_output=True, text=True, timeout=60)
     assert child.returncode == 0, child.stderr
+
+
+def test_the_runner_takes_only_replay_or_candidate_recording(monkeypatch, capsys):
+    # The live mode (oracle beside candidate) and the oracle recorder left
+    # with the Python oracle: no mode, or --record, is a usage error before
+    # anything runs; --golden and --record-candidate (the near misses) parse.
+    from cli_harness import runner  # noqa: PLC0415
+
+    class Parsed(Exception):
+        pass
+
+    def parsed():
+        raise Parsed
+    monkeypatch.setattr(core, "pin_umask", parsed)
+    for argv in (["--row", "mail"], ["--row", "mail", "--record"], ["--row", "mail", "--rec"],
+                 ["--row", "mail", "--record-cand"], ["--row", "mail", "--gold"],
+                 ["--row", "mail", "--oracle-python", sys.executable, "--golden"]):
+        with pytest.raises(SystemExit) as refused:
+            runner.main(argv)
+        assert refused.value.code == 2, argv
+    # The old recorder's flag names what replaced it.
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        runner.main(["--row", "mail", "--record"])
+    assert "re-record from the candidate with --record-candidate" in capsys.readouterr().err
+    for mode in ("--golden", "--record-candidate"):
+        with pytest.raises(Parsed):
+            runner.main(["--row", "mail", mode])
+
+
+def test_replay_leaves_out_bank_and_live_only_cases():
+    # Cases that needed real oracle daemons (bank) or ran live only
+    # (golden False) are never replayed or recorded from the candidate.
+    from cli_harness import runner  # noqa: PLC0415
+    plain = core.Case("plain", [])
+    bank = core.Case("bank", [], bank=True)
+    live = core.Case("live", [], golden=False)
+    assert runner._select([plain, bank, live], []) == [plain]
+    for wanted in ("bank", "live"):
+        with pytest.raises(SystemExit, match="unknown or skipped"):
+            runner._select([plain, bank, live], [wanted])

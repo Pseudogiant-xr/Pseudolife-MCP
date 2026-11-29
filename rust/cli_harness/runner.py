@@ -332,7 +332,9 @@ def _write_summary(out: Path | None, summary: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     global GOLDENS
-    parser = argparse.ArgumentParser(prog="cli_harness",
+    # No abbreviations: the retired --record would otherwise be taken as
+    # --record-candidate.
+    parser = argparse.ArgumentParser(prog="cli_harness", allow_abbrev=False,
                                      description="Replay the Rust CLI against its committed goldens")
     parser.add_argument("--row", action="append", choices=sorted(rows.ROWS), required=True)
     parser.add_argument("--case", action="append", default=[])
@@ -342,6 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--record-candidate", action="store_true",
                       help="re-record this platform's goldens from the candidate (a dry run "
                            "that shows each case's difference unless --write is given)")
+    # Refused with its replacement below: it recorded the retired oracle.
+    mode.add_argument("--record", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--write", action="store_true",
                         help="with --record-candidate: write the changed and new cases")
     parser.add_argument("--allow-deferral", action="store_true",
@@ -351,6 +355,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--golden-dir", type=Path, help="record/replay goldens in this directory")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
+    if args.record:
+        parser.error("--record recorded the frozen Python oracle, which was retired; re-record "
+                     "from the candidate with --record-candidate (a dry run; add --write to write)")
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[2])
