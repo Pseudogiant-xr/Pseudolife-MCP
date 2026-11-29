@@ -594,11 +594,12 @@ jobs:
         # 16 November 2026, and was dropped on 29 November 2026.
         if: runner.os == 'Linux'
         working-directory: ${{ github.workspace }}
-        # Hosted Linux, every run of rust.yml created 2026-11-16..29 (75
-        # runs, all successful): median 7.9, slowest 9.5 min (batch run
-        # 46181855726, job 141093052599), including the mutants dev build's
-        # 0.8 min (46218574602: debug test 1.1, release test 6.9). 20 is
-        # about twice the slowest, for a cold cache.
+        # Hosted Linux, every attempt of the 881 rust.yml runs created
+        # 2026-11-16..29: 632 runs of this step, 621 successful (11
+        # cancelled before 7 min), median 7.6, slowest 11.4 min (run
+        # 43793383944, job 133056837298), each with the mutants dev build
+        # (0.8 min on 46218574602, beside debug test 1.1, release test 6.9).
+        # 20 is 75% over the slowest; no cold-cache Linux run was isolated.
         timeout-minutes: 20
         shell: pwsh
         run: |
