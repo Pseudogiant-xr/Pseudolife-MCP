@@ -1757,8 +1757,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
-                    ("rust/cli_harness/test_native_runtime_contract.py",
-                     "rust/daemon/harness/test_json_fidelity.py",
+                    ("rust/daemon/harness/test_json_fidelity.py",
                      "rust/daemon/harness/test_schema_clocks.py",
                      "rust/daemon/harness/test_schema_generation.py",
                      "rust/daemon/harness/test_schema_guards.py",

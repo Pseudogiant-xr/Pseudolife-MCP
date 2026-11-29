@@ -137,13 +137,13 @@ passes `root@box` stays compared) before a live comparison.
 
 ## Safety of the harness
 
-The oracle runs only argv that refuse before any effect, with `PATH` set to
-an empty directory and every proxy variable naming a recording listener;
-a once-per-process positive control proves the oracle's own HTTP reader
-(`move_cli.Runner.get_json`) reaches that listener for a loopback URL, so
-no request could reach the live daemon on 8765. The Python arm runs a
-verified stub for argv shapes the Python parser accepts but the native
-parser refuses. The candidate must print native usage and make no request.
+Every case runs with `PATH` set to an empty directory and every proxy
+variable naming a recording listener. The frozen oracle ran only argv that
+refuse before any effect, a once-per-process positive control proved its
+HTTP reader reached that listener, and a verified stub stood in for it on
+argv the Python parser accepts; both left with the oracle, since golden
+replay runs only the candidate. The candidate must print native usage and
+make no request.
 The Rust contract test `rust/shim/tests/cli_move_contract.rs` checks these
 answers against a bound listener that every proxy and
 daemon variable names, which must see no connection, with `PATH` holding

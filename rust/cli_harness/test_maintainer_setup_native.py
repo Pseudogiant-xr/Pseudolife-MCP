@@ -104,22 +104,6 @@ def test_restart_failure_does_not_discard_the_saved_name(monkeypatch):
 
 
 @only_frozen_python
-@pytest.mark.parametrize("mode,code", [("active", 0), ("pending", 1), ("stopped", 4),
-                                      ("fresh", 0), ("restart-fails", 5), ("restart-retry", 0)])
-@pytest.mark.parametrize("engine", ["rust", "python", "unlabelled"])
-def test_native_image_harness_seam_executes_the_real_oracle(tmp_path, mode, code, engine):
-    import sys
-    from pathlib import Path
-    from cli_harness import core
-    from cli_harness.rows.maintainer_setup import cases
-
-    case = next(c for c in cases() if c.id == "setup-" + engine + "-image-" + mode)
-    source = Path(__file__).resolve().parents[2]
-    result = core.run_arm(case, core.python_target(sys.executable, source), tmp_path / "home")
-    assert result["exit"] == code
-
-
-@only_frozen_python
 @pytest.mark.parametrize("cap", [-1, True, 1.5, "7", None])
 def test_setup_rejects_invalid_retained_rate_limit_before_backup(tmp_path, monkeypatch, cap):
     import yaml
@@ -139,21 +123,6 @@ def test_setup_rejects_invalid_retained_rate_limit_before_backup(tmp_path, monke
         setup._write("localhost", "http://localhost:8765")
     assert path.read_text(encoding="utf-8") == original
     assert list(tmp_path.iterdir()) == [path]
-
-
-@only_frozen_python
-@pytest.mark.parametrize("kind", ["negative", "boolean", "fraction", "string", "null"])
-def test_invalid_rate_limit_harness_case_uses_the_real_oracle(tmp_path, kind):
-    import sys
-    from pathlib import Path
-    from cli_harness import core
-    from cli_harness.rows.maintainer_setup import cases
-
-    case = next(c for c in cases() if c.id == "setup-invalid-cap-" + kind)
-    source = Path(__file__).resolve().parents[2]
-    result = core.run_arm(case, core.python_target(sys.executable, source), tmp_path / "home")
-    assert result["exit"] == 5
-    assert b"writing the daemon's config failed: refused:" in base64.b64decode(result["stderr"])
 
 
 def _native():

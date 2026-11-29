@@ -462,17 +462,6 @@ def test_a_checkout_without_the_pinned_commit_is_refused_with_the_fix(tmp_path):
     assert census.contract_text(tmp_path, "plugin/a.sh") == "echo ok\n"
 
 
-def test_temporary_frozen_package_sources_match_the_pinned_commit():
-    """Migration bridge only: DELETE this test when the package is retired.
-    The pin must hold exactly what the working tree's frozen sources say."""
-    assert census.FROZEN_SOURCES == {path for path in census.CONTRACT_SOURCES
-                                     if path.startswith("pseudolife_memory/")}
-    assert len(census.FROZEN_SOURCES) == 5
-    for path in sorted(census.FROZEN_SOURCES):
-        working = (census.ROOT / path).read_text(encoding="utf-8-sig")
-        assert census.contract_text(census.ROOT, path) == working, path
-
-
 def test_a_shallow_checkout_fetches_only_the_pinned_commit(monkeypatch):
     calls = []
 

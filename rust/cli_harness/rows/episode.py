@@ -4,24 +4,20 @@ Canonical inputs: the mode-only legacy hook commands (``ops/install-hook.ps1``
 and ``.sh`` name them to remove them as obsolete; earlier installers wrote
 them) with the host's SessionStart/SessionEnd JSON on stdin: a string
 ``session_id`` and a string or absent ``cwd`` (``episode_cli.py::_read_stdin``;
-PARITY "Episode hook producer grammar"). Two kinds of case:
-
-- wire cases against a fixture daemon: the health probe and the POSTed body
-  bytes, headers and silence rules;
-- bank cases against two real Python daemons on disposable banks, one per
-  arm, comparing the episodes and client_sessions rows each case's keys own.
+PARITY "Episode hook producer grammar"). Wire cases against a fixture daemon:
+the health probe and the POSTed body bytes, headers and silence rules. The
+bank cases, which ran against two real Python daemons on disposable banks,
+left with the Python oracle (golden replay never ran them).
 Source-vote titles are out of scope until their producer lands on master.
 """
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 from .. import normalize
 from ..core import HOOK_PROBE_ENV, Case
 from ..fixture_daemon import TLS_CA, Trickle, factory, json_body, redirect, text
-from . import _daemon
 
 HEALTH = {"status": "ok", "version": "0.17.0", "schema": 55, "storage": "postgres",
           "auth": False, "bank": None, "persist_errors": 0, "memory": {"source": "process"}}
@@ -156,112 +152,5 @@ def require_post(arm, observation):
         observation["vacuous"] = "no episode POST where the case requires one"
 
 
-# Bank cases: both arms' daemons see the same sequence of operations; after
-# each case the rows owned by the case's session keys are compared.
-_RUN_START = time.time()
-
-
-def bank_rows(keys: tuple[str, ...], expect=None):
-    """After the CLI runs: the rows the case's keys own, and the case's
-    expected state, so a start both arms silently dropped is a difference
-    rather than a match of two empty banks."""
-    def after(arm, observation):
-        bank = arm.daemon.bank
-        episodes = _daemon.rows(
-            bank, "SELECT to_jsonb(e)::text FROM episodes e WHERE session_key = ANY(%s) "
-                  "ORDER BY session_key, started_at", (list(keys),))
-        sessions = _daemon.rows(
-            bank, "SELECT to_jsonb(s)::text FROM client_sessions s "
-                  "WHERE session_key = ANY(%s) ORDER BY session_key", (list(keys),))
-        lo, hi = observation["window"]
-        offset = observation["utc_offset"]
-        ids: dict[str, str] = {}
-        db = {"episodes": normalize.episode_rows(episodes, _RUN_START, lo, hi, offset, ids),
-              "client_sessions": normalize.episode_rows(sessions, _RUN_START, lo, hi, offset,
-                                                         ids)}
-        observation["db"] = db
-        problem = expect(db) if expect else None
-        if problem:
-            observation["vacuous"] = f"bank state not as the case requires: {problem}"
-    return after
-
-
-def _episode(db, key):
-    return [r for r in db["episodes"] if r["session_key"] == key]
-
-
-def _session(db, key):
-    return next((r for r in db["client_sessions"] if r["session_key"] == key), None)
-
-
-def _open_episode(key, title_prefix=None, starts=None, roots=None):
-    def check(db):
-        rows = _episode(db, key)
-        session = _session(db, key)
-        if len(rows) != 1 or rows[0]["ended_at"] is not None:
-            return f"{key}: expected one open episode, got {rows}"
-        if title_prefix and not rows[0]["title"].startswith(title_prefix):
-            return f"{key}: title {rows[0]['title']!r}"
-        if session is None or session["ended_at"] is not None:
-            return f"{key}: expected an open client session, got {session}"
-        if starts is not None and len(session["start_times"]) != starts:
-            return f"{key}: expected {starts} start times, got {session['start_times']}"
-        if roots is not None and len(session["episode_ids"]) != roots:
-            return f"{key}: expected {roots} root episodes, got {session['episode_ids']}"
-        return None
-    return check
-
-
-def _ended(key, refreshed: bool):
-    def check(db):
-        session = _session(db, key)
-        if _episode(db, key):
-            return f"{key}: expected the empty episode deleted, got {_episode(db, key)}"
-        if session is None or session["end_reason"] != "end":
-            return f"{key}: expected an ended client session, got {session}"
-        stamp = "<t:case>" if refreshed else "<t:earlier>"
-        if session["ended_at"] != stamp:
-            return f"{key}: expected ended_at {stamp}, got {session['ended_at']}"
-        return None
-    return check
-
-
-def _both(*checks):
-    def check(db):
-        return next((p for p in (c(db) for c in checks) if p), None)
-    return check
-
-
-def _bank_cases() -> list[Case]:
-    real = _daemon.shared("episode")
-    c: list[Case] = []
-    add = c.append
-
-    def bank(case_id, mode, key, cwd=None, setup=None, keys=None, rules=(), expect=None):
-        fields = {} if cwd is None else {"cwd": cwd}
-        event = "SessionStart" if mode == "episode-start" else "SessionEnd"
-        add(Case(case_id, [mode], daemon=real, stdin_json=hook(session=key, event=event,
-                                                                **fields),
-                 setup=setup, after=bank_rows(keys or (key,), expect), rules=rules,
-                 timeout=60, bank=True))
-
-    a, b = "w1b-bank-a", "w1b-bank-b"
-    bank("bank-start-git", "episode-start", a, cwd="{CWD}/proj/src", setup=git_repo,
-         expect=_open_episode(a, "proj - ", starts=1, roots=1))
-    bank("bank-start-repeat", "episode-start", a, cwd="{CWD}/other",
-         expect=_open_episode(a, "proj - ", starts=2, roots=1))
-    bank("bank-start-second", "episode-start", b, cwd="{HOME}", keys=(a, b),
-         expect=_both(_open_episode(a), _open_episode(b, "session - ", starts=1)))
-    bank("bank-end-first", "episode-end", a, keys=(a, b),
-         expect=_both(_ended(a, refreshed=True), _open_episode(b)))
-    bank("bank-end-again", "episode-end", a, expect=_ended(a, refreshed=True))
-    bank("bank-end-unknown", "episode-end", "w1b-bank-never-started",
-         expect=lambda db: (None if not db["episodes"] and not db["client_sessions"]
-                            else f"unexpected rows {db}"))
-    bank("bank-restart-after-end", "episode-start", a, cwd="{CWD}",
-         expect=_open_episode(a, "cwd - ", roots=2))
-    return c
-
-
 def cases() -> list[Case]:
-    return _wire_cases() + _bank_cases()
+    return _wire_cases()

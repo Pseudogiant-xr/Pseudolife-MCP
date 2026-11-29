@@ -11,8 +11,9 @@ and the refusals that verify and setup reach before any write, handshake,
 process or network use. Every other argv is refused with its cause and
 the fix, or answers its help (``rows/tunnel.md``); nothing defers.
 
-Profiles, keys, refresh records and tokens are written through the oracle's
-own writers (``ProfileStore.save`` / ``set_key`` / ``private_write``); an
+Profiles, keys, refresh records and tokens are written through the frozen
+package's writers, kept in ``rows/_tunnel_profiles.py`` when the oracle was
+retired (``ProfileStore.save`` / ``set_key`` / ``private_write``); an
 invalid profile is ``private_write`` of the writer's own payload with one
 field edited. Guards on every arm:
 
@@ -233,12 +234,12 @@ def _junctions_work() -> bool:
 JUNCTIONS = _junctions_work()
 
 
-# --- seeding through the oracle's writers ---------------------------------------
+# --- seeding through the frozen writers (rows/_tunnel_profiles.py) -------------
 # A seed receives the arm: its home, and its listener (the only daemon URL).
 
 def _profiles():
-    import pseudolife_memory.tunnel_profiles as module  # noqa: PLC0415 (oracle writer)
-    return module
+    from . import _tunnel_profiles  # noqa: PLC0415 (the writers the goldens were seeded with)
+    return _tunnel_profiles
 
 
 def _token(home: Path) -> Path:

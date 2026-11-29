@@ -53,12 +53,8 @@ def test_cli_rows_have_no_source_mutant_maintenance_contract():
 
 @pytest.mark.parametrize('flag', ['--mutants', '--mutant'])
 def test_retired_mutant_flags_fail_before_constructing_an_oracle(monkeypatch, flag):
-    from rust.cli_harness import core, runner
+    from rust.cli_harness import runner
 
-    def forbidden(*args):
-        pytest.fail('a retired mode constructed a live oracle')
-
-    monkeypatch.setattr(core, 'python_target', forbidden)
     with pytest.raises(SystemExit) as error:
         runner.main(['--row', 'mail', flag])
     assert error.value.code == 2
@@ -211,10 +207,9 @@ def test_health_db_mutant_uses_an_independent_readiness_witness(monkeypatch):
 def test_cli_replays_the_selected_temporary_golden_directory(tmp_path, monkeypatch):
     from rust.cli_harness import runner, core
     monkeypatch.setattr(runner, 'GOLDENS', runner.GOLDENS)
-    monkeypatch.setattr(runner.producers, 'use_oracle', lambda *args: None)
     monkeypatch.setattr(runner.rows, 'load', lambda *args: [])
     observed = []
-    monkeypatch.setattr(runner, 'run_row', lambda row, cases, oracle, candidate, golden, verbose:
+    monkeypatch.setattr(runner, 'run_row', lambda row, cases, candidate, golden, verbose:
                         observed.append(golden) or {})
     candidate = tmp_path / 'candidate'
     candidate.touch()
@@ -304,41 +299,6 @@ def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypat
     scenario.prepare_template('postgresql://fixture@127.0.0.1:1/pl_cf_w3i_fixture')
     assert inserted == ['episodes', 'client_sessions', 'entries', 'cms_counters', 'meta']
     assert list(cache.iterdir()) == []
-
-
-def test_episode_daemon_uses_fixture_with_empty_model_cache(tmp_path, monkeypatch):
-    from rust.cli_harness.rows import _daemon
-    from rust.daemon.harness import embedding_fixture
-    cache = tmp_path / 'empty-cache'
-    cache.mkdir()
-    data = tmp_path / 'data'
-    data.mkdir()
-    monkeypatch.setenv('HF_HOME', str(cache))
-    monkeypatch.setattr(_daemon, 'CI_FIXTURE', True, raising=False)
-    monkeypatch.setattr(_daemon.tempfile, 'mkdtemp', lambda **kwargs: str(data))
-    monkeypatch.setattr(_daemon._bank, 'create', lambda *args, **kwargs: None)
-    monkeypatch.setattr(_daemon._bank, 'drop', lambda *args: None)
-    monkeypatch.setattr(_daemon._bank, 'url', lambda bank: 'postgresql://fixture@127.0.0.1:5434/pl_cf_fixture')
-    monkeypatch.setattr(_daemon._bank.NAMES, 'require_process', lambda: None)
-    monkeypatch.setattr(_daemon.RealDaemon, '_await_health', lambda self: None)
-    monkeypatch.setattr(_daemon.RealDaemon, '_await_warmup', lambda self: None)
-    monkeypatch.setitem(_daemon.ORACLE, 'python', sys.executable)
-    monkeypatch.setitem(_daemon.ORACLE, 'source', ROOT)
-    created = []
-    monkeypatch.setattr(embedding_fixture, 'create', lambda path, **kw: created.append((path, kw)))
-
-    def start(argv, **kwargs):
-        path = data / 'config.yaml'
-        config = yaml.safe_load(path.read_text(encoding='utf-8')) if path.exists() else {}
-        assert config.get('embedding', {}).get('model_name') == str(data / 'model')
-        assert config['embedding']['backend'] == 'onnx' and config['embedding']['device'] == 'cpu'
-        assert kwargs['env']['HF_HUB_OFFLINE'] == '1' and list(cache.iterdir()) == []
-        assert created == [(data / 'model', {'dimension': 1024})]
-        return SimpleNamespace(poll=lambda: 0)
-
-    monkeypatch.setattr(_daemon.subprocess, 'Popen', start)
-    daemon = _daemon.RealDaemon('pl_cf_fixture')
-    daemon.shutdown()
 
 
 @pytest.mark.parametrize('platform', ['linux', 'windows'])

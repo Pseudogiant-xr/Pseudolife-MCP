@@ -15,10 +15,12 @@ Record Linux goldens from a neutral test account: backup archives retain
 owner and group metadata inside compressed payloads. Run the tracked-tree
 identifier guard after recording; it inspects nested archives as well as text.
 
-Physical restore is separately exercised by
-`daemon/harness/test_flat_migration_restore.py` against an owned disposable
-PostgreSQL owner connection. The restricted ordinary test login cannot rewrite
-extension comments in a physical dump.
+No CI shard replays this row (`rust/ci/parity_scope.py` `UNREPLAYED_ROWS`).
+When the Python oracle was retired, the row stopped importing the frozen
+package: `pg_dump` is the one on `PATH`, and the resume cases seed the two
+flat configs the frozen `flat_config` produced for their originals
+(`_FLAT_TARGETS`). The physical restore proof of the Python command
+(`daemon/harness/test_flat_migration_restore.py`) left with the oracle.
 
 This command does not retire any preset or change normal startup. Only an
 explicitly migrated bank with unfinished config or a mismatched loaded flat
