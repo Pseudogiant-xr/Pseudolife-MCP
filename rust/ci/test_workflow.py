@@ -61,9 +61,11 @@ RUST_CHECK_CONDITIONS = {
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
 }
 # The no-default Nextest runs only the tests codex-delivery changes (30
-# November 2026): the board unit tests and the feature-off contract binary.
-NO_DEFAULT_TARGET = "board_without_delivery"
-NO_DEFAULT_FILTER = f"test(/^board::/) | binary(={NO_DEFAULT_TARGET})"
+# November 2026): the board module's unit tests and every tests/board_*.rs
+# binary, the feature-off contract among them.
+NO_DEFAULT_TESTS = "board_*"
+NO_DEFAULT_FILTER = "test(/^board::/) | binary(/^board_/)"
+NO_DEFAULT_CONTRACT = "board_without_delivery"
 # Every source file holding a codex-delivery cfg; the filter covers the
 # board module, so a site outside it needs the filter widened.
 DELIVERY_CFG_FILES = {"rust/shim/src/board.rs", "rust/shim/src/board/adapter.rs"}
@@ -346,31 +348,41 @@ def check_no_default_nextest(invocations):
     for flag in ("--locked", "--no-default-features", "--lib"):
         assert flag in words, (flag, words)
     assert value("-p") == "pseudolife-stdio"
-    assert value("--test") == NO_DEFAULT_TARGET
+    # The glob, and the contract by name, so a missing contract is an error.
+    tests = [words[i + 1] for i, word in enumerate(words[:-1]) if word == "--test"]
+    assert tests == [NO_DEFAULT_TESTS, NO_DEFAULT_CONTRACT], tests
     assert value("-E") == NO_DEFAULT_FILTER
     assert value("--no-tests") == "fail"
     assert value("--profile") == "ci"
-    assert not {"--features", "--all-features", "--workspace", "--all"}.intersection(
+    # Nothing that turns the feature back on or runs a subset of the filter.
+    assert not {"--features", "-F", "--all-features", "--workspace", "--all", "--partition",
+                "--run-ignored", "--bin", "--bins", "--example", "--examples", "--bench",
+                "--benches", "--tests", "--all-targets"}.intersection(
         word.split("=", 1)[0] for word in words), words
 
 
 def test_codex_delivery_cfg_sites_stay_inside_the_no_default_filter():
-    """Every codex-delivery cfg in the shim's sources sits where the narrowed
-    no-default Nextest looks: a new site elsewhere needs the filter widened."""
+    """Every codex-delivery cfg in the shim sits where the narrowed no-default
+    Nextest looks: the sources in the board module, the tests in a
+    tests/board_*.rs binary. A site elsewhere needs the filter widened."""
     shim = ROOT / "rust/shim"
-    sites = set()
+    sources, tests = set(), set()
     for path in shim.rglob("*.rs"):
         relative = path.relative_to(ROOT).as_posix()
-        if "/target/" in f"/{relative}" or relative.startswith("rust/shim/tests/"):
+        if "/target/" in f"/{relative}":
             continue
         if 'feature = "codex-delivery"' in path.read_text(encoding="utf-8"):
-            sites.add(relative)
-    assert sites == DELIVERY_CFG_FILES, sites
+            (tests if relative.startswith("rust/shim/tests/") else sources).add(relative)
+    assert sources == DELIVERY_CFG_FILES, sources
+    outside = {t for t in tests if not re.fullmatch(r"rust/shim/tests/board_[a-z0-9_]+\.rs", t)}
+    assert not outside, outside
     # The feature-off contract binary exists, is compiled only without the
-    # feature, and holds a test, so the step cannot pass on an empty target.
-    contract = (shim / "tests" / f"{NO_DEFAULT_TARGET}.rs").read_text(encoding="utf-8")
-    assert contract.startswith('#![cfg(not(feature = "codex-delivery"))]')
-    assert "#[tokio::test]" in contract or "#[test]" in contract
+    # feature, and holds a test that runs, so the step cannot pass with it
+    # empty while the board unit tests keep --no-tests satisfied.
+    contract = (shim / "tests" / f"{NO_DEFAULT_CONTRACT}.rs").read_text(encoding="utf-8")
+    assert contract.startswith('#![cfg(not(feature = "codex-delivery"))]\n')
+    assert re.search(r"^#\[tokio::test\]\nasync fn \w+\(", contract, re.M), contract[:200]
+    assert "#[ignore" not in contract
 
 
 def check_executable_coverage(jobs):
@@ -483,8 +495,23 @@ def check_executable_coverage(jobs):
     # by tests Nextest and the cli-store shard run, not by a step of its own.
     assert "Daemon override build configurations" not in rust
     startup = (ROOT / "rust/daemon/tests/security_startup.rs").read_text(encoding="utf-8")
-    assert "fn the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone()" in startup
-    assert '("PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND", "1")' in startup
+    case = startup.split("#[test]\nfn the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone() {\n", 1)
+    assert len(case) == 2, "the bind-decision case is missing or not a plain #[test]"
+    body = case[1].split("\n}\n", 1)[0]
+    for var in ('("PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND", "1")', '("PSEUDOLIFE_MCP_TRUST_BIND", "1")',
+                '("PSEUDOLIFE_MCP_HOST", "0.0.0.0")'):
+        assert var in body, var
+    assert "#[ignore" not in startup
+    # The release half: both release binaries, and the cases may not skip
+    # (they are the only release-build check). Set before the pytest run.
+    active = [line.strip() for line in parity["Daemon security admission golden"]["run"].splitlines()
+              if line.strip() and not line.strip().startswith("#")]
+    pytest_line = next(i for i, line in enumerate(active) if line.startswith("python -m pytest")
+                       and "test_security_cases.py" in line)
+    for setting in ("$env:PL_SECURITY_DEFAULT_BIN = $candidate",
+                    "$env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants",
+                    "$env:PL_SECURITY_RELEASE_REQUIRED = '1'"):
+        assert setting in active[:pytest_line], setting
 
     schema = commands(parity["Daemon schema startup parity"]["run"])
     # Both run the storage test executable the fixtures job built.
@@ -1590,13 +1617,20 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Nextest without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
     ("Nextest without default features", "-p pseudolife-stdio", "--workspace"),
     ("Check all targets without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
-    ("Nextest without default features", "--test board_without_delivery", ""),
-    ("Nextest without default features", "--test board_without_delivery", "--test board_delivery"),
+    ("Nextest without default features", "--test 'board_*'", ""),
+    ("Nextest without default features", "--test 'board_*' ", ""),
+    ("Nextest without default features", "--test board_without_delivery ", ""),
+    ("Nextest without default features", "--test board_without_delivery ", "--test board_channel_contract "),
     ("Nextest without default features", "--lib ", ""),
     ("Nextest without default features", "--no-tests fail", ""),
     ("Nextest without default features", "--no-tests fail", "--no-tests warn"),
     ("Nextest without default features", "test(/^board::/) | ", ""),
-    ("Nextest without default features", "binary(=board_without_delivery)", "binary(=board_delivery)"),
+    ("Nextest without default features", "binary(/^board_/)", "binary(=board_without_delivery)"),
+    ("Nextest without default features", "-j 4", "-j 4 -F codex-delivery"),
+    ("Nextest without default features", "-j 4", "-j 4 --partition count:1/2"),
+    ("Daemon security admission golden", "$env:PL_SECURITY_RELEASE_REQUIRED = '1'", ""),
+    ("Daemon security admission golden", "$env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants", ""),
+    ("Daemon security admission golden", "$env:PL_SECURITY_DEFAULT_BIN = $candidate", ""),
     ("Nextest", "cargo nextest run", "cargo --version #"),
     ("Nextest", "--profile ci", ""),
     ("Nextest without default features", "--profile ci", ""),

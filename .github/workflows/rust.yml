@@ -583,14 +583,17 @@ jobs:
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
       # Only the board code changes with codex-delivery: every cfg site sits
-      # in src/board.rs and src/board/adapter.rs (30 November 2026), and
-      # tests/board_without_delivery.rs holds the feature-off contract. The
+      # in src/board.rs and src/board/adapter.rs (30 November 2026), so this
+      # pass runs the board module's unit tests and every tests/board_*.rs
+      # binary, which drive that code through Board::attach_options (the
+      # feature-off contract is tests/board_without_delivery.rs, named on
+      # its own as well so that a missing contract fails the step). The
       # whole-shim pass re-ran about 2,900 tests that do not change with the
       # feature, 9.52 Windows and 7.07 Linux minutes on #2076's run
       # 46256278905. The check and Clippy above still cover every target.
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
-        run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(=board_without_delivery)' --no-tests fail
+        run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
       # The loopback bind override's absence from production builds is
       # asserted at the bind decision itself: daemon/tests/security_startup.rs
       # under Nextest above (a debug build, both OSes) and the release-artifact
@@ -1331,6 +1334,9 @@ jobs:
           $mutants = (Resolve-Path (Join-Path 'rust/target/release' $mutantName)).Path
           $env:PL_SECURITY_DEFAULT_BIN = $candidate
           $env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants
+          # The release-artifact cases fail here instead of skipping: they
+          # are the only release-build check of the loopback bind override.
+          $env:PL_SECURITY_RELEASE_REQUIRED = '1'
           python -m pytest -q rust/daemon/harness/test_security_cases.py rust/daemon/harness/test_principals_settle.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-security-admission-parity.xml')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/daemon/harness/run.py golden --rust-bin $candidate --only security-open security-closed security-encodings security-encoding-priority security-terminal-byte --out (Join-Path $env:RUNNER_TEMP 'daemon-security-golden.json')
