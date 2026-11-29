@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "f54724cb6e0084ef",
+  "fingerprint": "37cf3b9f002bf8d6",
+  "reason": "Cost falls, never rises: Daemon override build configurations (Linux only, two daemon test builds) is deleted, 6.45 min on hosted Linux in #2076's run 46256278905 (job 141325573028), and Nextest without default features runs only the shim's board:: unit tests and the board_without_delivery binary instead of every shim target, which took 9.52 min on hosted Windows (job 141325572914) and 7.07 on hosted Linux there. No step was added and no other step changed; the job limits are unchanged and the batch re-measures the minutes."
+}

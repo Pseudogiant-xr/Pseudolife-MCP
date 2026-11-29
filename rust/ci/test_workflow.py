@@ -40,7 +40,6 @@ RUST_CHECKS = (
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
     "Nextest without default features",
-    "Daemon override build configurations",
 )
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
@@ -60,10 +59,14 @@ RUST_CHECK_CONDITIONS = {
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
-    # The override switch has no OS branch, so one OS asserts it (29 November
-    # 2026); Windows still compiles the feature in the write-path check.
-    "Daemon override build configurations": "runner.os == 'Linux'",
 }
+# The no-default Nextest runs only the tests codex-delivery changes (30
+# November 2026): the board unit tests and the feature-off contract binary.
+NO_DEFAULT_TARGET = "board_without_delivery"
+NO_DEFAULT_FILTER = f"test(/^board::/) | binary(={NO_DEFAULT_TARGET})"
+# Every source file holding a codex-delivery cfg; the filter covers the
+# board module, so a site outside it needs the filter widened.
+DELIVERY_CFG_FILES = {"rust/shim/src/board.rs", "rust/shim/src/board/adapter.rs"}
 
 
 def workspace_manifests(root=None):
@@ -330,6 +333,46 @@ def check_w1c_shards(jobs):
             assert "w1c-" not in step["if"] and CACHED_SUITES == {"eval", "cli"}
 
 
+def check_no_default_nextest(invocations):
+    """The no-default Nextest runs the board tests, and only refuses to pass
+    when its selection is empty."""
+    assert len(invocations) == 1, invocations
+    words = invocations[0]
+    assert words[:3] == ["cargo", "nextest", "run"], words
+
+    def value(option):
+        assert words.count(option) == 1, (option, words)
+        return words[words.index(option) + 1]
+    for flag in ("--locked", "--no-default-features", "--lib"):
+        assert flag in words, (flag, words)
+    assert value("-p") == "pseudolife-stdio"
+    assert value("--test") == NO_DEFAULT_TARGET
+    assert value("-E") == NO_DEFAULT_FILTER
+    assert value("--no-tests") == "fail"
+    assert value("--profile") == "ci"
+    assert not {"--features", "--all-features", "--workspace", "--all"}.intersection(
+        word.split("=", 1)[0] for word in words), words
+
+
+def test_codex_delivery_cfg_sites_stay_inside_the_no_default_filter():
+    """Every codex-delivery cfg in the shim's sources sits where the narrowed
+    no-default Nextest looks: a new site elsewhere needs the filter widened."""
+    shim = ROOT / "rust/shim"
+    sites = set()
+    for path in shim.rglob("*.rs"):
+        relative = path.relative_to(ROOT).as_posix()
+        if "/target/" in f"/{relative}" or relative.startswith("rust/shim/tests/"):
+            continue
+        if 'feature = "codex-delivery"' in path.read_text(encoding="utf-8"):
+            sites.add(relative)
+    assert sites == DELIVERY_CFG_FILES, sites
+    # The feature-off contract binary exists, is compiled only without the
+    # feature, and holds a test, so the step cannot pass on an empty target.
+    contract = (shim / "tests" / f"{NO_DEFAULT_TARGET}.rs").read_text(encoding="utf-8")
+    assert contract.startswith('#![cfg(not(feature = "codex-delivery"))]')
+    assert "#[tokio::test]" in contract or "#[test]" in contract
+
+
 def check_executable_coverage(jobs):
     rust = {step.get("name"): step for step in jobs["rust"]["steps"]}
     require_command(commands(rust["Check write-path harness targets"]["run"]),
@@ -347,6 +390,9 @@ def check_executable_coverage(jobs):
             continue
         for no_defaults in (False, True):
             label = name + (" without default features" if no_defaults else "")
+            if name == "Nextest" and no_defaults:
+                check_no_default_nextest(commands(rust[label]["run"]))
+                continue
             required = ("--locked", "--all-targets") + (("--no-default-features",) if no_defaults else ())
             if name == "Nextest":
                 required += ("--profile", "ci")
@@ -433,31 +479,12 @@ def check_executable_coverage(jobs):
     require_command(security, ("python", "rust/daemon/harness/run.py", "golden"),
                     ("--rust-bin", "$candidate", "--only", "--out") + security_rows, ("--record",))
     assert not any(words[0] == "cargo" for words in security)
-    override_run = rust["Daemon override build configurations"]["run"]
-    override = commands(override_run)
-    for release in (False, True):
-        required = ("--locked", "-p", "pseudolife-daemon", "mutants::tests::loopback_bind_override_is_absent_from_production_build", "--exact")
-        required += ("--release", "--features", "mutants") if release else ()
-        require_command(override, ("cargo", "+1.94.0", "test"), required, () if release else ("--release", "--features"))
-    # Both tests run with the switch set, and each must report its one test
-    # passing: a filter that matched nothing would also exit 0. Comments do
-    # not count, and the order does: set, test, check, test, check, with the
-    # switch removed only after the second test.
-    active = [line.strip() for line in override_run.splitlines()
-              if line.strip() and not line.strip().startswith("#")]
-
-    def lines(match):
-        return [index for index, line in enumerate(active) if match(line)]
-    switch_on = lines(lambda line: line == "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'")
-    switch_off = lines(lambda line: line == "Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND")
-    tests = lines(lambda line: line.startswith("cargo +1.94.0 test "))
-    checks = lines(lambda line: line.startswith("if ($result -ne 0 -or -not (Select-String ")
-                   and line.endswith(r"-Pattern 'test result: ok\. 1 passed;')) { exit 1 }"))
-    assert len(switch_on) == len(switch_off) == 1 and len(tests) == len(checks) == 2
-    assert switch_on[0] < tests[0] < checks[0] < tests[1] < checks[1]
-    assert tests[1] < switch_off[0]
-    # The step builds nothing beyond its two tests.
-    assert [words[:3] for words in override] == [["cargo", "+1.94.0", "test"]] * 2
+    # The loopback bind override's absence is asserted at the bind decision
+    # by tests Nextest and the cli-store shard run, not by a step of its own.
+    assert "Daemon override build configurations" not in rust
+    startup = (ROOT / "rust/daemon/tests/security_startup.rs").read_text(encoding="utf-8")
+    assert "fn the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone()" in startup
+    assert '("PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND", "1")' in startup
 
     schema = commands(parity["Daemon schema startup parity"]["run"])
     # Both run the storage test executable the fixtures job built.
@@ -1563,13 +1590,13 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Nextest without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
     ("Nextest without default features", "-p pseudolife-stdio", "--workspace"),
     ("Check all targets without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
-    ("Daemon override build configurations", "1 passed;", "passed;"),
-    ("Daemon override build configurations", "--release --features mutants", "--features mutants"),
-    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'", ""),
-    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'",
-     "# $env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'"),
-    ("Daemon override build configurations", "if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog",
-     "# if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog"),
+    ("Nextest without default features", "--test board_without_delivery", ""),
+    ("Nextest without default features", "--test board_without_delivery", "--test board_delivery"),
+    ("Nextest without default features", "--lib ", ""),
+    ("Nextest without default features", "--no-tests fail", ""),
+    ("Nextest without default features", "--no-tests fail", "--no-tests warn"),
+    ("Nextest without default features", "test(/^board::/) | ", ""),
+    ("Nextest without default features", "binary(=board_without_delivery)", "binary(=board_delivery)"),
     ("Nextest", "cargo nextest run", "cargo --version #"),
     ("Nextest", "--profile ci", ""),
     ("Nextest without default features", "--profile ci", ""),
@@ -1913,12 +1940,11 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "httpx" in step["run"]  # test_cli_harness.py's mail cases import it
 
 
-def test_rust_job_fits_a_cold_cache_and_bounds_the_override_builds():
+def test_rust_job_fits_a_cold_cache():
     job = workflow()["jobs"]["rust"]
-    override = next(step for step in job["steps"] if step.get("name") == "Daemon override build configurations")
     # Hosted windows 2026-10-13: a cold-cache run took 23.9 minutes; on
-    # 2026-10-15 three cold runs were cancelled at 25 inside this step. A
-    # cancelled run saves no cache, so the next run on that image is cold too.
+    # 2026-10-15 three cold runs were cancelled at 25. A cancelled run saves
+    # no cache, so the next run on that image is cold too.
     from ci_budget import Evaluator, condition_text
     class TimeoutContext(Evaluator):
         def lookup(self, path):
@@ -1930,7 +1956,6 @@ def test_rust_job_fits_a_cold_cache_and_bounds_the_override_builds():
             timeout = TimeoutContext(event, ["scope"], set(), {"os": system}).run(
                 condition_text(job["timeout-minutes"]))
             assert timeout >= 45, (event, full, system)
-            assert 0 < override["timeout-minutes"] < timeout
 
 
 # --- self-hosted comparison lane (docs/specs/2026-10-19-self-hosted-parity-lane.md) ---

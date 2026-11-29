@@ -264,6 +264,8 @@ jobs:
     # 2026-11-29: Windows no longer runs the override step, and both OSes
     # run the no-default passes on the shim only; the limits stay until
     # runs of the shorter job are measured.
+    # 2026-11-30: the override step left the job and the no-default Nextest
+    # runs only the board tests; the limits still stay until measured.
     timeout-minutes: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && (matrix.os == 'windows-latest' && 127 || 100) || (matrix.os == 'windows-latest' && 101 || 75) }}
     defaults:
       run:
@@ -434,8 +436,8 @@ jobs:
       # an earlier lint said; none continues on error, so the job still
       # fails when any of them does. Nextest runs the `ci` profile
       # (rust/.config/nextest.toml), which does not fail fast. The goldens
-      # replay, the DLL import check and the override builds keep the
-      # default and are skipped after any failure.
+      # replay and the DLL import check keep the default and are skipped
+      # after any failure.
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check all targets
@@ -580,51 +582,22 @@ jobs:
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
+      # Only the board code changes with codex-delivery: every cfg site sits
+      # in src/board.rs and src/board/adapter.rs (30 November 2026), and
+      # tests/board_without_delivery.rs holds the feature-off contract. The
+      # whole-shim pass re-ran about 2,900 tests that do not change with the
+      # feature, 9.52 Windows and 7.07 Linux minutes on #2076's run
+      # 46256278905. The check and Clippy above still cover every target.
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
-        run: cargo nextest run --locked --all-targets --no-default-features -p pseudolife-stdio --profile ci -j 4
-
-      - name: Daemon override build configurations
-        # The loopback bind override is compiled in only under
-        # cfg!(all(feature = "mutants", debug_assertions)), with no OS
-        # branch (rust/daemon/src/mutants.rs), so Linux alone asserts that a
-        # debug build and a --release --features mutants build both refuse
-        # it; Windows still type-checks --features harness,mutants (a debug
-        # cargo check) in "Check write-path harness targets", and builds the
-        # daemon in release only in a full run's candidate jobs, so a
-        # release-only Windows compile error in an ordinary pull request now
-        # first shows in its batch. On hosted Windows this step was 17.4
-        # of the 58.7 minutes of batch run 46218574602 (job 141208151269);
-        # it rebuilt the daemon twice. The mutants dev build it also made
-        # had no consumer since the debug bind fixture left CI on
-        # 16 November 2026, and was dropped on 29 November 2026.
-        if: runner.os == 'Linux'
-        working-directory: ${{ github.workspace }}
-        # Hosted Linux, every attempt of the 881 rust.yml runs created
-        # 2026-11-16..29: 632 runs of this step, 621 successful (11
-        # cancelled before 7 min), median 7.6, slowest 11.4 min (run
-        # 43793383944, job 133056837298), each with the mutants dev build
-        # (0.8 min on 46218574602, beside debug test 1.1, release test 6.9).
-        # 20 is 75% over the slowest; no cold-cache Linux run was isolated.
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          # Each build's output is printed only once it finishes; these lines
-          # show which one was running if the step times out.
-          $env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'
-          $daemonDefaultLog = Join-Path $env:RUNNER_TEMP 'daemon-default-override.log'
-          Write-Host "$(Get-Date -Format o) debug override test: start"
-          cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked -p pseudolife-daemon -j 3 mutants::tests::loopback_bind_override_is_absent_from_production_build -- --exact *> $daemonDefaultLog
-          $result = $LASTEXITCODE
-          Get-Content $daemonDefaultLog
-          if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog -Pattern 'test result: ok\. 1 passed;')) { exit 1 }
-          $daemonReleaseLog = Join-Path $env:RUNNER_TEMP 'daemon-release-override.log'
-          Write-Host "$(Get-Date -Format o) release override test: start"
-          cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked --release --features mutants -p pseudolife-daemon -j 3 mutants::tests::loopback_bind_override_is_absent_from_production_build -- --exact *> $daemonReleaseLog
-          $result = $LASTEXITCODE
-          Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND
-          Get-Content $daemonReleaseLog
-          if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonReleaseLog -Pattern 'test result: ok\. 1 passed;')) { exit 1 }
+        run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(=board_without_delivery)' --no-tests fail
+      # The loopback bind override's absence from production builds is
+      # asserted at the bind decision itself: daemon/tests/security_startup.rs
+      # under Nextest above (a debug build, both OSes) and the release-artifact
+      # test in the batch's cli-store shard (both release binaries). The
+      # "Daemon override build configurations" step that rebuilt the daemon
+      # twice to run a unit test with the switch set left on 30 November 2026
+      # (6.45 of Linux's 41.85 minutes on #2076's run 46256278905).
 
   fixtures:
     # The daemon storage test executable the cli-startup shard runs schema
