@@ -19,7 +19,7 @@ import pytest
 
 from pseudolife_memory.storage.coordination import CoordinationError, CoordinationStore
 from tests.pg_fixtures import pg_conn, pg_service, pg_url  # noqa: F401
-from tests.test_coordination_dispatch_isolation import PRINCIPAL, coordinating  # noqa: F401
+from tests.coordination_helpers import PRINCIPAL, coordinating  # noqa: F401
 from tests.test_coordination_storage import Storage, creds, pair, store  # noqa: F401
 
 DAY = 86400
@@ -279,7 +279,7 @@ def test_rebind_works_on_a_restore_that_predates_the_children_column(store):
 
 def test_the_recovery_cli_says_when_the_restored_bank_cannot_record_it(
         store, pg_url, tmp_path, monkeypatch, capsys):
-    from tests.test_coordination_recovery import invoke, settings
+    from tests.coordination_helpers import invoke, settings
     store.register("alice")
     store.storage.conn.execute("DROP TABLE coordination_events")
     assert invoke(monkeypatch, pg_url, settings(tmp_path), "recover", "--confirm-restore") == 0
@@ -581,52 +581,6 @@ def test_dispatch_prunes_the_log_with_the_configured_window(coordinating, monkey
     from pseudolife_memory.coordination import dispatch
     dispatch(coordinating, "register", {}, headers={}, principal=PRINCIPAL)
     assert seen == [{"audit_retention_days": 3}]
-
-
-def test_the_volume_harness_counts_one_row_per_logged_mutation(pg_conn, pg_url):
-    """evals/coordination_audit_volume.py backs the retention default and the
-    published cost; keep it runnable and its control arm row-free."""
-    from evals.coordination_audit_volume import measure
-    workload = dict(agents=3, messages=5, updates_per_agent=2, attaches_per_agent=1, seed=1)
-    logged = measure(pg_url, **workload)
-    assert logged["events"] == {"ack": 5, "attach": 3, "detach": 3, "expire": 1, "prune": 1,
-                                "read": 5, "register": 3, "send": 5, "update": 6}
-    assert set(logged["latency"]) == {"send", "receive", "ack", "update"}
-    assert measure(pg_url, audit=False, **workload)["events_total"] == 0
-
-
-def test_the_volume_harness_runs_as_a_script_with_an_explicit_admin_url(tmp_path):
-    """Script mode puts evals/, not the repository, on sys.path; the scratch
-    database's name comes from tests.pg_defaults, so an explicit --admin-url
-    must still reach the server rather than die on the import."""
-    import re
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    script = Path(__file__).resolve().parents[1] / "evals" / "coordination_audit_volume.py"
-    proc = subprocess.run(
-        [sys.executable, str(script), "--out", str(tmp_path / "out.json"),
-         "--admin-url", "postgresql://u:p@127.0.0.1:1/postgres?connect_timeout=2"],
-        cwd=tmp_path, capture_output=True, text=True, timeout=120)
-    assert proc.returncode != 0
-    assert "ModuleNotFoundError" not in proc.stderr, proc.stderr[-2000:]
-    # A connection failure (refused on Linux, a timeout on Windows).
-    assert re.search(r"^psycopg\.[\w.]+: ", proc.stderr, re.MULTILINE), proc.stderr[-2000:]
-
-
-def test_the_volume_harness_refuses_a_database_that_is_not_scratch(pg_conn, pg_url, monkeypatch):
-    """The bench server also holds the production bank, and the harness
-    truncates the board it replays into."""
-    import evals.coordination_audit_volume as harness
-    pg_conn.autocommit = True
-    store = CoordinationStore(Storage(pg_conn))
-    store.register("alice")
-    monkeypatch.setattr(harness, "SCRATCH_PREFIXES", ("pseudolife_memory_bench_",))
-    with pytest.raises(SystemExit, match="refusing"):
-        harness.measure(pg_url, agents=2, messages=1, updates_per_agent=0,
-                        attaches_per_agent=0, seed=1)
-    assert pg_conn.execute("SELECT count(*) FROM coordination_agents").fetchone() == (1,)
 
 
 @pytest.mark.parametrize("bad", [-1, 1.5, True, "90", None])

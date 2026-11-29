@@ -691,8 +691,8 @@ def test_checkin_says_when_to_send_not_only_how():
     decisions in evals/coordination_checkin_bench.py (2026-09-28); three
     others that moved nothing were cut. Both texts are served exactly as
     measured: the check-in equals its arm file byte for byte (the -final
-    run scored that text; test_coordination_checkin_bench ties the file to
-    the artifact's hash), and the Codex form's measured part must stay
+    run scored that text; test_eval_evidence ties the file to the
+    artifact's hash), and the Codex form's measured part must stay
     inside it, so a reword means a new bench run."""
     from pseudolife_memory.coordination import CHECKIN_INSTRUCTION, CHECKIN_TEXT
     arms = ROOT / "evals" / "results" / "coordination-checkin-arms"

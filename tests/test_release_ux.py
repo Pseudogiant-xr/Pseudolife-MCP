@@ -4,9 +4,7 @@ Pins the fixes from the pre-release UI/UX pass that survive the frozen
 Python package: README and docs version claims are mechanically guarded
 against drift (the schema version went stale three separate times when
 hand-edited), the images and CI provision the default embedding model, and
-the tracked tree carries no maintainer identifiers. The frozen package's
-own MCP tool-layer checks (outcome validation, schema enums, the tool error
-shape, the Console's list totals) are in tests/test_mcp_tool_layer_ux.py.
+the tracked tree carries no maintainer identifiers.
 """
 
 from __future__ import annotations
@@ -826,8 +824,7 @@ def test_the_core_tier_can_close_its_own_loops() -> None:
     """``memory_fact_get`` (core) surfaces ``source_entries`` ids, so
     ``memory_get`` must be core to dereference them; the recommended workflow
     names the session early, so ``memory_session_title`` must be core. Read
-    from the Rust daemon's catalogue (the frozen package's own check is in
-    tests/test_mcp_tool_layer_ux.py)."""
+    from the Rust daemon's catalogue."""
     tiers = json.loads((_RUST_DAEMON / "mcp" / "tiers.json").read_text(encoding="utf-8"))
     for tool in ("memory_fact_get", "memory_get", "memory_session_title"):
         assert tiers[tool] in {"minimal", "core"}, f"{tool} is {tiers[tool]}, not core"

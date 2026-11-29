@@ -18,15 +18,10 @@ and ``memory.cortex.pin_constraints=false`` restores plain ranking.
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests.helpers import pg_reachable as _pg_reachable
 from tests.helpers import reload_mcp_filemode
-from tests.pg_defaults import default_admin_url
-from tests.pg_fixtures import pg_conn, pg_url  # noqa: F401  (fixtures)
 
 QUERY = "what is the payments-db host"
 
@@ -238,56 +233,3 @@ def test_mcp_search_cortex_block_carries_labels_and_pins(tmp_path, monkeypatch):
     assert block[0]["authority"] == "directive"
     assert "pinned" not in block[1]
     assert "distortion_tolerance" not in block[1] and "authority" not in block[1]
-
-
-# ── memory_recall: seeds are the scope ────────────────────────────────────
-
-@pytest.fixture(scope="module")
-def recall_svc(tmp_path_factory):
-    """One PG-backed service with a small graph: payments-db (seed) runs-on
-    host-a (hop 1). Both carry six facts with the constraint written LAST,
-    so record order alone would drop it behind the per-entity cap (5)."""
-    import os
-    if not _pg_reachable(os.environ.get("PSEUDOLIFE_BENCH_ADMIN_URL") or default_admin_url()):
-        pytest.skip("bench Postgres not reachable")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    from _python_ladder_sweep import build_service
-    svc = build_service(tmp_path_factory.mktemp("pins"))
-    svc.store("payments-db runs on host-a", source="bench")
-    svc.graph_relate("payments-db", "runs-on", "host-a")
-    for ent in ("payments-db", "host-a"):
-        for i in range(5):
-            svc.cortex_write(ent, f"attr-{i}", f"value {i} for {ent}",
-                             support="user")
-        svc.cortex_write(ent, "rule", f"Never reboot {ent} during a dream",
-                         support="user")
-    return svc
-
-
-def test_seed_constraint_is_pinned_first_and_hop_constraint_is_not(recall_svc):
-    out = recall_svc.recall("what does payments-db run on?")
-    assert "payments-db" in out["seeds"]
-    by_name = {e["entity"]: e["facts"] for e in out["entities"]}
-    seed_facts = by_name["payments-db"]
-    assert seed_facts[0]["attribute"] == "rule"
-    assert seed_facts[0]["pinned"] is True
-    assert seed_facts[0]["distortion_tolerance"] == "constraint"
-    hop_facts = by_name["host-a"]
-    assert hop_facts[-1]["attribute"] == "rule"         # left in record order
-    assert not any("pinned" in f for f in hop_facts)
-
-
-def test_mcp_recall_keeps_the_pinned_seed_constraint_under_the_fact_cap(
-        recall_svc, monkeypatch):
-    import pseudolife_memory.mcp_server as srv
-    monkeypatch.setattr(srv, "service", recall_svc, raising=False)
-    out = srv.memory_recall("what does payments-db run on?")
-    by_name = {e["entity"]: e["facts"] for e in out["entities"]}
-    seed = by_name["payments-db"]
-    assert len(seed) <= srv._RECALL_MAX_FACTS_PER_ENTITY
-    assert seed[0] == {"attribute": "rule",
-                       "value": "Never reboot payments-db during a dream",
-                       "distortion_tolerance": "constraint",
-                       "authority": "directive", "pinned": True}
-    hop = by_name["host-a"]
-    assert all(f["attribute"] != "rule" for f in hop)   # capped away, unpinned

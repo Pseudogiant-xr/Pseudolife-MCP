@@ -330,8 +330,9 @@ every session start, so no restart is needed:
 docker cp examples/hook-instructions.md pseudolife-mcp-daemon:/data/hook-instructions.md
 ```
 
-`evals/coordination_checkin_bench.py` measures whether the text moves the
-send/no-send decision (see `evals/README.md`). Optional
+`evals/coordination_checkin_bench.py` measured whether the text moves the
+send/no-send decision on the frozen Python engine (see `evals/README.md`; it
+was deleted on 29 November 2026 with the other frozen Python evals). Optional
 `PSEUDOLIFE_AGENT_LABEL`, `PSEUDOLIFE_AGENT_PROJECT` and `PSEUDOLIFE_AGENT_TASK`
 provide explicit display and relevance fields. For clients other than Codex,
 set `PSEUDOLIFE_AGENT_STATE` to a
@@ -2129,6 +2130,10 @@ tasks and episodes of its 26 agents.
 
 ### Coordination report
 
+Historical: `evals/coordination_report.py` ran on the frozen Python package
+and was deleted on 29 November 2026 with the other frozen Python evals. The commands below no longer run;
+the committed baseline stays as its evidence.
+
 `evals/coordination_report.py` turns a board record into an aggregate-only
 report, the measure a coordination change is judged by: a change should beat
 the committed baseline of the 2026-09-23/24 trial
@@ -3450,8 +3455,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `memory.dream.digest_context_chars` (default `24000`) caps the
   per-call session context, with longer sessions split on line
   boundaries and map-reduce merged. Default-off pending human review of
-  the sidecar quality probe
-  (`evals/digest_sidecar_probe.py`).
+  digest quality; the frozen Python sidecar probe that generated review
+  samples (`evals/digest_sidecar_probe.py`) was deleted on 29 November 2026.
 - **Consolidation quarantine off** (`memory.dream.quarantine_low_trust =
   false`) — when on, a scalar dream claim whose backing entry is
   agent-tier (its `source` maps to origin `agent`, or it cites a
@@ -5531,9 +5536,9 @@ The milestones:
 
 Later additions that write into these tables without new DDL are listed with the feature that added them rather than as schema milestones: `memory_outcome(used_ids=[...])` (2026-09-05; every in-window serving event credited since 2026-09-08) labels served entries under `used_via="outcome"` — see the memory-model guide.
 
-After running the entity-kind backfill (`evals/apply_entity_kinds.py --apply`), the daemon must be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
+The entity-kind backfill (`evals/apply_entity_kinds.py --apply`) was a frozen Python tool, deleted on 29 November 2026 with the other frozen Python evals. After it ran, the daemon had to be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
 
-A kind you set by hand is locked against later classifier runs — `evals/apply_entity_kinds.py --apply` overlays the model's labels onto the existing table rather than replacing it, so a deliberate marking is never reverted by a re-apply. The R@10 figures behind the v25 swap, and the rest of the shootout, are in [Benchmarks — embedding backbone](benchmarks.md#embedding-backbone--chosen-on-our-own-corpus).
+A kind set by hand was locked against later classifier runs — `evals/apply_entity_kinds.py --apply` overlaid the model's labels onto the existing table rather than replacing it, so a re-apply never reverted a deliberate marking. The R@10 figures behind the v25 swap, and the rest of the shootout, are in [Benchmarks — embedding backbone](benchmarks.md#embedding-backbone--chosen-on-our-own-corpus).
 
 ### Extension schemas
 

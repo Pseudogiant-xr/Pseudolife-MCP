@@ -97,13 +97,6 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    any version field the cut missed (`pyproject.toml` is one of them while
    the wheel is published).
 
-   **While the release still publishes the Python package** (the wheel,
-   whose dependencies are floors), the cut's local
-   validation runs the whole suite with `--include-frozen`
-   (`pwsh ops/wsl-suite.ps1 tests/ --include-frozen`), since a run collects
-   only the live files otherwise and the frozen package's tests are what can
-   see a dependency regression.
-
    **The same PR also bumps the native crates** (#751 did it for 0.18.1): the
    `version` in `rust/shim/Cargo.toml` and in `rust/daemon/Cargo.toml`
    (the Rust daemon's `/health` version), the `pseudolife-stdio` and

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "286f6fefadb97992",
+  "fingerprint": "3b84579847f935d8",
+  "reason": "W141: the frozen-inclusive selection is gone (no PSEUDOLIFE_CI_INCLUDE_FROZEN, no release-cut trigger), so every run is the live selection its estimate already covers (29:34 to 30:35 on 2026-11-24/25); the job timeout returns from 87 to 65 minutes, the 50-minute pytest bound plus the same 15 for setup as before #2012."
+}

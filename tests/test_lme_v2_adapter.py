@@ -1,5 +1,6 @@
-"""Tests for evals/lme_v2_adapter.py bid->label resolution + page context, and
-evals/lme_v2_smoke.py's cross-trajectory synthesis pass.
+"""Tests for evals/lme_v2_adapter.py bid->label resolution + page context.
+
+The cross-trajectory synthesis tests went with the frozen smoke harness.
 
 Pure-function tests only: no endpoints, no GPU, no Postgres, no data files.
 Small inline accessibility-tree fixtures stand in for the 171 MB corpus.
@@ -255,45 +256,6 @@ def test_article_body_gated_off_with_observations_off():
     assert not any(t.startswith("[article] ") for t in turns)
 
 
-# --------------------------------------------------------------------------- #
-# Fix C — cross-trajectory synthesis (in the smoke harness, not product code)
-# --------------------------------------------------------------------------- #
-def test_synthesize_procedures_prefers_success_on_conflict():
-    import lme_v2_smoke as S
-    # Two success trajectories agree on Reports->Problems; one failure disagrees.
-    claims = [
-        {"entity": "reassign problems by tag", "attribute": "modules used (in order)",
-         "value": "Reports; Problems", "outcome": "success"},
-        {"entity": "reassign problems by tag", "attribute": "modules used (in order)",
-         "value": "Reports; Problems", "outcome": "success"},
-        {"entity": "reassign problems by tag", "attribute": "modules used (in order)",
-         "value": "Problems; Reports", "outcome": "failure"},
-    ]
-    out = S.synthesize_procedures(claims)
-    assert len(out) == 1
-    canon = out[0]
-    assert canon["attribute"].startswith("typical workflow")
-    # success majority wins the ordering
-    assert canon["value"] == "Reports; Problems"
-    assert canon["support"] == 2          # two success trajectories
-    assert canon["conflicts"] == 1
-
-
-def test_synthesize_procedures_falls_back_to_majority_without_success():
-    import lme_v2_smoke as S
-    claims = [
-        {"entity": "task A", "attribute": "modules used (in order)",
-         "value": "X; Y", "outcome": "failure"},
-        {"entity": "task A", "attribute": "modules used (in order)",
-         "value": "X; Y", "outcome": "failure"},
-        {"entity": "task A", "attribute": "modules used (in order)",
-         "value": "Y; X", "outcome": "failure"},
-    ]
-    out = S.synthesize_procedures(claims)
-    assert len(out) == 1
-    assert out[0]["value"] == "X; Y"      # majority of the failures
-
-
 def test_extractor_default_system_prompt_is_byte_identical():
     """Adding the optional system_prompt arg must not change the shipped path."""
     from pseudolife_memory.memory.dream import OpenAICompatExtractor, _SYSTEM_PROMPT
@@ -301,17 +263,3 @@ def test_extractor_default_system_prompt_is_byte_identical():
     assert default.system_prompt == _SYSTEM_PROMPT
     custom = OpenAICompatExtractor("http://x/v1", "m", system_prompt="ZZZ")
     assert custom.system_prompt == "ZZZ"
-
-
-def test_synthesize_procedures_clusters_by_task():
-    import lme_v2_smoke as S
-    claims = [
-        {"entity": "task A", "attribute": "modules used (in order)",
-         "value": "X; Y", "outcome": "success"},
-        {"entity": "task B", "attribute": "modules used (in order)",
-         "value": "P; Q", "outcome": "success"},
-    ]
-    out = S.synthesize_procedures(claims)
-    assert len(out) == 2
-    ents = {c["entity"] for c in out}
-    assert ents == {"task A", "task B"}

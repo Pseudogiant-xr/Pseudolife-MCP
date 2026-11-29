@@ -136,22 +136,19 @@ def test_a_split_names_no_test_that_prefixes_another():
 
 
 def test_no_file_lost_its_windows_coverage_in_the_split():
-    # Frozen files left every lane with the Python freeze (tests/suite_classes.txt).
-    from tests import suite_classes
+    # Files deleted since (the frozen package's own tests, 29 November 2026)
+    # left every lane with their files.
     listed = {Path(p).stem for p in listed_files()}
-    frozen = {Path(name).stem for name in suite_classes.frozen()}
     present = {stem for stem in LANE_ON_2026_10_20
-               if (ROOT / "tests" / f"{stem}.py").exists() and stem not in frozen}
+               if (ROOT / "tests" / f"{stem}.py").exists()}
     assert present <= listed, sorted(present - listed)
 
 
 def test_every_file_with_a_windows_only_test_runs_in_a_windows_lane():
-    from tests import suite_classes
     listed = listed_files()
-    frozen = suite_classes.frozen()  # collected nowhere since the Python freeze
     missing = sorted(
         path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").glob("test_*.py")
-        if path.name not in frozen and WINDOWS_ONLY.search(path.read_text(encoding="utf-8"))
+        if WINDOWS_ONLY.search(path.read_text(encoding="utf-8"))
         and path.relative_to(ROOT).as_posix() not in listed)
     assert not missing, (
         f"{missing} hold Windows-only tests that no Windows lane runs; add each to "

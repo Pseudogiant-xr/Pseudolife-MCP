@@ -17,6 +17,7 @@ rather than quietly stopping guarding.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -7316,11 +7317,23 @@ CLAIMS.append(Claim(
     stated=0.4, places=3))
 
 
+# The epistemic bench's value matcher, copied verbatim from the frozen
+# harness (evals/epistemic_bench.py) when it was deleted with the Python
+# evals: its committed rows can no longer be re-scored by anything else, so
+# the copy cannot drift from a matcher that still runs.
+def _epi_value_present(text: str, value: str) -> bool:
+    if not text or not value:
+        return False
+    pattern = (r"(?<!\w)(?<!\d\.)" + re.escape(str(value))
+               + r"(?!\w)(?!\.\d)")
+    return re.search(pattern, str(text), re.IGNORECASE) is not None
+
+
 def _epi_rag_serves_both(rows):
     """Rows where the rag context carried BOTH the superseded value and the
     current one — the reason stale_serving cannot fire on this corpus.
-    Recomputed with the harness's own matcher, not a local copy of it."""
-    from epistemic_bench import value_present
+    Recomputed with the harness's own matcher."""
+    value_present = _epi_value_present
 
     return sum(1 for r in rows if r["superseded_values"]
                and value_present(r["rag_context"], r["current_value"])
@@ -7419,9 +7432,9 @@ def _epi_serves_both(arm: str):
     This is the reason `stale_serving` cannot fire for the raw-turn arms
     on this source, so the docs quote it as the explanation and it has to
     be recomputed from the persisted contexts — with the harness's own
-    matcher, never a local copy of it.
+    matcher (``_epi_value_present``).
     """
-    from epistemic_bench import value_present
+    value_present = _epi_value_present
 
     def count(rows):
         return sum(1 for r in rows if r["superseded_values"]
@@ -7975,7 +7988,7 @@ def _epi_decoys_in_cortex(rows) -> float:
     """Decoy values that reached the cortex context on the never-stated
     questions — the arithmetic under D4's cortex 0.000, recomputed with
     the harness's own matcher."""
-    from epistemic_bench import value_present
+    value_present = _epi_value_present
 
     return sum(1 for r in rows if r["kind"] == "unstated"
                for v in r["decoy_values"]
@@ -10728,3 +10741,36 @@ for _cid, _value, _stated in (
     CLAIMS.append(Claim(
         id=_cid, doc=CHANGELOG, needle="the owner-scope query's median fell from 627 to 130 ms",
         artifacts=(CONSOLE_SNAPSHOT_BENCH,), value=_value, stated=_stated, places=0))
+
+
+# ── the coordination check-in arm files and the artifacts that scored them ──
+# Moved here from tests/test_coordination_checkin_bench.py when that frozen
+# bench was deleted (29 November 2026). The arm files are the only readable
+# record of texts scored at a dirty head, so each must hash to the arm of the
+# one artifact that scored it, not merely to some arm somewhere.
+# tests/test_plugin_packaging.py pins the served check-in to the latest file.
+_CHECKIN_ARM_FILES = {
+    "cut13-20260928.txt": ("checkin-rules-20260928-ablation", "cut13"),
+    "codex-20260928.txt": ("checkin-rules-20260928-ablation", "codex"),
+    "cut134-20260928.txt": ("checkin-rules-20260928-ablation2", "cut134"),
+    "codex2-20260928.txt": ("checkin-rules-20260928-ablation2", "codex2"),
+    "codex3-20260928.txt": ("checkin-rules-20260928-codex", "codex3"),
+    "codex4-20260928.txt": ("checkin-rules-20260928-codex4", "codex4"),
+    "rules-v3-20260928.txt": ("checkin-rules-20260928-final", "new"),
+    "rules-v4-20261002.txt": ("checkin-rules-20261002-subagents", "new"),
+}
+
+
+def test_every_committed_checkin_arm_file_is_the_text_its_artifact_scored():
+    import hashlib
+
+    results = REPO / "evals" / "results"
+    arms_dir = results / "coordination-checkin-arms"
+    assert {f.name for f in arms_dir.glob("*.txt")} == set(_CHECKIN_ARM_FILES)
+    for name, (tag, label) in _CHECKIN_ARM_FILES.items():
+        art = json.loads((results / f"coordination-checkin-bench-{tag}.json")
+                         .read_text(encoding="utf-8"))
+        arm = next(a for a in art["arms"] if a["label"] == label)
+        text = (arms_dir / name).read_text(encoding="utf-8").strip()
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        assert arm["text_sha256"] == digest, f"{name} is not {tag}'s {label} arm"

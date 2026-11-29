@@ -19,7 +19,8 @@ A selection is one of:
                          every kind, the selection runs alone, not beside
                          the rest of its lane, and only the selected
                          packages are built (the Rust job builds the whole
-                         workspace, and also runs --no-default-features).
+                         workspace, and runs the shim again without default
+                         features).
                          lib is reserved: an integration test target named lib
                          uses test/lib; a binary target named lib is unsupported
                          (bin/lib is refused). Exact tests that need a
@@ -36,10 +37,7 @@ A selection is one of:
                          gets no database: its db_ tests return early and count
                          as run, which is why such tests are selected by name.
   <node id> [<node id>]  pytest node ids, run with -ra and a junit report, with
-                         the parity shards' candidate binaries in the env, and
-                         with --include-frozen where the checkout has it and a
-                         node is under tests/, so a freeze-exception change
-                         can loop a frozen file
+                         the parity shards' candidate binaries in the env
 
 An iteration passes only with evidence: a pytest or cargo run where every
 selected test ran and passed (a runtime skip is not evidence; nextest's
@@ -274,12 +272,7 @@ def command(kind: str, names: list[str], candidates: Path, scratch: Path,
                 "--workspace-remap", workspace, "--extract-to", workspace, "--extract-overwrite",
                 "--profile", "stress", "--retries", "0", "--no-fail-fast", "--no-tests", "fail",
                 "--test-threads", threads, "-E", filterset(names)]
-    # tests/suite_classes.py's switch, which only tests/conftest.py defines:
-    # frozen files are refused without it, and a run outside tests/ (a
-    # rust/ci or rust/cli_harness test) would refuse the unknown option.
-    frozen = (["--include-frozen"] if Path("tests/suite_classes.py").is_file()
-              and any(name.replace("\\", "/").startswith("tests/") for name in names) else [])
-    return [sys.executable, "-m", "pytest", *names, *frozen, "-ra", "--durations=30",
+    return [sys.executable, "-m", "pytest", *names, "-ra", "--durations=30",
             "--junitxml", str(scratch / "junit.xml")]
 
 

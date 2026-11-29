@@ -821,9 +821,10 @@ def _top_nodes(text: str) -> dict[str, ast.AST]:
     return out
 
 
-# Shared bench helpers and where they live. The adapter copies ``probe`` and
-# nothing else today; the assertion is written over the whole union so that
-# copying a second one later without keeping it identical fails here.
+# Shared bench helpers and the frozen files they were copied from (deleted
+# with the Python evals on 29 November 2026). The adapter copies ``probe``
+# and nothing else; the assertion is written over the whole union so that
+# copying a second one later shows up here.
 _SHARED = {
     "_python_ladder_sweep.py": ("probe",),
     "_python_longmemeval_bench.py": ("_chat", "_THINKING_LEVELS", "_SAMPLER_PROTECTED"),
@@ -831,22 +832,9 @@ _SHARED = {
 }
 
 
-@pytest.mark.parametrize("origin,names", sorted(_SHARED.items()))
-def test_any_duplicated_helper_is_ast_identical_to_its_origin(origin, names):
-    adapter = _top_nodes(_ADAPTER.read_text(encoding="utf-8"))
-    src = _top_nodes((_EVALS / origin).read_text(encoding="utf-8"))
-    for name in names:
-        if name not in adapter:
-            continue
-        assert name in src, f"{name} no longer exists in {origin}"
-        assert ast.dump(adapter[name]) == ast.dump(src[name]), (
-            f"taubench_adapter.{name} has drifted from {origin} — copy the "
-            "origin verbatim or stop duplicating it")
-
-
 def test_probe_is_the_one_helper_copied(tb):
-    """Recorded so the pin above is not vacuous: if this list changes, the
-    pin's coverage changed with it."""
+    """If this list changes, the adapter started depending on another
+    helper whose origin no longer exists to compare it with."""
     adapter = _top_nodes(_ADAPTER.read_text(encoding="utf-8"))
     copied = {n for names in _SHARED.values() for n in names if n in adapter}
     assert copied == {"probe"}

@@ -15,10 +15,7 @@ Each change waits for hosted CI once, on its batch:
 - **An ordinary pull request** (any head branch but `integrate/*`) without a
   docs-only scope decision runs the fast lanes only. In `ci.yml`: `scope`,
   `guards`, `lock-resolve` and
-  `frontend`; the `test` job and the lite OS lanes are skipped, except that
-  a release cut's pull request runs `test` with the frozen test files
-  (`ops/ci_release_cut.py`), so the cut learns its suite's time and failures
-  before its batch. In
+  `frontend`; the `test` job and the lite OS lanes are skipped. In
   `rust.yml`: `Scope`, the `Rust` job (format, clippy, builds, nextest and
   the selected early parity replay described below),
   the disposable-image check and the `Parity` gate; the candidate, harness
@@ -64,7 +61,7 @@ Each change waits for hosted CI once, on its batch:
   startup bind and token-map refusals and the 0.0.0.0-configured
   Host/Origin and bearer cases. The source mutants were retired on
   17 November 2026, and the manual stress loop's live-oracle selections
-  (`row:`, `scenario:`) on 29 November 2026.
+  (`row:`, `scenario:`) on 30 November 2026.
 - **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
   refuses an ordinary pull request whose net change touches
   `pseudolife_memory/`. It decides on the diff's paths and the exact label
@@ -112,20 +109,13 @@ Each change waits for hosted CI once, on its batch:
   not reuse a push whose `guards` job ran (which it does exactly when scope
   skipped the Python lanes); a push whose lanes its batch had passed stays
   reusable. Meanwhile `guards`, which runs exactly on such a push, runs
-  every live test that reads a `rust/` file, with a throwaway PostgreSQL
-  (`tests/test_suite_classes.py` keeps that list complete). Every Python
-  lane runs only the live test files (`tests/suite_classes.txt`):
-  `test-lite-linux`, the whole suite on embedded PostgreSQL, left with the
-  lite tier. The frozen files run too in `test` (`--include-frozen`,
-  which `ops/ci_tests.sh` adds to its own pytest when scope's
-  `include_frozen` is true) when a change touches `pseudolife_memory/`
-  (only a freeze-exception change can), when the diff is unreadable, and in
-  the
-  weekly nightly (Sunday UTC, 02:17 AEDT Monday), since the package still
-  ships with floor-only dependencies; that run is Linux-only, as the
-  Windows and macOS lanes name live files. While a release still publishes
-  the Python package, its local validation runs the whole suite with
-  `--include-frozen` too (the `release-procedure` skill). Anything doubtful skips nothing and logs
+  every test that reads a `rust/` file, with a throwaway PostgreSQL
+  (`tests/test_suite_classes.py` keeps that list complete). The
+  `test-lite-linux` lane, the whole suite on embedded PostgreSQL, left with
+  the lite tier. The test files that exercised only the frozen package, and
+  every run that selected them (`--include-frozen`, the weekly frozen
+  nightly, a release cut's frozen-inclusive run), were deleted on
+  29 November 2026. Anything doubtful skips nothing and logs
   one line saying why: not exactly one merged `integrate/*` pull request
   into master with this commit as its merge commit, a different tree, the
   newest batch run not completed, or an API error. In `ci.yml` that covers
@@ -392,10 +382,7 @@ the batch head (one that landed on master after the cut was folded, or one
 the cut adds) is left out instead, with the fix in its comment, and the
 others batch as usual. Nothing in CI compares a cut with the old Python
 release since the Python freeze, so a cut no longer has to be version-only
-for CI (`release_cut()` in `evals/rust_port/oracle_selection.py` is used
-by a manual stress dispatch, and by `ci.yml`'s scope to give a version-only
-cut's own pull request its early frozen-inclusive `test` run; a cut that
-carries other changes gets no early run); it still needs `freeze-exception`, a
+for CI; it still needs `freeze-exception`, a
 label only the maintainer's ruling for that cut puts on it, while it edits
 `pseudolife_memory/compose/docker-compose.yml`, and a cut that changes any
 other package path is refused, label or no label.

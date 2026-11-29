@@ -218,11 +218,6 @@ def doc_tests(paths: list[str]) -> list[str]:
     files = set(scan.stdout.decode("utf-8").rstrip("\0").split("\0")) if scan.stdout else set()
     if not all(READER_FILE.fullmatch(test) for test in files):
         raise ValueError("unrecognized reader test path")
-    if files:
-        # Match the ordinary guard lane's collection contract. Source
-        # literals in the frozen suite can name synthetic documents.
-        from tests.suite_classes import frozen
-        files -= {f"tests/{name}" for name in frozen(ROOT / "tests/suite_classes.txt")}
     readers = set(DOC_GUARDS)
     for prefix, tests in DIRECTORY_READERS.items():
         if any(path.startswith(prefix) for path in paths):

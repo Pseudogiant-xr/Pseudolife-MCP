@@ -17,18 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 import replicate  # noqa: E402
 
 
-def _row() -> dict:
-    row = {"question_id": "q1", "contexts": {"rag": "r", "cortex": "c",
-                                             "hybrid": "h", "refind": "f",
-                                             "nomem": ""}}
-    for arm in ("rag", "cortex", "hybrid", "refind", "nomem", "hybrid_ctg"):
-        row[f"{arm}_response"] = "resp"
-        row[f"{arm}_correct"] = True
-        row[f"{arm}_context_tokens"] = 10
-        row[f"{arm}_answerable_judge"] = True
-    return row
-
-
 def test_is_judge_field_is_the_one_rule_both_strippers_use():
     assert replicate.is_judge_field("refind_correct")
     assert replicate.is_judge_field("hybrid_ctg_context_tokens")
@@ -42,12 +30,3 @@ def test_is_judge_field_is_the_one_rule_both_strippers_use():
         assert not replicate.is_judge_field(keep)
 
 
-def test_rebuild_contexts_strips_every_arm_not_just_the_canonical_three():
-    import _python_rebuild_contexts as rebuild_contexts
-
-    row = _row()
-    rebuild_contexts.strip_verdicts(row)
-    assert not [k for k in row if replicate.is_judge_field(k)]
-    # contexts survive: they are what the answer phase re-answers
-    assert row["contexts"]["refind"] == "f"
-    assert row["question_id"] == "q1"
