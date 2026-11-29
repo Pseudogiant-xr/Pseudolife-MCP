@@ -100,10 +100,9 @@ def test_backup_zero_retention_selection_is_platform_scoped(monkeypatch):
     assert grammar.platforms == ('windows', 'linux')
     for platform in ('windows', 'linux'):
         monkeypatch.setattr(core, 'PLATFORM', platform)
-        for mode in ('live', 'record', 'golden'):
-            selected = {case.id for case in runner._select(loaded, [], replay=mode != 'live')}
-            assert ('file-mode-keep-zero' in selected) == (platform == 'linux')
-            assert 'argparse-keep-zero' in selected
+        selected = {case.id for case in runner._select(loaded, [])}
+        assert ('file-mode-keep-zero' in selected) == (platform == 'linux')
+        assert 'argparse-keep-zero' in selected
 
 
 @pytest.mark.parametrize('field,value', [('platform', 'linux'), ('mode', 'golden'),

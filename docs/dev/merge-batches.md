@@ -647,9 +647,8 @@ plan says. Notes:
   URL (a database DSN with its password, or a proxy with one).
 - It compiles default features on the platform of the machine that runs it
   only. Feature- and
-  platform-gated code, clippy and fmt stay CI's, as do the crates under
-  `evals/rust_port/` (outside the workspace) and a non-`rust/` change that
-  breaks an `include_str!` there (`ops/requirements.lock.txt`,
+  platform-gated code, clippy and fmt stay CI's, as does a non-`rust/`
+  change that breaks an `include_str!` there (`ops/requirements.lock.txt`,
   `tests/cli_audit_float_repr.tsv`).
 
 The script resolves only the derived metadata exceptions above (it merges

@@ -111,7 +111,6 @@ def plan(checkout: Path) -> list[Probe]:
         Probe(ACTIVE, "script", "rust/ci/pr_precheck_run.py", ("--help",)),
         Probe(TESTING, "script", "rust/cli_harness/__main__.py", ("--help",)),
         Probe(TESTING, "script", "rust/daemon/harness/run.py", ("--help",)),
-        Probe(TESTING, "module", "evals.rust_port.cli_dispatch", ("--help",)),
         *(Probe(TESTING, "import", f"tests/{filename}") for filename in fixtures),
         # pytest itself: the suite's conftest and fixtures load (one file whose
         # own imports are package-free), then the whole default collection.
