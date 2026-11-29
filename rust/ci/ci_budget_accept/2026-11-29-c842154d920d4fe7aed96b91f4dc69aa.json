@@ -3,6 +3,6 @@
   "workflow": "ci.yml",
   "job": "guards",
   "before": "e1248b6576dbe10e",
-  "fingerprint": "815b33e53af28cd6",
+  "fingerprint": "93aee60e28fd57d2",
   "reason": "Drops tests/test_rescore_strict_mc.py (three in-process tests of a deleted frozen-Python eval) from the guards pytest list; no step, install or matrix change, so the measured minutes can only fall."
 }
