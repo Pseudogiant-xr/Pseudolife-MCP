@@ -155,3 +155,46 @@ def test_a_live_documents_scenario_is_refused_before_any_bank_work(monkeypatch, 
         w2e._run_live(name, {}, "t", Path("rust-bin"), Path("root"), False, {}, None, [], {})
     if documents:
         assert "retired with the Python oracle" in str(raised.value)
+
+
+class _FirstScenario(Exception):
+    """Raised by a stand-in run_scenario: main() reached its first scenario."""
+
+
+@pytest.mark.parametrize("mode", ["live", "calibrate", "mutants", "golden"])
+def test_a_full_live_run_skips_the_documents_scenarios_and_an_explicit_one_is_refused(
+        monkeypatch, tmp_path, mode):
+    # A full live run (no --only) must not stop at the first documents
+    # scenario after running the ones before it: it plans without them. An
+    # explicit --only of one is refused before any scenario runs. Golden
+    # replay (the near miss) still plans them.
+    import w2e_documents
+
+    documents = sorted(w2e_documents.SCENARIOS)
+    started = []
+
+    def run_scenario(name, *args, **kwargs):
+        started.append(name)
+        raise _FirstScenario
+    monkeypatch.setattr(w2e, "run_scenario", run_scenario)
+    monkeypatch.setattr(w2e, "run_root", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(w2e, "_DATABASE_TURN_MARKER", tmp_path / "no-turn")
+    out = tmp_path / "receipt.json"
+    monkeypatch.setattr(sys, "argv", ["w2e.py", mode, "--rust-bin", "rust-bin", "--out", str(out)])
+    with pytest.raises(_FirstScenario):
+        w2e.main()
+    if mode == "mutants":
+        # Mutants mode writes no receipt; it runs the plan in order.
+        assert started and started[0] not in documents
+    else:
+        planned = json.loads(out.read_text(encoding="utf-8"))["planned_scenarios"]
+        assert planned and (set(documents) <= set(planned)) == (mode == "golden")
+
+    started.clear()
+    monkeypatch.setattr(sys, "argv", ["w2e.py", mode, "--rust-bin", "rust-bin", "--only", documents[0]])
+    expected = _FirstScenario if mode == "golden" else SystemExit
+    with pytest.raises(expected) as raised:
+        w2e.main()
+    if mode != "golden":
+        assert "retired with the Python oracle" in str(raised.value)
+        assert started == []
