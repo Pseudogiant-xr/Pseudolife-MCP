@@ -18,8 +18,9 @@ from ci_headroom import Bounds, Finding, Reading
 FIXTURES = json.loads((Path(__file__).with_name("ci_headroom_fixtures.json")).read_text(encoding="utf-8"))
 NOW = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
 
-# The two shapes of ops/ci_tests.sh's bound: one 50-minute bound for every
-# selection (master before #2012), and one per selection (#2012).
+# The shapes of ops/ci_tests.sh's bound: one 50-minute bound for every
+# selection (master before #2012), one per selection (#2012), and one bound
+# with no frozen selection (the frozen test files deleted, 29 November 2026).
 ONE_BOUND = """\
 frozen=()
 if [[ "${PSEUDOLIFE_CI_INCLUDE_FROZEN:-}" == true ]]; then
@@ -39,6 +40,12 @@ fi
 /usr/bin/time -v -o ci-results/process.txt \\
     timeout --signal=ABRT --kill-after=60s "$bound" \\
     python -m pytest -p ops.pytest_failure_lines ${frozen[@]+"${frozen[@]}"} -q -n 2
+"""
+
+LIVE_ONLY = """\
+/usr/bin/time -v -o ci-results/process.txt \\
+    timeout --signal=ABRT --kill-after=60s 50m \\
+    python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2
 """
 
 # The jobs of the recorded runs, with the bounds #2012 leaves on master.
@@ -114,6 +121,18 @@ def test_the_25_november_frozen_run_was_near_the_old_bound():
 def test_the_frozen_runs_clear_the_72_minute_bound():
     found = read(bounds(TWO_BOUNDS))
     assert [row for row in table(found) if row[2] == "pytest" or row[1] == "test"] == []
+
+
+def test_a_frozen_inclusive_run_is_not_near_a_bound_that_no_longer_exists():
+    # The recorded frozen-inclusive runs were near the old 50-minute bound;
+    # once the script has no frozen selection they are not findings, and
+    # their retained findings lapse, rather than counting against the live
+    # files' bound or failing the check.
+    found = read(bounds(LIVE_ONLY))
+    assert [row for row in table(found) if row[2] == "pytest"] == []
+    retained = [f for f in read(bounds(ONE_BOUND)).findings if f.kind == "pytest"]
+    assert retained and all(f.selection == "frozen-inclusive" for f in retained)
+    assert [ci_headroom.still_holds(bounds(LIVE_ONLY), f) for f in retained] == [None] * len(retained)
 
 
 def test_the_recorded_windows_near_misses_are_named():
@@ -218,6 +237,7 @@ def test_a_job_without_a_timeout_has_githubs_default():
 def test_both_shapes_of_the_pytest_bound_are_read():
     assert ci_headroom.pytest_bounds(ONE_BOUND) == {"live": 50, "frozen-inclusive": 50}
     assert ci_headroom.pytest_bounds(TWO_BOUNDS) == {"live": 50, "frozen-inclusive": 72}
+    assert ci_headroom.pytest_bounds(LIVE_ONLY) == {"live": 50}
     with pytest.raises(ValueError):
         ci_headroom.pytest_bounds(TWO_BOUNDS.replace('"$bound"', "$BOUND"))
 
@@ -225,8 +245,7 @@ def test_both_shapes_of_the_pytest_bound_are_read():
 def test_the_checkout_bounds_are_readable():
     # ops/ci_tests.sh and every workflow job this checkout defines.
     checked = Bounds.from_checkout()
-    assert set(checked.pytest) == set(ci_headroom.SELECTIONS)
-    assert checked.pytest["live"] <= checked.pytest["frozen-inclusive"]
+    assert set(checked.pytest) == {"live"}
     assert any(shape.runs_ci_tests for shape in checked.shapes["ci.yml"])
     for workflow in ("ci.yml", "rust.yml"):
         for shape in checked.shapes[workflow]:

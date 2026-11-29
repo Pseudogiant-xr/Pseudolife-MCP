@@ -16,7 +16,9 @@ this checkout:
   selection that run used. The ``test-diagnostics`` artifact records it:
   ``process.txt`` is GNU time's record of the exact ``timeout ... pytest``
   command (``--include-frozen`` marks a frozen-inclusive run) and its
-  elapsed time, and ``cpu.txt`` names the runner CPU.
+  elapsed time, and ``cpu.txt`` names the runner CPU. Since the frozen test
+  files were deleted (29 November 2026) the script has one selection, and a
+  retained frozen-inclusive run has no bound left to be near.
 
 A run that used ``THRESHOLD`` or more of a bound is a finding.
 
@@ -110,9 +112,12 @@ def minutes_between(start: str, end: str) -> float:
 
 def pytest_bounds(script: str) -> dict[str, int]:
     """Minutes ops/ci_tests.sh allows pytest, per selection. A script of the
-    older one-bound shape (``timeout ... 50m``) bounds both selections alike."""
+    older one-bound shape (``timeout ... 50m``) bounds both selections alike;
+    one without the frozen switch (since 29 November 2026) has only ``live``."""
     single = re.search(r"timeout --signal=ABRT --kill-after=\d+s (\d+)m\s*\\\s*\n\s*python -m pytest", script)
     if single:
+        if "--include-frozen" not in script:
+            return {"live": int(single.group(1))}
         return dict.fromkeys(SELECTIONS, int(single.group(1)))
     live, frozen = LIVE_BOUND.search(script), FROZEN_BOUND.search(script)
     if not (BOUNDED_PYTEST.search(script) and live and frozen):
@@ -383,7 +388,8 @@ def examine(bounds: Bounds, workflow: str, run: dict, jobs: list[dict],
         if minutes >= THRESHOLD * bound:
             reading.findings.append(Finding(kind="job", minutes=round(minutes, 2), bound=bound, note=note, **common))
         pytest = parse_process(texts[1]) if texts and texts[1] else None
-        if pytest is not None:
+        # A selection the checkout no longer runs has no bound to be near.
+        if pytest is not None and pytest.selection in bounds.pytest:
             limit = float(bounds.pytest[pytest.selection])
             if pytest.minutes >= THRESHOLD * limit:
                 reading.findings.append(Finding(

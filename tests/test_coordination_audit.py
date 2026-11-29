@@ -19,7 +19,7 @@ import pytest
 
 from pseudolife_memory.storage.coordination import CoordinationError, CoordinationStore
 from tests.pg_fixtures import pg_conn, pg_service, pg_url  # noqa: F401
-from tests.test_coordination_dispatch_isolation import PRINCIPAL, coordinating  # noqa: F401
+from tests.coordination_helpers import PRINCIPAL, coordinating  # noqa: F401
 from tests.test_coordination_storage import Storage, creds, pair, store  # noqa: F401
 
 DAY = 86400
@@ -279,7 +279,7 @@ def test_rebind_works_on_a_restore_that_predates_the_children_column(store):
 
 def test_the_recovery_cli_says_when_the_restored_bank_cannot_record_it(
         store, pg_url, tmp_path, monkeypatch, capsys):
-    from tests.test_coordination_recovery import invoke, settings
+    from tests.coordination_helpers import invoke, settings
     store.register("alice")
     store.storage.conn.execute("DROP TABLE coordination_events")
     assert invoke(monkeypatch, pg_url, settings(tmp_path), "recover", "--confirm-restore") == 0

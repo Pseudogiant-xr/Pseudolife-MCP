@@ -2424,7 +2424,7 @@ def test_upgrade_legacy_unparked_ring_never_queues_after_unshown_hint_and_plain_
     import asyncio
     from pseudolife_memory.codex_doorbell import CodexDoorbell
     from pseudolife_memory.coordination_adapter import CoordinationAdapter
-    from tests.test_codex_doorbell import THREAD, _stub, _calls, _settle
+    from tests.coordination_helpers import THREAD, _stub, _calls, _settle
 
     monkeypatch.setenv("PSEUDOLIFE_DIGEST_DIR", str(tmp_path))
     sender, recipient = _legacy_codex_urgent_ring(store)
@@ -2508,7 +2508,7 @@ def test_retained_codex_offer_cannot_queue_after_authoritative_withdrawal(store,
     import asyncio
     from pseudolife_memory.codex_doorbell import CodexDoorbell
     from pseudolife_memory.coordination_adapter import CoordinationAdapter
-    from tests.test_codex_doorbell import THREAD, _stub, _calls, _settle
+    from tests.coordination_helpers import THREAD, _stub, _calls, _settle
     monkeypatch.setenv('PSEUDOLIFE_DIGEST_DIR', str(tmp_path))
     monkeypatch.setattr(time, 'time', lambda: store.test_time[0])
     sender = store.register('alice')

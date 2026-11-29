@@ -1,0 +1,4 @@
+### Removed (2026-11-29 — CI stops running the frozen Python package's own tests)
+- The 247 test files that exercised only the frozen `pseudolife_memory` package are deleted, with every switch that selected them: pytest's `--include-frozen` option, the weekly frozen-inclusive nightly, the frozen-inclusive `test` run on a release cut's own pull request (`ops/ci_release_cut.py`) and the package-diff trigger in `ci.yml`'s scope. Every run now collects every `tests/test_*.py` file it names, and `tests/suite_classes.txt` lists each one as `live`.
+- The `test` job's pytest bound is 50 minutes for every run and the job's timeout returns to 65 minutes (it was 87 for the frozen-inclusive selection).
+- Board and channel helpers that live tests imported from deleted files moved unchanged to `tests/coordination_helpers.py`.

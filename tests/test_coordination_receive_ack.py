@@ -14,7 +14,7 @@ import pytest
 
 from pseudolife_memory.coordination import RECEIVE_NOTE, _store, dispatch
 from tests.pg_fixtures import pg_conn, pg_service, pg_url  # noqa: F401
-from tests.test_coordination_dispatch_isolation import PRINCIPAL, coordinating  # noqa: F401
+from tests.coordination_helpers import PRINCIPAL, coordinating  # noqa: F401
 
 
 def _headers(agent):
@@ -120,7 +120,7 @@ def test_ack_is_a_receive_parameter_only(coordinating):
 
 
 def test_the_tool_offers_ack_on_receive(tmp_path, monkeypatch):
-    from tests.test_tool_consolidation import _reload
+    from tests.helpers import reload_mcp_filemode as _reload
     import asyncio
     monkeypatch.setenv("PSEUDOLIFE_MCP_TOOLSET", "full")
     mod = _reload(tmp_path, monkeypatch)

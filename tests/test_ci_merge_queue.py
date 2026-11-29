@@ -140,18 +140,10 @@ git() {
   if [ -n "$PL_FILES" ]; then printf '%s\n' "$PL_FILES"; fi
   return "$PL_DIFF_EXIT"
 }
-# An ordinary pull request asks ops/ci_release_cut.py whether it is a release
-# cut (tests/test_ci_release_cut.py runs the real one): PL_CUT=1 answers yes,
-# PL_CUT=crash fails, anything else answers no.
+# The step runs no Python: the release-cut check that an ordinary pull
+# request once asked (ops/ci_release_cut.py) left with the frozen tests.
 python3() {
-  if [ "$*" != "-m ops.ci_release_cut --base HEAD^1 --head HEAD --github-output $GITHUB_OUTPUT" ]; then
-    printf 'python3 %s\n' "$*" >> "$PL_UNEXPECTED"; return 97
-  fi
-  case "${PL_CUT:-}" in
-    1) printf 'cut=true\ninclude_frozen=true\n' >> "$GITHUB_OUTPUT" ;;
-    crash) return 1 ;;
-    *) echo "not a release cut" ;;
-  esac
+  printf 'python3 %s\n' "$*" >> "$PL_UNEXPECTED"; return 97
 }
 '''
 
@@ -160,7 +152,7 @@ BATCH_REF = "integrate/2026-10-21-batch-1"
 
 
 def run_scope(tmp_path, event, files, *, base_ref="refs/heads/master", fetch_exit=0, diff_exit=0,
-              head_ref=None, before="", weekly="", cut=""):
+              head_ref=None, before=""):
     """Run the scope step as Actions would. `head_ref` is github.head_ref,
     which Actions sets only for pull requests: by default a batch branch's,
     whose pull request is classified by its diff."""
@@ -173,21 +165,19 @@ def run_scope(tmp_path, event, files, *, base_ref="refs/heads/master", fetch_exi
     assert step["env"] == {"EVENT_NAME": "${{ github.event_name }}",
                            "MERGE_GROUP_BASE_REF": "${{ github.event.merge_group.base_ref }}",
                            "HEAD_REF": "${{ github.head_ref }}",
-                           "BEFORE": "${{ github.event.before }}",
-                           "WEEKLY_FROZEN": "${{ steps.weekly.outputs.frozen }}"}
+                           "BEFORE": "${{ github.event.before }}"}
     output, unexpected = tmp_path / "github_output", tmp_path / "unexpected"
     output.write_text("", encoding="utf-8")
     script = tmp_path / "scope.sh"
     # Actions runs a bash step as `bash -e {0}` (pipefail too: shell: bash).
     script.write_text("set -eo pipefail\n" + GIT_STUB + step["run"], encoding="utf-8", newline="\n")
-    env = dict(os.environ, EVENT_NAME=event, MERGE_GROUP_BASE_REF=base_ref, HEAD_REF=head_ref, BEFORE=before, WEEKLY_FROZEN=weekly,
+    env = dict(os.environ, EVENT_NAME=event, MERGE_GROUP_BASE_REF=base_ref, HEAD_REF=head_ref, BEFORE=before,
                GITHUB_OUTPUT=str(output), PL_UNEXPECTED=str(unexpected),
-               PL_FILES="\n".join(files), PL_FETCH_EXIT=str(fetch_exit), PL_DIFF_EXIT=str(diff_exit),
-               PL_CUT=cut)
+               PL_FILES="\n".join(files), PL_FETCH_EXIT=str(fetch_exit), PL_DIFF_EXIT=str(diff_exit))
     result = subprocess.run([BASH, str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not unexpected.exists(), unexpected.read_text(encoding="utf-8")
-    # Sorted: the step writes include_frozen and python in either order.
+    # Sorted: the step writes python and rust_only in either order.
     return sorted(output.read_text(encoding="utf-8").split())
 
 
@@ -210,11 +200,7 @@ def test_a_rust_only_change_skips_the_python_lanes(tmp_path, event):
     ["CHANGELOG.md", "changelog.d/2026-10-19-x.md"],
 ])
 def test_a_mixed_or_non_rust_merge_group_runs_the_python_lanes(tmp_path, group):
-    # A frozen-package change also runs the frozen tests (below).
-    expected = ["python=true"]
-    if any(path.startswith("pseudolife_memory/") for path in group):
-        expected = ["include_frozen=true", "python=true"]
-    assert run_scope(tmp_path, "merge_group", group) == expected
+    assert run_scope(tmp_path, "merge_group", group) == ["python=true"]
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
@@ -236,7 +222,7 @@ def test_a_master_push_diffs_from_the_tip_it_moved_from(tmp_path):
     assert run_scope(tmp_path, "push", RUST_ONLY, before="0123abc") == ["python=false", "rust_only=true"]
     assert run_scope(tmp_path, "push", PYTHON_CHANGE, before="0123abc") == ["python=true"]
     # An unreadable before (a missing commit in the shallow clone) runs everything.
-    assert run_scope(tmp_path, "push", RUST_ONLY, before="0123abc", diff_exit=128) == ["include_frozen=true", "python=true"]
+    assert run_scope(tmp_path, "push", RUST_ONLY, before="0123abc", diff_exit=128) == ["python=true"]
 
 
 @pytest.mark.parametrize("base_ref, fetch_exit", [
@@ -244,13 +230,13 @@ def test_a_master_push_diffs_from_the_tip_it_moved_from(tmp_path):
     ("refs/heads/master x", 0), ("refs/heads/master", 128)])
 def test_a_merge_group_without_a_fetched_master_tip_runs_everything(tmp_path, base_ref, fetch_exit):
     assert run_scope(tmp_path, "merge_group", RUST_ONLY, base_ref=base_ref,
-                     fetch_exit=fetch_exit) == ["include_frozen=true", "python=true"]
+                     fetch_exit=fetch_exit) == ["python=true"]
 
 
 @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
 @pytest.mark.parametrize("files, diff_exit", [([], 0), (RUST_ONLY, 128)])
 def test_an_empty_or_unreadable_diff_runs_everything(tmp_path, event, files, diff_exit):
-    assert run_scope(tmp_path, event, files, diff_exit=diff_exit) == ["include_frozen=true", "python=true"]
+    assert run_scope(tmp_path, event, files, diff_exit=diff_exit) == ["python=true"]
 
 
 # Ordinary pull requests run the fast lanes only; their integration batch's
@@ -293,7 +279,7 @@ def test_an_ordinary_pull_request_changing_ci_inputs_runs_the_fast_lanes_only(tm
 def test_an_ordinary_pull_request_with_an_unreadable_diff_runs_everything(tmp_path, files,
                                                                           diff_exit):
     assert run_scope(tmp_path, "pull_request", files, diff_exit=diff_exit,
-                     head_ref="claude/some-change") == ["include_frozen=true", "python=true"]
+                     head_ref="claude/some-change") == ["python=true"]
 
 
 @pytest.mark.parametrize("head_ref", [BATCH_REF, "integrate/2026-10-07-rust-modes"])
@@ -307,64 +293,38 @@ def test_a_pull_request_without_a_head_ref_is_classified_by_its_diff(tmp_path):
     assert run_scope(tmp_path, "pull_request", PYTHON_CHANGE, head_ref="") == ["python=true"]
 
 
-@pytest.mark.parametrize("files, frozen", [
-    (["pseudolife_memory/update_cli.py", "tests/test_update_cli.py"], True),
-    (["pseudolife_memory/web/static/index.html"], True),
-    (["frontend/dist/index.html"], False),
-    (["docs/pseudolife_memory_notes.md", "ops/tool.py"], False),
-    (["rust/daemon/src/main.rs", "pseudolife_memory/compose/docker-compose.yml"], True),
+@pytest.mark.parametrize("files", [
+    ["pseudolife_memory/update_cli.py", "tests/test_update_cli.py"],
+    ["pseudolife_memory/web/static/index.html"],
+    ["frontend/dist/index.html"],
+    ["docs/pseudolife_memory_notes.md", "ops/tool.py"],
+    ["rust/daemon/src/main.rs", "pseudolife_memory/compose/docker-compose.yml"],
 ], ids=["package", "retired-console-path", "console-build", "name-only", "release-cut"])
 @pytest.mark.parametrize("event", ["push", "merge_group"])
-def test_a_change_to_the_frozen_package_runs_its_tests_too(tmp_path, event, files, frozen):
-    # Only a freeze-exception change can touch the package; its lanes then
-    # collect the frozen files as well (ops/ci_tests.sh's --include-frozen).
-    out = run_scope(tmp_path, event, files)
-    assert "python=true" in out
-    assert ("include_frozen=true" in out) is frozen
+def test_a_change_to_the_frozen_package_runs_the_python_lanes(tmp_path, event, files):
+    # The frozen package's own tests were deleted (29 November 2026), so a
+    # change to it runs the same lanes as any other Python change.
+    assert run_scope(tmp_path, event, files) == ["python=true"]
 
 
-def test_a_batch_carrying_a_freeze_exception_runs_the_frozen_tests(tmp_path):
-    out = run_scope(tmp_path, "pull_request", ["pseudolife_memory/expose_cli.py"])
-    assert out == ["include_frozen=true", "python=true"]
+def test_a_batch_carrying_a_package_change_runs_the_python_lanes(tmp_path):
+    assert run_scope(tmp_path, "pull_request", ["pseudolife_memory/expose_cli.py"]) == ["python=true"]
 
 
-@pytest.mark.parametrize("weekly, frozen", [("true", True), ("", False)])
-def test_the_weekly_nightly_runs_the_frozen_tests(tmp_path, weekly, frozen):
-    out = run_scope(tmp_path, "schedule", [], weekly=weekly)
-    assert out == (["include_frozen=true", "python=true"] if frozen else ["python=true"])
-
-
-def test_the_weekly_run_is_sunday_and_never_reuses_the_push():
-    steps = {s.get("id"): s for s in load("ci.yml")["jobs"]["scope"]["steps"]}
-    assert '"$(date -u +%u)" = 7' in steps["weekly"]["run"]
-    assert steps["weekly"]["if"] == "github.event_name == 'schedule'"
-    assert steps["push"]["if"].endswith("&& steps.weekly.outputs.frozen != 'true'")
+def test_no_run_selects_frozen_tests():
+    # The weekly frozen run, the frozen switch and the release-cut mark left
+    # with the frozen test files; every nightly may reuse its push.
     jobs = load("ci.yml")["jobs"]
-    assert jobs["test"]["env"]["PSEUDOLIFE_CI_INCLUDE_FROZEN"] == "${{ needs.scope.outputs.include_frozen }}"
-    assert load("ci.yml")["jobs"]["scope"]["outputs"]["include_frozen"] == \
-        "${{ steps.scope.outputs.include_frozen }}"
+    steps = {s.get("id"): s for s in jobs["scope"]["steps"]}
+    assert "weekly" not in steps
+    assert steps["push"]["if"] == "github.event_name == 'schedule' && github.ref == 'refs/heads/master'"
+    assert not {"include_frozen", "cut"} & set(jobs["scope"]["outputs"])
+    assert "PSEUDOLIFE_CI_INCLUDE_FROZEN" not in jobs["test"]["env"]
 
 
 @pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch", "merge_group"])
 def test_only_pull_requests_read_the_head_ref(tmp_path, event):
     assert run_scope(tmp_path, event, PYTHON_CHANGE, head_ref="claude/some-change") == ["python=true"]
-
-
-@pytest.mark.parametrize("head_ref", ORDINARY_REFS)
-def test_a_release_cut_pull_request_marks_its_frozen_run(tmp_path, head_ref):
-    assert run_scope(tmp_path, "pull_request", PYTHON_CHANGE, head_ref=head_ref, cut="1") == [
-        "cut=true", "include_frozen=true", "python=false"]
-
-
-def test_a_failed_release_cut_check_keeps_the_fast_lanes(tmp_path):
-    assert run_scope(tmp_path, "pull_request", PYTHON_CHANGE, head_ref="claude/some-change",
-                     cut="crash") == ["python=false"]
-
-
-def test_a_batch_never_asks_the_release_cut_check(tmp_path):
-    # The stub records any call it was not expecting; a batch is classified
-    # by its diff alone, whatever the check would say.
-    assert run_scope(tmp_path, "pull_request", PYTHON_CHANGE, cut="1") == ["python=true"]
 
 
 BATCH_PASSED = "fromJSON(needs.scope.outputs.batch_passed || '[]')"
@@ -375,9 +335,7 @@ def test_the_fast_lanes_skip_every_suite_lane_and_keep_guards():
     assert "test-lite-linux" not in jobs
     for name in ("test", "test-lite-windows", "test-lite-macos"):
         assert jobs[name]["needs"] == "scope", name
-        # A release cut's own pull request runs `test` alone (scope's cut).
-        python = ("(needs.scope.outputs.python != 'false' || needs.scope.outputs.cut == 'true')" if name == "test"
-                  else "needs.scope.outputs.python != 'false'")
+        python = "needs.scope.outputs.python != 'false'"
         assert jobs[name]["if"] == ("${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && " + python + " "
                                     f"&& !contains({BATCH_PASSED}, '{name}') }}}}"), name
     assert jobs["guards"]["if"] == "needs.scope.outputs.python == 'false'"

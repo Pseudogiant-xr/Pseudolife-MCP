@@ -512,9 +512,8 @@ _CENSUS_IMPORTS = "EXTENSIONS = set()\ndef fetch_frozen_sources(root=None):\n   
 def docs_world(world, monkeypatch):
     # The disposable origin carries the same classifier as CI in production.
     files = {path: (ROOT / path).read_text(encoding="utf-8")
-             for path in (*integrate.DOCS_SCOPE_FILES, "tests/suite_classes.py")}
+             for path in integrate.DOCS_SCOPE_FILES}
     files.update({integrate.CENSUS: _CENSUS_IMPORTS, "tests/__init__.py": "",
-                  "tests/suite_classes.txt": "live test_docs.py\n",
                   "tests/test_docs.py": "def test_docs(): pass\n"})
     world.advance_master(files)
     _doc_targets(monkeypatch, ("tests/test_docs.py",))

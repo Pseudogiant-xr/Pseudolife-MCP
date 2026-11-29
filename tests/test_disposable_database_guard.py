@@ -546,8 +546,6 @@ _RETIRING_RESET_SITES = {
     ("evals/coordination_audit_volume.py", "measure"),
     ("tests/test_transfer_cli.py", "_bank"),
     ("tests/test_transfer_cli.py", "_truncate_all"),
-    ("tests/test_graph.py", "svc"),
-    ("tests/test_dream_ack_storage.py", "_truncate"),
 }
 
 

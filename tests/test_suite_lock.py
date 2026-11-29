@@ -171,16 +171,16 @@ def _config(args, *, cwd: Path = ROOT, worker: bool = False, **options):
     ([str(TESTS)], ROOT),
     (["."], ROOT),                     # an ancestor of tests/ covers it too
     ([str(TESTS)], TESTS),             # `pytest` from inside tests/
-    (["tests/test_bm25.py", "tests"], ROOT),
+    (["tests/test_changelog_fragments.py", "tests"], ROOT),
 ])
 def test_a_run_over_the_whole_tests_tree_is_full(args, cwd):
     assert suite_lock.is_full_run(args, cwd, TESTS)
 
 
 @pytest.mark.parametrize("args", [
-    ["tests/test_bm25.py"],
-    ["tests/test_bm25.py::test_idf_prefers_rare_terms"],
-    ["tests/test_bm25.py", "tests/test_graph.py"],
+    ["tests/test_changelog_fragments.py"],
+    ["tests/test_changelog_fragments.py::test_readme_explains_the_convention"],
+    ["tests/test_changelog_fragments.py", "tests/test_atlas_currency.py"],
     [str(ROOT / "evals")],
 ])
 def test_a_run_over_named_files_is_targeted(args):
@@ -312,7 +312,7 @@ def test_off_bypasses_a_held_lock(held):
 def test_a_targeted_run_ignores_a_held_lock(held):
     environ = {"PSEUDOLIFE_SUITE_LOCK_DIR": str(held.dir),
                "PSEUDOLIFE_SUITE_LOCK": "fail"}
-    for config in (_config(["tests/test_bm25.py"]),
+    for config in (_config(["tests/test_changelog_fragments.py"]),
                    _config(["tests"], keyword="graph"),
                    _config(["tests"], collectonly=True)):
         assert suite_lock.take_for_session(config, environ, TESTS) is None
@@ -333,7 +333,7 @@ def test_session_kind_classifies_what_the_lock_sees():
     assert kind(_config(["tests"]), {"PSEUDOLIFE_SUITE_LOCK": "off"}, TESTS) == "off"
     assert kind(_config(["tests"]), {"GITHUB_ACTIONS": "true"}, TESTS) == "off"
     assert kind(_config(["tests"]), {}, TESTS) == "full"
-    assert kind(_config(["tests/test_bm25.py"]), {}, TESTS) == "targeted"
+    assert kind(_config(["tests/test_changelog_fragments.py"]), {}, TESTS) == "targeted"
     assert kind(_config(["tests"], keyword="graph"), {}, TESTS) == "targeted"
     with pytest.raises(ValueError):
         kind(_config(["tests"]), {"PSEUDOLIFE_SUITE_LOCK": "maybe"}, TESTS)
@@ -344,7 +344,7 @@ def test_session_kind_classifies_what_the_lock_sees():
     (_config([str(TESTS)]), True),
     (_config(["tests"], keyword="not slow"), True),     # excludes only: still the whole suite
     (_config(["tests"], markexpr="not real_model"), True),
-    (_config(["tests/test_bm25.py"]), False),          # a targeted run is fine
+    (_config(["tests/test_changelog_fragments.py"]), False),          # a targeted run is fine
     (_config(["tests"], keyword="graph"), False),
     (_config(["tests"], collectonly=True), False),
     (_config(["tests"], worker=True), False),          # its controller decided
@@ -399,7 +399,7 @@ def test_the_preflight_runs_for_gated_runs_only_and_before_the_lock(tmp_path):
     def record(kind: str) -> None:
         seen.append(kind)
 
-    assert suite_lock.take_for_session(_config(["tests/test_bm25.py"]), environ, TESTS,
+    assert suite_lock.take_for_session(_config(["tests/test_changelog_fragments.py"]), environ, TESTS,
                                        preflight=record) is None
     assert suite_lock.take_for_session(_config(["tests"], worker=True), environ, TESTS,
                                        preflight=record) is None
@@ -507,7 +507,7 @@ def test_a_bad_mode_is_a_usage_error_even_for_a_targeted_run(tmp_path):
     environ = {"PSEUDOLIFE_SUITE_LOCK_DIR": str(tmp_path),
                "PSEUDOLIFE_SUITE_LOCK": "sometimes"}
     with pytest.raises(pytest.UsageError, match="PSEUDOLIFE_SUITE_LOCK"):
-        suite_lock.take_for_session(_config(["tests/test_bm25.py"]), environ, TESTS)
+        suite_lock.take_for_session(_config(["tests/test_changelog_fragments.py"]), environ, TESTS)
 
 
 # --- two processes ----------------------------------------------------------
@@ -1274,8 +1274,6 @@ def _copy_of_the_checkout(dest: Path) -> Path:
     for path in TESTS.glob("*.py"):
         if not path.name.startswith("test_"):
             shutil.copy2(path, dest / "tests" / path.name)
-    # The frozen/live classification conftest reads at load (tests/suite_classes.py).
-    shutil.copy2(TESTS / "suite_classes.txt", dest / "tests" / "suite_classes.txt")
     shutil.copy2(ROOT / "pyproject.toml", dest / "pyproject.toml")
     return dest
 
@@ -2388,7 +2386,7 @@ def test_the_mirror_is_built_only_for_a_run_that_takes_the_lock(held):
     def factory():
         raise AssertionError("a targeted run built the board mirror")
 
-    assert suite_lock.take_for_session(_config(["tests/test_bm25.py"]), environ, TESTS,
+    assert suite_lock.take_for_session(_config(["tests/test_changelog_fragments.py"]), environ, TESTS,
                                        mirror=factory) is None
     built = []
     with pytest.raises(pytest.UsageError):  # full, and refused: the factory ran first

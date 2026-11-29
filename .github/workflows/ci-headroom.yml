@@ -17,8 +17,7 @@ name: CI headroom
 
 on:
   schedule:
-    # 20:41 UTC: 07:41 AEDT, after the 02:17 AEDT nightly and its weekly
-    # frozen-inclusive suite have finished.
+    # 20:41 UTC: 07:41 AEDT, after the 02:17 AEDT nightly has finished.
     - cron: "41 20 * * *"
   workflow_dispatch:
     inputs:

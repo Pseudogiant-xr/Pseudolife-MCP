@@ -61,7 +61,7 @@ def test_recovery_cell_reopens_identity_and_checks_mail_lease_and_mixed_search(t
     """The scripted HTTP fixture checks the replay oracle, not PG durability."""
     import httpx
     from evals.coordination_bench import run_recovery_cell
-    from tests.test_coordination_adapter import FakeDaemon
+    from tests.coordination_helpers import FakeDaemon
 
     daemon = FakeDaemon()
     state = {"acked": False, "sends": 0, "searches": 0, "leases": 0}
