@@ -889,9 +889,9 @@ For an important document, do both: distil the key facts into memory *and*
 `document_ingest` the file itself.
 
 > **Scope of the server-side parser.** Extraction is intentionally minimal:
-> the embedded text layer only, via Chromium's PDFium (`pypdfium2`,
-> installed by default and copyleft-free; `pypdf` is the fallback when it
-> cannot be imported). There is **no OCR** — a scanned, image-only PDF ingests
+> the embedded text layer only, via Chromium's PDFium, which the daemon
+> provisions (the Docker image ships it). There is no fallback parser: if PDFium cannot load, a PDF ingest
+> is refused as `pdf_engine_unavailable`. There is **no OCR** — a scanned, image-only PDF ingests
 > as empty text; have the agent read it and store the distillate instead.
 > Paths resolve on the **server's** filesystem, and `document_ingest` reads
 > only from its **documents directories**: with the Docker install, copy the
@@ -909,7 +909,10 @@ For an important document, do both: distil the key facts into memory *and*
 > `not_a_regular_file`, naming what the path is, and a larger file as
 > `document_too_large`, with its size and the cap, before anything is read;
 > split such a document or ingest the part you need. A file that grows past
-> the cap while it is read is refused the same way.
+> the cap while it is read is refused the same way. A PDF with more than
+> 10,000 pages, or whose extracted text passes 64 MiB, is refused
+> (`Failed to read PDF: …; split it into smaller files`) rather than
+> truncated, even when the file itself is under the cap.
 
 ## Sense of time + multi-writer attribution (schema v11)
 

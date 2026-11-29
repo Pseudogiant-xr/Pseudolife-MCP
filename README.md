@@ -675,7 +675,7 @@ An updater older than 0.26.0 does not move a host that chose the Python
 daemon: it stops at the pull of a Python image 0.26.0 does not publish,
 with nothing changed. Run
 `pseudolife-mcp update --clients-only && pseudolife-mcp update` there; the
-first command installs the 0.26.0 updater. A machine that keeps the Python
+first command installs a 0.26.0 or later updater. A machine that keeps the Python
 client (and so its frozen updater) runs `pseudolife-mcp update --engine rust`
 instead
 ([Daemon engine](docs/guide/install-and-move.md)).
