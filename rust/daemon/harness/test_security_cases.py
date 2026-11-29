@@ -97,9 +97,32 @@ def test_remote_refuses_unsupported_artifact_before_bank_or_listener(tmp_path, n
 def test_release_artifacts_have_no_loopback_bind_override(tmp_path, name, expected_exit, stdout):
     candidate = os.environ.get(name)
     if not candidate:
+        # The batch's cli-store step sets the switch: there these cases are
+        # the only release-build check of the loopback bind override.
+        if os.environ.get("PL_SECURITY_RELEASE_REQUIRED") == "1":
+            pytest.fail(f"{name} is unset, but PL_SECURITY_RELEASE_REQUIRED=1 needs both release artifacts")
         pytest.skip("requires an explicitly selected release artifact")
     env = run.daemons.base_env(tmp_path, {"PSEUDOLIFE_DAEMON_HARNESS_CAPABILITIES": "1",
                                         "PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND": "1"})
     result = subprocess.run([candidate], env=env, capture_output=True, timeout=10)
     assert result.returncode == expected_exit
     assert result.stdout == stdout
+    # The bind decision itself, with the switch set: a trusted wildcard bind
+    # passes every startup guard and reaches the listener step, whose refusal
+    # of port 70000 names the host it would bind (after the override, unlike
+    # the trust-bind line). The database address is a closed local port the
+    # daemon never reaches before that step, so no listener and no bank.
+    (tmp_path / "data").mkdir(exist_ok=True)
+    env = run.daemons.base_env(tmp_path, {
+        "PSEUDOLIFE_MCP_HOST": "0.0.0.0",
+        "PSEUDOLIFE_MCP_TRUST_BIND": "1",
+        "PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND": "1",
+        "PSEUDOLIFE_MCP_PORT": "70000",
+        "PSEUDOLIFE_MCP_DATABASE_URL": "postgresql://nobody:nothing@127.0.0.1:9/pl_security_none",
+        "PSEUDOLIFE_RELEASE_CHECK": "0",
+    })
+    result = subprocess.run([candidate], env=env, capture_output=True, timeout=60)
+    stderr = result.stderr.decode("utf-8", "replace")
+    assert result.returncode == 1, stderr
+    assert "bind 0.0.0.0:70000: port out of range" in stderr, stderr
+    assert "bind 127.0.0.1:" not in stderr, stderr

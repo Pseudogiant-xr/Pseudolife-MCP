@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "3039b3dcb50a0f42",
+  "fingerprint": "7a88019e7049c8ed",
+  "reason": "One environment assignment added to the cli-store shard's Daemon security admission golden step (PL_SECURITY_RELEASE_REQUIRED=1, so the release-artifact cases fail instead of skipping when a binary is missing); each of those two cases runs the release daemon once more to its listener-step refusal of port 70000, under a second on a release build. No step, job or shard added; measured minutes hold."
+}
