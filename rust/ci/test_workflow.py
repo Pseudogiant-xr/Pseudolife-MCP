@@ -1374,8 +1374,9 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
     assert upload["with"]["if-no-files-found"] == "error"
 
 
-# The image job's steps that only read files: they run on every event,
-# ordinary pull requests included, because they run nowhere else.
+# The image job's steps that build no image from this tree (the contract
+# tests may still start stock containers when Docker works): they run on
+# every event, ordinary pull requests included, because they run nowhere else.
 IMAGE_STATIC_STEPS = ("actions/checkout@v4", "actions/setup-python@v5",
                       "Select changed image inputs", "Check the opt-in container contract")
 IMAGE_GATE = "steps.image-inputs.outputs.needed == 'true'"
@@ -1417,10 +1418,13 @@ def test_ordinary_pull_requests_keep_only_the_static_image_steps():
     steps = jobs["daemon-image"]["steps"]
     assert [image_step_label(s) for s in steps[:len(IMAGE_STATIC_STEPS)]] == list(IMAGE_STATIC_STEPS)
     assert image_steps_outside_the_gate(steps) == []
-    # The decision is one place, the Rust job's own ordinary-PR signal.
+    # The decision is one place: the Rust job's own ordinary-PR signal, and
+    # only from a scope job that succeeded (a failed one may still publish
+    # `full`).
     inputs = next(s for s in steps if s.get("id") == "image-inputs")
     precheck = next(s for s in jobs["rust"]["steps"] if s.get("id") == "precheck")
-    assert inputs["env"]["ORDINARY_PR"] == "${{ " + precheck["if"] + " }}"
+    expression = precheck["if"] + " && needs.scope.result == 'success'"
+    assert inputs["env"]["ORDINARY_PR"] == "${{ " + expression + " }}"
     require_command(commands(inputs["run"]), ("python", "rust/daemon/container_inputs.py"),
                     ("--base", "--head", "--ordinary-pr", "--github-output"))
     assert '--ordinary-pr "$ORDINARY_PR"' in inputs["run"]
@@ -1429,21 +1433,24 @@ def test_ordinary_pull_requests_keep_only_the_static_image_steps():
         from container_inputs import builds_image
     finally:
         sys.path.pop(0)
-    # (event, scope's `full`) -> builds when the image inputs changed. A
-    # failed scope job leaves `full` empty, and that builds.
-    expression = precheck["if"]
-    for event, full, builds in (("pull_request", "false", False),
-                                ("pull_request", "true", True),
-                                ("pull_request", "", True),
-                                ("merge_group", "true", True),
-                                ("push", "true", True),
-                                ("push", "", True),
-                                ("schedule", "true", True),
-                                ("workflow_dispatch", "true", True)):
-        ordinary = github_expression(expression, {"github.event_name": event,
-                                                  "needs.scope.outputs.full": full})
-        assert builds_image(True, ordinary) is builds, (event, full)
-        assert builds_image(False, ordinary) is False, (event, full)
+    # (event, scope's `full`, scope's result) -> builds when the image inputs
+    # changed, evaluating the workflow's own expression.
+    rendered = inputs["env"]["ORDINARY_PR"].removeprefix("${{ ").removesuffix(" }}")
+    for event, full, result, builds in (("pull_request", "false", "success", False),
+                                        ("pull_request", "false", "failure", True),
+                                        ("pull_request", "", "failure", True),
+                                        ("pull_request", "true", "success", True),
+                                        ("pull_request", "", "success", True),
+                                        ("merge_group", "true", "success", True),
+                                        ("push", "true", "success", True),
+                                        ("push", "", "failure", True),
+                                        ("schedule", "true", "success", True),
+                                        ("workflow_dispatch", "true", "success", True)):
+        ordinary = github_expression(rendered, {"github.event_name": event,
+                                                "needs.scope.outputs.full": full,
+                                                "needs.scope.result": result})
+        assert builds_image(True, ordinary) is builds, (event, full, result)
+        assert builds_image(False, ordinary) is False, (event, full, result)
 
 
 @pytest.mark.parametrize("mutation", ["drop a build gate", "gate a static step", "ungate the upload"])
