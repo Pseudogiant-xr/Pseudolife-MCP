@@ -616,8 +616,8 @@ layout is off PATH and rotates on auto-update — the shim re-resolves the
 newest at every start).
 
 Extraction quality: the `terra` and `luna` ladder rungs
-(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna`, first measured
-2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
+(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
 ceiling rungs on the extraction bench — see the ceiling-probe table in
 `evals/README.md` for the numbers and the single-run caveats. (The shim
 is also live-verified — smoke-tested 2026-08-31 against codex-cli
@@ -839,7 +839,8 @@ length target is `digest_target_chars` (default 1,200 — re-targeted from
 zero-start cursor backfills all history, `digest_max_per_cycle` (default
 4) episodes per dream pass. Default-off: enablement gates on a human
 review of what the configured extractor actually writes —
-`evals/digest_sidecar_probe.py` generates that evidence.
+`evals/digest_sidecar_probe.py` generated that evidence on the frozen Python
+engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 

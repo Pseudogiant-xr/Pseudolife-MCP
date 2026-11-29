@@ -330,8 +330,9 @@ every session start, so no restart is needed:
 docker cp examples/hook-instructions.md pseudolife-mcp-daemon:/data/hook-instructions.md
 ```
 
-`evals/coordination_checkin_bench.py` measures whether the text moves the
-send/no-send decision (see `evals/README.md`). Optional
+`evals/coordination_checkin_bench.py` measured whether the text moves the
+send/no-send decision on the frozen Python engine (see `evals/README.md`; it
+was deleted on 29 November 2026 with the other frozen Python evals). Optional
 `PSEUDOLIFE_AGENT_LABEL`, `PSEUDOLIFE_AGENT_PROJECT` and `PSEUDOLIFE_AGENT_TASK`
 provide explicit display and relevance fields. For clients other than Codex,
 set `PSEUDOLIFE_AGENT_STATE` to a
@@ -2128,6 +2129,10 @@ the 2026-09-23/24 fifteen-session trial's board export it refused none of the
 tasks and episodes of its 26 agents.
 
 ### Coordination report
+
+Historical: `evals/coordination_report.py` ran on the frozen Python package
+and was deleted on 29 November 2026 with the other frozen Python evals. The commands below no longer run;
+the committed baseline stays as its evidence.
 
 `evals/coordination_report.py` turns a board record into an aggregate-only
 report, the measure a coordination change is judged by: a change should beat
@@ -5531,7 +5536,7 @@ The milestones:
 
 Later additions that write into these tables without new DDL are listed with the feature that added them rather than as schema milestones: `memory_outcome(used_ids=[...])` (2026-09-05; every in-window serving event credited since 2026-09-08) labels served entries under `used_via="outcome"` — see the memory-model guide.
 
-After running the entity-kind backfill (`evals/apply_entity_kinds.py --apply`), the daemon must be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
+The entity-kind backfill (`evals/apply_entity_kinds.py`, deleted on 29 November 2026 with the other frozen Python evals) applied to banks it already ran on. After running it (`evals/apply_entity_kinds.py --apply`), the daemon must be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
 
 A kind you set by hand is locked against later classifier runs — `evals/apply_entity_kinds.py --apply` overlays the model's labels onto the existing table rather than replacing it, so a deliberate marking is never reverted by a re-apply. The R@10 figures behind the v25 swap, and the rest of the shootout, are in [Benchmarks — embedding backbone](benchmarks.md#embedding-backbone--chosen-on-our-own-corpus).
 

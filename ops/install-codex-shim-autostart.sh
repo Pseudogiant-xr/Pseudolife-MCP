@@ -17,9 +17,9 @@
 #
 # The shim wraps the ChatGPT-plan `codex` CLI as an OpenAI-compatible endpoint
 # for the daemon's dream pass. Requires a signed-in CLI (`codex login`).
-# Extraction quality is UNMEASURED for Codex-served models — run
-# `evals/_python_ladder_sweep.py --rung terra` before trusting one with
-# consolidation. No --prompt-file on purpose: the v2 extraction-prompt
+# Extraction quality is UNMEASURED for Codex-served models — run the
+# extractor ladder (`evals/ladder_sweep.py` with the shim as its extractor)
+# before trusting one with consolidation. No --prompt-file on purpose: the v2 extraction-prompt
 # override is Sonnet-tuned, so the codex shim runs the production prompt
 # until a ladder run measures a Codex variant.
 #

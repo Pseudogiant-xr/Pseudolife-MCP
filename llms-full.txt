@@ -3504,8 +3504,8 @@ budget for hop-discovered support so it isn't purely a copy of the flat
 seed search. With `verbose=False` (the default), `texts` are also
 truncated to a preview length; `verbose=True` returns full text (though
 the same entity/edge/text counts and per-entity fact cap still apply).
-A reproducible in-tree probe (`evals/recall_cap_probe.py`, no DB/daemon
-needed) exercises this same capping path on a synthetic 41-entity/40-edge
+A probe on the frozen Python engine (`evals/recall_cap_probe.py`, no
+DB/daemon needed, since deleted) exercised this same capping path on a synthetic 41-entity/40-edge
 fixture graph and recorded a 24.5 KB → 3.8 KB (84.4%) reduction with
 deep-hop entities still present in the result
 (`evals/results/recall-cap-186-payload-probe.json`) — a different, smaller
@@ -4185,8 +4185,8 @@ layout is off PATH and rotates on auto-update — the shim re-resolves the
 newest at every start).
 
 Extraction quality: the `terra` and `luna` ladder rungs
-(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna`, first measured
-2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
+(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
 ceiling rungs on the extraction bench — see the ceiling-probe table in
 `evals/README.md` for the numbers and the single-run caveats. (The shim
 is also live-verified — smoke-tested 2026-08-31 against codex-cli
@@ -4408,7 +4408,8 @@ length target is `digest_target_chars` (default 1,200 — re-targeted from
 zero-start cursor backfills all history, `digest_max_per_cycle` (default
 4) episodes per dream pass. Default-off: enablement gates on a human
 review of what the configured extractor actually writes —
-`evals/digest_sidecar_probe.py` generates that evidence.
+`evals/digest_sidecar_probe.py` generated that evidence on the frozen Python
+engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
@@ -5695,8 +5696,9 @@ every session start, so no restart is needed:
 docker cp examples/hook-instructions.md pseudolife-mcp-daemon:/data/hook-instructions.md
 ```
 
-`evals/coordination_checkin_bench.py` measures whether the text moves the
-send/no-send decision (see `evals/README.md`). Optional
+`evals/coordination_checkin_bench.py` measured whether the text moves the
+send/no-send decision on the frozen Python engine (see `evals/README.md`; it
+was deleted on 29 November 2026 with the other frozen Python evals). Optional
 `PSEUDOLIFE_AGENT_LABEL`, `PSEUDOLIFE_AGENT_PROJECT` and `PSEUDOLIFE_AGENT_TASK`
 provide explicit display and relevance fields. For clients other than Codex,
 set `PSEUDOLIFE_AGENT_STATE` to a
@@ -7493,6 +7495,10 @@ the 2026-09-23/24 fifteen-session trial's board export it refused none of the
 tasks and episodes of its 26 agents.
 
 ### Coordination report
+
+Historical: `evals/coordination_report.py` ran on the frozen Python package
+and was deleted on 29 November 2026 with the other frozen Python evals. The commands below no longer run;
+the committed baseline stays as its evidence.
 
 `evals/coordination_report.py` turns a board record into an aggregate-only
 report, the measure a coordination change is judged by: a change should beat
@@ -10896,7 +10902,7 @@ The milestones:
 
 Later additions that write into these tables without new DDL are listed with the feature that added them rather than as schema milestones: `memory_outcome(used_ids=[...])` (2026-09-05; every in-window serving event credited since 2026-09-08) labels served entries under `used_via="outcome"` — see the memory-model guide.
 
-After running the entity-kind backfill (`evals/apply_entity_kinds.py --apply`), the daemon must be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
+The entity-kind backfill (`evals/apply_entity_kinds.py`, deleted on 29 November 2026 with the other frozen Python evals) applied to banks it already ran on. After running it (`evals/apply_entity_kinds.py --apply`), the daemon must be restarted for inference to take effect — it caches the entity-kind map for the life of its process.
 
 A kind you set by hand is locked against later classifier runs — `evals/apply_entity_kinds.py --apply` overlays the model's labels onto the existing table rather than replacing it, so a deliberate marking is never reverted by a re-apply. The R@10 figures behind the v25 swap, and the rest of the shootout, are in [Benchmarks — embedding backbone](benchmarks.md#embedding-backbone--chosen-on-our-own-corpus).
 
@@ -12472,10 +12478,11 @@ judging behavior. The Rust regression gate's first measured baseline,
 
 ## Commands in evals/README.md that changed
 
-These examples preserve historical entry points while the Python package
-and its fixtures are present.
+These historical lines ran the frozen Python ladder, which was deleted on
+29 November 2026 with the other frozen Python benches. The last column
+records the frozen entry point each one used; none of them runs now.
 
-| Historical line | Behavior of the Rust entry point | Frozen entry point |
+| Historical line | Behavior of the Rust entry point | Frozen entry point (deleted) |
 | --- | --- | --- |
 | `ladder_sweep.py --list` | Uses explicit extractor settings and has no rung catalogue. | `python evals/_python_ladder_sweep.py --list` |
 | `ladder_sweep.py --rung naive-rag` | Writes a raw control to `--out` using explicit daemon inputs. | `python evals/_python_ladder_sweep.py --rung naive-rag` |

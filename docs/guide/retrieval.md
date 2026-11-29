@@ -405,8 +405,8 @@ budget for hop-discovered support so it isn't purely a copy of the flat
 seed search. With `verbose=False` (the default), `texts` are also
 truncated to a preview length; `verbose=True` returns full text (though
 the same entity/edge/text counts and per-entity fact cap still apply).
-A reproducible in-tree probe (`evals/recall_cap_probe.py`, no DB/daemon
-needed) exercises this same capping path on a synthetic 41-entity/40-edge
+A probe on the frozen Python engine (`evals/recall_cap_probe.py`, no
+DB/daemon needed, since deleted) exercised this same capping path on a synthetic 41-entity/40-edge
 fixture graph and recorded a 24.5 KB → 3.8 KB (84.4%) reduction with
 deep-hop entities still present in the result
 (`evals/results/recall-cap-186-payload-probe.json`) — a different, smaller

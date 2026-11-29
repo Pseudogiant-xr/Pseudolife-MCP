@@ -185,8 +185,9 @@ require a verdict instead. The review-queue proposals (`merge_proposed`,
 
 ## 3. Step C — settle candidates (this session)
 Judge each `candidate` from its `src_snippets`/`dst_snippets` (dispatch
-subagents for large batches — reuse the
-`evals/relation_extraction_bench.py --emit-prompts` prompt shape):
+subagents for large batches — reuse the prompt shape the frozen
+`evals/relation_extraction_bench.py --emit-prompts` printed, before that
+bench was deleted with the other frozen Python evals on 29 November 2026):
 - **Related** → collect `[{src, relation, dst, similarity, rationale}]` and call
   `memory_graph_review(action="propose", proposals=...)`. The gate
   (edge_confidence + is_hard_type_violation) drops junk automatically.
