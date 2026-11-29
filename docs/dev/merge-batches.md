@@ -18,7 +18,8 @@ Each change waits for hosted CI once, on its batch:
   `frontend`; the `test` job and the lite OS lanes are skipped. In
   `rust.yml`: `Scope`, the `Rust` job (format, clippy, builds, nextest and
   the selected early parity replay described below),
-  the disposable-image check and the `Parity` gate; the candidate, harness
+  the disposable-image job's static checks and the `Parity` gate (the image
+  is built and run on batches, other pushes and nightly); the candidate, harness
   candidate and fixtures builds and the parity matrix are skipped. Both `scope` jobs decide this from
   `github.head_ref` (an absent one runs everything), whatever the pull
   request changes; only one whose diff is empty or cannot be read runs as

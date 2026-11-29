@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "0c0adfbcb5b53ced",
+  "fingerprint": "fcdbce7da6759f02",
+  "reason": "An ordinary pull request (any head branch but integrate/*) now runs only the job's static steps (checkout, Python setup, container_inputs.py and test_container.py); the build, offline CLI check, model cache, inference proof, cold-restart model proof and artifact upload run only on batches, master pushes, the nightly and manual CI, with the same commands as before. The batch-path cost this budget prices (5.4 min) is unchanged. The ordinary_pr profile's 9.1 min for this job (runs 41925000221, 41933884256) now overstates an ordinary pull request, which should take about the static steps' share; re-measure it from two ordinary pull request runs after merge."
+}

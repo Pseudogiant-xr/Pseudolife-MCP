@@ -1571,11 +1571,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # An ordinary pull request (any head branch but integrate/*) runs only
+      # the two static steps here, which run nowhere else; its batch, master
+      # pushes, the nightly and manual CI build and run the image. Over the
+      # 600 rust.yml runs of 19-30 November 2026 (every attempt), no image
+      # job failed: 242 ordinary-PR builds took a median 9.3 minutes, a job
+      # whose build was skipped 0.52. A failed scope job leaves `full` empty,
+      # so the image is built.
       - name: Select changed image inputs
         id: image-inputs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: python rust/daemon/container_inputs.py --base "$BASE_SHA" --head "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+          ORDINARY_PR: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' }}
+        run: python rust/daemon/container_inputs.py --base "$BASE_SHA" --head "$GITHUB_SHA" --ordinary-pr "$ORDINARY_PR" --github-output "$GITHUB_OUTPUT"
       - name: Check the opt-in container contract
         run: python rust/daemon/test_container.py
       - name: Build the CPU image without publishing
