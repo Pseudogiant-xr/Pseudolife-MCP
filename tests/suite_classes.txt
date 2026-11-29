@@ -150,10 +150,8 @@ live test_installer_unattended.py
 live test_installer_unattended_native.py
 live test_integrate_script.py
 live test_integrate_snapshot_admission.py
-live test_judge_ladder_caution.py
 live test_label_pair.py
 live test_ladder_pair_compare.py
-live test_ladder_replicate.py
 live test_leak_check.py
 live test_lease_cli.py
 live test_lease_cli_board.py

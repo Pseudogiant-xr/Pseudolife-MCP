@@ -1192,11 +1192,13 @@ The optional orphan sweep, once enabled, deletes week-old entities that carry no
 evidence and no mention at all (`orphan_sweep`, off by default, at most
 `orphan_max_per_apply` per pass: it is the one destructive switch that
 would fire on the first apply after an upgrade). Which models
-judge reliably is measured, not assumed: `evals/judge_ladder.py` scores the
+judge reliably is measured, not assumed: `evals/judge_ladder.py` scored the
 merge judge against ratified triage verdicts
 (`evals/results/judge-ladder-20260816.json`) and `evals/queue_judge_ladder.py`
-scores every queue's judge against the 2026-09-02 blind-panel set
+scored every queue's judge against the 2026-09-02 blind-panel set
 (`evals/results/queue-judge-panel-20260902.json`), simulating each auto gate.
+Both ran the frozen Python judge path and were deleted with the other frozen
+Python evals on 29 November 2026; their artifacts stay as the evidence.
 The measured merge-judge configuration (2026-09-29) is `judge_url` pointing
 at a Claude CLI shim, `judge_model: claude-opus-5-5`,
 `judge_second_model: claude-sonnet-5-5` and `judge_mode: auto-reject`: on

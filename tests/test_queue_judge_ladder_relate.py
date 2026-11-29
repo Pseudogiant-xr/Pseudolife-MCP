@@ -7,22 +7,11 @@ a split. Pure over synthetic votes; no model, no evidence pack.
 """
 from __future__ import annotations
 
-from evals import judge_ladder as JL
 from evals import merge_relate_gates as MG
 
 
 def _v(verdict, conf, relation=None):
     return {"verdict": verdict, "confidence": conf, "relation": relation}
-
-
-def test_judge_ladder_replicate_maps_relate_to_reject():
-    class _Ex:
-        def judge_merges(self, proposals):
-            return [{"n": 1, "verdict": "relate", "confidence": 0.9,
-                     "relation": "uses", "note": ""}]
-    rows = [{"from": {"display": "a"}, "into": {"display": "b"},
-             "reason": "t", "score": 0.9, "label": "reject"}]
-    assert JL.run_replicate(_Ex(), rows, batch=8) == [("reject", 0.9)]
 
 
 def _arm(name, votes_by_id, labels):
