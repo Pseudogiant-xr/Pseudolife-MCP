@@ -93,8 +93,8 @@ each exists because it was violated at least once.
     replay them and no PR, batch, push or nightly job compares against a
     live Python oracle, so a change that moves a golden on purpose updates
     it in the same PR and says so (read `rust/cli_harness/README.md`
-    "Goldens after the freeze" first, because `--record-candidate` is the
-    only recorder and it rewrites only this platform's golden).
+    "Goldens after the freeze" first, because `--record-candidate` records
+    only this platform's golden).
 
 ## Install and update experience
 

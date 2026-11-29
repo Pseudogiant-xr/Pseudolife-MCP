@@ -128,3 +128,30 @@ def test_foreign_decisions_change_no_scenario_check(bank):
     after = answers()
     moved = [name for (name, _), b, a in zip(checks, before, after) if b != a]
     assert moved == [], f"checks that read decisions they did not make: {sorted(set(moved))}"
+
+
+class _BeforeTemplate(Exception):
+    """Raised by a stand-in prepare_template: the live run got past its refusals."""
+
+
+@pytest.mark.parametrize("documents", [True, False])
+def test_a_live_documents_scenario_is_refused_before_any_bank_work(monkeypatch, documents):
+    # Documents scenarios compared with, and recorded from, the frozen Python
+    # daemon's parser, which left with the Python oracle; a live run of one
+    # is refused before a template or daemon is made. Any other scenario
+    # (the near miss) still reaches its template.
+    import w2e_documents
+
+    def template(*args, **kwargs):
+        raise _BeforeTemplate
+    monkeypatch.setattr(w2e, "prepare_template", template)
+    if documents:
+        name = next(iter(w2e_documents.SCENARIOS))
+    else:
+        name = next(n for n, s in w2e.SCENARIOS.items()
+                    if n not in w2e_documents.SCENARIOS and not s.get("clean_stop"))
+    expected = SystemExit if documents else _BeforeTemplate
+    with pytest.raises(expected) as raised:
+        w2e._run_live(name, {}, "t", Path("rust-bin"), Path("root"), False, {}, None, [], {})
+    if documents:
+        assert "retired with the Python oracle" in str(raised.value)

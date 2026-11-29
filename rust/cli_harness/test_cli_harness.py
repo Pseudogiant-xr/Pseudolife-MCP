@@ -284,7 +284,7 @@ def test_invalid_acl_golden_cannot_be_replayed(monkeypatch, acl):
         raise AssertionError("invalid golden must be refused before an arm runs")
     monkeypatch.setattr(core, "run_arm", unexpected_run)
     with pytest.raises(SystemExit, match="refusing golden"):
-        runner.run_row("test_login", [core.Case("probe", [])], None, object(),
+        runner.run_row("test_login", [core.Case("probe", [])], object(),
                        {"cases": {"probe": obs(db={"file_acl": acl})}}, False)
 
 
@@ -1459,6 +1459,17 @@ def test_verifier_echo_rule_meets_the_recorded_token():
     assert compare.diff(golden, obs(exit=1, stdout=b"PASSWORD '" + _SCRAM[:-2] + b"'\n"), rule)
 
 
+def _empty_goldens(tmp_path, *rows):
+    """A golden directory holding an empty golden for each of ``rows``, so
+    --golden reads them; the tests replace run_row, so no case runs."""
+    import json  # noqa: PLC0415
+    goldens = tmp_path / "goldens"
+    goldens.mkdir()
+    for row in rows:
+        (goldens / f"{row}.{core.PLATFORM}.json").write_text(json.dumps({"cases": {}}), encoding="utf-8")
+    return goldens
+
+
 def test_summary_keeps_completed_rows_when_a_later_row_crashes(tmp_path, monkeypatch):
     import json  # noqa: PLC0415
     from cli_harness import runner  # noqa: PLC0415
@@ -1471,14 +1482,17 @@ def test_summary_keeps_completed_rows_when_a_later_row_crashes(tmp_path, monkeyp
         return {"case": {"status": "match"}}
 
     monkeypatch.setattr(runner, "run_row", run_row)
-    out = tmp_path / "summary.json"
+    monkeypatch.setattr(runner, "GOLDENS", runner.GOLDENS)
+    goldens = _empty_goldens(tmp_path, "first", "second")
+    out = tmp_path / "out" / "summary.json"
+    out.parent.mkdir()
     with pytest.raises(RuntimeError, match="row crashed"):
-        runner.main(["--row", "first", "--row", "second", "--candidate", sys.executable,
-                     "--out", str(out)])
+        runner.main(["--row", "first", "--row", "second", "--golden", "--golden-dir", str(goldens),
+                     "--candidate", sys.executable, "--out", str(out)])
     summary = json.loads(out.read_text(encoding="utf-8"))
     assert summary["complete"] is False and list(summary["rows"]) == ["first"]
     assert summary["rows"]["first"]["results"] == {"case": {"status": "match"}}
-    assert [p.name for p in tmp_path.iterdir()] == ["summary.json"]
+    assert [p.name for p in out.parent.iterdir()] == ["summary.json"]
 
 
 def test_summary_keeps_rows_that_share_a_parity_id(tmp_path, monkeypatch):
@@ -1487,9 +1501,11 @@ def test_summary_keeps_rows_that_share_a_parity_id(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.rows, "ROWS", {"invite": "CLI-PAIRING", "pair": "CLI-PAIRING"})
     monkeypatch.setattr(runner.rows, "load", lambda row: [])
     monkeypatch.setattr(runner, "run_row", lambda row, *a: {f"{row}-case": {"status": "match"}})
+    monkeypatch.setattr(runner, "GOLDENS", runner.GOLDENS)
+    goldens = _empty_goldens(tmp_path, "invite", "pair")
     out = tmp_path / "summary.json"
-    assert runner.main(["--row", "invite", "--row", "pair", "--candidate", sys.executable,
-                        "--out", str(out)]) == 0
+    assert runner.main(["--row", "invite", "--row", "pair", "--golden", "--golden-dir", str(goldens),
+                        "--candidate", sys.executable, "--out", str(out)]) == 0
     summary = json.loads(out.read_text(encoding="utf-8"))["rows"]
     assert set(summary) == {"invite", "pair"}
     assert summary["invite"]["parity"] == summary["pair"]["parity"] == "CLI-PAIRING"

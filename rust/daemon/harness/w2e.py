@@ -6777,7 +6777,7 @@ def _run_live(name: str, scn: dict, tag: str, binary: Path, root: Path, record: 
             raise ValueError("clean-exit scenarios use native contract checks; omit --record")
         return run_clean_lifecycle(name, scn, tag, binary, root, owned, mutant)
     if name in w2e_documents.SCENARIOS:
-        w2e_documents.require_document_pdfium()
+        w2e_documents.refuse_live_documents()
     template = prepare_template(scn, tag, root, owned, stubs.get("seed"))
     dbs = {side: pg.name(f"pl_cf_w2e_{tag}_{suffix}")
            for side, suffix in (("python", "py"), ("rust", "rs"))}

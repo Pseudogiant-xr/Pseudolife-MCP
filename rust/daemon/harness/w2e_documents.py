@@ -17,11 +17,12 @@ Normalizers (declared, added to ``w2e.py``'s list):
 * in a ``document_search`` answer, an entry's ``timestamp`` equal to a
   chunk's ``ingested_at`` on the same side becomes that clock's rank token.
 
-The Rust daemon reads PDFs with the pinned PDFium under
-``PSEUDOLIFE_DAEMON_PDFIUM_DIR`` (``pseudolife-daemon provision pdfium``);
-``require_document_pdfium`` refuses a run without it. The checks that the
-Python oracle ran as the daemon image did (no BeautifulSoup, the locked
-pypdfium2) left with the oracle's goldens recorders.
+These scenarios are live only (golden replay skips them): they compared
+the Rust daemon with the frozen Python daemon as its image ran it, without
+BeautifulSoup and with the image's pypdfium2, and recorded from it. With the
+Python oracle retired, ``refuse_live_documents`` refuses a live run, which
+could otherwise record a parser the image never shipped; the Rust document
+tests (``rust/daemon/src/documents_tests.rs``) cover the daemon's side.
 """
 from __future__ import annotations
 
@@ -204,11 +205,12 @@ def metadata_clocks(t: dict, ranks: dict[float, str], ordered) -> None:
             row[mi] = {**m, "timestamp": ordered(m["timestamp"], ranks, False)}
 
 
-def require_document_pdfium() -> None:
-    """The Rust daemon reads PDFs from the provisioned PDFium root."""
-    if not os.environ.get("PSEUDOLIFE_DAEMON_PDFIUM_DIR"):
-        raise SystemExit("documents scenarios: set PSEUDOLIFE_DAEMON_PDFIUM_DIR to a root "
-                         "`pseudolife-daemon provision pdfium` installed into")
+def refuse_live_documents() -> None:
+    """A live documents scenario compared with, and recorded from, the frozen
+    Python daemon's parser, which left with the Python oracle."""
+    raise SystemExit("documents scenarios: their live comparison ran the frozen Python daemon's "
+                     "document parser, retired with the Python oracle; the Rust document tests "
+                     "(rust/daemon/src/documents_tests.rs) cover the Rust daemon's side")
 
 
 # Golden replay skips these scenarios (``live_only``): a replay boots one
