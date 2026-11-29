@@ -3,10 +3,10 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "e1248b6576dbe10e",
+      "guards": "93aee60e28fd57d2",
       "lock-resolve": "9202b1100550c092",
-      "scope": "dfe19582e4ce5f70",
-      "test": "286f6fefadb97992",
+      "scope": "558063bc3a6d0bd7",
+      "test": "3b84579847f935d8",
       "test-lite-macos": "2bd3e8d8a830efae",
       "test-lite-windows": "adc8ff728d7fb3f0"
     },
@@ -22,7 +22,7 @@
       "parity-checks": "3039b3dcb50a0f42",
       "parity-pool": "743ed0bdc6621552",
       "parity-windows": "82f06d5508203d4b",
-      "rust": "c2ba4fef78310097",
+      "rust": "f54724cb6e0084ef",
       "scope": "f90255a5ebc73bc1"
     }
   }
