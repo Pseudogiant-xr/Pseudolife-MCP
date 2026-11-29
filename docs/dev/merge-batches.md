@@ -63,7 +63,8 @@ Each change waits for hosted CI once, on its batch:
   left on 16 November 2026: Rust tests the Rust job runs now hold the
   startup bind and token-map refusals and the 0.0.0.0-configured
   Host/Origin and bearer cases. The source mutants were retired on
-  17 November 2026; manual stress remains the named live-oracle exception.
+  17 November 2026, and the manual stress loop's live-oracle selections
+  (`row:`, `scenario:`) on 29 November 2026.
 - **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
   refuses an ordinary pull request whose net change touches
   `pseudolife_memory/`. It decides on the diff's paths and the exact label

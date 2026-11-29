@@ -154,8 +154,8 @@ snapshots. The source mutants were retired on 17 November 2026 and the last
 live security step left CI on 16 November 2026, once Rust tests held all 69
 of its cases. The harness's live mode (oracle beside candidate), its oracle
 recorder (`--record`) and the oracle daemons on disposable banks were
-retired after the 0.27.0 release (planned retirement of the Python package),
-so the harness no longer starts or imports the frozen package.
+retired after the 0.27.0 release, the last Python wheel (maintainer ruling,
+30 November 2026), so the harness no longer starts or imports the frozen package.
 
 A pull request that changes on purpose a behaviour a golden pins re-records
 the affected cases from the candidate with `--record-candidate [--write]

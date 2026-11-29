@@ -1,19 +1,13 @@
 """Run one named selection many times on fresh hosted runners (rust.yml mode=stress).
 
-A new live parity row, or a test whose verdict depends on the timing of a
-spawned process or socket, joins a required lane only after 20 clean hosted
+A test whose verdict depends on the timing of a spawned process or socket
+joins a required lane only after 20 clean hosted
 windows-latest runs (CLAUDE.md), because the Windows dev VM reproduces the
 hosted timing classes at a fraction of their hosted rate: #835 lost 0 of 525
 calls on the VM, then failed 3 of 5 hosted runs. Each iteration is its own
 job on a fresh runner, so first-hit cold-start stalls count.
 
 A selection is one of:
-  row:<row>[/<case>] [row:...]
-                         live arms of CLI harness rows against this
-                         checkout's Python, each run as its required lane runs it
-  scenario:<name> [scenario:...]
-                         live daemon comparisons (run.py live --only), each on
-                         the binary and settings the scenario's lane uses
   cargo:<package>/<test binary>[::<test>] [cargo:...]
                          Rust integration test binaries, lib for library unit
                          tests, or bin/<name> for binary unit tests, optionally
@@ -51,22 +45,12 @@ An iteration passes only with evidence: a pytest or cargo run where every
 selected test ran and passed (a runtime skip is not evidence; nextest's
 default-excluded #[ignore] tests are not selected; a Rust test that returns early
 still counts as run, so a cargo row lists each test's seconds, and a database
-profile sets its tests' REQUIRED flag so a missing input panics instead), or a
-row or scenario that compared at least one case.
+profile sets its tests' REQUIRED flag so a missing input panics instead).
 
-Several rows, or several scenarios, share one loop: every iteration runs
-each item in turn as its own harness process, with the argv, env and
-scratch directory it would get alone, so items never share a setup and N
-items cost one set of runner jobs instead of N. The iteration passes only
-if every item passed and compared a case; its row lists each item's
-result (an item that raises is that item's failure, and the rest still
-run) and is rewritten before each item, so a timed-out job names the item
-it was running. One iteration provides every row and every scenario (the
-job downloads the stdio, default static and mutants daemon builds and
-prepares PostgreSQL for both kinds) except REMOTE_BIND's, so ``plan``
-refuses a selection naming one of those, a mix of kinds, overlapping
-items (a row twice, or a whole row beside one of its cases), or more than
-MAX_ITEMS items, which would not fit one job's time budget.
+The row:<row> and scenario:<name> selections ran a CLI harness row's or a
+daemon scenario's live comparison against this checkout's frozen Python
+oracle; they were retired with the oracle (maintainer ruling, 30 November
+2026), and ``plan`` refuses them with the forms that replace them.
 
 Subcommands: ``plan`` checks the inputs and
 lists the iterations, ``archive`` builds a cargo selection's archive,
@@ -93,27 +77,6 @@ MAX_ITERATIONS = 50
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # A pytest node id: a test path under the tree, optionally ::test[param].
 NODE = re.compile(r"[A-Za-z0-9_./-]+\.py(::[A-Za-z0-9_\[\]=.,:/-]+)?")
-# The rows whose required live arm is cli-live's "CLI differential harness
-# live arms" step, which skips the bank cases; every other row's live arm
-# (the cli lease steps, W1-C, H5 audit and backup) runs them, without the
-# embedder fixture.
-SKIP_BANK_ROWS = {"mail", "hook", "episode"}
-# Scenarios the cli-live steps run on the default (static) build, under the
-# http slice, without the embedder fixture; every other scenario runs as
-# the H5 shards run it (rust/ci/run_coverage.py), on the mutants-feature
-# build with --fixture.
-STATIC_PREFIXES = ("body-", "security-", "static-")
-# These need the debug build's loopback-bind override, which only the rust
-# job builds, and a stress loop runs no rust job.
-REMOTE_BIND = {"trust-bind", "security-remote-open", "security-remote-auth"}
-# The kinds whose items each run as their own harness process.
-ITEM_KINDS = ("row", "scenario")
-# The items of one row or scenario selection run one after another inside one
-# stress job (rust.yml's timeout-minutes, ITERATION_MINUTES). Review of the
-# multi-item change (2026-11-02): a row job spends about 4-5 minutes on setup,
-# then 2-3 minutes per row, so 6 items leave room inside the budget.
-MAX_ITEMS = 6
-ITERATION_MINUTES = 45
 # A cargo item: package and test binary, optionally one test by its libtest
 # path (module::test). lib selects library unit tests; test/lib escapes the
 # reserved name for an integration target. bin/<name> selects binary unit
@@ -154,51 +117,23 @@ def token_kind(token: str) -> str:
     return prefix if colon and prefix in ("row", "scenario", "cargo") else "pytest"
 
 
+# The selection kinds that ran a live comparison against the frozen Python
+# oracle, retired with it.
+RETIRED_KINDS = ("row", "scenario")
+
+
 def parse(selection: str) -> tuple[str, list[str]]:
-    """The selection's kind and its names, or ValueError naming the fix.
-    Rows and scenarios are named per item ("hook/<case>", "tokenless");
-    item_names splits one into the harness's names."""
+    """The selection's kind and its names, or ValueError naming the fix."""
     selection = selection.strip()
     tokens = selection.split()
-    if any(token_kind(token) in ITEM_KINDS for token in tokens):
-        kind = token_kind(tokens[0])
-        stray = next((token for token in tokens if token_kind(token) != kind), None)
-        if stray is not None:
-            first = kind if kind in ITEM_KINDS else token_kind(stray)
-            raise ValueError(f"{first} selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; "
-                             f"a selection holds one kind, so dispatch the {token_kind(stray)} item separately")
-        seen = {}
-        for token in tokens:
-            where = "" if len(tokens) == 1 else f": item {token!r}"
-            name = token[len(kind) + 1:]
-            if kind == "row":
-                row, slash, case = name.partition("/")
-                if not NAME.fullmatch(row) or (slash and not NAME.fullmatch(case)):
-                    raise ValueError(f"row selection {selection!r}{where}: expected row:<row> or row:<row>/<case>"
-                                     + (", separated by spaces" if where else ""))
-            else:
-                if not NAME.fullmatch(name):
-                    raise ValueError(f"scenario selection {selection!r}{where}: expected scenario:<run.py scenario>"
-                                     + (", separated by spaces" if where else ""))
-                if name in REMOTE_BIND:
-                    raise ValueError(f"scenario:{name} needs the debug loopback-bind build, which a stress loop "
-                                     "does not build; dispatch manual CI (mode=ci) for it, or pick another scenario:")
-            # Identity is (row, case) or (scenario,): a whole row already runs
-            # every case of it, so a row and one of its cases overlap.
-            identity = tuple(item_names(kind, name))
-            for other, earlier in seen.items():
-                if other == identity:
-                    raise ValueError(f"{kind} selection {selection!r}: {token!r} is named twice; "
-                                     f"name each {kind} once")
-                if other[0] == identity[0] and len(other) != len(identity):
-                    raise ValueError(f"{kind} selection {selection!r}: item {token!r} overlaps {earlier!r}, "
-                                     "since a whole row runs every case of it; name the row or its cases, not both")
-            seen[identity] = token
-        if len(tokens) > MAX_ITEMS:
-            raise ValueError(f"{kind} selection {selection!r} names {len(tokens)} items; a loop runs at most "
-                             f"{MAX_ITEMS}, one after another in one {ITERATION_MINUTES}-minute job, so split "
-                             "the dispatch into several of at most that many")
-        return kind, [token[len(kind) + 1:] for token in tokens]
+    retired = next((token for token in tokens if token_kind(token) in RETIRED_KINDS), None)
+    if retired is not None:
+        raise ValueError(f"selection {selection!r}: {retired!r} is a {token_kind(retired)} item, and the "
+                         "row: and scenario: selections ran live comparisons against the frozen Python "
+                         "oracle, which were retired with it; stress the golden replay's own tests "
+                         "by their pytest node ids (rust/cli_harness/test_*.py, "
+                         "rust/daemon/harness/test_*.py) or the Rust tests with "
+                         f"{CARGO_FORM}")
     nodes = tokens
     if any(node.startswith("cargo:") for node in nodes):
         if not all(CARGO.fullmatch(node) for node in nodes):
@@ -211,17 +146,9 @@ def parse(selection: str) -> tuple[str, list[str]]:
         database_profile([node[6:] for node in nodes])
         return "cargo", [node[6:] for node in nodes]
     if not nodes or not all(NODE.fullmatch(node) and ".." not in node for node in nodes):
-        raise ValueError(f"selection {selection!r}: expected row:<row>[/<case>], scenario:<name>, "
-                         f"{CARGO_FORM}, or pytest node ids such as tests/test_x.py::test_y")
+        raise ValueError(f"selection {selection!r}: expected {CARGO_FORM} items, "
+                         "or pytest node ids such as tests/test_x.py::test_y")
     return "pytest", nodes
-
-
-def item_names(kind: str, item: str) -> list[str]:
-    """One row or scenario item's harness names: [row] or [row, case], or [scenario]."""
-    if kind == "row":
-        row, _, case = item.partition("/")
-        return [row] + ([case] if case else [])
-    return [item]
 
 
 def cargo_item(name: str) -> tuple[str, str, str | None]:
@@ -326,14 +253,6 @@ def binary(candidates: Path, name: str) -> Path:
     return candidates / (name + (".exe" if os.name == "nt" else ""))
 
 
-def daemon(name: str, candidates: Path) -> tuple[Path, bool]:
-    """The daemon binary a scenario's required lane uses, and whether it
-    passes the offline embedder fixture."""
-    if name.startswith(STATIC_PREFIXES):
-        return binary(candidates, "pseudolife-daemon-static"), False
-    return binary(candidates, "pseudolife-daemon"), True
-
-
 def command(kind: str, names: list[str], candidates: Path, scratch: Path,
             archive: Path | None = None) -> list[str]:
     """The argv one iteration runs, from the repository root."""
@@ -355,19 +274,6 @@ def command(kind: str, names: list[str], candidates: Path, scratch: Path,
                 "--workspace-remap", workspace, "--extract-to", workspace, "--extract-overwrite",
                 "--profile", "stress", "--retries", "0", "--no-fail-fast", "--no-tests", "fail",
                 "--test-threads", threads, "-E", filterset(names)]
-    if kind == "row":
-        argv = [sys.executable, "rust/cli_harness", "--row", names[0]]
-        if len(names) > 1:
-            argv += ["--case", names[1]]
-        if names[0] in SKIP_BANK_ROWS:
-            argv += ["--skip-bank"]
-        return argv + ["--candidate", str(binary(candidates, "pseudolife-stdio")), "-v",
-                       "--out", str(scratch / "harness.json")]
-    if kind == "scenario":
-        path, fixture = daemon(names[0], candidates)
-        return [sys.executable, "rust/daemon/harness/run.py", "live", "--rust-bin", str(path),
-                *(["--fixture"] if fixture else []), "--only", names[0],
-                "--out", str(scratch / "harness.json")]
     # tests/suite_classes.py's switch, which only tests/conftest.py defines:
     # frozen files are refused without it, and a run outside tests/ (a
     # rust/ci or rust/cli_harness test) would refuse the unknown option.
@@ -387,10 +293,6 @@ def environment(kind: str, names: list[str], candidates: Path, scratch: Path) ->
         return {"PSEUDOLIFE_MCP_PYTHON": sys.executable,
                 **(CARGO_DATABASE_PROFILES[profile]["env"] if profile else {})}
     env = {"PSEUDOLIFE_RUST_BINARY": str(binary(candidates, "pseudolife-stdio"))}
-    if kind == "scenario":
-        env["PL_HARNESS_SCRATCH"] = str(scratch / "harness-scratch")
-        if names[0].startswith(STATIC_PREFIXES):
-            env["PL_HARNESS_SLICE"] = "http"
     if kind == "pytest":
         # The variables the parity steps give the harness self-tests, so a
         # test that needs a candidate runs instead of skipping.
@@ -475,18 +377,6 @@ def cargo_evidence(names: list[str], report: Path) -> str:
     return "no test ran for " + ", ".join(missing) if missing else ""
 
 
-def compared(kind: str, names: list[str], scratch: Path) -> int:
-    """How many cases a row or scenario run compared, from its summary."""
-    try:
-        summary = json.loads((scratch / "harness.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0
-    if kind == "row":
-        return int(summary.get("rows", {}).get(names[0], {}).get("cases", 0)) if summary.get("complete") else 0
-    return sum(len(item.get("cases", [])) for item in summary.get("scenarios", [])) \
-        + len(summary.get("refusals", []))
-
-
 def evidence(kind: str, names: list[str], scratch: Path) -> str:
     """Why a run that exited 0 is still no evidence, or "" when it is."""
     if kind == "pytest":
@@ -496,11 +386,7 @@ def evidence(kind: str, names: list[str], scratch: Path) -> str:
         if skipped:
             return f"{skipped} of {total} selected tests skipped; a skip is not evidence"
         return ""
-    if kind == "cargo":
-        return cargo_evidence(names, scratch / "junit.xml")
-    if compared(kind, names, scratch) == 0:
-        return "no case was compared (all filtered out on this platform, or no summary)"
-    return ""
+    return cargo_evidence(names, scratch / "junit.xml")
 
 
 def write_row(out: str | Path, row: dict) -> None:
@@ -538,10 +424,9 @@ def plan(options) -> int:
         output.write(f"iterations={json.dumps(list(range(1, count + 1)))}\n")
         output.write(f"kind={kind}\n")
         output.write(f"postgres={'true' if profile else 'false'}\n")
-    each = f" ({len(names)} items each)" if kind in ITEM_KINDS and len(names) > 1 else ""
     database = (f"; database profile {profile}: a fresh disposable PostgreSQL each iteration, "
                 "tests run one at a time") if profile else ""
-    print(f"stress: {count} iterations of {options.selection.strip()}{each}{database}")
+    print(f"stress: {count} iterations of {options.selection.strip()}{database}")
     if kind == "cargo":
         for name in whole_binary_database_targets(names):
             print(f"stress: warning: {name!r} selects a whole binary that holds database tests; they get no "
@@ -664,73 +549,8 @@ def redacted(error: BaseException) -> str:
                   r"\1=***", text)
 
 
-def run_items(options, kind: str, items: list[str]) -> int:
-    """Several rows or scenarios, one after another: each runs as its own
-    harness process with the binary, flags, env and summary a one-item
-    selection would give it, in its own scratch directory, and is judged
-    by the same evidence rule. Every item runs even after one fails or
-    raises, so the row names each item's own result. The row is written
-    before each item starts and once at the end, so a job that times out
-    keeps the finished items' results and names the item still running."""
-    scratch = Path(options.out).parent
-    scratch.mkdir(parents=True, exist_ok=True)
-    candidates = Path(options.candidates)
-    started, results = time.monotonic(), []
-
-    def record(running: dict | None = None) -> int:
-        """Write the row as it stands and return its exit code."""
-        failed = [result for result in results if result["outcome"] != "pass" and result is not running]
-        if running is None and len(results) == len(items) and not failed:
-            code = 0
-        else:
-            code = next((result["exit_code"] for result in failed if result["exit_code"]), 1)
-        unrun = [f"{kind}:{item}" for item in items[len(results):]]
-        note = "; ".join(filter(None, (
-            f"{len(failed)} of {len(items)} items failed: " + ", ".join(result["item"] for result in failed)
-            if failed else "", f"not finished: {running['item']}" if running else "",
-            "not run: " + ", ".join(unrun) if unrun else "")))
-        row = {"iteration": options.iteration, "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1),
-               "selection": options.selection.strip(), "runner": runner(), "exit_code": code,
-               "outcome": "pass" if code == 0 else "fail",
-               "seconds": round(time.monotonic() - started, 1),
-               **({"note": note} if note else {}), "items": results}
-        write_row(options.out, row)
-        return code
-
-    for index, item in enumerate(items, 1):
-        label = f"{kind}:{item}"
-        result = {"item": label, "exit_code": None, "outcome": "fail", "note": "not finished"}
-        results.append(result)
-        record(running=result)
-        begun, exit_code = time.monotonic(), None
-        try:
-            names, here = item_names(kind, item), scratch / f"item-{index}"
-            here.mkdir(parents=True, exist_ok=True)
-            argv = command(kind, names, candidates, here)
-            env = dict(os.environ, **environment(kind, names, candidates, here))
-            print("stress: " + " ".join(argv), flush=True)
-            exit_code = subprocess.run(argv, env=env).returncode
-            note = f"exit code {exit_code}" if exit_code else evidence(kind, names, here)
-            # Built whole before it replaces the placeholder, so a raise
-            # anywhere above leaves a complete failed result, never an empty one.
-            done = {"item": label, "exit_code": exit_code, "outcome": "fail" if note else "pass",
-                    "compared": compared(kind, names, here), **({"note": note} if note else {})}
-        except Exception as error:  # one item that cannot run is that item's failure, not the loop's
-            done = {"item": label, "exit_code": exit_code, "outcome": "fail",
-                    "note": f"{type(error).__name__}: {error}"}
-        result.clear()
-        result.update(done, seconds=round(time.monotonic() - begun, 1))
-        print(f"stress: {label} {result['outcome']}" + (f": {result['note']}" if "note" in result else ""),
-              flush=True)
-    return record()
-
-
 def run(options) -> int:
     kind, names = parse(options.selection)
-    if kind in ITEM_KINDS:
-        if len(names) > 1:
-            return run_items(options, kind, names)
-        names = item_names(kind, names[0])
     scratch = Path(options.out).parent
     scratch.mkdir(parents=True, exist_ok=True)
     candidates = Path(options.candidates)
@@ -745,7 +565,7 @@ def run(options) -> int:
 
 def run_once(options, kind: str, names: list[str], scratch: Path, archive_file: Path | None,
              argv: list[str], env: dict, stack: contextlib.ExitStack) -> int:
-    """One run of a one-item selection, judged and written as its row."""
+    """One run of the selection, judged and written as its row."""
     started, code, note, tests, judged = time.monotonic(), None, "", None, False
     try:
         if kind == "cargo":
@@ -852,19 +672,9 @@ def report(options) -> int:
                "no_result": sum(row["outcome"] == "no result" for row in table),
                "attempts": attempts, "clean": passed == count and (history["clean"] if history else not mixed),
                **({"job_history": history} if history else {}), "rows": table}
-    # Several rows or scenarios: each item's own tally, so a failing one is named.
-    kind, names = parse(options.selection)
-    labels = [f"{kind}:{name}" for name in names] if kind in ITEM_KINDS and len(names) > 1 else []
-    results = [{item["item"]: item["outcome"] for item in row.get("items", [])} for row in table]
-    items = {label: {"passed": sum(result.get(label) == "pass" for result in results),
-                     "failed": sum(result.get(label) == "fail" for result in results),
-                     "no_result": sum(label not in result for result in results)} for label in labels}
-    if items:
-        summary = {**{key: value for key, value in summary.items() if key != "rows"}, "items": items, "rows": table}
     Path(options.out).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     lines = [f"### Stress: {summary['selection']} on {options.os}",
              f"{passed} of {count} iterations passed."]
-    lines += [f"- {label}: {tally['passed']} of {count} iterations passed" for label, tally in items.items()]
     if history:
         lines += [history["reason"], "", "| Iteration | Attempt | Job | Outcome | Cause |",
                   "| --- | --- | --- | --- | --- |"]
@@ -875,12 +685,7 @@ def report(options) -> int:
                      "replaced at least one failure. Dispatch a new loop.")
 
     def note(row: dict) -> str:
-        if not labels or "items" not in row:
-            return row.get("note", "")
-        found = {item["item"]: item for item in row["items"]}
-        return "; ".join(f"{label} {found[label]['outcome']}" + (f": {found[label]['note']}"
-                                                                 if found[label].get("note") else "")
-                         if label in found else f"{label} no result" for label in labels)
+        return row.get("note", "")
     lines += ["", "| Iteration | Attempt | Outcome | Seconds | Image | CPUs | Note |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
     lines += [f"| {row['iteration']} | {row.get('attempt', '')} | {row['outcome']} "
