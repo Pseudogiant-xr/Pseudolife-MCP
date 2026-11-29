@@ -6,8 +6,9 @@ no Cognee install).
 VERBATIM copies of the shared helpers — the answer prompt, the judge, the
 turn stamp, the chat loaders. The instrument-matching claim ("same
 answerer, same judge, same stamping as the committed BEAM rows") is only as
-good as those copies staying identical, so the first test here holds each
-one AST-identical to its origin. The rest pin the adapter's own machinery:
+good as those copies staying identical. Their origins were deleted with the
+frozen Python evals, so the copies no longer drift; the tests here pin the
+adapter's own machinery:
 the whole-result budget fit, envelope unwrapping, and the whole-chat resume
 rule.
 
@@ -18,7 +19,6 @@ pops ``HF_HUB_OFFLINE``, which the rest of the suite relies on).
 """
 from __future__ import annotations
 
-import ast
 import asyncio
 import importlib.util
 import json
@@ -33,46 +33,10 @@ _REPO = Path(__file__).resolve().parents[1]
 _EVALS = _REPO / "evals"
 _ADAPTER = _EVALS / "cognee_adapter.py"
 
-# (name, origin file) — every helper the adapter duplicates.
-_DUPLICATED = {
-    "beam_adapter.py": ("_BEAM_ANSWER_SYSTEM", "load_judge_prompt", "iter_chats",
-                        "load_chat_turns", "load_questions", "_SCORE_RE",
-                        "parse_judge_score", "judge_response", "format_turn"),
-    "_python_longmemeval_bench.py": ("_chat", "_THINKING_LEVELS", "_SAMPLER_PROTECTED"),
-}
-
 _ENV_KEYS = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "LLM_PROVIDER",
              "LLM_MODEL", "LLM_ENDPOINT", "LLM_API_KEY", "LLM_INSTRUCTOR_MODE",
              "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "EMBEDDING_DIMENSIONS",
              "TELEMETRY_DISABLED")
-
-
-def _top_nodes(text: str) -> dict[str, ast.AST]:
-    out: dict[str, ast.AST] = {}
-    for n in ast.parse(text).body:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out[n.name] = n
-        elif isinstance(n, ast.Assign):
-            for t in n.targets:
-                if isinstance(t, ast.Name):
-                    out[t.id] = n
-    return out
-
-
-@pytest.mark.parametrize("origin,names", sorted(_DUPLICATED.items()))
-def test_every_duplicated_helper_is_ast_identical_to_its_origin(origin, names):
-    """Source-level, no import: a docstring edit counts too, because the
-    docstrings are where the instrument's rationale lives and a diverging
-    one is how the copies start to drift."""
-    adapter = _top_nodes(_ADAPTER.read_text(encoding="utf-8"))
-    src = _top_nodes((_EVALS / origin).read_text(encoding="utf-8"))
-    for name in names:
-        assert name in adapter, f"{name} missing from cognee_adapter.py"
-        assert name in src, f"{name} missing from {origin}"
-        assert ast.dump(adapter[name]) == ast.dump(src[name]), (
-            f"cognee_adapter.{name} has drifted from {origin} — copy the "
-            "origin verbatim; the Cognee row is only instrument-matched while "
-            "these are identical")
 
 
 class _SearchType:

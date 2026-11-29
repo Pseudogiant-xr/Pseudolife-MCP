@@ -74,14 +74,9 @@ def test_the_previously_leaking_tables_are_covered():
         assert table in schema.BENCH_RESET_TABLES, table
 
 
-def test_both_reset_sites_consume_the_shared_list():
-    """The point of the constant is that no second list exists."""
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_ladder_sweep as ladder_sweep
-
+def test_the_suite_reset_consumes_the_shared_list():
+    """The point of the constant is that no second list exists. The frozen
+    ladder's reset, the other consumer, was deleted with the Python evals."""
     from tests import pg_fixtures
 
-    assert ladder_sweep._ALL_TABLES is schema.BENCH_RESET_TABLES
     assert pg_fixtures._reset_tables() is schema.BENCH_RESET_TABLES

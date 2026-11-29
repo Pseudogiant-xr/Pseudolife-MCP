@@ -124,6 +124,22 @@ test PostgreSQL, and explicit model endpoints. Their `--help` lists the inputs
 for each phase. Keep context and answer artifacts outside the repository until
 reviewed for publication.
 
+## Deleted frozen-Python benches
+
+The maintainer decided on 21 November 2026 which evals survive the Python
+retirement: the regression gate, the extractor ladder and LongMemEval, on the
+Rust drivers above, and the tau-bench plugin (`taubench_pseudolife/`). On
+29 November 2026 the in-process scripts that benchmarked only the frozen
+Python engine were deleted with the tests that existed only for them:
+`_python_ladder_sweep.py`, `_python_lme_rejudge.py`, `_python_longmemeval_bench.py`, `_python_rebuild_contexts.py`, `_python_regression_gate.ps1`, `_python_replicate.py`, `agent_token_ledger.py`, `allocator_trim_probe.py`, `apply_entity_kinds.py`, `audit_supersessions.py`, `band_ablation.py`, `bank_dumps.py`, `beam_adapter.py`, `beam_attrib_ablation.py`, `beam_reader_sweep.py`, `beam_rejudge.py`, `bench_diffusiongemma.ps1`, `bench_store_latency.py`, `classify_entity_kinds.py`, `codex_doorbell_probe.py`, `console_snapshot_bench.py`, `contiguity_cue_split.py`, `coordination_audit_volume.py`, `coordination_bench.py`, `coordination_checkin_bench.py`, `coordination_checkin_heldout.py`, `coordination_checkin_heldout2.py`, `coordination_report.py`, `digest_sidecar_probe.py`, `distill_datagen.py`, `distill_datagen_arm1.py`, `distill_datagen_events.py`, `distill_datagen_sonnet.py`, `distractor_scale_probe.py`, `epistemic_bench.py`, `events_quantity_smoke.py`, `evlora_capacity_spot.py`, `flat_migration_smoke.py`, `forgetting_sweep_probe.py`, `gate_e4b_ft.ps1`, `gate_firing_probe.py`, `gate_window.ps1`, `graph_ablation.py`, `judge_ladder.py`, `label_heuristic_audit.py`, `ladder_replicate.py`, `lesson_synthesis_bench.py`, `live_replay_flat_ab.py`, `live_replay_judge.py`, `lme_v2_check0.py`, `lme_v2_check_fixd.py`, `lme_v2_smoke.py`, `memcot_bench.py`, `merge_detector_replay.py`, `op_probe.py`, `overnight_band_wabl.ps1`, `overnight_lme_v2.ps1`, `overnight_longmemeval.ps1`, `overnight_qat_ornith.ps1`, `overnight_replicates.ps1`, `overnight_run.ps1`, `preflight_overnight.ps1`, `quarantine_gate.py`, `quarantine_replay.py`, `queue_judge_ladder.py`, `rag_lite_rebuild.py`, `recall_cap_probe.py`, `recall_fanout_bench.py`, `refind_arm.py`, `relation_extraction_bench.py`, `relations_bench.py`, `rescore_strict_mc.py`, `retention_bench.py`, `retention_interval_eval.py`, `retrieval_pool_probe.py`, `retrieval_replay.py`, `retrieval_sweep.py`, `retrieval_telemetry_review.py`, `seed_bench.py`, `service_init_bench.py`, `serving_policy_replay.py`, `snippet_differential_replay.py`, `stance_probe.py`, `tonight_bakeoff.ps1`, `warm_cache_probe.py`, `window_echo_check.py`.
+
+Their write-ups below stay as historical evidence. A heading marked
+**Historical** describes one of them: its commands no longer run, and its
+numbers are frozen Python-engine measurements that no Rust run reproduces.
+The committed artifacts under `results/` are unchanged, and
+`tests/test_eval_evidence.py` still checks every published claim against
+them.
+
 # Extractor-ladder benchmark (`ladder_sweep.py`)
 
 The benchmark write-ups below are historical. Python-engine scores and their
@@ -1239,8 +1255,8 @@ across them went unrecorded. Three consequences:
   one arm agreeing is the expected result, not evidence that the arm
   survives an environment change. It bounds nothing.
 - **The pre arm landed in the warm-container mode.**
-  `ladder_replicate.py` exists for exactly this fingerprint and its
-  docstring names it: stale_leak 1.0 on passes 2–3 against 0.1 on every
+  `ladder_replicate.py` (frozen Python, deleted on 29 November 2026)
+  existed for exactly this fingerprint and its docstring named it: stale_leak 1.0 on passes 2–3 against 0.1 on every
   fresh-container pass (evlora, 2026-08-08). Stale 1.0 with 39.7 tokens
   *is* that signature, so container state is a live alternative
   explanation for the whole pre/post gap, and the arms cannot be read as
@@ -1270,8 +1286,8 @@ least says which policy could have produced such a gap.
 
 The verdict is therefore "no evidence of regression", and that the sidecar
 has a mode failing the ladder at all remains a **separate, pre-existing
-finding**. Settling either question means re-running the rung under
-`ladder_replicate.py` (fresh container per pass) against a candidate
+finding**. Settling either question means re-running the rung with a fresh container
+per pass, as the deleted `ladder_replicate.py` did, against a candidate
 container rather than the deployed one.
 
 Three verdict artifacts are committed. The first two cover the rule-v1
@@ -2379,6 +2395,8 @@ inside the fired set.
 
 # Epistemic bench (`epistemic_bench.py`)
 
+> **Historical:** `epistemic_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 Every retrieval number above asks one question — did the served context
 contain the gold string — and on that question the fact spine ties naive
 RAG (LongMemEval-500 rag 0.690 vs cascade 0.692; BEAM-100K rag 0.6425 vs
@@ -2801,6 +2819,8 @@ unchanged by the correction and is stated once, above.
 
 # Review-queue judge ladders (`judge_ladder.py`, `queue_judge_ladder.py`)
 
+> **Historical:** `judge_ladder.py` and `queue_judge_ladder.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
+
 Two harnesses answer "can a judge model reproduce the ratified human panel"
 for the daemon's autonomous review-queue judging (2026-09-02 — every queue
 the Console's Review view surfaces now gets a shadow/auto-gated
@@ -2855,6 +2875,8 @@ current facts) it fires on 8 values, all 8 genuine. Artifacts:
 ---
 
 # BEAM long-term-memory benchmark (`beam_adapter.py`)
+
+> **Historical:** `beam_adapter.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 The second external benchmark, and the one that keeps LongMemEval honest:
 **BEAM** ([arXiv 2510.27246](https://arxiv.org/abs/2510.27246), ICLR 2026;
@@ -3331,6 +3353,8 @@ only the 100K tier has been run — 500K/1M/10M are unmeasured.
 
 ## Retrieval-pool probe (`retrieval_pool_probe.py`, 2026-09-04)
 
+> **Historical:** `retrieval_pool_probe.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 A **retrieval proxy, not a verdict.** It answers "does the gold-bearing
 turn reach the served window?" under each candidate-pool setting, and
 nothing about whether an answerer then gets the question right. Only a
@@ -3608,6 +3632,8 @@ re-paying the ~5h ingest/extraction phase.
 
 ## Forgetting sweep (`forgetting_sweep_probe.py`, 2026-09-05)
 
+> **Historical:** `forgetting_sweep_probe.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 The distractor-scale probe (`distractor_scale_probe.py`, 2026-08-15,
 preregistered in
 `docs/superpowers/specs/2026-08-15-distractor-scale-probe-preregistration.md`)
@@ -3737,6 +3763,8 @@ them from the main checkout.
 ---
 
 # Lesson-synthesis benchmark (`lesson_synthesis_bench.py`)
+
+> **Historical:** `lesson_synthesis_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 A separate eval for the **procedural** path (schema v10): how well does each model
 turn outcome SIGNALS into LESSONS (`extract_lessons`)? It stresses the parts the
@@ -3918,6 +3946,8 @@ not runnable against the v0.5 cosine bands on `master`.
 
 # MemCoT retrieval-loop bench (`memcot_bench.py`)
 
+> **Historical:** `memcot_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 Dev-only harness that asks: **does an iterative retrieval loop unlock multi-hop
 recall, and does graph traversal do the real work?** It runs a fixed 9-question
 multi-hop corpus through three arms and isolates two attribution deltas —
@@ -4012,6 +4042,8 @@ loop+graph (A)        1.000        1.0     1.0     1.0     3.0    137.4    69.1
 ---
 
 # Recall fan-out cap (`recall_fanout_bench.py`)
+
+> **Historical:** `recall_fanout_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 Does bounding `memory_recall`'s search fan-out cost it any answers? The walk
 as shipped issued one seed search plus one re-query per newly discovered
@@ -4111,6 +4143,8 @@ expected targets found    20/20      20/20
 ---
 
 # Relation-extraction benchmark (`relation_extraction_bench.py`)
+
+> **Historical:** `relation_extraction_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 Dev-only. Answers the Phase-2 question the fact-ladder never did: **how good is
 the dream graph-from-text path, per extractor model?** Scores each rung's
@@ -4256,6 +4290,8 @@ A/A floor narrows roughly with the square root of the number of pairs).
 
 # Coordination recovery replay (`coordination_bench.py`)
 
+> **Historical:** `coordination_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 The local coordination instrument uses actual adapters and authenticated ASGI
 routes with synthetic Console responses. `--recovery` adds a persisted adapter
 reopen, pending-mail replay, idempotent send retry, and renewal of an owned
@@ -4284,6 +4320,8 @@ connection reopen or scripted outage does not prove a PostgreSQL server restart
 or production load behavior; report unexecuted checks separately.
 
 # Coordination check-in bench (`coordination_checkin_bench.py`)
+
+> **Historical:** `coordination_checkin_bench.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 Does the served coordination check-in (`CHECKIN_TEXT` in
 `pseudolife_memory/coordination.py`, what the plugin's startup hook prints)
@@ -4434,6 +4472,8 @@ bench can say about it: who may write is not one of its five rules.
 
 # LongMemEval-V2 pilot (`lme_v2_smoke.py`)
 
+> **Historical:** `lme_v2_smoke.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 [LongMemEval-V2](https://arxiv.org/abs/2605.12493) swaps chat sessions for
 **WorkArena agent trajectories** — what an agent saw and clicked in an
 enterprise portal — so it stresses a content class the KU benchmark never
@@ -4518,6 +4558,8 @@ into the shipped `_SYSTEM_PROMPT` and the Sonnet override prompt.
 
 # Band-structure ablation (`band_ablation.py`)
 
+> **Historical:** `band_ablation.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 Does the 8-band continuum actually beat **one** cosine table on retrieval
 ranking? CPU-only, offline: `replay` re-ingests the KU haystacks without
 dreaming and serialises each question's full band state; `rebuild` then
@@ -4591,6 +4633,8 @@ entries an unpartitioned store of the same size keeps, and costs accuracy.
 
 # Needle survival (`needle_survival.py`)
 
+> **Historical:** `needle_survival.py` reads the band dumps that `band_ablation.py replay` wrote, and `band_ablation.py` was deleted with the other frozen Python evals on 29 November 2026, so nothing can produce its input now. Its results stay as Python-engine evidence.
+
 The write-side ablation above establishes that the continuum evicts 31.1% of
 what it stores. Survival *rate* cannot say whether that costs anything:
 discarding 31% of filler is free, discarding the answer evidence is fatal.
@@ -4621,6 +4665,8 @@ fails if the prose and the file diverge.
 ---
 
 # Which replay a probe reads (`bank_dumps.py`)
+
+> **Historical:** `bank_dumps.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 `band_ablation.py replay` writes one gzipped dump per question under
 `results/banks/<stem>-ablbands[-<preset>]`. Those directories are
@@ -4787,6 +4833,8 @@ merely rescaled.
 
 # Entity-kind classification (`classify_entity_kinds.py`, `apply_entity_kinds.py`)
 
+> **Historical:** `classify_entity_kinds.py` and `apply_entity_kinds.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
+
 > **These two are the exception to this page's isolation guarantees.**
 > `classify_entity_kinds.py` **reads** the live bank (`pseudolife_memory`), and
 > `apply_entity_kinds.py` **writes** it — the only harness in `evals/` that
@@ -4901,6 +4949,8 @@ otherwise.
 
 ## `retrieval_telemetry_review.py` — does the learned reranker have labels yet?
 
+> **Historical:** `retrieval_telemetry_review.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 PR #168 logs the (query, served) half of the training tuple in
 `retrieval_events`, and `retrieval_uses` records the implicit relevance
 label: a `memory_get` / `memory_reinforce` on a served entry credits the
@@ -4996,6 +5046,8 @@ too; `MEMORY_LOOP_BLOCK` is served only under `full_separate_hook`.)
 
 ## `retrieval_replay.py` — the shipped knobs on the queries agents really asked
 
+> **Historical:** `retrieval_replay.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+
 Re-runs the logged queries through an offline `MemoryService` on the
 restored bank under several settings and scores each against a label set.
 
@@ -5045,6 +5097,8 @@ Read as drift, three things:
   here.
 
 ## `graph_ablation.py` — lever 6, does `memory_recall`'s expansion earn its cost?
+
+> **Historical:** `graph_ablation.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 Two halves. `shape` describes the graph itself; `ablate` pairs
 `memory_recall` against plain `memory_search` on the same queries and
@@ -5331,8 +5385,10 @@ the question text.
 
 # Smaller probes
 
-Five tracked scripts, each answering one narrow question, without their
-own section above:
+Five scripts, each answering one narrow question, without their own
+section above. All but `queue_judge_fulllen_pack.py` ran on the frozen
+Python engine and were deleted on 29 November 2026; their entries are
+historical:
 
 - `beam_attrib_ablation.py` (2026-08-24) — re-answers a BEAM run's
   persisted contexts with the pre-Phase-1 answer prompt, holding the turn
@@ -5358,6 +5414,8 @@ own section above:
 ---
 
 # Agent-side token ledger (`agent_token_ledger.py`)
+
+> **Historical:** `agent_token_ledger.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
 
 Every "fewer tokens" number this repo publishes measures **served benchmark
 context** — the passage an answerer model reads to answer a LongMemEval or
