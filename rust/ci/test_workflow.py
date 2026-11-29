@@ -1418,12 +1418,13 @@ def test_ordinary_pull_requests_keep_only_the_static_image_steps():
     steps = jobs["daemon-image"]["steps"]
     assert [image_step_label(s) for s in steps[:len(IMAGE_STATIC_STEPS)]] == list(IMAGE_STATIC_STEPS)
     assert image_steps_outside_the_gate(steps) == []
-    # The decision is one place: the Rust job's own ordinary-PR signal, and
-    # only from a scope job that succeeded (a failed one may still publish
-    # `full`).
+    # An ordinary pull request (not an `integrate/*` batch, so scope says
+    # `full=false`), and only from a scope job that succeeded (a failed one
+    # may still publish `full`). Written out here rather than read from the
+    # Rust job's precheck `if`, which carries its own platform condition.
     inputs = next(s for s in steps if s.get("id") == "image-inputs")
-    precheck = next(s for s in jobs["rust"]["steps"] if s.get("id") == "precheck")
-    expression = precheck["if"] + " && needs.scope.result == 'success'"
+    expression = ("github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'"
+                  " && needs.scope.result == 'success'")
     assert inputs["env"]["ORDINARY_PR"] == "${{ " + expression + " }}"
     require_command(commands(inputs["run"]), ("python", "rust/daemon/container_inputs.py"),
                     ("--base", "--head", "--ordinary-pr", "--github-output"))
