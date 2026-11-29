@@ -128,8 +128,13 @@ def test_a_frozen_inclusive_run_is_not_near_a_bound_that_no_longer_exists():
     # once the script has no frozen selection they are not findings, and
     # their retained findings lapse, rather than counting against the live
     # files' bound or failing the check.
-    found = read(bounds(LIVE_ONLY))
-    assert [row for row in table(found) if row[2] == "pytest"] == []
+    # Nor is its job near the job timeout cut back for the live files alone.
+    ci = copy.deepcopy(CI)
+    ci["jobs"]["test"]["timeout-minutes"] = 65
+    found = read(bounds(LIVE_ONLY, ci=ci))
+    assert [row for row in table(found) if row[2] == "pytest" or row[1] == "test"] == []
+    # The same runs at that timeout are findings while the selection exists.
+    assert [row for row in table(read(bounds(ONE_BOUND, ci=ci))) if row[2] == "job" and row[1] == "test"]
     retained = [f for f in read(bounds(ONE_BOUND)).findings if f.kind == "pytest"]
     assert retained and all(f.selection == "frozen-inclusive" for f in retained)
     assert [ci_headroom.still_holds(bounds(LIVE_ONLY), f) for f in retained] == [None] * len(retained)

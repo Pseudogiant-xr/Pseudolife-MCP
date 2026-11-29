@@ -934,13 +934,12 @@ def test_leftovers_of_an_owner_run_are_handed_over_and_refused_meanwhile(provisi
 
 
 # A slice of the real suite under the login: the per-run database fixtures
-# (create, reset, prune, drop), storage, the coordination store, principals,
-# a daemon on its own database, and backend reaping.
-# The storage, coordination, lease and schema paths the login must be able to
-# run. The frozen package's own storage files it named first (test_pg_storage,
-# test_principal_store_pg, test_connection_loss_recovery,
-# test_coordination_leases) were deleted on 29 November 2026; these are
-# PostgreSQL-backed test files that remain.
+# (create, reset, prune, drop), storage, the coordination store, the lease
+# CLI on the real board, schema stamping, and backend reaping. The files it
+# named first for storage, principals, a daemon on its own database and
+# leases (test_pg_storage, test_principal_store_pg,
+# test_connection_loss_recovery, test_coordination_leases) were deleted with
+# the frozen package's tests on 29 November 2026.
 SLICE = (
     "tests/test_pg_run_isolation.py",
     "tests/test_trace_invalidations_storage.py",
