@@ -282,18 +282,9 @@ with open(bundle, "wb") as out:
 with open(log, "a", encoding="utf-8") as out:
     out.write(json.dumps({"argv": argv, "script": script, "bundle": bundle}) + "\n")
 import re
-if script.startswith("set -- "):
-    import shlex
-    nonce = shlex.split(script.splitlines()[0])[6]
-else:
-    nonce = re.search(r"-Nonce '([0-9a-f]+)'", script).group(1)
+nonce = re.search(r"-Nonce '([0-9a-f]+)'", script).group(1)
 tag = f"rust-check {nonce}:"
 mode = os.environ.get("FAKE_SSH_MODE", "pass")
-if script.startswith("set -- ") and mode in ("pass", "red"):
-    code = 0 if mode == "pass" else 100
-    sys.stderr.write("Summary [1.2s] 12 tests run: 12 passed, 0 skipped\n"
-                     f"shim-tests {nonce}: nextest exit {code}\n")
-    sys.exit(code)
 if "-PytestArgs" in script:
     tag = f"rust-harness {nonce}:"
     if mode == "pass":
@@ -423,7 +414,6 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     monkeypatch.setattr(integrate, "RUST_CHECK_SSH", (sys.executable, str(fake_ssh)),
                         raising=False)
     monkeypatch.setattr(integrate, "SUITE_RESULTS", tmp_path / "suite-results", raising=False)
-    monkeypatch.setattr(integrate, "SHIM_TESTS_REMOTE", tmp_path / "shim-tests.remote", raising=False)
 
     class World:
         pass
@@ -1115,25 +1105,22 @@ def _suite_result(world, *, commit: str | None = None, exit_code: int = 0,
     return path
 
 
-def _gate_result(world, gate_kind="rust-harness", **edit) -> Path:
-    harness = gate_kind == "rust-harness"
+def _gate_result(world, **edit) -> Path:
     head = _git(world.work, "rev-parse", "HEAD")
-    recipe = integrate._harness_recipe(head) if harness else None
-    result = {"kind": gate_kind, "commit": head,
-              "command": recipe.display() if harness else integrate.SHIM_TESTS_COMMAND,
-              "selection": recipe.record() if harness else list(integrate.SHIM_TESTS_ARGS),
-              "machine": "Windows dev VM" if harness else "second Linux dev box",
+    recipe = integrate._harness_recipe(head)
+    result = {"kind": "rust-harness", "commit": head,
+              "command": recipe.display(), "selection": recipe.record(),
+              "machine": "Windows dev VM",
               "exit_code": 0, "summary": "767 passed in 1.0s", "not_run": None,
               "started": "2026-11-17T01:00:00+00:00", "ended": "2026-11-17T01:00:01+00:00"}
     result.update(edit)
-    path = world.work.parent / f"{gate_kind}-result.json"
+    path = world.work.parent / "rust-harness-result.json"
     path.write_text(json.dumps(result), encoding="utf-8")
     return path
 
 
 def _gate_args(world) -> list[str]:
-    return ["--harness", str(_gate_result(world)),
-            "--shim-tests", str(_gate_result(world, "shim-tests"))]
+    return ["--harness", str(_gate_result(world))]
 
 
 def _open(world, **result) -> int:
@@ -3039,7 +3026,8 @@ def test_build_names_the_rust_harness_run_the_suite_does_not_cover(world, capsys
     assert _build() == 0
     out = capsys.readouterr().out
 
-    assert integrate.RUST_HARNESS_COMMAND in out and "--harness" in out and "shim-tests" in out
+    assert integrate.RUST_HARNESS_COMMAND in out and "--harness" in out
+    assert "shim-tests" not in out and "nextest" not in out
 
 
 def _coverage_workflow(*paths):
@@ -3155,7 +3143,9 @@ def test_open_refuses_without_the_rust_harness_result_for_this_head(world, capsy
     _three_with_a_collision(world)
     assert _build() == 0
     assert integrate.main(["open", "--suite", str(_suite_result(world))]) == 2
-    assert "--harness" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "give the harness result" in err and "python ops/integrate.py harness" in err
+    assert "--harness" in err
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
@@ -3178,14 +3168,61 @@ def test_open_refuses_a_harness_result_without_a_clean_pass_count(world, capsys,
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
-def test_open_records_both_gate_results_beside_the_suite(world, capsys):
+def test_open_records_the_harness_result_beside_the_suite(world, capsys):
     _three_with_a_collision(world)
     assert _build() == 0
     assert _open(world) == 0, capsys.readouterr()
     (_, body), = world.gh.bodies("create")
     assert "Windows dev VM: 767 passed" in body
-    assert "second Linux dev box: 767 passed" in body
+    assert "Shim unit tests" not in body and "second Linux dev box" not in body
     assert "stated by the operator" not in body
+
+
+def test_open_publishes_with_only_the_suite_and_harness_results(world, capsys):
+    """The local gate is the suite and the harness: no third result is asked
+    for, and `open` publishes on those two alone."""
+    _three_with_a_collision(world)
+    assert _build() == 0
+    capsys.readouterr()
+    assert integrate.main(["open", "--suite", str(_suite_result(world)),
+                           "--harness", str(_gate_result(world))]) == 0, capsys.readouterr()
+    assert len(world.gh.bodies("create")) == 1
+
+
+def test_open_refuses_without_the_suite_result_and_names_its_command(world, capsys):
+    _three_with_a_collision(world)
+    assert _build() == 0
+    capsys.readouterr()
+    assert integrate.main(["open", "--harness", str(_gate_result(world))]) == 2
+    err = capsys.readouterr().err
+    assert "give the local full suite's result" in err and integrate.SUITE_COMMAND in err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+def test_open_refuses_a_retired_shim_tests_result_given_as_the_harness(world, capsys):
+    _three_with_a_collision(world)
+    assert _build() == 0
+    capsys.readouterr()
+    shim = _gate_result(world, kind="shim-tests", machine="second Linux dev box")
+    assert integrate.main(["open", "--suite", str(_suite_result(world)), "--harness", str(shim)]) == 2
+    assert "is not a result `harness` wrote" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+def test_the_shim_tests_gate_is_gone(world, capsys):
+    with pytest.raises(SystemExit) as error:
+        integrate.main(["shim-tests"])
+    assert error.value.code == 2
+    assert "invalid choice: 'shim-tests'" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as error:
+        integrate.main(["open", "--suite", "s.json", "--harness", "h.json", "--shim-tests", "x.json"])
+    assert error.value.code == 2
+    with pytest.raises(SystemExit):
+        integrate.main(["open", "--help"])
+    assert "shim" not in capsys.readouterr().out
+    assert not hasattr(integrate, "SHIM_TESTS_COMMAND")
+    assert not (ROOT / "ops" / "shim-tests-remote.sh").exists()
+    assert world.gh.mutations() == []
 
 
 def test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips():
@@ -3739,8 +3776,7 @@ def _harness(world, capsys, mode: str = "pass") -> tuple[int, dict, Path]:
 
 
 def _open_with_harness(world, result: Path) -> int:
-    return integrate.main(["open", "--suite", str(_suite_result(world)), "--harness", str(result),
-                           "--shim-tests", str(_gate_result(world, "shim-tests"))])
+    return integrate.main(["open", "--suite", str(_suite_result(world)), "--harness", str(result)])
 
 
 def test_the_harness_runs_on_the_dev_machine_and_open_checks_its_result(world, capsys):
@@ -3804,7 +3840,8 @@ def test_open_refuses_a_missing_harness_result(world, capsys, tmp_path):
     assert world.gh.mutations() == []
 
 
-@pytest.mark.parametrize("mode, code", [("red", 1), ("nohook", 3), ("unreachable", 3)])
+@pytest.mark.parametrize("mode, code", [("red", 1), ("nohook", 3), ("unreachable", 3),
+                                        ("spoof", 3), ("trailing", 3)])
 def test_a_red_or_unrun_harness_writes_a_result_open_refuses(world, capsys, mode, code):
     _rust_member(world)
     world.configure_remote()
@@ -3839,26 +3876,6 @@ def test_the_harness_needs_a_built_batch(world, capsys):
     assert world.ssh_calls() == []
 
 
-@pytest.mark.parametrize("mode,expected", [("pass", 0), ("red", 100), ("unreachable", 3),
-                                           ("spoof", 3), ("trailing", 3)])
-def test_shim_gate_records_only_the_remote_verdict(world, capsys, monkeypatch, mode, expected):
-    _rust_member(world)
-    assert _build() == 0
-    integrate.SHIM_TESTS_REMOTE.write_text("ssh=dev-box-two\nrepo=/tmp/gate-repo\nrole=second Linux dev box\n", encoding="utf-8")
-    monkeypatch.setenv("FAKE_SSH_MODE", mode)
-    assert integrate.main(["shim-tests"]) == expected, capsys.readouterr()
-    (path,) = integrate.SUITE_RESULTS.glob("*-shim-tests-*.json")
-    result = json.loads(path.read_text())
-    assert result["kind"] == "shim-tests"
-    assert result["command"] == integrate.SHIM_TESTS_COMMAND
-    assert result["selection"] == list(integrate.SHIM_TESTS_ARGS)
-    assert result["commit"] == _git(world.work, "rev-parse", "HEAD")
-    args = ["open", "--suite", str(_suite_result(world)), "--harness", str(_gate_result(world)),
-            "--shim-tests", str(path)]
-    assert integrate.main(args) == (0 if mode == "pass" else 2), capsys.readouterr()
-
-
-@pytest.mark.parametrize("kind", ["rust-harness", "shim-tests"])
 @pytest.mark.parametrize("edit", [
     {"selection": []}, {"commit": "f" * 40}, {"kind": "suite"}, {"command": "true"},
     {"machine": "remote dev machine"}, {"exit_code": False}, {"exit_code": "0"},
@@ -3866,18 +3883,10 @@ def test_shim_gate_records_only_the_remote_verdict(world, capsys, monkeypatch, m
     {"summary": "10 passed, 1 failed"}, {"summary": None}, {"started": None},
     {"ended": "2000-01-01T00:00:00+00:00"}, {"started": "2026-11-17T01:00:00"},
 ])
-def test_gate_result_requires_the_complete_run_contract(world, kind, edit):
-    path = _gate_result(world, kind, **edit)
+def test_gate_result_requires_the_complete_run_contract(world, edit):
+    path = _gate_result(world, **edit)
     with pytest.raises(integrate.Refusal):
-        integrate._gate_result_line(str(path), _git(world.work, "rev-parse", "HEAD"), kind)
-
-
-def test_shim_gate_without_configuration_never_uses_this_machine(world, capsys):
-    _rust_member(world)
-    assert _build() == 0
-    assert integrate.main(["shim-tests"]) == 2
-    assert "shim-tests.remote" in capsys.readouterr().err
-    assert world.ssh_calls() == []
+        integrate._gate_result_line(str(path), _git(world.work, "rev-parse", "HEAD"))
 
 
 def test_the_far_half_is_read_from_the_checkout_build_started_in():
@@ -3937,8 +3946,6 @@ with open(os.environ["FAKE_FAR_CARGO_LOG"], "a", encoding="utf-8") as log:
                           "env": dict(os.environ),
                           "suite_lock_free": suite_lock_free()}) + "\n")
 code = int(os.environ.get("FAKE_FAR_CARGO_EXIT", "0"))
-if sys.argv[1:3] == ["nextest", "run"]:
-    sys.stderr.write("Summary [1.2s] 12 tests run: 12 passed, 0 skipped\n")
 if code:
     sys.stderr.write("error[E0061]: this function takes 3 arguments\n")
 sys.exit(code)
@@ -4971,7 +4978,7 @@ def test_harness_controller_ships_its_lock_helper_over_stdin(harness_far, monkey
     monkeypatch.setattr(integrate, "SUITE_RESULTS", tmp_path / "results")
     assert integrate.main(["harness", "--lock-wait-seconds", "0"]) == 0, capsys.readouterr()
     result, = integrate.SUITE_RESULTS.glob("*.json")
-    assert "passed" in integrate._gate_result_line(str(result), head, "rust-harness")
+    assert "passed" in integrate._gate_result_line(str(result), head)
     assert harness_far.hook_calls() == ["start", "stop"]
     assert harness_far.harness_leftovers() == []
     environments = [json.loads(line)[-1] for line in harness_far.uv_log.read_text(encoding="utf-8").splitlines()
@@ -5010,25 +5017,6 @@ def test_service_managing_harness_refuses_a_missing_turn_marker(harness_far):
     assert proc.returncode == 3, proc.stdout + proc.stderr
     assert "marker is missing" in proc.stderr and "New-Item -ItemType File" in proc.stderr
     assert harness_far.hook_calls() == [] and not harness_far.uv_log.exists()
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-def test_shim_controller_sends_its_script_and_bundle_over_stdin(far, monkeypatch, tmp_path, capsys):
-    head, ref, _ = far.batch()
-    monkeypatch.chdir(far.seed)
-    ssh = tmp_path / "local_ssh.py"
-    ssh.write_text(_LOCAL_SSH, encoding="utf-8")
-    monkeypatch.setattr(integrate, "RUST_CHECK_SSH", (sys.executable, str(ssh)))
-    plan = integrate.Plan(branch=ref.removeprefix("refs/heads/"), base_sha=far.base,
-                          label=LABEL, head=head, rust_check="passed")
-    monkeypatch.setattr(integrate, "_built_batch", lambda: (plan.branch, plan, head))
-    cfg = {"ssh": "dev-box-two", "repo": str(far.repo), "role": "second Linux dev box"}
-    monkeypatch.setattr(integrate, "_remote_config", lambda *args: (cfg, ""))
-    monkeypatch.setattr(integrate, "SUITE_RESULTS", tmp_path / "results")
-    assert integrate.main(["shim-tests", "--lock-wait-seconds", "0"]) == 0, capsys.readouterr()
-    result, = integrate.SUITE_RESULTS.glob("*.json")
-    assert "passed" in integrate._gate_result_line(str(result), head, "shim-tests")
-    assert not any(c["suite_lock_free"] for c in far.cargo_calls() if c["argv"][:2] == ["nextest", "run"])
 
 
 def _lock_command(lock, *command, wait=0):
@@ -5254,106 +5242,6 @@ try {
                          capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     assert lock.read_bytes() == b""
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-@pytest.mark.parametrize("mismatch", [False, True])
-def test_shim_far_half_checks_head_and_holds_the_suite_lock(far, mismatch):
-    head, ref, data = far.batch()
-    if mismatch:
-        head, _, _ = far.batch()
-    proc = subprocess.run(["bash", str(ROOT / "ops/shim-tests-remote.sh"), str(far.repo), far.base,
-                           head, ref, "ab" * 16, "0"], input=data, capture_output=True,
-                          text=True, timeout=60)
-    if mismatch:
-        assert proc.returncode == 3 and "batch head" in proc.stderr, proc.stderr
-        assert not any(call["argv"][:2] == ["nextest", "run"] for call in far.cargo_calls())
-    else:
-        assert proc.returncode == 0, proc.stderr
-        call = [c for c in far.cargo_calls() if c["argv"][:2] == ["nextest", "run"]][0]
-        assert call["argv"] == list(integrate.SHIM_TESTS_ARGS)
-        assert not call["suite_lock_free"]
-        assert call["target"] == str(far.repo) + ".shim-tests-target"
-        assert "Summary [" in proc.stderr
-        assert _verdict(proc) == "shim-tests " + "ab" * 16 + ": nextest exit 0"
-    assert not list(far.tmp.glob("shim-tests-*.bundle"))
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-@pytest.mark.parametrize("branch,taken", _GATE_REF_CASES)
-def test_shim_far_half_takes_only_batch_refs(far, branch, taken):
-    head, ref, data = far.batch(branch)
-    proc = subprocess.run(["bash", str(ROOT / "ops/shim-tests-remote.sh"), str(far.repo), far.base,
-                           head, ref, "ab" * 16, "0"], input=data, capture_output=True,
-                          text=True, timeout=60)
-
-    if taken:
-        assert proc.returncode == 0 and far.cargo_calls(), proc.stderr
-    else:
-        assert proc.returncode == 3 and "ref must be an integrate/*" in _verdict(proc)
-        assert far.cargo_calls() == []
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-@pytest.mark.parametrize("cause", ["busy", "disk", "nextest"])
-def test_shim_far_half_refuses_unavailable_resources(far, monkeypatch, cause):
-    head, ref, data = far.batch()
-    held = _hold_suite_lock(far.locks / "full-suite.lock") if cause == "busy" else None
-    if cause == "disk":
-        fake = far.tmp / "bin" / "df"
-        fake.write_text("#!/bin/sh\nprintf 'Avail\\n1\\n'\n", encoding="utf-8")
-        fake.chmod(0o755)
-    if cause == "nextest":
-        monkeypatch.setenv("FAKE_FAR_CARGO_EXIT", "101")
-    try:
-        proc = subprocess.run(["bash", str(ROOT / "ops/shim-tests-remote.sh"), str(far.repo), far.base,
-                               head, ref, "ab" * 16, "0"], input=data, capture_output=True, text=True, timeout=30)
-        assert proc.returncode == 3, proc.stdout + proc.stderr
-        assert {"busy": "lock wait exhausted", "disk": "under 8 GB", "nextest": "cargo-nextest is missing"}[cause] in proc.stderr
-        assert not any(call["argv"][:2] == ["nextest", "run"] for call in far.cargo_calls())
-    finally:
-        if held:
-            held.close()
-    _hold_suite_lock(far.locks / "full-suite.lock").close()
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-def test_shim_far_half_refuses_loaded_tmpfs_before_running_member_code(far):
-    head, ref, data = far.batch()
-    for name, body in {"stat": "printf 'tmpfs\\n'\n",
-                       "df": "printf 'Used\\n5368709120\\n'\n"}.items():
-        path = far.tmp / "bin" / name
-        path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-        path.chmod(0o755)
-    proc = subprocess.run(["bash", str(ROOT / "ops/shim-tests-remote.sh"), str(far.repo), far.base,
-                           head, ref, "ab" * 16, "0"], input=data, capture_output=True, text=True, timeout=30)
-    assert proc.returncode == 3, proc.stdout + proc.stderr
-    assert "memory-backed" in proc.stderr and "above 4 GiB" in proc.stderr
-    assert "remove only your owned" in proc.stderr and "retry" in proc.stderr
-    assert far.cargo_calls() == []
-    assert not Path(str(far.repo) + ".shim-tests").exists()
-    assert not list(far.tmp.glob("shim-tests-*.bundle"))
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Linux shim far half")
-def test_shim_far_half_scrubs_ambient_environment_before_member_code(far, monkeypatch):
-    head, ref, data = far.batch()
-    for name in ("GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "SERVICE_DSN"):
-        monkeypatch.setenv(name, "planted-disposable-value")
-    monkeypatch.setenv("SOME_SERVICE", "https://user:disposable@example.com/x")
-    monkeypatch.setenv("PYTEST_ADDOPTS", "-k must_not_select_anything")
-    monkeypatch.setenv("NEXTEST_FILTER_EXPR", "test(must_not_select_anything)")
-    monkeypatch.setenv("NEXTEST_PROFILE", "must-not-exist")
-    monkeypatch.setenv("RUSTUP_TOOLCHAIN", "1.94.0")
-    proc = subprocess.run(["bash", str(ROOT / "ops/shim-tests-remote.sh"), str(far.repo), far.base,
-                           head, ref, "ab" * 16, "0"], input=data, capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0, proc.stderr
-    call = next(c for c in far.cargo_calls() if c["argv"][:2] == ["nextest", "run"])
-    visible = set(call["env"])
-    for name in ("GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "SERVICE_DSN", "SOME_SERVICE",
-                 "PYTEST_ADDOPTS", "NEXTEST_FILTER_EXPR", "NEXTEST_PROFILE"):
-        assert name not in visible, name
-    assert call["env"]["RUSTUP_TOOLCHAIN"] == "1.94.0"
 
 
 # The real census module with only its snapshot cut down to its input
@@ -7609,10 +7497,8 @@ def test_open_checks_stacked_results_against_their_source(world, stacked, capsys
                               "summary": "0 passed in 1.0s"}.get(bad_result)
         harness.write_text(json.dumps(record), encoding="utf-8")
     suite = _suite_result(world, commit=source)
-    shim = _gate_result(world, "shim-tests", commit=source)
 
-    result = integrate.main(["open", "--suite", str(suite), "--harness", str(harness),
-                             "--shim-tests", str(shim)])
+    result = integrate.main(["open", "--suite", str(suite), "--harness", str(harness)])
 
     if bad_result:
         assert result == 2 and reason in capsys.readouterr().err
@@ -7724,8 +7610,8 @@ def test_status_lists_stacked_plans_after_their_branch_is_deleted(world, stacked
     assert f"invalid stacked plan {branch}" in capsys.readouterr().out
 
 
-def test_stacked_shim_gate_bundles_the_literal_ref_and_unmerged_parent(world, stacked,
-                                                                       monkeypatch, tmp_path):
+def test_stacked_harness_gate_bundles_the_literal_ref_and_unmerged_parent(world, stacked,
+                                                                          monkeypatch, tmp_path):
     parent, work, branch, head = stacked
     published_base = _git(world.origin, "rev-parse", "master")
     far = tmp_path / "master-only"
@@ -7739,18 +7625,18 @@ def test_stacked_shim_gate_bundles_the_literal_ref_and_unmerged_parent(world, st
         script = base64.b64decode(encoded_script).decode("utf-8")
         bundle = tmp_path / "stacked.bundle"
         bundle.write_bytes(base64.b64decode(encoded_bundle))
-        assert f"{published_base} {head} {ref} " in script.splitlines()[0]
+        assert f"-Base '{published_base}' -Head '{head}' -Ref '{ref}'" in script
         assert _git(far, "bundle", "list-heads", str(bundle)) == f"{head} {ref}"
         _git(far, "fetch", "-q", str(bundle), ref)
         assert _git(far, "rev-parse", "FETCH_HEAD^1") == parent["headRefOid"]
-        nonce = script.splitlines()[0].split()[-2]
-        return subprocess.CompletedProcess(argv, 0, f"shim-tests {nonce}: nextest exit 0\n", "")
+        nonce = re.search(r"-Nonce '([0-9a-f]+)'", script).group(1)
+        return subprocess.CompletedProcess(argv, 0, f"rust-harness {nonce}: pytest exit 0\n", "")
 
     monkeypatch.chdir(work)
     monkeypatch.setattr(integrate, "_gate_ssh", ssh)
     plan = integrate.Plan.load(branch)
-    result = integrate._remote_far(plan, {"repo": str(far), "ssh": "example.com", "role": "second Linux dev box"},
-                                   "# stub", "shim-tests", "0", 1, shell="bash")
+    result = integrate._remote_far(plan, {"repo": str(far), "ssh": "example.com", "role": "Windows dev VM"},
+                                   "# stub", "rust-harness", "", 1)
 
     assert result[:2] == (0, "")
 
@@ -7855,7 +7741,8 @@ def test_build_names_the_remote_suite_step_first(world, capsys):
     assert _build() == 0
     out = capsys.readouterr().out
     suite = out.index("1. python ops/integrate.py suite")
-    assert suite < out.index("2. python ops/integrate.py harness") < out.index("3. python ops/integrate.py shim-tests") < out.index("4. python ops/integrate.py open --suite")
+    assert suite < out.index("2. python ops/integrate.py harness") < out.index("3. python ops/integrate.py open --suite")
+    assert "shim-tests" not in out and "--harness <harness.json>\n" in out
     assert "carried as a bundle" in out and integrate.SUITE_LOCAL_NOTE in out
 
 
@@ -7929,7 +7816,7 @@ def test_a_batch_after_a_drop_opens_without_a_suite_and_merges_on_test(world, ca
     assert [d["number"] for d in record["dropped"]] == [11]
     assert record["dropped"][0]["files"] == ["c.txt"]
     assert [r["number"] for r in record["remaining"]] == [10, 12]
-    assert "after a drop" in out and "No local suite, harness or shim run" in out
+    assert "after a drop" in out and "No local suite or harness run" in out
     assert "open --suite" not in out
 
     # No suite result and no harness note: the mode needs neither.
@@ -8475,26 +8362,24 @@ def test_after_drop_open_still_checks_a_suite_result_it_is_given(world, capsys, 
     assert world.gh.bodies("create") == before
 
 
-@pytest.mark.parametrize("kind", ["rust-harness", "shim-tests"])
 @pytest.mark.parametrize("edit", [{"exit_code": 1}, {"commit": "f" * 40},
                                  {"exit_code": None, "not_run": "offline"}])
-def test_after_drop_open_checks_each_supplied_gate_result(world, capsys, kind, edit):
+def test_after_drop_open_checks_each_supplied_gate_result(world, capsys, edit):
     _closed_red(world, capsys)
     assert _build("--after-drop", "900") == 0, capsys.readouterr()
-    flag = "--harness" if kind == "rust-harness" else "--shim-tests"
     before = world.gh.bodies("create")
-    assert integrate.main(["open", flag, str(_gate_result(world, kind, **edit))]) == 2
+    assert integrate.main(["open", "--harness", str(_gate_result(world, **edit))]) == 2
     assert world.gh.bodies("create") == before
 
 
 @pytest.mark.parametrize("kind,label", [("suite", "Local full suite"),
-    ("rust-harness", "Rust harness Python tests"), ("shim-tests", "Shim unit tests")])
+    ("rust-harness", "Rust harness Python tests")])
 def test_after_drop_open_records_a_passing_supplied_result(world, capsys, kind, label):
     _closed_red(world, capsys)
     assert _build("--after-drop", "900") == 0, capsys.readouterr()
     head = _git(world.work, "rev-parse", "HEAD")
-    flag = {"suite": "--suite", "rust-harness": "--harness", "shim-tests": "--shim-tests"}[kind]
-    path = _suite_result(world) if kind == "suite" else _gate_result(world, kind)
+    flag = {"suite": "--suite", "rust-harness": "--harness"}[kind]
+    path = _suite_result(world) if kind == "suite" else _gate_result(world)
     assert integrate.main(["open", flag, str(path)]) == 0, capsys.readouterr()
     (_, body) = world.gh.bodies("create")[-1]
     line = next(line for line in body.splitlines() if line.startswith(f"- {label}"))
@@ -8507,9 +8392,8 @@ def test_after_drop_body_says_the_harness_was_not_run(world, capsys):
     (_, body) = world.gh.bodies("create")[-1]
     assert "Rust harness Python tests" in body
     line = next(l for l in body.splitlines() if l.startswith("- Rust harness Python tests"))
-    assert "not run: a batch built after a drop skips the suite, harness and shim tests" in line
-    assert "- Shim unit tests" in body
-    assert "not run:" in next(l for l in body.splitlines() if l.startswith("- Shim unit tests"))
+    assert "not run: a batch built after a drop skips the suite and harness" in line
+    assert "Shim unit tests" not in body and "shim" not in line
 
 
 def test_after_drop_carries_a_status_context_that_succeeded(world, capsys):

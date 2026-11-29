@@ -43,7 +43,7 @@ in the memory bank (search "dev machines homelab"), never in this tree.
   in the non-required `test-windows-nightly` job.
 
 The dev machines share the hypervisor's RAM, which carries two heavy runs
-at once in any mix (a full suite or a batch's `harness` or `shim-tests`
+at once in any mix (a full suite or a batch's `harness`
 gate, on two Linux boxes or a Linux box and the Windows VM), never three.
 Nothing enforces that limit: `ops/remote-suite.ps1` checks only the machine
 it dispatches to.
@@ -172,12 +172,12 @@ verdict is its last line, tagged with a nonce `build` sends on stdin, so
 no line cargo passes through can stand in for it. The target is a cache,
 so a cold check refills it.
 
-## Batch harness and shim tests
+## Batch harness
 
-After `build`, run `python ops/integrate.py harness` and
-`python ops/integrate.py shim-tests`; each prints a JSON result for `open`
-([merge-batches.md](merge-batches.md), "Validating it"). Both send a git
-bundle, so the head needs no push, and neither falls back to this PC.
+After `build`, run `python ops/integrate.py harness`; it prints a JSON
+result for `open` ([merge-batches.md](merge-batches.md), "Validating it").
+It sends a git bundle, so the head needs no push, and it never falls back
+to this PC.
 
 The harness uses `rust-check.remote` with `role=Windows dev VM`. Its clone
 must have git, PowerShell 7 and uv. The machine's private
@@ -195,23 +195,11 @@ the run name must match, no reparse point may occur in that tree, and no
 process may still use it. A failed check leaves it for inspection and makes
 the gate not run. The log measures environment creation and dependency install.
 
-The shim step reads a separate UTF-8 file on the controller:
-`~/.pseudolife-mcp/locks/shim-tests.remote`. Like `rust-check.remote` it has
-`ssh=<alias>`, `repo=<absolute path of an existing dedicated clone>` and
-`role=second Linux dev box` (comments/blank lines allowed, no other keys).
-Configure the second box, not the full-suite box. It needs bash, git, flock,
-Python 3, cargo through rustup and cargo-nextest; SSH must work without prompts.
-The tool reads configuration and never provisions or edits it.
+The result records the exact head, selection, role, exit, summary and
+timestamps; logs and JSON stay private under the controller's
+`~/.pseudolife-mcp/suite-results`.
 
-The far half holds that box's `full-suite.lock` and its own clone lock while
-checking out the bundled head and running nextest. Its worktree and target
-are `<repo>.shim-tests` and `<repo>.shim-tests-target`; that target belongs
-only to this fixed source path and is never a worker's shared target. Both
-the work and cache filesystems need at least 8 GB free. The result records
-the exact head, selection, role, exit, summary and timestamps; logs and JSON
-stay private under the controller's `~/.pseudolife-mcp/suite-results`.
-
-Both commands accept `--lock-wait-seconds` (default 1200) for their suite and
+`harness` accepts `--lock-wait-seconds` (default 1200) for its suite and
 clone locks. The harness's database turn refuses fast by default;
 `--database-turn-wait-seconds <seconds>` explicitly requests a bounded wait.
 A timeout,
@@ -220,7 +208,7 @@ disk is not a passing gate. Resolve the named cause and rerun the command;
 never substitute a note or another head's result. An interrupted worktree
 without `.git` is refused for inspection, never silently overwritten.
 
-The compile check, harness, and shim tests accept the literal `integrate/*`
+The compile check and harness accept the literal `integrate/*`
 or `stacked/*` branch ref in the bundle. For a stacked branch, the bundle
 includes the open parent's commits since the published master base, so a
 dev clone can run the gate even if it has fetched only master. The gate
@@ -237,13 +225,13 @@ knobs and procedures they point at.
   bundles, archives and saved evidence under the home directory. Check the
   actual filesystem with `df -h /tmp` before broad
   pytest runs, and remove only your own unused temporary files when done.
-  The suite dispatcher and shim far half inspect the actual filesystem type
+  The suite dispatcher inspects the actual filesystem type
   and refuse only when a memory-backed `/tmp` already holds more than 4 GiB,
   naming the cleanup and retry. A disk-backed `/tmp` passes this check.
   The dispatcher
   keeps its transient bundle and script under
   `~/.cache/pseudolife-suite/dispatch` and sets `TMPDIR` under the same home
-  cache; the shim uses `<repo>.shim-tests-tmp`. Their worktrees, environments
+  cache. Its worktrees, environments
   and targets also remain on disk under home.
 
 - **Windows VM database turns.** Every database-using worker command must

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "adc8ff728d7fb3f0",
+  "fingerprint": "c15ecd8eceac1a5e",
+  "reason": "One node id in the integrate-script selection is swapped: the retired shim-tests gate test is replaced by the harness verdict test that now carries its spoofed and trailing verdict cases. Same file, one test for one test of similar size, so the job's cost holds."
+}
