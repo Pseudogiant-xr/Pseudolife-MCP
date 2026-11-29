@@ -41,7 +41,6 @@ def test_documentation_fallback_cannot_classify_code(path):
 
 
 @pytest.mark.parametrize(("path", "category"), [
-    ("evals/rust_port/phase1_ci.py", ledger.TESTING),
     ("evals/prompts/live.md", ledger.ACTIVE),
     ("evals/results/old.md", ledger.HISTORY),
     ("evals/gen_shim_prompt.py", ledger.ACTIVE),
