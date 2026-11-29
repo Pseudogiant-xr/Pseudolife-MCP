@@ -1428,6 +1428,98 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
     assert upload["with"]["if-no-files-found"] == "error"
 
 
+# The image job's steps that build no image from this tree (the contract
+# tests may still start stock containers when Docker works): they run on
+# every event, ordinary pull requests included, because they run nowhere else.
+IMAGE_STATIC_STEPS = ("actions/checkout@v4", "actions/setup-python@v5",
+                      "Select changed image inputs", "Check the opt-in container contract")
+IMAGE_GATE = "steps.image-inputs.outputs.needed == 'true'"
+
+
+def image_step_label(step):
+    return step.get("name") or step.get("uses")
+
+
+def image_steps_outside_the_gate(steps):
+    """Steps that break the split: a static step with a condition, or any
+    other step (a build, a run, a cache or an upload) without the gate."""
+    wrong = []
+    for step in steps:
+        condition = step.get("if", "")
+        if image_step_label(step) in IMAGE_STATIC_STEPS:
+            if condition:
+                wrong.append(image_step_label(step))
+        elif condition not in (IMAGE_GATE, "always() && " + IMAGE_GATE):
+            wrong.append(image_step_label(step))
+    return wrong
+
+
+def github_expression(expression, context):
+    """Evaluate a GitHub expression of `name == 'x' && name != 'y'` clauses,
+    rendered the way an env value receives it ('true' or 'false'); any other
+    shape fails the test rather than guessing."""
+    result = True
+    for clause in expression.split("&&"):
+        match = re.fullmatch(r"\s*([\w.]+)\s*(==|!=)\s*'([^']*)'\s*", clause)
+        assert match, clause
+        name, operator, literal = match.groups()
+        result = result and ((context[name] == literal) == (operator == "=="))
+    return str(result).lower()
+
+
+def test_ordinary_pull_requests_keep_only_the_static_image_steps():
+    jobs = workflow()["jobs"]
+    steps = jobs["daemon-image"]["steps"]
+    assert [image_step_label(s) for s in steps[:len(IMAGE_STATIC_STEPS)]] == list(IMAGE_STATIC_STEPS)
+    assert image_steps_outside_the_gate(steps) == []
+    # An ordinary pull request (not an `integrate/*` batch, so scope says
+    # `full=false`), and only from a scope job that succeeded (a failed one
+    # may still publish `full`). Written out here rather than read from the
+    # Rust job's precheck `if`, which carries its own platform condition.
+    inputs = next(s for s in steps if s.get("id") == "image-inputs")
+    expression = ("github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'"
+                  " && needs.scope.result == 'success'")
+    assert inputs["env"]["ORDINARY_PR"] == "${{ " + expression + " }}"
+    require_command(commands(inputs["run"]), ("python", "rust/daemon/container_inputs.py"),
+                    ("--base", "--head", "--ordinary-pr", "--github-output"))
+    assert '--ordinary-pr "$ORDINARY_PR"' in inputs["run"]
+    sys.path.insert(0, str(ROOT / "rust" / "daemon"))
+    try:
+        from container_inputs import builds_image
+    finally:
+        sys.path.pop(0)
+    # (event, scope's `full`, scope's result) -> builds when the image inputs
+    # changed, evaluating the workflow's own expression.
+    rendered = inputs["env"]["ORDINARY_PR"].removeprefix("${{ ").removesuffix(" }}")
+    for event, full, result, builds in (("pull_request", "false", "success", False),
+                                        ("pull_request", "false", "failure", True),
+                                        ("pull_request", "", "failure", True),
+                                        ("pull_request", "true", "success", True),
+                                        ("pull_request", "", "success", True),
+                                        ("merge_group", "true", "success", True),
+                                        ("push", "true", "success", True),
+                                        ("push", "", "failure", True),
+                                        ("schedule", "true", "success", True),
+                                        ("workflow_dispatch", "true", "success", True)):
+        ordinary = github_expression(rendered, {"github.event_name": event,
+                                                "needs.scope.outputs.full": full,
+                                                "needs.scope.result": result})
+        assert builds_image(True, ordinary) is builds, (event, full, result)
+        assert builds_image(False, ordinary) is False, (event, full, result)
+
+
+@pytest.mark.parametrize("mutation", ["drop a build gate", "gate a static step", "ungate the upload"])
+def test_the_image_step_split_check_catches_each_break(mutation):
+    steps = copy.deepcopy(workflow()["jobs"]["daemon-image"]["steps"])
+    if mutation == "drop a build gate":
+        next(s for s in steps if s.get("name") == "Build the CPU image without publishing").pop("if")
+    elif mutation == "gate a static step":
+        next(s for s in steps if s.get("name") == "Check the opt-in container contract")["if"] = IMAGE_GATE
+    else:
+        next(s for s in steps if s.get("name") == "Retain network-disabled model proof")["if"] = "always()"
+    assert image_steps_outside_the_gate(steps) != []
+
+
 def test_scope_gates_every_heavy_job_and_fails_safe():
     jobs = workflow()["jobs"]
     scope = jobs["scope"]
@@ -1449,7 +1541,8 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
              "&& needs.scope.outputs.rust != 'false'%s }}")
     # The candidate build also serves a stress loop; the rest is ordinary CI.
     # Only the candidate build (and through it the parity matrix) leaves an
-    # ordinary pull request; the Rust job and image check are its fast lanes.
+    # ordinary pull request; the Rust job and the image job's static steps
+    # are its fast lanes (the image build and run wait for the batch).
     # The image check also leaves a master push whose merged batch passed it
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
