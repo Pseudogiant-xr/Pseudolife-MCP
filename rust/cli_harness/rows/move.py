@@ -6,39 +6,27 @@ or LF, and the named usage refusal for argv shapes neither native parser
 takes. The transaction and recovery use separate Rust tests (see
 ``move.md``).
 
-Safety. The oracle's move reads the hardcoded ``http://127.0.0.1:8765``
-(the developer's live daemon) and, with ``--yes``, starts a real move, so
-the oracle runs ONLY argv that refuse before any effect. Each such case
-runs with ``PATH`` set to an empty directory (no docker or ssh) and every
-``*_proxy`` variable pointing at a recording listener, which a urllib GET
-to 127.0.0.1 would reach instead of the live daemon (the positive control
-``_guard_selftest`` proves that once per process); the recorded requests
-are compared, and must be empty. A direct socket (say to 127.0.0.1:8765)
-would bypass that listener, so every case also scans the candidate's own
-``move_cli.rs`` for network, process and file APIs (``_leaf_io``): any hit
-is a difference. A case whose argv the oracle would accept
-(``ORACLE_NOT_RUN``) never runs the oracle: its Python arm runs a stub
-``pseudolife_memory.cli`` placed first on ``PYTHONPATH``, verified before
-use. Its golden entry is recorded from the candidate (``--record-candidate``),
-because the oracle has no answer to compare.
+Safety. Every case runs with ``PATH`` set to an empty directory (no docker
+or ssh) and every ``*_proxy`` variable pointing at a recording listener; the
+recorded requests are compared, and must be empty. A direct socket (say to
+the developer's live daemon on 127.0.0.1:8765) would bypass that listener,
+so every case also scans the candidate's own ``move_cli.rs`` for network,
+process and file APIs (``_leaf_io``): any hit is a difference. The cases
+whose argv the frozen oracle would have accepted (``ORACLE_NOT_RUN``) never
+ran it; their goldens were recorded from the candidate (``--record-candidate``).
+The oracle's positive proxy control and its stub package left with the
+oracle, since replay runs only the candidate.
 """
 
 from __future__ import annotations
 
-import atexit
 import base64
-import os
 import re
-import secrets
-import shutil
-import subprocess
-import sys
-import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import normalize, producers
+from .. import normalize
 from ..core import WINDOWS, Case
 
 STUB_ONLY = "move row: this case is compared only with its candidate-recorded golden\n"
@@ -94,65 +82,6 @@ class _Recorder:
 
 
 _PROXY_KEYS = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")
-
-_CHECKED: dict[str, bool] = {}
-
-
-def _guard_selftest() -> None:
-    """Positive control, once per process: the oracle's own HTTP reader
-    (``move_cli.Runner.get_json``, what reads ``SOURCE_URL``) under the
-    cases' proxy variables reaches the recorder for a loopback URL. The URL
-    is a closed port, never 8765."""
-    if _CHECKED.get("guard"):
-        return
-    recorder = _Recorder()
-    try:
-        env = {k: os.environ[k] for k in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR") if k in os.environ}
-        env.update({key: recorder.url for key in _PROXY_KEYS})
-        env.update({"PYTHONPATH": str(producers._SOURCE), "PATH": tempfile.gettempdir()})
-        code = ("from pseudolife_memory.move_cli import Runner; "
-                "Runner().get_json('http://127.0.0.1:9/health', timeout=5.0)")
-        subprocess.run([sys.executable, "-P", "-c", code], env=env, check=True, timeout=60,
-                       capture_output=True)
-        targets = [r["target"] for r in recorder.requests()]
-    finally:
-        recorder.close()
-    if targets != ["http://127.0.0.1:9/health"]:
-        raise RuntimeError(f"move row: the proxy guard did not capture the oracle's GET ({targets})")
-    _CHECKED["guard"] = True
-
-
-# --- the stub oracle for argv the real one must never run ----------------------
-
-# Named when the cases are built (each case's environment is fixed then, for
-# core's program preflight), made and checked on first use.
-_STUB_ROOT = Path(tempfile.gettempdir()) / f"pl-move-stub-{os.getpid()}-{secrets.token_hex(4)}"
-
-
-def _stub_dir() -> str:
-    """A ``pseudolife_memory`` package whose ``cli`` prints a marker and
-    exits 0, checked before first use: if PYTHONPATH did not put it ahead of
-    every installed copy, the row refuses to run."""
-    if "stub" in _CHECKED:
-        return _CHECKED["stub"]  # type: ignore[return-value]
-    root = _STUB_ROOT
-    root.mkdir()
-    atexit.register(shutil.rmtree, root, True)
-    package = root / "pseudolife_memory"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "cli.py").write_text(
-        "import sys\nsys.stderr.write(%r)\nraise SystemExit(0)\n" % STUB_MARKER, encoding="utf-8")
-    env = {k: os.environ[k] for k in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR") if k in os.environ}
-    env.update({"PYTHONPATH": str(root), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-                "PYTHONDONTWRITEBYTECODE": "1"})
-    probe = subprocess.run([sys.executable, "-P", "-m", "pseudolife_memory.cli", "version"],
-                           env=env, capture_output=True, timeout=60)
-    if probe.returncode != 0 or probe.stdout or probe.stderr.decode("utf-8") != _native(STUB_MARKER).decode():
-        raise RuntimeError(f"move row: the stub oracle did not shadow the real one: {probe!r}")
-    _CHECKED["stub"] = str(root)  # type: ignore[assignment]
-    return str(root)
-
 
 # --- the candidate's source, scanned for I/O ------------------------------------
 
@@ -222,18 +151,11 @@ def _case(case_id: str, argv: list[str], *, rules: tuple[str, ...] = (), columns
                                   "NO_PROXY": None, "no_proxy": None}
     # Every proxy names this arm's recorder (_Recorder.url, by port).
     env.update({key: "http://127.0.0.1:{DAEMON_PORT}" for key in _PROXY_KEYS})
-    if not oracle:
-        env["PYTHONPATH"] = str(_STUB_ROOT)
-    # The stub covers argv the Python parser would accept. Core's preflight
-    # also proves PATH finds neither Docker nor SSH outside the fixture home.
+    # Core's preflight also proves PATH finds neither Docker nor SSH outside
+    # the fixture home.
     case = Case(case_id, ["move", *argv], env=env, daemon=_Recorder,
                 rules=("move-native-wording", *rules),
                 platforms=platforms, programs=("docker", "ssh"))
-
-    def setup(arm) -> None:
-        _guard_selftest()
-        if not oracle:
-            _stub_dir()
 
     def during(arm, proc) -> None:
         # Compared field: the oracle arm's is empty by definition.
@@ -243,7 +165,6 @@ def _case(case_id: str, argv: list[str], *, rules: tuple[str, ...] = (), columns
     def after(arm, observation: dict) -> None:
         observation["arm"] = arm.name
 
-    case.setup = setup
     case.during = during
     case.after = after
     return case

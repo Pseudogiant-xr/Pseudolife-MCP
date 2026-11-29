@@ -81,10 +81,8 @@ fn fixture(v: &Value) -> Vec<u8> {
 
 #[test]
 fn exact_python_serialization_corpus() {
-    let cases: Value = serde_json::from_str(include_str!(
-        "../../../evals/rust_port/sent_serialization_corpus.json"
-    ))
-    .unwrap();
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/sent_serialization_corpus.json")).unwrap();
     for case in cases.as_array().unwrap() {
         let actual = if case["id"] == "nonfinite-compatibility" {
             fixture(&case["input"])

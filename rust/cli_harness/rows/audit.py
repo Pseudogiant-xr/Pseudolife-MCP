@@ -428,9 +428,8 @@ def audit_stdout_closed_trailer(obs: dict) -> None:
     interpreter-shutdown flush fails, prints an ignored-exception trailer
     and exits 120. The native CLI keeps exit 120 and prints no synthetic
     trailer. Only that exact trailer, with exit 120, is removed. No live
-    comparison starts the frozen CLI any more, but `--record` still records
-    it, and replaying such a recording needs this rule; it retires with that
-    path."""
+    comparison starts the frozen CLI any more, but goldens the oracle
+    recorded still carry the trailer, and replaying them needs this rule."""
     stderr = base64.b64decode(obs["stderr"])
     if obs["exit"] == 120 and _TRAILER.search(stderr):
         obs["stderr"] = base64.b64encode(_TRAILER.sub(b"", stderr)).decode()

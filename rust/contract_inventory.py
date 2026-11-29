@@ -195,7 +195,7 @@ def validate(*, phase1: bool = False) -> dict:
     oracle = PHASE1_ORACLE if phase1 else ORACLE
     inventory_path = "rust/phase1-contract-inventory.json" if phase1 else "rust/contract-inventory.json"
     buckets_path = "rust/phase1-test-buckets.json" if phase1 else "rust/test-buckets.json"
-    mapping_path = "evals/rust_port/oracle_tests.json" if phase1 else "rust/phase0b-oracle-tests.json"
+    mapping_path = "rust/phase1-oracle-tests.json" if phase1 else "rust/phase0b-oracle-tests.json"
     inventory = json.loads(source(inventory_path))
     expected = snapshot(oracle=oracle) if phase1 else snapshot()
     assert inventory == expected, "contract snapshot differs from pinned source inventory"

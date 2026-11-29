@@ -64,7 +64,8 @@ Each change waits for hosted CI once, on its batch:
   left on 16 November 2026: Rust tests the Rust job runs now hold the
   startup bind and token-map refusals and the 0.0.0.0-configured
   Host/Origin and bearer cases. The source mutants were retired on
-  17 November 2026; manual stress remains the named live-oracle exception.
+  17 November 2026, and the manual stress loop's live-oracle selections
+  (`row:`, `scenario:`) on 30 November 2026.
 - **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
   refuses an ordinary pull request whose net change touches
   `pseudolife_memory/`. It decides on the diff's paths and the exact label
@@ -386,8 +387,7 @@ the batch head (one that landed on master after the cut was folded, or one
 the cut adds) is left out instead, with the fix in its comment, and the
 others batch as usual. Nothing in CI compares a cut with the old Python
 release since the Python freeze, so a cut no longer has to be version-only
-for CI (`release_cut()` in `evals/rust_port/oracle_selection.py` is used
-by a manual stress dispatch); it still needs `freeze-exception`, a
+for CI; it still needs `freeze-exception`, a
 label only the maintainer's ruling for that cut puts on it, while it edits
 `pseudolife_memory/compose/docker-compose.yml`, and a cut that changes any
 other package path is refused, label or no label.
@@ -639,10 +639,8 @@ plan says. Notes:
   URL (a database DSN with its password, or a proxy with one).
 - It compiles default features on the platform of the machine that runs it
   only. Feature- and
-  platform-gated code, clippy and fmt stay CI's, as do the crates under
-  `evals/rust_port/` (outside the workspace) and a non-`rust/` change that
-  breaks an `include_str!` there (`ops/requirements.lock.txt`,
-  `tests/cli_audit_float_repr.tsv`).
+  platform-gated code, clippy and fmt stay CI's, as does a change outside
+  `rust/` that breaks a workspace `include_str!` (`ops/requirements.lock.txt`).
 
 The script resolves only the derived metadata exceptions above (it merges
 with `rerere` off, so a remembered resolution is not replayed either) and

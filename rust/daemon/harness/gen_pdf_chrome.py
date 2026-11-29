@@ -9,8 +9,8 @@ U+FFFE), multi-column layout, a table, and the scripts Geist covers (Latin
 with accents, Cyrillic); the hand-made corpus covers Greek and Hebrew in
 DejaVu. The generator refuses a file that embeds any other font. Run with
 Chrome installed; the output embeds a creation date, so a rerun rewrites
-the files, and the goldens (``gen_pdf_goldens.py``) are regenerated with
-them.
+the files, and their goldens are then re-recorded from the Rust daemon
+(the oracle recorder ``gen_pdf_goldens.py`` left with the Python oracle).
 
     python rust/daemon/harness/gen_pdf_chrome.py
 """

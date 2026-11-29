@@ -14,15 +14,7 @@ try:
 finally:
     sys.path.pop(0)
 
-_SOURCE: Path | None = None
 _PAYLOADS = json.loads(Path(__file__).with_name("producer_payloads.json").read_text(encoding="utf-8"))
-
-
-def use_oracle(source: Path) -> None:
-    global _SOURCE
-    _SOURCE = source
-    if str(source) not in sys.path:
-        sys.path.insert(0, str(source))
 
 
 def digest_key(session_id: str) -> str:

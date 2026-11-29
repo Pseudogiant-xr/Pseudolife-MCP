@@ -1,6 +1,6 @@
 """PyYAML scanner refusals at the native sent startup boundary.
 
-Uses the existing sent process harness; these cases never connect to a bank.
+Uses the owned sent process in sent_process.py; these cases never connect to a bank.
 Set PSEUDOLIFE_SENT_YAML_BIN to the freshly built pseudolife-stdio executable.
 """
 import os
@@ -10,9 +10,7 @@ import subprocess
 import pytest
 import yaml
 
-from evals.rust_port.harness import isolated_env
-from evals.rust_port.processes import owned_process
-from evals.rust_port.sent_http import native_sent
+from sent_process import isolated_env, native_sent, owned_process
 
 
 REFUSED = [

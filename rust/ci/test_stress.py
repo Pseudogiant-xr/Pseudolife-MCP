@@ -23,24 +23,34 @@ def raw_workflow():
 
 
 @pytest.mark.parametrize("selection, parsed", [
-    ("row:hook", ("row", ["hook"])),
-    (" row:hook/briefing-https-hook-json ", ("row", ["hook/briefing-https-hook-json"])),
-    ("scenario:security-open", ("scenario", ["security-open"])),
     ("tests/test_wait_mail_cli.py::test_ring_wakes", ("pytest", ["tests/test_wait_mail_cli.py::test_ring_wakes"])),
     ("tests/test_a.py::test_x[1-2] rust/daemon/harness/test_mcp_wire.py",
      ("pytest", ["tests/test_a.py::test_x[1-2]", "rust/daemon/harness/test_mcp_wire.py"])),
 ])
-def test_a_selection_names_a_row_a_scenario_or_pytest_nodes(selection, parsed):
+def test_a_selection_names_pytest_nodes(selection, parsed):
     assert stress.parse(selection) == parsed
 
 
 @pytest.mark.parametrize("selection", [
-    "", "row:", "row:Hook", "row:hook/", "scenario:", "scenario:a b",
+    "row:hook", " row:hook/briefing-https-hook-json ", "scenario:security-open",
+    "row:mail row:hook", "tests/test_a.py row:hook", "cargo:pseudolife-stdio/board scenario:tokenless",
+    "row:", "scenario:",
+])
+def test_the_retired_row_and_scenario_selections_name_their_replacements(selection):
+    # They ran live comparisons against the frozen Python oracle; the
+    # refusal names what stresses the same code now.
+    with pytest.raises(ValueError, match="retired with it") as refused:
+        stress.parse(selection)
+    assert "pytest node ids" in str(refused.value) and stress.CARGO_FORM in str(refused.value)
+
+
+@pytest.mark.parametrize("selection", [
+    "",
     # Options and paths outside the tree are not a named selection.
     "-k wait", "tests/test_a.py -x", "../outside.py", "tests/test_a.py;rm", "tests/",
 ])
 def test_anything_else_is_refused_with_the_accepted_forms(selection):
-    with pytest.raises(ValueError, match="row:<row>|scenario:"):
+    with pytest.raises(ValueError, match="pytest node ids"):
         stress.parse(selection)
 
 
@@ -180,7 +190,7 @@ def test_archive_runs_cargo_in_the_rust_workspace(tmp_path, monkeypatch, target)
 
 
 def test_archive_refuses_a_selection_that_is_not_cargo(tmp_path, capsys):
-    assert stress.main(["archive", "--selection", "row:hook", "--archive-file", str(tmp_path / "a")]) == 2
+    assert stress.main(["archive", "--selection", "tests/test_a.py", "--archive-file", str(tmp_path / "a")]) == 2
     assert "only cargo: selections" in capsys.readouterr().err
 
 
@@ -489,42 +499,6 @@ def test_each_kind_runs_the_existing_harness(tmp_path):
     assert tests[1:4] == ["-m", "pytest", "tests/test_a.py"] and "-ra" in tests and "--junitxml" in tests
 
 
-@pytest.mark.parametrize("row, skip_bank", [
-    # cli-live's "CLI differential harness live arms" step: bank cases skipped.
-    ("mail", True), ("hook", True), ("episode", True),
-    # The cli lease steps, W1-C and H5 live arms run the bank cases.
-    ("lease", False), ("lease_operator", False), ("doctor", False), ("transfer", False),
-    ("test_login", False), ("audit", False), ("backup", False),
-])
-def test_a_row_runs_as_its_required_live_arm_does(tmp_path, row, skip_bank):
-    # No required live arm passes --fixture; a stress loop that did would
-    # measure another configuration (reviewer, 2026-10-20).
-    argv = stress.command("row", [row, "some-case"], tmp_path / "bin", tmp_path)
-    assert argv[1:4] == ["rust/cli_harness", "--row", row] and argv[4:6] == ["--case", "some-case"]
-    assert ("--skip-bank" in argv) == skip_bank
-    assert "--fixture" not in argv and "--golden" not in argv and "--out" in argv
-
-
-@pytest.mark.parametrize("scenario, binary, fixture, http", [
-    # cli-live's steps: the default static build, http slice, no fixture.
-    ("security-open", "pseudolife-daemon-static", False, True),
-    ("body-limits", "pseudolife-daemon-static", False, True),
-    ("static-build", "pseudolife-daemon-static", False, True),
-    # The H5 shards (rust/ci/run_coverage.py): the mutants build with --fixture.
-    ("tokenless", "pseudolife-daemon", True, False),
-    ("session-reap", "pseudolife-daemon", True, False),
-])
-def test_a_scenario_runs_on_its_required_lanes_binary(tmp_path, scenario, binary, fixture, http):
-    argv = stress.command("scenario", [scenario], tmp_path / "bin", tmp_path)
-    assert argv[1:3] == ["rust/daemon/harness/run.py", "live"]
-    assert argv[argv.index("--only") + 1] == scenario
-    assert Path(argv[argv.index("--rust-bin") + 1]).stem == binary
-    assert ("--fixture" in argv) == fixture
-    env = stress.environment("scenario", [scenario], tmp_path / "bin", tmp_path)
-    assert (env.get("PL_HARNESS_SLICE") == "http") == http
-    assert env["PL_HARNESS_SCRATCH"].startswith(str(tmp_path))
-
-
 def test_pytest_selections_get_the_parity_steps_candidates(tmp_path):
     env = stress.environment("pytest", ["rust/daemon/harness/test_static.py"], tmp_path / "bin", tmp_path)
     for name, binary in (("PL_STATIC_DEFAULT_BIN", "pseudolife-daemon-static"),
@@ -546,17 +520,10 @@ def test_the_episode_candidate_is_absolute_from_a_relative_candidates_dir(tmp_pa
     # The workflow passes rust/target/release; the tests resolve it from
     # their own working directory, so the path must not stay relative.
     monkeypatch.chdir(tmp_path)
-    env = stress.environment("pytest", ["evals/rust_port/test_episode_executable.py"],
+    env = stress.environment("pytest", ["rust/cli_harness/test_cli_harness.py"],
                              Path("rust/target/release"), tmp_path)
     assert json.loads(env["PSEUDOLIFE_PORT_EPISODE_JSON"]) == [
         str((tmp_path / "rust/target/release" / Path(env["PSEUDOLIFE_RUST_BINARY"]).name).resolve())]
-
-
-@pytest.mark.parametrize("scenario", sorted(stress.REMOTE_BIND))
-def test_remote_bind_scenarios_are_refused_before_anything_starts(scenario):
-    # They need the debug loopback-bind build, which only the rust job makes.
-    with pytest.raises(ValueError, match="debug loopback-bind build"):
-        stress.parse(f"scenario:{scenario}")
 
 
 JUNIT = '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="{skipped}" tests="{tests}"></testsuite></testsuites>'
@@ -580,29 +547,6 @@ def test_a_missing_junit_report_is_no_evidence(tmp_path):
     assert stress.evidence("pytest", ["tests/test_a.py"], tmp_path) == "no selected test was collected"
 
 
-@pytest.mark.parametrize("summary, ok", [
-    ({"complete": True, "rows": {"hook": {"cases": 3}}}, True),
-    # Every case filtered out on this platform: the runner prints 0/0 and exits 0.
-    ({"complete": True, "rows": {"hook": {"cases": 0}}}, False),
-    ({"complete": False, "rows": {"hook": {"cases": 3}}}, False),
-    (None, False),
-])
-def test_a_row_iteration_needs_a_compared_case(tmp_path, summary, ok):
-    if summary is not None:
-        (tmp_path / "harness.json").write_text(json.dumps(summary), encoding="utf-8")
-    assert (stress.evidence("row", ["hook"], tmp_path) == "") == ok
-
-
-@pytest.mark.parametrize("summary, ok", [
-    ({"scenarios": [{"cases": [{}, {}]}], "refusals": []}, True),
-    ({"scenarios": [{"cases": []}], "refusals": [{}]}, True),
-    ({"scenarios": [{"cases": []}], "refusals": []}, False),
-])
-def test_a_scenario_iteration_needs_a_compared_case(tmp_path, summary, ok):
-    (tmp_path / "harness.json").write_text(json.dumps(summary), encoding="utf-8")
-    assert (stress.evidence("scenario", ["tokenless"], tmp_path) == "") == ok
-
-
 def test_an_all_skipped_pytest_iteration_fails(tmp_path, monkeypatch):
     # pytest exits 0 when every selected test skips; that is no evidence
     # (Codex review of e56fe0f6: test_fork.py on Windows, 2 skipped, "pass").
@@ -618,7 +562,8 @@ def test_an_all_skipped_pytest_iteration_fails(tmp_path, monkeypatch):
     assert row["outcome"] == "fail" and "skipped" in row["note"]
 
 
-@pytest.mark.parametrize("selection, kind", [("row:hook", "row"), ("cargo:pseudolife-stdio/board", "cargo")])
+@pytest.mark.parametrize("selection, kind", [("tests/test_a.py::test_x", "pytest"),
+                                             ("cargo:pseudolife-stdio/board", "cargo")])
 def test_plan_lists_the_iterations_and_the_kind(tmp_path, selection, kind):
     output = tmp_path / "out"
     assert stress.main(["plan", "--selection", selection, "--iterations", "3", "--github-output", str(output)]) == 0
@@ -627,7 +572,8 @@ def test_plan_lists_the_iterations_and_the_kind(tmp_path, selection, kind):
     assert output.read_text(encoding="utf-8") == f"iterations=[1, 2, 3]\nkind={kind}\npostgres=false\n"
 
 
-@pytest.mark.parametrize("selection, count", [("-k x", "20"), ("row:hook", "0")])
+@pytest.mark.parametrize("selection, count", [("-k x", "20"), ("row:hook", "20"),
+                                              ("tests/test_a.py", "0")])
 def test_plan_refuses_before_starting_anything(tmp_path, capsys, selection, count):
     output = tmp_path / "out"
     assert stress.main(["plan", "--selection", selection, "--iterations", count,
@@ -642,15 +588,15 @@ def test_run_writes_its_row_whatever_the_outcome(tmp_path, monkeypatch, code, ou
 
     def fake(argv, env):
         calls.append((argv, env))
-        Path(argv[argv.index("--out") + 1]).write_text(
-            json.dumps({"complete": True, "rows": {"hook": {"cases": 2}}}), encoding="utf-8")
+        Path(argv[argv.index("--junitxml") + 1]).write_text(
+            '<testsuites><testsuite tests="2" skipped="0"></testsuite></testsuites>', encoding="utf-8")
         return SimpleNamespace(returncode=code)
     monkeypatch.setattr(stress.subprocess, "run", fake)
     monkeypatch.setenv("ImageOS", "win25")
     monkeypatch.setenv("ImageVersion", "20261012.1.0")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     out = tmp_path / "stress" / "stress-row-4.json"
-    assert stress.main(["run", "--selection", "row:hook", "--iteration", "4",
+    assert stress.main(["run", "--selection", "tests/test_a.py::test_x", "--iteration", "4",
                         "--candidates", str(tmp_path / "bin"), "--out", str(out)]) == code
     row = json.loads(out.read_text(encoding="utf-8"))
     assert row["iteration"] == 4 and row["outcome"] == outcome and row["exit_code"] == code
@@ -665,7 +611,7 @@ def test_run_writes_a_failed_row_when_the_command_cannot_start(tmp_path, monkeyp
     monkeypatch.setattr(stress.subprocess, "run", missing)
     out = tmp_path / "stress-row-1.json"
     with pytest.raises(FileNotFoundError):
-        stress.main(["run", "--selection", "scenario:security-open", "--iteration", "1",
+        stress.main(["run", "--selection", "tests/test_a.py", "--iteration", "1",
                      "--candidates", str(tmp_path), "--out", str(out)])
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "fail"
 
@@ -695,7 +641,7 @@ def test_the_report_has_one_row_per_iteration_and_passes_only_when_all_pass_at_o
         if outcome:
             write_row(rows, index, outcome, attempt)
     out, summary = tmp_path / "stress-report.json", tmp_path / "summary.md"
-    code = stress.main(["report", "--selection", "row:hook", "--iterations", "3", "--os", "windows-latest",
+    code = stress.main(["report", "--selection", "tests/test_a.py", "--iterations", "3", "--os", "windows-latest",
                         "--rows", str(rows), "--out", str(out), "--summary", str(summary)])
     assert (code == 0) == accepted
     report = json.loads(out.read_text(encoding="utf-8"))
@@ -725,8 +671,7 @@ def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
     assert plan["if"] == "github.event_name == 'workflow_dispatch' && inputs.mode == 'stress'"
     assert plan["outputs"] == {"iterations": "${{ steps.plan.outputs.iterations }}",
                                "kind": "${{ steps.plan.outputs.kind }}",
-                               "postgres": "${{ steps.plan.outputs.postgres }}",
-                               "oracle_base": "${{ steps.oracle.outputs.oracle_base }}"}
+                               "postgres": "${{ steps.plan.outputs.postgres }}"}
     assert loop["needs"] == ["stress-plan", "candidate", "candidate-harness", "stress-build"]
     assert loop["if"] == ("${{ !cancelled() && needs.stress-plan.result == 'success' "
                           "&& needs.candidate.result == 'success' "
@@ -745,9 +690,9 @@ def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
     for step in loop["steps"]:
         assert not re.search(r"\bcargo (build|test|nextest (archive|run))\b|\bcargo \+", step.get("run", "")), \
             step.get("name")
-    # Binding remains best-effort for selections that do not consume an
-    # event oracle. Branch stress can bind its merge-base oracle, and
-    # oracle-dependent selections still require a valid receipt.
+    # No step binds a Python oracle (the live selections that needed one
+    # were retired with it).
+    assert not [step for step in loop["steps"] if "oracle_selection" in step.get("run", "")]
     # test_login's container cases need the image the W1-C connection shard
     # builds on Linux (batch #868 review); hosted Windows runs Windows
     # containers only, so the row skips them there.
@@ -759,12 +704,6 @@ def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
     assert image["timeout-minutes"] == w1c["timeout-minutes"]
     names = [step.get("name") for step in loop["steps"]]
     assert names.index(image["name"]) < names.index("Run the selection once")
-    binds = [step for step in loop["steps"] if "evals.rust_port.oracle_selection" in step.get("run", "")]
-    assert len(binds) == 1 and binds[0]["continue-on-error"] is True
-    assert binds[0]["env"] == {"GITHUB_REF": "${{ github.ref }}",
-                                "PSEUDOLIFE_PORT_DISPATCH_BASE": "${{ needs.stress-plan.outputs.oracle_base }}"}
-    names = [step.get("name") for step in loop["steps"]]
-    assert names.index(binds[0]["name"]) < names.index("Run the selection once")
     assert report["needs"] == ["stress-plan", "stress"]
     assert report["if"] == "${{ always() && needs.stress-plan.result == 'success' }}"
     upload = next(step for step in report["steps"] if step.get("name") == "Retain the stress report")
@@ -776,42 +715,6 @@ def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
 
 def step_named(job, name):
     return next(step for step in job["steps"] if step.get("name") == name)
-
-
-def test_stress_plan_freezes_the_remote_master_once_for_all_iterations():
-    plan = raw_workflow()["jobs"]["stress-plan"]
-    checkout = next(step for step in plan["steps"] if step.get("uses") == "actions/checkout@v4")
-    assert checkout["with"]["fetch-depth"] == 0
-    freeze = next(step for step in plan["steps"] if step.get("id") == "oracle")
-    assert "if" not in freeze  # Actions string comparisons ignore case.
-    assert freeze["shell"] == "python"
-
-
-@pytest.mark.parametrize("ref", ["refs/heads/master", "refs/heads/Master",
-                                 "refs/heads/MASTER", "refs/heads/topic"])
-def test_stress_plan_master_check_is_case_sensitive(tmp_path, ref):
-    plan = raw_workflow()["jobs"]["stress-plan"]
-    freeze = next(step for step in plan["steps"] if step.get("id") == "oracle")
-    assert "if" not in freeze, "Actions must not skip case-distinct branch refs"
-    assert freeze["shell"] == "python"
-    if ref != "refs/heads/master":
-        subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True, capture_output=True)
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
-                        "commit", "--quiet", "--allow-empty", "-m", "fixture"],
-                       cwd=tmp_path, check=True, capture_output=True)
-        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
-        subprocess.run(["git", "update-ref", "refs/remotes/origin/master", base],
-                       cwd=tmp_path, check=True, capture_output=True)
-    output = tmp_path / "github-output"
-    output.touch()
-    result = subprocess.run([sys.executable, "-c", freeze["run"]], cwd=tmp_path,
-                            env={**os.environ, "GITHUB_REF": ref, "GITHUB_OUTPUT": str(output)},
-                            capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    if ref == "refs/heads/master":
-        assert output.read_text(encoding="utf-8") == ""
-    else:
-        assert output.read_text(encoding="utf-8") == f"oracle_base={base}\n"
 
 
 def test_a_cargo_loop_builds_its_test_binaries_once_as_the_rust_job_does():
@@ -857,13 +760,11 @@ def test_a_cargo_iteration_gets_the_rust_jobs_setup_and_not_the_parity_lanes():
     # 50ca4be5). Since the Python freeze the Rust job points it at the
     # checkout's own pyproject.toml, and a cargo iteration does the same,
     # without continue-on-error: no oracle export can fail any more.
-    bind = step_named(loop, "Bind the event-selected Python oracle when the dispatch has one")
-    assert "if" not in bind and bind["continue-on-error"] is True
     metadata = step_named(loop, "Point the Rust identity contract at the checkout's package metadata")
     assert metadata["if"] == "env.STRESS_KIND == 'cargo'" and not metadata.get("continue-on-error")
     assert metadata["run"] == step_named(rust, "Point the Rust identity contract at the checkout's package metadata")["run"]
     names = [step.get("name") for step in loop["steps"]]
-    assert names.index(bind["name"]) < names.index(metadata["name"]) < names.index("Run the selection once")
+    assert names.index(metadata["name"]) < names.index("Run the selection once")
     fixture = step_named(loop, "Install the Python SDK fixture dependency")
     assert fixture["if"] == "env.STRESS_KIND == 'cargo'"
     assert fixture["run"] == step_named(rust, "Install the Python SDK fixture dependency")["run"]
@@ -884,9 +785,9 @@ def test_a_cargo_iteration_gets_the_rust_jobs_setup_and_not_the_parity_lanes():
 def test_the_selection_input_lists_every_kind():
     description = raw_workflow().get("on", raw_workflow().get(True))["workflow_dispatch"]["inputs"]["selection"][
         "description"]
-    for kind in ("row:<row>[/<case>]", "scenario:<run.py scenario>", stress.CARGO_FORM,
-                 "pytest node ids"):
+    for kind in (stress.CARGO_FORM, "pytest node ids"):
         assert kind in description, kind
+    assert "row:" not in description and "scenario:" not in description
 
 
 def test_a_stress_loop_runs_no_ordinary_ci_job():
@@ -916,94 +817,6 @@ def test_stress_loops_get_a_concurrency_group_per_run():
 # Several rows or several scenarios in one dispatch: each runs as its own
 # harness process, as a one-item selection would, in every iteration.
 
-@pytest.mark.parametrize("selection, parsed", [
-    ("row:mail row:hook/briefing-https-hook-json row:lease",
-     ("row", ["mail", "hook/briefing-https-hook-json", "lease"])),
-    ("  scenario:tokenless   scenario:security-open ", ("scenario", ["tokenless", "security-open"])),
-])
-def test_a_selection_can_name_several_rows_or_several_scenarios(selection, parsed):
-    assert stress.parse(selection) == parsed
-
-
-@pytest.mark.parametrize("selection, item", [
-    # One kind per selection, as with cargo items.
-    ("row:hook scenario:tokenless", "scenario:tokenless"),
-    ("scenario:tokenless row:hook", "row:hook"),
-    ("row:hook tests/test_a.py", "tests/test_a.py"),
-    ("row:hook cargo:pseudolife-stdio/board", "cargo:pseudolife-stdio/board"),
-    ("tests/test_a.py row:hook", "row:hook"),
-])
-def test_a_selection_mixing_row_or_scenario_with_another_kind_names_the_stray_item(selection, item):
-    with pytest.raises(ValueError, match=re.escape(f"item {item!r}") + ".*one kind"):
-        stress.parse(selection)
-
-
-@pytest.mark.parametrize("selection, item", [
-    ("row:hook row:Bad", "row:Bad"),
-    ("row:hook row:mail/", "row:mail/"),
-    ("scenario:tokenless scenario:a/b", "scenario:a/b"),
-    ("scenario:tokenless scenario:", "scenario:"),
-])
-def test_a_malformed_item_in_a_multi_item_selection_is_named(selection, item):
-    with pytest.raises(ValueError, match=re.escape(f"item {item!r}")):
-        stress.parse(selection)
-
-
-@pytest.mark.parametrize("selection, item", [
-    ("row:hook row:hook", "row:hook"),
-    ("scenario:tokenless scenario:security-open scenario:tokenless", "scenario:tokenless"),
-])
-def test_an_item_named_twice_is_refused(selection, item):
-    with pytest.raises(ValueError, match=re.escape(f"{item!r} is named twice")):
-        stress.parse(selection)
-
-
-@pytest.mark.parametrize("scenario", sorted(stress.REMOTE_BIND))
-def test_plan_refuses_a_remote_bind_scenario_beside_others_naming_it(tmp_path, capsys, scenario):
-    # One iteration cannot provide the debug loopback-bind build, so the whole
-    # dispatch is refused rather than run with that item on the wrong binary.
-    output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", f"scenario:tokenless scenario:{scenario} scenario:security-open",
-                        "--iterations", "20", "--github-output", str(output)]) == 2
-    assert not output.exists()
-    err = capsys.readouterr().err
-    assert f"scenario:{scenario} needs the debug loopback-bind build" in err and "nothing was started" in err
-
-
-def test_plan_refuses_rows_mixed_with_scenarios(tmp_path, capsys):
-    output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", "row:hook scenario:tokenless", "--iterations", "20",
-                        "--github-output", str(output)]) == 2
-    assert not output.exists()
-    err = capsys.readouterr().err
-    assert "item 'scenario:tokenless'" in err and "dispatch" in err and "nothing was started" in err
-
-
-@pytest.mark.parametrize("selection, kind", [("row:mail row:lease", "row"),
-                                             ("scenario:tokenless scenario:security-open", "scenario")])
-def test_plan_accepts_several_rows_or_scenarios_as_one_loop(tmp_path, capsys, selection, kind):
-    output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", selection, "--iterations", "20", "--github-output", str(output)]) == 0
-    assert output.read_text(encoding="utf-8") == (
-        f"iterations={json.dumps(list(range(1, 21)))}\nkind={kind}\npostgres=false\n")
-    assert "2 items" in capsys.readouterr().out
-
-
-def fake_harness(cases, calls, codes=None):
-    """A subprocess.run stand-in: each harness run writes a summary comparing
-    cases[<row or scenario>] cases and exits codes.get(<name>, 0)."""
-    def run(argv, env):
-        calls.append((argv, env))
-        name = argv[argv.index("--row") + 1] if "--row" in argv else argv[argv.index("--only") + 1]
-        out = Path(argv[argv.index("--out") + 1])
-        if "--row" in argv:
-            summary = {"complete": True, "rows": {name: {"cases": cases[name]}}}
-        else:
-            summary = {"scenarios": [{"cases": [{}] * cases[name]}], "refusals": []}
-        out.write_text(json.dumps(summary), encoding="utf-8")
-        return SimpleNamespace(returncode=(codes or {}).get(name, 0))
-    return run
-
 
 def run_row(tmp_path, selection):
     out = tmp_path / "stress" / "stress-row-1.json"
@@ -1012,219 +825,8 @@ def run_row(tmp_path, selection):
     return code, json.loads(out.read_text(encoding="utf-8"))
 
 
-def test_each_row_runs_in_its_own_harness_process_with_its_own_setup(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness({"mail": 2, "lease": 3}, calls))
-    code, row = run_row(tmp_path, "row:mail/some-case row:lease")
-    assert code == 0 and row["outcome"] == "pass" and row["exit_code"] == 0
-    (mail, _), (lease, _) = calls
-    assert mail[mail.index("--row") + 1] == "mail" and mail[mail.index("--case") + 1] == "some-case"
-    assert "--skip-bank" in mail and "--skip-bank" not in lease and "--case" not in lease
-    outs = [Path(argv[argv.index("--out") + 1]) for argv, _ in calls]
-    assert len(set(outs)) == 2 and all(out.parent.parent == tmp_path / "stress" for out in outs)
-    assert [(item["item"], item["outcome"], item["compared"]) for item in row["items"]] == [
-        ("row:mail/some-case", "pass", 2), ("row:lease", "pass", 3)]
-
-
-def test_each_scenario_runs_on_its_own_lanes_binary_and_env(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness({"security-open": 1, "tokenless": 4}, calls))
-    code, row = run_row(tmp_path, "scenario:security-open scenario:tokenless")
-    assert code == 0 and [item["outcome"] for item in row["items"]] == ["pass", "pass"]
-    (static, static_env), (h5, h5_env) = calls
-    assert Path(static[static.index("--rust-bin") + 1]).stem == "pseudolife-daemon-static"
-    assert "--fixture" not in static and static_env["PL_HARNESS_SLICE"] == "http"
-    assert Path(h5[h5.index("--rust-bin") + 1]).stem == "pseudolife-daemon"
-    assert "--fixture" in h5 and "PL_HARNESS_SLICE" not in h5_env
-    assert static_env["PL_HARNESS_SCRATCH"] != h5_env["PL_HARNESS_SCRATCH"]
-
-
-@pytest.mark.parametrize("cases, codes, failed, note", [
-    # The evidence rule holds per item: a row that compared nothing fails the
-    # iteration even though the other rows compared cases and all exited 0.
-    ({"mail": 2, "hook": 0, "lease": 5}, {}, ["row:hook"], "no case was compared"),
-    ({"mail": 2, "hook": 3, "lease": 5}, {"lease": 1}, ["row:lease"], "exit code 1"),
-    ({"mail": 0, "hook": 3, "lease": 0}, {}, ["row:mail", "row:lease"], "no case was compared"),
-])
-def test_an_iteration_passes_only_if_every_item_compared_a_case(tmp_path, monkeypatch, cases, codes,
-                                                                failed, note):
-    calls = []
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness(cases, calls, codes))
-    code, row = run_row(tmp_path, "row:mail row:hook row:lease")
-    # Every item runs even after one fails, so each has its own result.
-    assert len(calls) == 3
-    assert code != 0 and row["outcome"] == "fail" and row["exit_code"] == code
-    assert [item["item"] for item in row["items"] if item["outcome"] == "fail"] == failed
-    assert all(note in item["note"] for item in row["items"] if item["outcome"] == "fail")
-    assert all("note" not in item for item in row["items"] if item["outcome"] == "pass")
-    assert all(name in row["note"] for name in failed)
-
-
-def test_a_single_row_iteration_records_exactly_what_it_did_before(tmp_path, monkeypatch):
-    # Backward compatibility: one item keeps the summary at scratch/harness.json
-    # and the row's keys, with no per-item list.
-    calls = []
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness({"hook": 2}, calls))
-    code, row = run_row(tmp_path, "row:hook/some-case")
-    assert code == 0 and len(calls) == 1
-    argv, env = calls[0]
-    assert argv == stress.command("row", ["hook", "some-case"], tmp_path / "bin", tmp_path / "stress")
-    assert argv[argv.index("--out") + 1] == str(tmp_path / "stress" / "harness.json")
-    assert set(row) == {"iteration", "attempt", "selection", "runner", "exit_code", "outcome", "seconds"}
-    assert row["selection"] == "row:hook/some-case"
-
-
-def test_a_single_scenario_keeps_its_scratch_paths(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness({"tokenless": 0}, calls))
-    code, row = run_row(tmp_path, "scenario:tokenless")
-    argv, env = calls[0]
-    assert argv[argv.index("--out") + 1] == str(tmp_path / "stress" / "harness.json")
-    assert env["PL_HARNESS_SCRATCH"] == str(tmp_path / "stress" / "harness-scratch")
-    assert code == 1 and "items" not in row
-    assert row["note"] == "no case was compared (all filtered out on this platform, or no summary)"
-
-
-def write_items_row(directory, iteration, outcomes):
-    path = directory / f"stress-row-{iteration}" / f"stress-row-{iteration}.json"
-    path.parent.mkdir(parents=True)
-    items = [{"item": item, "exit_code": 0, "outcome": outcome, "compared": 3 if outcome == "pass" else 0,
-              "seconds": 4.0, **({} if outcome == "pass" else {"note": "no case was compared"})}
-             for item, outcome in outcomes.items()]
-    failed = [item["item"] for item in items if item["outcome"] == "fail"]
-    path.write_text(json.dumps({"iteration": iteration, "attempt": 1,
-                                "outcome": "fail" if failed else "pass", "exit_code": 1 if failed else 0,
-                                "seconds": 12.5, "runner": {"image": "win25 1", "cpus": 4}, "items": items,
-                                **({"note": "failed: " + ", ".join(failed)} if failed else {})}),
-                    encoding="utf-8")
-
-
-def test_the_report_names_each_items_result_per_iteration_and_in_total(tmp_path):
-    rows = tmp_path / "rows"
-    rows.mkdir()
-    write_items_row(rows, 1, {"row:mail": "pass", "row:hook": "pass"})
-    write_items_row(rows, 2, {"row:mail": "pass", "row:hook": "fail"})
-    out, summary = tmp_path / "stress-report.json", tmp_path / "summary.md"
-    code = stress.main(["report", "--selection", "row:mail row:hook", "--iterations", "3", "--os", "windows-latest",
-                        "--rows", str(rows), "--out", str(out), "--summary", str(summary)])
-    assert code == 1
-    report = json.loads(out.read_text(encoding="utf-8"))
-    assert report["items"] == {"row:mail": {"passed": 2, "failed": 0, "no_result": 1},
-                               "row:hook": {"passed": 1, "failed": 1, "no_result": 1}}
-    text = summary.read_text(encoding="utf-8")
-    assert "row:mail: 2 of 3 iterations passed" in text and "row:hook: 1 of 3 iterations passed" in text
-    second = next(line for line in text.splitlines() if line.startswith("| 2 |"))
-    assert "row:mail pass" in second and "row:hook fail: no case was compared" in second
-
-
-@pytest.mark.parametrize("kind, names", [
-    ("row", ["mail", "hook", "lease", "lease_operator", "doctor", "transfer", "audit"]),
-    ("scenario", ["tokenless", "session-reap", "security-open", "security-closed", "body-limits",
-                  "static-build", "static-paths"]),
-])
-def test_plan_refuses_more_items_than_one_job_can_run(tmp_path, capsys, kind, names):
-    # Items run one after another in one 45-minute job: about 4-5 minutes of
-    # setup plus 2-3 minutes per row (review of 6ffc6a9f).
-    output = tmp_path / "out"
-    selection = " ".join(f"{kind}:{name}" for name in names)
-    assert stress.main(["plan", "--selection", selection, "--iterations", "20",
-                        "--github-output", str(output)]) == 2
-    assert not output.exists()
-    err = capsys.readouterr().err
-    assert f"{len(names)} items" in err and f"at most {stress.MAX_ITEMS}" in err and "split" in err
-    assert stress.MAX_ITEMS == 6
-    assert stress.parse(" ".join(f"{kind}:{name}" for name in names[:6]))[1] == names[:6]
-    # The budget the cap was sized for is the stress job's own.
-    assert raw_workflow()["jobs"]["stress"]["timeout-minutes"] == stress.ITERATION_MINUTES
-
-
-@pytest.mark.parametrize("selection, message", [
-    # A whole row already runs its cases; the same case twice is one item.
-    ("row:hook row:hook/x", "item 'row:hook/x' overlaps 'row:hook'"),
-    ("row:hook/x row:mail row:hook", "item 'row:hook' overlaps 'row:hook/x'"),
-    ("row:hook/x row:mail row:hook/x", "'row:hook/x' is named twice"),
-])
-def test_overlapping_row_items_are_refused(selection, message):
-    with pytest.raises(ValueError, match=re.escape(message)):
-        stress.parse(selection)
-
-
-def test_distinct_cases_of_one_row_are_separate_items():
-    assert stress.parse("row:hook/x row:hook/y") == ("row", ["hook/x", "hook/y"])
-
-
-def test_the_row_file_is_rewritten_after_each_item(tmp_path, monkeypatch):
-    # A job that times out keeps the finished items' results and names the
-    # item that was running (review of 6ffc6a9f).
-    out = tmp_path / "stress" / "stress-row-1.json"
-    seen = []
-    inner = fake_harness({"mail": 2, "hook": 3, "lease": 1}, [])
-
-    def run(argv, env):
-        seen.append(json.loads(out.read_text(encoding="utf-8")))
-        return inner(argv, env)
-    monkeypatch.setattr(stress.subprocess, "run", run)
-    code, row = run_row(tmp_path, "row:mail row:hook row:lease")
-    assert code == 0 and row["outcome"] == "pass" and "note" not in row
-    during_hook = seen[1]
-    assert during_hook["outcome"] == "fail"
-    assert [(item["item"], item["outcome"]) for item in during_hook["items"]] == [
-        ("row:mail", "pass"), ("row:hook", "fail")]
-    assert during_hook["items"][1]["note"] == "not finished"
-    assert "not finished: row:hook" in during_hook["note"] and "not run: row:lease" in during_hook["note"]
-
-
-@pytest.mark.parametrize("broken", ["command", "environment", "subprocess"])
-def test_an_item_that_raises_is_a_failure_and_the_rest_still_run(tmp_path, monkeypatch, broken):
-    calls = []
-    harness = fake_harness({"mail": 2, "hook": 3, "lease": 1}, calls)
-
-    def boom(*args, **kwargs):
-        raise FileNotFoundError("no such candidate: pseudolife-stdio")
-    if broken == "subprocess":
-        def run(argv, env):
-            return boom() if argv[argv.index("--row") + 1] == "hook" else harness(argv, env)
-        monkeypatch.setattr(stress.subprocess, "run", run)
-    else:
-        monkeypatch.setattr(stress.subprocess, "run", harness)
-        real = getattr(stress, broken)
-        monkeypatch.setattr(stress, broken, lambda kind, names, *rest: boom() if names[0] == "hook"
-                            else real(kind, names, *rest))
-    code, row = run_row(tmp_path, "row:mail row:hook row:lease")
-    assert code == 1 and row["outcome"] == "fail" and row["exit_code"] == 1
-    assert [item["outcome"] for item in row["items"]] == ["pass", "fail", "pass"]
-    hook = row["items"][1]
-    assert hook["exit_code"] is None
-    assert hook["note"] == "FileNotFoundError: no such candidate: pseudolife-stdio"
-    assert [argv[argv.index("--row") + 1] for argv, _ in calls] == ["mail", "lease"]
-    assert "row:hook" in row["note"] and "not run" not in row["note"]
-
-
-@pytest.mark.parametrize("summary", ["[]", "3", "\"text\""])
-def test_an_item_whose_summary_is_not_an_object_fails_and_the_rest_still_run(tmp_path, monkeypatch, summary):
-    # Valid JSON that is not an object makes compared() raise AttributeError
-    # or TypeError, after the item's exit code is known (review of 68e97311).
-    calls = []
-    harness = fake_harness({"hook": 3}, calls)
-
-    def run(argv, env):
-        if argv[argv.index("--row") + 1] == "mail":
-            calls.append((argv, env))
-            Path(argv[argv.index("--out") + 1]).write_text(summary, encoding="utf-8")
-            return SimpleNamespace(returncode=1)
-        return harness(argv, env)
-    monkeypatch.setattr(stress.subprocess, "run", run)
-    code, row = run_row(tmp_path, "row:mail row:hook")
-    assert [argv[argv.index("--row") + 1] for argv, _ in calls] == ["mail", "hook"]
-    assert code == 1 and row["outcome"] == "fail" and row["exit_code"] == 1
-    mail, hook = row["items"]
-    assert mail["item"] == "row:mail" and mail["outcome"] == "fail" and mail["exit_code"] == 1
-    assert mail["note"].split(":")[0] in ("AttributeError", "TypeError")
-    assert hook["outcome"] == "pass" and "row:mail" in row["note"]
-
-
 # Ids without spaces: a stress dispatch names pytest nodes space-separated.
-@pytest.mark.parametrize("selection", ["row:hook", "row:mail row:hook"], ids=["single", "multi"])
+@pytest.mark.parametrize("selection", ["tests/test_a.py"])
 def test_the_row_is_replaced_atomically(tmp_path, monkeypatch, selection):
     # A kill mid-write must not leave a torn row: the row is written to a
     # temporary file beside it, then moved over it (review of 68e97311).
@@ -1235,7 +837,11 @@ def test_the_row_is_replaced_atomically(tmp_path, monkeypatch, selection):
         replaced.append((Path(source), Path(target)))
         return real(source, target)
     monkeypatch.setattr(stress.os, "replace", replace)
-    monkeypatch.setattr(stress.subprocess, "run", fake_harness({"mail": 2, "hook": 3}, []))
+    def pytest_run(argv, env):
+        Path(argv[argv.index("--junitxml") + 1]).write_text(
+            '<testsuites><testsuite tests="1" skipped="0"></testsuite></testsuites>', encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(stress.subprocess, "run", pytest_run)
     code, row = run_row(tmp_path, selection)
     out = tmp_path / "stress" / "stress-row-1.json"
     assert code == 0 and replaced and all(target == out and source.parent == out.parent and source != out
@@ -1259,7 +865,7 @@ def test_the_report_counts_an_unreadable_row_as_that_iterations_failure(tmp_path
     broken.parent.mkdir()
     broken.write_text(content, encoding="utf-8")
     out, summary = tmp_path / "stress-report.json", tmp_path / "summary.md"
-    code = stress.main(["report", "--selection", "row:mail row:hook", "--iterations", "3", "--os", "windows-latest",
+    code = stress.main(["report", "--selection", "tests/test_a.py", "--iterations", "3", "--os", "windows-latest",
                         "--rows", str(rows), "--out", str(out), "--summary", str(summary)])
     assert code == 1
     report = json.loads(out.read_text(encoding="utf-8"))
@@ -1270,26 +876,7 @@ def test_the_report_counts_an_unreadable_row_as_that_iterations_failure(tmp_path
     assert "stress-row-2.json" in summary.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("selection, summary, error", [
-    # compared() raising on a summary that is valid JSON but not an object.
-    ("row:hook", "[]", ("AttributeError", "TypeError")),
-    ("scenario:tokenless", "3", ("AttributeError", "TypeError")),
-    ("row:hook/some-case", '"text"', ("AttributeError", "TypeError")),
-])
-def test_a_single_item_whose_summary_cannot_be_judged_fails(tmp_path, monkeypatch, selection, summary, error):
-    # The harness exited 0, but a run whose evidence cannot be read is no
-    # evidence: the row must say fail, never pass (review of 3715a45a).
-    def harness(argv, env):
-        Path(argv[argv.index("--out") + 1]).write_text(summary, encoding="utf-8")
-        return SimpleNamespace(returncode=0)
-    monkeypatch.setattr(stress.subprocess, "run", harness)
-    code, row = run_row(tmp_path, selection)
-    assert code == 1 and row["outcome"] == "fail" and row["exit_code"] == 1
-    assert row["note"].split(":")[0] in error and len(row["note"].split(": ", 1)[1]) > 0
-    assert "items" not in row
-
-
-@pytest.mark.parametrize("selection", ["row:hook", "scenario:tokenless", "tests/test_a.py"])
+@pytest.mark.parametrize("selection", ["tests/test_a.py"])
 def test_a_single_item_whose_evidence_check_raises_fails(tmp_path, monkeypatch, selection):
     monkeypatch.setattr(stress.subprocess, "run", lambda argv, env: SimpleNamespace(returncode=0))
 
@@ -1301,7 +888,7 @@ def test_a_single_item_whose_evidence_check_raises_fails(tmp_path, monkeypatch, 
     assert row["note"] == "RuntimeError: summary unreadable"
 
 
-@pytest.mark.parametrize("selection", ["row:hook", "scenario:tokenless", "tests/test_a.py"])
+@pytest.mark.parametrize("selection", ["tests/test_a.py"])
 def test_an_interrupt_before_evidence_is_judged_leaves_a_failed_row(tmp_path, monkeypatch, selection):
     # A job timeout or cancel (SIGINT) while evidence() runs: the harness
     # exited 0, but nothing was judged, so the row the always() upload
@@ -1349,11 +936,11 @@ def test_a_single_item_report_is_unchanged(tmp_path):
     rows.mkdir()
     write_row(rows, 1, "pass")
     out, summary = tmp_path / "stress-report.json", tmp_path / "summary.md"
-    assert stress.main(["report", "--selection", "row:hook", "--iterations", "1", "--os", "windows-latest",
+    assert stress.main(["report", "--selection", "tests/test_a.py", "--iterations", "1", "--os", "windows-latest",
                         "--rows", str(rows), "--out", str(out), "--summary", str(summary)]) == 0
     assert "items" not in json.loads(out.read_text(encoding="utf-8"))
     assert summary.read_text(encoding="utf-8") == (
-        "### Stress: row:hook on windows-latest\n1 of 1 iterations passed.\n\n"
+        "### Stress: tests/test_a.py on windows-latest\n1 of 1 iterations passed.\n\n"
         "| Iteration | Attempt | Outcome | Seconds | Image | CPUs | Note |\n"
         "| --- | --- | --- | --- | --- | --- | --- |\n"
         "| 1 | 1 | pass | 12.5 | win25 1 | 4 |  |\n")

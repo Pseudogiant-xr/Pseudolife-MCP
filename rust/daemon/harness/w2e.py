@@ -6777,7 +6777,7 @@ def _run_live(name: str, scn: dict, tag: str, binary: Path, root: Path, record: 
             raise ValueError("clean-exit scenarios use native contract checks; omit --record")
         return run_clean_lifecycle(name, scn, tag, binary, root, owned, mutant)
     if name in w2e_documents.SCENARIOS:
-        w2e_documents.require_document_oracles()
+        w2e_documents.refuse_live_documents()
     template = prepare_template(scn, tag, root, owned, stubs.get("seed"))
     dbs = {side: pg.name(f"pl_cf_w2e_{tag}_{suffix}")
            for side, suffix in (("python", "py"), ("rust", "rs"))}
@@ -7318,6 +7318,13 @@ def main() -> int:
     if args.record_candidate and args.mutant:
         ap.error("never record a golden from a mutant")
     names = args.only or list(SCENARIOS)
+    if args.mode != "golden":
+        # Live documents scenarios compared with the frozen Python daemon's
+        # parser, retired with the Python oracle: an explicit --only refuses
+        # them before any scenario runs, a full run plans without them.
+        if args.only and any(name in w2e_documents.SCENARIOS for name in names):
+            w2e_documents.refuse_live_documents()
+        names = [name for name in names if name not in w2e_documents.SCENARIOS]
     if recording:
         # Queue judges and clean-exit scenarios have no Python oracle to
         # record from: an explicit --only refuses them, a full run skips them.

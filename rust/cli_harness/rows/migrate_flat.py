@@ -12,6 +12,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 
 from .. import normalize
 from ..core import Case
@@ -104,12 +105,20 @@ def held_writer(arm):
     arm.state["writer"] = writer
 
 
+# The flat config the frozen ``migrate_flat_cli.flat_config(..., 9)`` wrote for
+# each original these cases seed, dumped with ``yaml.safe_dump(...,
+# sort_keys=False)``; computed once from the frozen package when the Python
+# oracle was retired, since the cases only ever seed these two.
+_FLAT_TARGETS = {
+    "": "memory:\n  miras:\n    preset: flat\n",
+    "model: 1e5\nother: 0o17\n": "model: 1e5\nother: 0o17\nmemory:\n  miras:\n    preset: flat\n",
+}
+
+
 def pending(replaced, prefix=""):
     def prepare(arm):
-        import yaml
-        from pseudolife_memory.migrate_flat_cli import flat_config
         original = prefix + "memory: {miras: {preset: continuum}}\n"
-        target = yaml.safe_dump(flat_config(yaml.safe_load(original), 9)[0], sort_keys=False)
+        target = _FLAT_TARGETS[prefix]
         setup(target if replaced else original)(arm)
         marker = {"version": 1, "complete": False, "entries": 9, "capacity": 5250,
                   "original_sha256": hashlib.sha256(original.encode()).hexdigest(),
@@ -216,10 +225,12 @@ def files(obs):
 
 
 def cases():
-    from pseudolife_memory.backup_cli import _find_pg_dump
-    pg_dump = _find_pg_dump()
-    if pg_dump is None:
-        raise RuntimeError("migrate_flat parity needs PostgreSQL client tools")
+    # The frozen finder (backup_cli._find_pg_dump) also looked in ~/.pg0's
+    # installations first; this unreplayed row now takes PATH alone.
+    found = shutil.which("pg_dump")
+    if found is None:
+        raise RuntimeError("migrate_flat parity needs PostgreSQL client tools: put pg_dump on PATH")
+    pg_dump = Path(found)
     env = {"PSEUDOLIFE_MCP_DATABASE_URL": _bank.url(DB),
            "PATH": str(pg_dump.parent) + os.pathsep + os.environ.get("PATH", "")}
     argv = ["migrate-flat", "--apply", "--data-dir", "{HOME}/bank", "--external-recovery-verified"]

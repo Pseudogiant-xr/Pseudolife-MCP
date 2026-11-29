@@ -844,9 +844,9 @@ def test_the_live_comparison_jobs_and_dispatch_modes_are_gone():
     inputs = raw[True]["workflow_dispatch"]["inputs"]
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert "case_list" not in inputs
-    # A master stress dispatch still binds its oracle to this input
-    # (oracle_selection.select reads inputs.frozen_head; Codex review of 462ada24).
-    assert inputs["frozen_head"]["type"] == "string" and inputs["frozen_head"]["required"] is False
+    # The stress loop's oracle binding and its frozen_head input left with
+    # the live selections that needed them.
+    assert "frozen_head" not in inputs
 
 
 def test_artifact_is_from_this_run_and_executable_on_linux():
@@ -1159,7 +1159,6 @@ DOCS_ONLY_CHANGES = [
 CODE_CHANGES = [
     ["CLAUDE.md", "rust/README.md"],
     ["rust/daemon/src/main.rs"],
-    ["evals/rust_port/README.md"],
     ["evals/README.md"],
     ["pseudolife_memory/README.md"],
     ["plugin/README.md"],
@@ -2048,8 +2047,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
-                    ("rust/cli_harness/test_native_runtime_contract.py",
-                     "rust/daemon/harness/test_json_fidelity.py",
+                    ("rust/daemon/harness/test_json_fidelity.py",
                      "rust/daemon/harness/test_schema_clocks.py",
                      "rust/daemon/harness/test_schema_generation.py",
                      "rust/daemon/harness/test_schema_guards.py",
@@ -2512,14 +2510,13 @@ def test_job_environments_use_only_pre_runner_contexts():
 
 def test_no_ordinary_ci_job_selects_or_exports_a_python_oracle():
     # The Python freeze (14 November 2026): nothing a pull request, a batch,
-    # a master push or a schedule starts binds an event oracle; only the
-    # manual stress loop keeps its best-effort binding.
+    # a master push or a schedule starts binds an event oracle, and since the
+    # stress loop's live selections were retired, neither does a stress loop.
     jobs = workflow()["jobs"]
     assert not any(s.get("id") == "ci_oracle" for s in jobs["scope"]["steps"])
     assert "oracle_base" not in jobs["scope"]["outputs"]
+    assert "oracle_base" not in jobs["stress-plan"]["outputs"]
     for name, job in jobs.items():
-        if name.startswith("stress"):
-            continue
         for step in job.get("steps", []):
             assert "oracle_selection" not in step.get("run", ""), (name, step.get("name"))
             assert "phase1_oracle" not in step.get("run", ""), (name, step.get("name"))
@@ -2540,24 +2537,3 @@ def test_failed_manual_ci_scope_spends_no_build_slots(name):
     # classifier cannot suppress valid PR, merge-group, push or nightly work.
     for event in ("pull_request", "merge_group", "push", "schedule"):
         assert Evaluator(event, ["scope"], set()).run(condition) is not False
-
-
-def test_a_master_stress_dispatch_binds_its_oracle_to_the_frozen_head_input():
-    # Codex review of 462ada24: the stress loop's best-effort oracle binding
-    # reads inputs.frozen_head on master, so the workflow keeps declaring it.
-    import sys
-    sys.path.insert(0, str(ROOT))
-    # By name, not an import statement: rust/ci/parity_scope.py's scan would
-    # read one as a harness dependency and route the module to every suite.
-    import importlib
-    oracle_selection = importlib.import_module("evals.rust_port." + "oracle_selection")
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                          check=True).stdout.strip()
-    raw = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    assert "frozen_head" in raw[True]["workflow_dispatch"]["inputs"]
-    with pytest.raises(KeyError):
-        oracle_selection.select(ROOT, "workflow_dispatch", {"inputs": {"mode": "stress"}}, head,
-                                github_ref="refs/heads/master")
-    selected = oracle_selection.select(ROOT, "workflow_dispatch", {"inputs": {"mode": "stress", "frozen_head": head}},
-                                       head, github_ref="refs/heads/master")
-    assert head in str(selected)

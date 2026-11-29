@@ -39,18 +39,10 @@ For one case, add `--case ring-past-seen`. Other rows are listed by
 PostgreSQL and test login described in [CLAUDE.md](../CLAUDE.md); the harness
 refuses production database names and non-test logins.
 
-Regenerate the whole oracle row for the current OS, then inspect the golden diff:
-
-```powershell
-python rust/cli_harness --row mail --record -v
-git diff -- rust/cli_harness/goldens/mail.*.json
-```
-
-Recording writes `goldens/<row>.<platform>.json` and replaces that row's record;
-omit `--case` to avoid replacing it with a partial row.
-
-Python is frozen, so a deliberate Rust behaviour change re-records its
-golden from the candidate instead. The first command is a dry run that
+The goldens (`goldens/<row>.<platform>.json`) were first recorded from the
+frozen Python oracle, whose recorder left with it. A deliberate Rust
+behaviour change re-records its golden from the candidate. The first
+command is a dry run that
 prints each case as unchanged, changed (with the replay's difference) or new
 and exits 1 if anything would change; `--write` then replaces only the
 changed and new cases of this platform's golden:

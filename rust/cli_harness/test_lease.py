@@ -53,17 +53,12 @@ def test_local_lease_pid_normalizes_without_the_frozen_package():
 
 
 @pytest.mark.parametrize("state,held", [("absent", None), ("free", False), ("held", True)])
-def test_local_lease_fixture_without_the_frozen_package(tmp_path, monkeypatch, state, held):
+def test_local_lease_fixture_without_the_frozen_package(tmp_path, state, held):
     from rust.harness_support.import_blocker import cold_harness_imports
-    from . import producers
     from .rows import lease
 
-    # The old holder child loaded the supplied oracle checkout as PYTHONPATH.
-    oracle = tmp_path / "oracle"
-    package = oracle / "pseudolife_memory"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text('raise AssertionError("child imported the oracle")\n')
-    monkeypatch.setattr(producers, "_SOURCE", oracle)
+    # The package is blocked in this process; the holder child runs the
+    # stdlib-only lease_fixture.py isolated (-I -S) with no PYTHONPATH.
     arm = SimpleNamespace(home=tmp_path, state={}, daemon=SimpleNamespace(locals=[]))
     path = tmp_path / "locks" / "lease-claim_a_b-1881fa03.lock"
     try:
