@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "f54724cb6e0084ef",
+  "fingerprint": "2e2ee6a41b1131ff",
+  "reason": "Ordinary PRs stop replaying the committed goldens on Windows (maintainer ruling 30 November 2026): the PR selector step runs on Linux only, so on hosted Windows the selector, wheel cache, precheck runtime, candidate build, replay, summary and artifact steps skip. On #2076's run 46256278905 those steps took 17.4 of the Windows job's 46.67 minutes (job 141325572914; replay 14.92). The cost falls; no limit is raised and the job timeouts are unchanged. Linux is unchanged, and batches, master pushes and nightly never ran this path."
+}

@@ -1,5 +1,6 @@
 """The early replay selects owners conservatively without loading product code."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -111,41 +112,95 @@ def test_report_artifact_upload_is_not_a_pr_gate():
     assert upload["continue-on-error"] is True
 
 
-def goldens(root, *, windows=None):
-    directory = root / "rust/cli_harness/goldens"
-    directory.mkdir(parents=True)
-    for platform, cases in (("linux", {"case": {"exit": 0, "stdout": "eAo=", "window": [1, 2], "utc_offset": 0}}),
-                            ("windows", windows or {"case": {"exit": 0, "stdout": "eAo=", "window": [10, 20], "utc_offset": 39600}})):
-        (directory / f"doctor.{platform}.json").write_text(json.dumps({"platform": platform, "cases": cases}))
+# Two pull requests whose Windows-only recordings went red on the Windows
+# precheck before 30 November 2026, each fixed by a Windows re-record: #1644
+# (tunnel junction cases, runs 43800870616 and 43805234190) and #1957 (three
+# connect cases, run 45409067877 at dadfe45d1). Their whole diffs, from
+# `gh pr view <n> --json files`, plus the narrowest such diff: one Windows
+# recording alone.
+PR_1644 = [
+    ".github/workflows/ci.yml", "changelog.d/2026-11-16-private-files-behind-a-trusted-link.md",
+    "docs/guide/configuration.md", "llms-full.txt", "plugin/hooks/coordination-start.sh",
+    "plugin/hooks/session-end.sh", "plugin/hooks/session-start.sh", "plugin/hooks/stop-wake.sh",
+    "plugin/hooks/subagent-board.sh", "rust/ci/ci_budget_accept/2026-11-16-d587b435e17e446eac1f5ffebd611241.json",
+    "rust/cli_harness/goldens/tunnel.windows.json", "rust/cli_harness/rows/tunnel.py",
+    "rust/shared/windows_security.rs", "rust/shim/src/board/state.rs", "rust/shim/src/cli.rs",
+    "rust/shim/src/cli/doctor/mod.rs", "rust/shim/src/cli/doorbell_files.rs", "rust/shim/src/cli/update/seams.rs",
+    "rust/shim/src/cli/update/tests.rs", "rust/shim/src/credentials.rs", "rust/shim/src/errors.rs",
+    "rust/shim/src/lib.rs", "rust/shim/src/lifecycle.rs", "rust/shim/src/private_path.rs",
+    "rust/shim/src/private_path_tests.rs", "rust/shim/src/raw_http.rs", "rust/shim/src/runtime/launch.rs",
+    "rust/shim/src/runtime/tests.rs", "rust/shim/src/upstream.rs", "rust/shim/tests/auth_credentials.rs",
+    "rust/shim/tests/auth_windows_security.rs", "rust/shim/tests/private_files_behind_links.rs",
+    "tests/suite_classes.txt", "tests/test_private_path_hooks.py", "tests/test_stop_wake_hook.py"]
+PR_1957 = [
+    "changelog.d/2026-11-24-messages-name-native-steps.md", "evals/rust_port/test_cli_dispatch_lane.py",
+    "ops/install-hook-native.sh", "plugin/README.md", "rust/cli_harness/goldens/connect.linux.json",
+    "rust/cli_harness/goldens/connect.windows.json", "rust/cli_harness/goldens/doctor.linux.json",
+    "rust/cli_harness/goldens/doctor.windows.json", "rust/cli_harness/rows/doctor.py",
+    "rust/shim/src/cli/connect/discover.rs", "rust/shim/src/cli/doctor/mod.rs",
+    "rust/shim/src/cli/installer/claude_desktop_tests.rs", "rust/shim/src/cli/transfer/import.rs",
+    "rust/shim/src/cli_help.txt", "rust/shim/src/lifecycle.rs", "rust/shim/tests/auth_lifecycle_updates.rs",
+    "rust/shim/tests/cli_connect_contract.rs", "rust/shim/tests/cli_dispatch_contract.rs",
+    "rust/shim/tests/nonboard_final_assertions.rs", "tests/test_client_install_ux_native.py",
+    "tests/test_installer_legacy_hooks_native.py"]
+WINDOWS_RECORDING_DIFFS = [pytest.param(PR_1644, id="pr-1644"), pytest.param(PR_1957, id="pr-1957"),
+                           pytest.param(["rust/cli_harness/goldens/connect.windows.json"], id="windows-recording-only")]
 
 
-def test_recording_clocks_alone_do_not_require_windows(tmp_path):
-    goldens(tmp_path)
-    assert not precheck.windows_differs(tmp_path, "doctor")
+@pytest.mark.parametrize("files", WINDOWS_RECORDING_DIFFS)
+def test_an_ordinary_pr_replays_no_golden_on_windows(files):
+    # Maintainer ruling, 30 November 2026: an ordinary pull request replays
+    # the goldens on Linux only, even when it edits a Windows recording.
+    plan = precheck.select(files)
+    assert plan["linux"] and plan["windows"] == []
 
 
-@pytest.mark.parametrize("cases", [{"case": {"exit": 0, "stdout": "eA0K"}},
-                                   {"windows-only": {"exit": 0, "stdout": "eAo="}},
-                                   {"case": {"exit": 0, "stdout": "eAo=", "modes": {"file": "acl"}}}])
-def test_observed_stream_case_and_mode_differences_retain_windows(tmp_path, cases):
-    goldens(tmp_path, windows=cases)
-    assert precheck.windows_differs(tmp_path, "doctor")
+@pytest.mark.parametrize("files", WINDOWS_RECORDING_DIFFS)
+def test_the_batch_replays_on_both_systems_every_row_the_pr_replays_on_linux(files):
+    # A Windows-only recording difference now shows at the batch: its parity
+    # matrix (a pull_request from integrate/*, so not the ordinary precheck)
+    # runs, on both hosted systems, the shard of every row this diff makes
+    # the ordinary PR replay on Linux.
+    from parity_scope import ROW_SUITES, SYSTEMS, matrix, select
+    suites, _ = select("pull_request", files)
+    values = matrix(suites)
+    for row in precheck.select(files)["linux"]:
+        assert ROW_SUITES[row] in suites, row
+        for system in SYSTEMS:
+            assert not any(pair.get("suite") == ROW_SUITES[row] and pair.get("os") == system
+                           for pair in values["exclude"]), (row, system)
+    assert "windows-latest" in SYSTEMS
 
 
-def test_missing_or_malformed_goldens_cannot_establish_equivalence(tmp_path):
-    assert precheck.windows_differs(tmp_path, "doctor")
-    goldens(tmp_path)
-    (tmp_path / "rust/cli_harness/goldens/doctor.windows.json").write_text('{"cases": []}')
-    assert precheck.windows_differs(tmp_path, "doctor")
+def test_every_replayable_row_has_a_batch_shard_and_full_runs_take_them_all():
+    # Rows a batch diff does not reach replay on both systems on the master
+    # push that merges it (every suite less the pairs the batch passed) and
+    # on the nightly.
+    from parity_scope import ALL, ROW_SUITES, UNREPLAYED_ROWS, select
+    assert {row for row in precheck.ROWS if row not in UNREPLAYED_ROWS} <= set(ROW_SUITES)
+    for event in ("push", "schedule", "workflow_dispatch"):
+        assert select(event, None)[0] == list(ALL)
 
 
-def test_missing_diff_selects_all_linux_rows_and_different_windows_rows(tmp_path, monkeypatch):
+def test_missing_diff_selects_all_linux_rows_and_no_windows_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(precheck, "python_owners", lambda root: {})
-    monkeypatch.setattr(precheck, "windows_differs", lambda root, row: row == "doctor")
     from parity_scope import UNREPLAYED_ROWS
     plan = precheck.select(None, tmp_path)
     assert plan["linux"] == [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
-    assert plan["windows"] == ["doctor"] and plan["judges"] == []
+    assert plan["windows"] == [] and plan["judges"] == []
+
+
+@pytest.mark.parametrize("files", WINDOWS_RECORDING_DIFFS)
+def test_windows_outputs_skip_every_precheck_step(tmp_path, monkeypatch, files):
+    # Were the selector to run on Windows, its outputs would still gate
+    # every precheck step off there.
+    monkeypatch.setattr(precheck, "changed_files", lambda: files)
+    monkeypatch.setattr(precheck, "os", SimpleNamespace(name="nt"))
+    output = tmp_path / "output"
+    assert precheck.main(["--github-output", str(output)]) == 0
+    fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert {key: fields[key] for key in ("enabled", "golden", "judges", "full_runtime", "test_login")} == dict.fromkeys(
+        ("enabled", "golden", "judges", "full_runtime", "test_login"), "false")
 
 
 @pytest.mark.parametrize("path", ["rust/cli_harness/goldens/audit.linux.json", "rust/cli_harness/rows/backup.py",
@@ -176,7 +231,14 @@ def test_prechecks_are_ordinary_pr_only_and_keep_python_dependencies_isolated():
     jobs = yaml.safe_load((precheck.ROOT / ".github/workflows/rust.yml").read_text())["jobs"]
     steps = {step.get("name"): step for step in jobs["rust"]["steps"]}
     selected = steps["Select ordinary PR parity prechecks"]
-    assert selected["if"] == "github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'"
+    # Linux only (30 November 2026): on Windows the selector is skipped, so
+    # every step below that reads its outputs is skipped too, while the
+    # replay step itself stays in both jobs for ops/integrate.py.
+    assert selected["if"] == "runner.os == 'Linux' && github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'"
+    readers = [step for step in jobs["rust"]["steps"] if "steps.precheck." in json.dumps(step)]
+    assert readers and all(str(step.get("if", "")).startswith(("steps.precheck.outputs.", "always() && steps.precheck.outputs.",
+                                                                "runner.os == 'Linux' && steps.precheck.outputs."))
+                           for step in readers)
     assert jobs["rust"]["timeout-minutes"] == "${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && (matrix.os == 'windows-latest' && 127 || 100) || (matrix.os == 'windows-latest' && 101 || 75) }}"
     runtime = steps["Install the selected PR precheck dependencies"]
     assert "venv --system-site-packages" in runtime["run"] and "GITHUB_ENV" not in runtime["run"]

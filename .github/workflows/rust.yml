@@ -245,8 +245,8 @@ jobs:
     # Nextest 9.6, no-default 7.4 and override builds 11.9 min, while master
     # run 41699732205 at the same code took 11.8, 8.7 and 15.9 min and was
     # cancelled at the 45-minute limit inside the override builds.
-    # Ordinary PRs may also replay touched goldens before batching; batches
-    # keep their existing separate parity jobs.
+    # Ordinary PRs may also replay touched goldens before batching, on
+    # Linux only; batches keep their existing separate parity jobs.
     # 2026-11-14: the override step's limit went from 20 to 35 (see it),
     # so each job limit is where that step starts plus 35, plus a margin.
     # Hosted Windows reached it 34.5 min in on batch run 43418298157 (job
@@ -295,9 +295,18 @@ jobs:
           "PSEUDOLIFE_MCP_PYTHON=$selectedPython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install the Python SDK fixture dependency
         run: python -m pip install "mcp==2.2.0"
+      # Linux only since 30 November 2026 (maintainer ruling): an ordinary
+      # PR replays no golden on Windows, where the replay and its setup took
+      # 17.4 hosted minutes on #2076's run 46256278905 (job 141325572914:
+      # replay 14.92, candidate build 1.35, runtime 0.6, wheel cache 0.48)
+      # and only ever caught stale Windows recordings. Every step below that
+      # reads these outputs skips on Windows with it; "Replay touched PR
+      # goldens" stays in both jobs, skipped there, because ops/integrate.py
+      # admits a member on that step in each. The batch's parity matrix
+      # replays each row its diff reaches on both systems.
       - name: Select ordinary PR parity prechecks
         id: precheck
-        if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'
         working-directory: .
         shell: pwsh
         run: |
