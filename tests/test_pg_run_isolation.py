@@ -107,10 +107,6 @@ def test_wsl_is_detected_without_microsoft_in_the_kernel_release(tmp_path):
                                    environ={"WSL_DISTRO_NAME": "Ubuntu"}, binfmt=binfmt)
 
 
-# The eval harnesses make private databases on the same dev server. A name
-# with a bare pid from a WSL run is one a Windows run's pruner would drop as
-# a dead run's (and an untagged one could collide with a Windows pid).
-
 def test_env_override_wins_verbatim(monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.setenv(

@@ -10741,3 +10741,36 @@ for _cid, _value, _stated in (
     CLAIMS.append(Claim(
         id=_cid, doc=CHANGELOG, needle="the owner-scope query's median fell from 627 to 130 ms",
         artifacts=(CONSOLE_SNAPSHOT_BENCH,), value=_value, stated=_stated, places=0))
+
+
+# ── the coordination check-in arm files and the artifacts that scored them ──
+# Moved here from tests/test_coordination_checkin_bench.py when that frozen
+# bench was deleted (29 November 2026). The arm files are the only readable
+# record of texts scored at a dirty head, so each must hash to the arm of the
+# one artifact that scored it, not merely to some arm somewhere.
+# tests/test_plugin_packaging.py pins the served check-in to the latest file.
+_CHECKIN_ARM_FILES = {
+    "cut13-20260928.txt": ("checkin-rules-20260928-ablation", "cut13"),
+    "codex-20260928.txt": ("checkin-rules-20260928-ablation", "codex"),
+    "cut134-20260928.txt": ("checkin-rules-20260928-ablation2", "cut134"),
+    "codex2-20260928.txt": ("checkin-rules-20260928-ablation2", "codex2"),
+    "codex3-20260928.txt": ("checkin-rules-20260928-codex", "codex3"),
+    "codex4-20260928.txt": ("checkin-rules-20260928-codex4", "codex4"),
+    "rules-v3-20260928.txt": ("checkin-rules-20260928-final", "new"),
+    "rules-v4-20261002.txt": ("checkin-rules-20261002-subagents", "new"),
+}
+
+
+def test_every_committed_checkin_arm_file_is_the_text_its_artifact_scored():
+    import hashlib
+
+    results = REPO / "evals" / "results"
+    arms_dir = results / "coordination-checkin-arms"
+    assert {f.name for f in arms_dir.glob("*.txt")} == set(_CHECKIN_ARM_FILES)
+    for name, (tag, label) in _CHECKIN_ARM_FILES.items():
+        art = json.loads((results / f"coordination-checkin-bench-{tag}.json")
+                         .read_text(encoding="utf-8"))
+        arm = next(a for a in art["arms"] if a["label"] == label)
+        text = (arms_dir / name).read_text(encoding="utf-8").strip()
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        assert arm["text_sha256"] == digest, f"{name} is not {tag}'s {label} arm"

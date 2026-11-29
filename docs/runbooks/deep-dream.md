@@ -108,8 +108,8 @@ and no mention (`orphan_sweep`, off by default, at most
 curation verdict memoised under a lower mode is not applied when you raise
 the mode; the pair is re-judged after `curation_rejudge_days`. The measured
 floor for
-each judge is `evals/queue_judge_ladder.py` over
-`evals/results/queue-judge-panel-20260902.json`; a mode is only flipped to
+each judge was set by the frozen `evals/queue_judge_ladder.py` (since
+deleted) over `evals/results/queue-judge-panel-20260902.json`; a mode is only flipped to
 `auto` where that artifact supports it (see the CHANGELOG entry).
 
 ## 1. Preview (no writes)

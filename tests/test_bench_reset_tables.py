@@ -74,3 +74,9 @@ def test_the_previously_leaking_tables_are_covered():
         assert table in schema.BENCH_RESET_TABLES, table
 
 
+def test_the_suite_reset_consumes_the_shared_list():
+    """The point of the constant is that no second list exists. The frozen
+    ladder's reset, the other consumer, was deleted with the Python evals."""
+    from tests import pg_fixtures
+
+    assert pg_fixtures._reset_tables() is schema.BENCH_RESET_TABLES

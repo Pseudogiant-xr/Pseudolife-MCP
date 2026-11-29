@@ -4633,6 +4633,8 @@ entries an unpartitioned store of the same size keeps, and costs accuracy.
 
 # Needle survival (`needle_survival.py`)
 
+> **Historical:** `needle_survival.py` reads the band dumps that `band_ablation.py replay` wrote, and `band_ablation.py` was deleted with the other frozen Python evals on 29 November 2026, so nothing can produce its input now. Its results stay as Python-engine evidence.
+
 The write-side ablation above establishes that the continuum evicts 31.1% of
 what it stores. Survival *rate* cannot say whether that costs anything:
 discarding 31% of filler is free, discarding the answer evidence is fatal.
@@ -5383,8 +5385,10 @@ the question text.
 
 # Smaller probes
 
-Five tracked scripts, each answering one narrow question, without their
-own section above:
+Five scripts, each answering one narrow question, without their own
+section above. All but `queue_judge_fulllen_pack.py` ran on the frozen
+Python engine and were deleted on 29 November 2026; their entries are
+historical:
 
 - `beam_attrib_ablation.py` (2026-08-24) — re-answers a BEAM run's
   persisted contexts with the pre-Phase-1 answer prompt, holding the turn

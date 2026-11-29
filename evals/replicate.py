@@ -363,8 +363,7 @@ def cmd_run(args, run_one=None) -> int:
         sys.exit("run only operates on the real results dir "
                  "(the bench owns file placement)")
     if run_one is None:
-        sys.exit("run has no bench driver since the frozen Python evals were "
-                 "deleted; use evals/regression_gate.ps1 for Rust replicates")
+        sys.exit("use evals/_python_replicate.py for frozen runs or evals/regression_gate.ps1 for Rust")
     for t in pending:
         run_one(args.dataset, args.extractor, t)
     return 0
@@ -430,18 +429,15 @@ def cmd_compare(args) -> int:
 def cmd_gate_check(args) -> int:
     if not args.baseline.exists():
         print(f"no baseline at {args.baseline}\n"
-              "the frozen Python gate that established it was deleted; the Rust\n"
-              "gate is evals\\regression_gate.ps1 -Establish, whose baseline is\n"
-              "evals/results/rust-quality/regression_gate.baseline.json")
+              "establish one on a known-good tree with:\n"
+              "  evals\\_python_regression_gate.ps1 -Establish")
         sys.exit(2)
     try:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
         baseline["arms"]
     except (ValueError, KeyError):
         print(f"invalid baseline file: {args.baseline}\n"
-              "the frozen Python gate that established it was deleted; the Rust\n"
-              "gate is evals\\regression_gate.ps1 -Establish, whose baseline is\n"
-              "evals/results/rust-quality/regression_gate.baseline.json")
+              "re-establish with: evals\\_python_regression_gate.ps1 -Establish")
         sys.exit(2)
     found = discover(args.dataset, args.extractor, args.tag,
                      args.results_dir)

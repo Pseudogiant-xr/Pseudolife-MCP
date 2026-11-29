@@ -25,8 +25,8 @@ The contract:
   stronger-tier current (``contender``), an ordinary agent-tier write
   (``supersede`` — the naive arm), or nothing at all (``drop``).
 * An ``assistant``-origin fact ranks below an equally-similar
-  user-origin one, on the live cortex ranking and on the offline
-  rebuild that mirrors it.
+  user-origin one on the live cortex ranking. (The frozen offline
+  rebuild that mirrored it was deleted with the Python evals.)
 """
 from __future__ import annotations
 
@@ -297,17 +297,6 @@ def test_an_assistant_fact_ranks_below_a_user_fact_at_equal_similarity():
     assert [r.value for r, _ in ranked] == ["Warung Ibu",
                                             "Miss Bee Providore"]
     assert ranked[0][1] > ranked[1][1]
-
-
-# ── bench env knob ───────────────────────────────────────────────────────
-
-@pytest.fixture(scope="module")
-def ladder():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_ladder_sweep as ladder_sweep
-    return ladder_sweep
 
 
 # ── the prompt artifacts ─────────────────────────────────────────────────

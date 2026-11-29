@@ -10,11 +10,10 @@ harness's reachability probe passes and the artifact looks clean. Verified
 live 2026-09-05 — :8082 returned 200 and advertised the model id ``extractor``,
 exactly the id these entries request.
 
-Defaults deliberately stay on those ports (that is where the shims really run,
-and changing them would invalidate committed results). What this pins is that
-each one is REDIRECTABLE, and that the set of such entries is exactly the
-declared set — so a new rung added on :8082 with no override fails here rather
-than silently benchmarking production.
+What this pins is that the set of entries on those ports is exactly the
+declared set — so a new endpoint added on :8082 fails here rather than
+silently benchmarking production — and that the adapter's agent endpoint is
+redirectable.
 
 The frozen Python ladder and LongMemEval harnesses this guard also covered
 were deleted with the Python evals; the retained tau2-bench adapter is the
@@ -99,25 +98,6 @@ def test_production_port_entries_are_exactly_the_declared_set(
         f"entries on a production shim port changed: {found ^ set(expected)}. "
         "Give each one an env override and declare it here, or move it off "
         f"the port. Production ports: {PRODUCTION_PORTS}")
-
-
-@pytest.mark.parametrize("module,endpoints,expected", HARNESSES)
-def test_every_production_port_entry_is_redirectable(
-        module, endpoints, expected):
-    for name, var in expected.items():
-        with _reloaded(module, **{var: SENTINEL}) as mod:
-            assert endpoints(mod)[name] == SENTINEL, (
-                f"{name} ignored {var} — it would still hit "
-                f"{endpoints(mod)[name]}")
-
-
-@pytest.mark.parametrize("module,endpoints,expected", HARNESSES)
-def test_defaults_are_unchanged_when_no_var_is_set(
-        module, endpoints, expected):
-    """The fix must not move any default — committed results depend on them."""
-    with _reloaded(module) as mod:
-        for name in expected:
-            assert _on_production_port(endpoints(mod)[name])
 
 
 def test_taubench_agent_endpoint_is_redirectable_and_off_production():

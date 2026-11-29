@@ -6,8 +6,9 @@ no Cognee install).
 VERBATIM copies of the shared helpers — the answer prompt, the judge, the
 turn stamp, the chat loaders. The instrument-matching claim ("same
 answerer, same judge, same stamping as the committed BEAM rows") is only as
-good as those copies staying identical, so the first test here holds each
-one AST-identical to its origin. The rest pin the adapter's own machinery:
+good as those copies staying identical. Their origins were deleted with the
+frozen Python evals, so the copies no longer drift; the tests here pin the
+adapter's own machinery:
 the whole-result budget fit, envelope unwrapping, and the whole-chat resume
 rule.
 
@@ -32,7 +33,6 @@ _REPO = Path(__file__).resolve().parents[1]
 _EVALS = _REPO / "evals"
 _ADAPTER = _EVALS / "cognee_adapter.py"
 
-# (name, origin file) — every helper the adapter duplicates.
 _ENV_KEYS = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "LLM_PROVIDER",
              "LLM_MODEL", "LLM_ENDPOINT", "LLM_API_KEY", "LLM_INSTRUCTOR_MODE",
              "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "EMBEDDING_DIMENSIONS",

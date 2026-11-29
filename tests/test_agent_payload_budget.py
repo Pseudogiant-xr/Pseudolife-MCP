@@ -452,14 +452,3 @@ def test_eval_harness_does_not_read_the_mcp_projection() -> None:
             offenders.append(p.name)
     assert offenders == [], (
         f"eval harness imports the MCP projection layer: {offenders}")
-
-
-# ── the ledger's own artifact hygiene ─────────────────────────────────────
-# The ledger writes slot NAMES from a live bank into a committed artifact,
-# and this repo is public. Its redactor caught home paths, emails, IPs and
-# credentials but not MACHINE NAMES, so a hostname-shaped slot label reached
-# a tracked file (2026-09-04 review finding). CLAUDE.md treats a hostname
-# exactly like an email: never committed, and the guard extended rather than
-# the leak merely scrubbed.
-
-

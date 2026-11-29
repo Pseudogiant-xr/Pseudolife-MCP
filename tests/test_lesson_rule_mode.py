@@ -461,7 +461,3 @@ def test_extract_rules_keeps_the_rules_that_succeeded_before_a_failure(
     out = ext.extract_rules([_sig(1), _sig(2), _sig(3)])
     assert [o["task"] for o in out] == ["situation 1", "situation 3"]
     assert ext.last_rule_failures == 1
-
-
-# ── the shipped path is untouched ────────────────────────────────────────────
-

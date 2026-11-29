@@ -22,7 +22,6 @@ import json
 import pytest
 
 from tests.helpers import reload_mcp_filemode
-from tests.pg_fixtures import pg_conn, pg_url  # noqa: F401  (fixtures)
 
 QUERY = "what is the payments-db host"
 
@@ -234,7 +233,3 @@ def test_mcp_search_cortex_block_carries_labels_and_pins(tmp_path, monkeypatch):
     assert block[0]["authority"] == "directive"
     assert "pinned" not in block[1]
     assert "distortion_tolerance" not in block[1] and "authority" not in block[1]
-
-
-# ── memory_recall: seeds are the scope ────────────────────────────────────
-

@@ -255,9 +255,6 @@ def test_article_body_gated_off_with_observations_off():
     assert not any(t.startswith("[article] ") for t in turns)
 
 
-# --------------------------------------------------------------------------- #
-# Fix C — cross-trajectory synthesis (in the smoke harness, not product code)
-# --------------------------------------------------------------------------- #
 def test_extractor_default_system_prompt_is_byte_identical():
     """Adding the optional system_prompt arg must not change the shipped path."""
     from pseudolife_memory.memory.dream import OpenAICompatExtractor, _SYSTEM_PROMPT
@@ -265,5 +262,3 @@ def test_extractor_default_system_prompt_is_byte_identical():
     assert default.system_prompt == _SYSTEM_PROMPT
     custom = OpenAICompatExtractor("http://x/v1", "m", system_prompt="ZZZ")
     assert custom.system_prompt == "ZZZ"
-
-

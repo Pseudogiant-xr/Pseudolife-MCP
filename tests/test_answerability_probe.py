@@ -734,7 +734,3 @@ def test_redflag_audit_stays_in_sync_with_the_probe_artifact():
     assert audit["n_questions"] == len({e["id"] for e in audit["entries"]})
     assert all(e["verdict"] == "inference_gap" and e["served_evidence"]
                for e in audit["entries"])
-
-
-# ── harness report wiring: one implementation, both harnesses ───────────
-
