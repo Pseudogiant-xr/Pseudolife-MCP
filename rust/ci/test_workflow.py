@@ -360,7 +360,7 @@ def check_executable_coverage(jobs):
     # Both tests run with the switch set, and each must report its one test
     # passing: a filter that matched nothing would also exit 0.
     assert "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'" in override_run
-    assert override_run.count("-Pattern 'test result: ok\. 1 passed;'") == 2
+    assert override_run.count(r"-Pattern 'test result: ok\. 1 passed;'") == 2
     # The step builds nothing beyond its two tests.
     assert [words[:3] for words in override] == [["cargo", "+1.94.0", "test"]] * 2
 
