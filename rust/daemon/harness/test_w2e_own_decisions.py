@@ -175,18 +175,24 @@ def test_a_full_live_run_skips_the_documents_scenarios_and_an_explicit_one_is_re
 
     def run_scenario(name, *args, **kwargs):
         started.append(name)
+        if mode == "mutants":
+            return {"steps": []}
         raise _FirstScenario
     monkeypatch.setattr(w2e, "run_scenario", run_scenario)
     monkeypatch.setattr(w2e, "run_root", lambda *a, **k: tmp_path)
     monkeypatch.setattr(w2e, "_DATABASE_TURN_MARKER", tmp_path / "no-turn")
     out = tmp_path / "receipt.json"
-    monkeypatch.setattr(sys, "argv", ["w2e.py", mode, "--rust-bin", "rust-bin", "--out", str(out)])
-    with pytest.raises(_FirstScenario):
-        w2e.main()
+    argv = ["w2e.py", mode, "--rust-bin", "rust-bin", "--out", str(out)]
     if mode == "mutants":
-        # Mutants mode writes no receipt; it runs the plan in order.
-        assert started and started[0] not in documents
+        # Mutants mode writes no receipt: it runs every planned scenario
+        # against each mutant, so one mutant shows the whole plan.
+        monkeypatch.setattr(sys, "argv", argv + ["--mutants", w2e.MUTANTS[0]])
+        w2e.main()
+        assert started and not set(started) & set(documents)
     else:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(_FirstScenario):
+            w2e.main()
         planned = json.loads(out.read_text(encoding="utf-8"))["planned_scenarios"]
         assert planned and (set(documents) <= set(planned)) == (mode == "golden")
 
