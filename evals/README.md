@@ -1255,8 +1255,8 @@ across them went unrecorded. Three consequences:
   one arm agreeing is the expected result, not evidence that the arm
   survives an environment change. It bounds nothing.
 - **The pre arm landed in the warm-container mode.**
-  `ladder_replicate.py` exists for exactly this fingerprint and its
-  docstring names it: stale_leak 1.0 on passes 2–3 against 0.1 on every
+  `ladder_replicate.py` (frozen Python, deleted on 29 November 2026)
+  existed for exactly this fingerprint and its docstring named it: stale_leak 1.0 on passes 2–3 against 0.1 on every
   fresh-container pass (evlora, 2026-08-08). Stale 1.0 with 39.7 tokens
   *is* that signature, so container state is a live alternative
   explanation for the whole pre/post gap, and the arms cannot be read as
@@ -1286,8 +1286,8 @@ least says which policy could have produced such a gap.
 
 The verdict is therefore "no evidence of regression", and that the sidecar
 has a mode failing the ladder at all remains a **separate, pre-existing
-finding**. Settling either question means re-running the rung under
-`ladder_replicate.py` (fresh container per pass) against a candidate
+finding**. Settling either question means re-running the rung with a fresh container
+per pass, as the deleted `ladder_replicate.py` did, against a candidate
 container rather than the deployed one.
 
 Three verdict artifacts are committed. The first two cover the rule-v1
@@ -2819,7 +2819,7 @@ unchanged by the correction and is stated once, above.
 
 # Review-queue judge ladders (`judge_ladder.py`, `queue_judge_ladder.py`)
 
-> **Historical:** `judge_ladder.py` and `queue_judge_ladder.py` ran on the frozen Python engine and were deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+> **Historical:** `judge_ladder.py` and `queue_judge_ladder.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
 
 Two harnesses answer "can a judge model reproduce the ratified human panel"
 for the daemon's autonomous review-queue judging (2026-09-02 — every queue
@@ -4833,7 +4833,7 @@ merely rescaled.
 
 # Entity-kind classification (`classify_entity_kinds.py`, `apply_entity_kinds.py`)
 
-> **Historical:** `classify_entity_kinds.py` and `apply_entity_kinds.py` ran on the frozen Python engine and were deleted on 29 November 2026. Its commands below no longer run; its results stay as Python-engine evidence.
+> **Historical:** `classify_entity_kinds.py` and `apply_entity_kinds.py` ran on the frozen Python engine and were deleted on 29 November 2026. Their commands below no longer run; their results stay as Python-engine evidence.
 
 > **These two are the exception to this page's isolation guarantees.**
 > `classify_entity_kinds.py` **reads** the live bank (`pseudolife_memory`), and
