@@ -50,7 +50,6 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-FROZEN_GATE = REPO / "evals" / "_python_regression_gate.ps1"
 RUST_GATE = REPO / "evals" / "regression_gate.ps1"
 BASELINE = REPO / "evals" / "results" / "regression_gate.baseline.json"
 RUST_BASELINE = REPO / "evals" / "results" / "rust-quality" / "regression_gate.baseline.json"
@@ -67,13 +66,6 @@ def _declared_default(gate: Path) -> int:
     m = re.search(r"param\(\s*\[int\]\$Replicates\s*=\s*(\d+)", gate.read_text(encoding="utf-8"))
     assert m, "could not find the -Replicates parameter declaration"
     return int(m.group(1))
-
-
-def test_gate_default_keeps_a_determinism_canary():
-    """The default must run at least two replicates. One replicate cannot
-    disagree with anything, so it cannot detect a drift back onto the
-    nondeterministic server — which is the only thing replicates still buy."""
-    assert _declared_default(FROZEN_GATE) >= DEFAULT_REPLICATES
 
 
 def test_rust_gate_default_keeps_a_determinism_canary():

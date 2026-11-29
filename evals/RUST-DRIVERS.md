@@ -71,10 +71,11 @@ judging behavior. The Rust regression gate's first measured baseline,
 
 ## Commands in evals/README.md that changed
 
-These examples preserve historical entry points while the Python package
-and its fixtures are present.
+These historical lines ran the frozen Python ladder, which was deleted on
+29 November 2026 with the other frozen Python benches. The last column
+records the frozen entry point each one used; none of them runs now.
 
-| Historical line | Behavior of the Rust entry point | Frozen entry point |
+| Historical line | Behavior of the Rust entry point | Frozen entry point (deleted) |
 | --- | --- | --- |
 | `ladder_sweep.py --list` | Uses explicit extractor settings and has no rung catalogue. | `python evals/_python_ladder_sweep.py --list` |
 | `ladder_sweep.py --rung naive-rag` | Writes a raw control to `--out` using explicit daemon inputs. | `python evals/_python_ladder_sweep.py --rung naive-rag` |

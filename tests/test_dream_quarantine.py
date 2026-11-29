@@ -338,52 +338,6 @@ def test_park_is_journaled_as_contested_and_rolls_back(pg_svc):
 
 # ── gate-3 replay classifier (pure; producer evals/quarantine_replay.py) ─
 
-def test_replay_classifier_counts_and_blind_spot():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    from quarantine_replay import replay
-
-    rows = [
-        # Canonical-effect rows: the only ones that can represent friction.
-        {"kind": "scalar", "action": "inserted", "src_entry_id": 1,
-         "entry_source": "agent"},                       # would park
-        {"kind": "scalar", "action": "superseded", "src_entry_id": 2,
-         "entry_source": "claude"},                      # would park
-        {"kind": "scalar", "action": "inserted", "src_entry_id": 3,
-         "entry_source": "conversation"},                # user tier: no
-        {"kind": "scalar", "action": "inserted", "src_entry_id": 4,
-         "entry_source": "notes"},                       # no tier: no
-        # Unbacked claim: fallback quarantines -> would park, flagged.
-        {"kind": "scalar", "action": "inserted", "src_entry_id": None,
-         "entry_source": None},
-        # Evicted backing entry: honestly unresolvable.
-        {"kind": "scalar", "action": "inserted", "src_entry_id": 99,
-         "entry_source": None},
-        # Confirm/contest rows behave the same under the rule: excluded.
-        {"kind": "scalar", "action": "confirmed", "src_entry_id": 7,
-         "entry_source": "agent"},
-        {"kind": "scalar", "action": "contested", "src_entry_id": 8,
-         "entry_source": "agent"},
-        # Out of scope kinds.
-        {"kind": "member", "action": "member_added", "src_entry_id": 9,
-         "entry_source": "agent"},
-        {"kind": "event", "action": "event_inserted", "src_entry_id": 9,
-         "entry_source": "agent"},
-    ]
-    out = replay(rows, trusted=set())
-    assert out["scalar_rows"] == 8
-    assert out["would_park"] == 3          # agent + claude + unbacked
-    assert out["no_backing"] == 1
-    assert out["unresolvable"] == 1
-    assert out["excluded_confirmed"] == 1
-    assert out["excluded_contested"] == 1
-    assert out["by_source"] == {"agent": 1, "claude": 1}
-
-    trusted = replay(rows, trusted={"agent"})
-    assert trusted["would_park"] == 2      # claude + unbacked
-
-
 # ── review findings (2026-08-09 pass): tier gate + honest counters ───────
 
 def test_two_agent_witnesses_cannot_supersede_a_user_fact(svc):

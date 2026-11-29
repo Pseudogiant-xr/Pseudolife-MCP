@@ -616,8 +616,8 @@ layout is off PATH and rotates on auto-update — the shim re-resolves the
 newest at every start).
 
 Extraction quality: the `terra` and `luna` ladder rungs
-(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna`, first measured
-2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
+(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
 ceiling rungs on the extraction bench — see the ceiling-probe table in
 `evals/README.md` for the numbers and the single-run caveats. (The shim
 is also live-verified — smoke-tested 2026-08-31 against codex-cli
@@ -839,7 +839,8 @@ length target is `digest_target_chars` (default 1,200 — re-targeted from
 zero-start cursor backfills all history, `digest_max_per_cycle` (default
 4) episodes per dream pass. Default-off: enablement gates on a human
 review of what the configured extractor actually writes —
-`evals/digest_sidecar_probe.py` generates that evidence.
+`evals/digest_sidecar_probe.py` generated that evidence on the frozen Python
+engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
@@ -1191,11 +1192,13 @@ The optional orphan sweep, once enabled, deletes week-old entities that carry no
 evidence and no mention at all (`orphan_sweep`, off by default, at most
 `orphan_max_per_apply` per pass: it is the one destructive switch that
 would fire on the first apply after an upgrade). Which models
-judge reliably is measured, not assumed: `evals/judge_ladder.py` scores the
+judge reliably is measured, not assumed: `evals/judge_ladder.py` scored the
 merge judge against ratified triage verdicts
 (`evals/results/judge-ladder-20260816.json`) and `evals/queue_judge_ladder.py`
-scores every queue's judge against the 2026-09-02 blind-panel set
+scored every queue's judge against the 2026-09-02 blind-panel set
 (`evals/results/queue-judge-panel-20260902.json`), simulating each auto gate.
+Both ran the frozen Python judge path and were deleted with the other frozen
+Python evals on 29 November 2026; their artifacts stay as the evidence.
 The measured merge-judge configuration (2026-09-29) is `judge_url` pointing
 at a Claude CLI shim, `judge_model: claude-opus-5-5`,
 `judge_second_model: claude-sonnet-5-5` and `judge_mode: auto-reject`: on

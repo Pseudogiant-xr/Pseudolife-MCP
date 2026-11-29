@@ -199,7 +199,7 @@ reason = "Harnesses, recorders and fixtures still access Python source or exerci
 globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/fake_embedder.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
 kinds = ["command", "metadata", "path", "python-import"]
 class = "retained test tooling"
-reason = "The suite, including opt-in frozen tests, still imports or models Python components."
+reason = "The suite still imports or models Python components."
 
 [[rules]]
 globs = ["rust/ci/package_consumers.*"]

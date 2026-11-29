@@ -23,7 +23,7 @@ from pseudolife_memory.storage.coordination import (
 from pseudolife_memory.storage.maintainer import MaintainerError, MaintainerStore, challenge_bytes
 from tests.maintainer_authenticator import ORIGIN, RP_ID, SoftAuthenticator
 from tests.pg_fixtures import pg_conn, pg_service, pg_url  # noqa: F401
-from tests.test_coordination_dispatch_isolation import PRINCIPAL, coordinating  # noqa: F401
+from tests.coordination_helpers import PRINCIPAL, coordinating  # noqa: F401
 
 BEARER = "maintainer-test-bearer"
 

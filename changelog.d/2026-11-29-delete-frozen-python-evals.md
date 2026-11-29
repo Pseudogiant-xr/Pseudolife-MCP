@@ -1,0 +1,3 @@
+### Removed (2026-11-29 — the in-process evals that only measured the frozen Python engine)
+- The eval scripts under `evals/` that imported the frozen `pseudolife_memory` package to benchmark the Python engine in process are deleted, with the tests that existed only for them. The retained evals are the regression gate, the extractor ladder and LongMemEval on the Rust drivers, and the tau-bench plugin. The memory-policy bench and the two prompt generators stay until their remaining consumers move.
+- Their write-ups in `evals/README.md` stay as historical evidence, marked **Historical**. Committed artifacts are unchanged, and every published claim is still checked against them.

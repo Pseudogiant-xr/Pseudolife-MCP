@@ -3,7 +3,8 @@
 The project's "fewer tokens" claim only ever counted served *benchmark*
 context (``evals/ladder_sweep.py``'s ``tokens_per_query``). Nothing measured
 what a real MCP client reads back from a tool call. ``evals/
-agent_token_ledger.py`` measures it; these tests pin the cuts it justified:
+agent_token_ledger.py`` measured it on the frozen Python engine (deleted on
+29 November 2026); these tests pin the cuts it justified:
 
 * ``memory_search`` entry ``text`` truncated to ``memory.mcp.
   entry_text_chars`` with a ``truncated: true`` marker (``memory_get``
@@ -437,161 +438,15 @@ def test_eval_harness_does_not_read_the_mcp_projection() -> None:
     rather than asserted in a commit message."""
     import re
     root = Path(__file__).resolve().parents[1] / "evals"
-    # The two PAYLOAD probes are the deliberate exceptions: measuring the
-    # projection is their entire job and neither answers an accuracy
-    # question. Every other harness must reach the bank through the
-    # service, so a payload cut can never move a published number.
-    payload_probes = {"agent_token_ledger.py", "recall_cap_probe.py"}
+    # The two payload probes that measured the projection on purpose were
+    # deleted with the frozen Python evals, so no harness is exempt now: each
+    # must reach the bank through the service, so a payload cut can never
+    # move a published number.
     offenders = []
     for p in sorted(root.rglob("*.py")):
-        if p.name in payload_probes:
-            continue
         text = p.read_text(encoding="utf-8", errors="ignore")
         if re.search(r"\bfrom pseudolife_memory import mcp_server\b", text) \
                 or re.search(r"\bimport pseudolife_memory\.mcp_server\b", text):
             offenders.append(p.name)
     assert offenders == [], (
         f"eval harness imports the MCP projection layer: {offenders}")
-
-
-# ── the ledger's own artifact hygiene ─────────────────────────────────────
-# The ledger writes slot NAMES from a live bank into a committed artifact,
-# and this repo is public. Its redactor caught home paths, emails, IPs and
-# credentials but not MACHINE NAMES, so a hostname-shaped slot label reached
-# a tracked file (2026-09-04 review finding). CLAUDE.md treats a hostname
-# exactly like an email: never committed, and the guard extended rather than
-# the leak merely scrubbed.
-
-
-def _ledger():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "_agent_token_ledger",
-        Path(__file__).resolve().parents[1] / "evals"
-        / "agent_token_ledger.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_ledger_session_block_is_the_text_the_hook_serves() -> None:
-    """Since #364 the SessionStart hook serves ``STARTUP_MEMORY_CORE``, not
-    ``MEMORY_LOOP_BLOCK``; a ledger that kept pricing the detailed block
-    would publish a per-session cost no session pays. The unauthorized hook
-    body is the policy text alone (no briefing, no custom file)."""
-    from pseudolife_memory.web.session_hook import session_start_context
-    served = session_start_context(object(), authorized=False)
-    block = _ledger().measure_session_block()
-    assert block["raw_chars"] == len(served)
-
-
-def test_ledger_meters_the_replacement_pointer_in_its_own_column() -> None:
-    """Since 2026-09-23 a compact superseded hit carries ``replaced_by``
-    instead of ``superseded_by_text``. The ledger must price the pointer
-    as its own part, or it silently lands in "entry metadata" and a rerun
-    reads as a metadata regression beside a vanished supersession row."""
-    led = _ledger()
-    rb = {"id": 7, "at": "2026-09-11", "preview": "x" * 121,
-          "verified": False}
-    split = led._split_search({"entries": [
-        {"id": 1, "text": "old", "superseded": True, "replaced_by": rb}]})
-    assert split["entries_replaced_by_chars"] == len(led.wire(rb))
-    assert split["entries_superseded_text_chars"] == 0
-    assert split["entries_other_chars"] == (
-        split["entries_chars"] - split["entries_text_chars"]
-        - split["entries_replaced_by_chars"])
-    assert split["entries_other_chars"] < split["entries_replaced_by_chars"]
-
-
-def test_safe_label_redacts_this_machines_hostname(monkeypatch) -> None:
-    led = _ledger()
-    monkeypatch.setattr(led, "_HOST", led.host_pattern({"box-two"}))
-    for label in ("box-two | crash-root-cause", "BOX-TWO | status",
-                  "box two | notes", "boxtwo | notes",
-                  "why did box-two reboot | cause"):
-        assert led.safe_label(label) == "<redacted>", label
-    # Names that merely share a prefix are not machines.
-    assert led.safe_label("box-twofold | notes") == "box-twofold | notes"
-    assert led.safe_label("pseudolife-mcp | next-release") == (
-        "pseudolife-mcp | next-release")
-
-
-def test_host_pattern_skips_useless_names() -> None:
-    led = _ledger()
-    # Nothing to match on: no pattern at all, rather than one that eats
-    # every label.
-    assert led.host_pattern([]) is None
-    assert led.host_pattern(["", "pc"]) is None
-    # A fully-qualified name matches on its label, not its domain.
-    pat = led.host_pattern(["box-two.example.com"])
-    assert pat is not None and pat.search("box-two | notes")
-    assert not pat.search("example.com | notes")
-
-
-def test_ledger_reads_this_machines_names() -> None:
-    import os
-    import socket
-    led = _ledger()
-    assert socket.gethostname() in led.local_hostnames()
-    if os.environ.get("COMPUTERNAME"):
-        assert os.environ["COMPUTERNAME"] in led.local_hostnames()
-
-
-def test_committed_ledger_artifacts_carry_no_hostname() -> None:
-    """The leak itself, pinned where the ledger's own tests live. The
-    tracked-tree guard in ``test_release_ux.py`` catches identifiers it
-    knows by name; this catches the artifact against the machine the suite
-    is running on, whatever that machine is called."""
-    led = _ledger()
-    results = Path(__file__).resolve().parents[1] / "evals" / "results"
-    for art in sorted(results.glob("agent-token-ledger-*.json")):
-        text = art.read_text(encoding="utf-8")
-        if led._HOST is not None:
-            assert not led._HOST.search(text), (
-                f"{art.name} names the machine it was measured on")
-        assert not led._UNSAFE.search(text), f"{art.name} carries PII"
-
-
-def test_ledger_daemon_get_refuses_redirects(monkeypatch) -> None:
-    """``Daemon.get`` sends the daemon bearer. Plain urlopen follows a 3xx
-    and copies Authorization to the redirect target, so the ledger must open
-    through the shim's no-redirect opener."""
-    import urllib.request
-
-    from pseudolife_memory.shim import _NoRedirectHandler
-
-    led = _ledger()
-    seen = {}
-
-    class _Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self):
-            return b'{"ok": true}'
-
-    class _Opener:
-        def open(self, req, timeout=None):
-            seen["url"] = req.full_url
-            seen["auth"] = req.get_header("Authorization")
-            seen["timeout"] = timeout
-            return _Resp()
-
-    def fake_build_opener(*handlers):
-        seen["handlers"] = handlers
-        return _Opener()
-
-    def plain_urlopen(*args, **kwargs):
-        raise AssertionError("plain urlopen follows redirects with the bearer")
-
-    monkeypatch.setattr(urllib.request, "build_opener", fake_build_opener)
-    monkeypatch.setattr(urllib.request, "urlopen", plain_urlopen)
-    out = led.Daemon("http://x/", "tok").get("/api/search", q="a", k=None)
-    assert out == {"ok": True}
-    assert seen["handlers"] == (_NoRedirectHandler,)
-    assert seen["url"] == "http://x/api/search?q=a"
-    assert seen["auth"] == "Bearer tok"
-    assert seen["timeout"] == 120

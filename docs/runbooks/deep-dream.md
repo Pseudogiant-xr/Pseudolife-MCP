@@ -108,8 +108,8 @@ and no mention (`orphan_sweep`, off by default, at most
 curation verdict memoised under a lower mode is not applied when you raise
 the mode; the pair is re-judged after `curation_rejudge_days`. The measured
 floor for
-each judge is `evals/queue_judge_ladder.py` over
-`evals/results/queue-judge-panel-20260902.json`; a mode is only flipped to
+each judge was set by the frozen `evals/queue_judge_ladder.py` (since
+deleted) over `evals/results/queue-judge-panel-20260902.json`; a mode is only flipped to
 `auto` where that artifact supports it (see the CHANGELOG entry).
 
 ## 1. Preview (no writes)
@@ -185,8 +185,9 @@ require a verdict instead. The review-queue proposals (`merge_proposed`,
 
 ## 3. Step C — settle candidates (this session)
 Judge each `candidate` from its `src_snippets`/`dst_snippets` (dispatch
-subagents for large batches — reuse the
-`evals/relation_extraction_bench.py --emit-prompts` prompt shape):
+subagents for large batches — reuse the prompt shape the frozen
+`evals/relation_extraction_bench.py --emit-prompts` printed, before that
+bench was deleted with the other frozen Python evals on 29 November 2026):
 - **Related** → collect `[{src, relation, dst, similarity, rationale}]` and call
   `memory_graph_review(action="propose", proposals=...)`. The gate
   (edge_confidence + is_hard_type_violation) drops junk automatically.

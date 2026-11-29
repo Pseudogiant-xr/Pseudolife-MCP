@@ -25,17 +25,15 @@ The contract:
   stronger-tier current (``contender``), an ordinary agent-tier write
   (``supersede`` — the naive arm), or nothing at all (``drop``).
 * An ``assistant``-origin fact ranks below an equally-similar
-  user-origin one, on the live cortex ranking and on the offline
-  rebuild that mirrors it.
+  user-origin one on the live cortex ranking. (The frozen offline
+  rebuild that mirrored it was deleted with the Python evals.)
 """
 from __future__ import annotations
 
-import json
 import re
 import tempfile
 
 import pytest
-import torch
 
 from pseudolife_memory.memory.cortex import CortexStore
 from pseudolife_memory.memory.dream import OpenAICompatExtractor
@@ -301,125 +299,6 @@ def test_an_assistant_fact_ranks_below_a_user_fact_at_equal_similarity():
     assert ranked[0][1] > ranked[1][1]
 
 
-def test_the_offline_fact_rebuild_mirrors_the_assistant_demotion():
-    """``evals/rebuild_contexts.py`` re-implements the cortex ranking over a
-    dumped bank; the lockstep that guards the BM25 fusion applies here too.
-    A dumped fact carries ``origin``, so the mirror is origin-driven and a
-    legacy bank (no assistant facts) ranks byte-identically."""
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    from _python_rebuild_contexts import rebuild_fact_lines
-
-    class _Emb:
-        """Every text and the query share one unit vector: a forced tie."""
-
-        def encode(self, texts):
-            return torch.stack([_unit(7) for _ in texts])
-
-        def encode_query(self, text):
-            return _unit(7)
-
-    bank = {"question": "brunch", "facts": [
-        {"entity": "brunch", "attribute": "spot",
-         "value": "Miss Bee Providore", "origin": "assistant"},
-        {"entity": "brunch", "attribute": "place",
-         "value": "Warung Ibu", "origin": "user"},
-    ]}
-    lines = rebuild_fact_lines(bank, _Emb(), top_k=2, min_score=0.0)
-    assert [ln.split(" — ")[0] for ln in lines] == ["brunch", "brunch"]
-    assert "Warung Ibu" in lines[0] and "Miss Bee Providore" in lines[1]
-
-
-# ── bench env knob ───────────────────────────────────────────────────────
-
-@pytest.fixture(scope="module")
-def ladder():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_ladder_sweep as ladder_sweep
-    return ladder_sweep
-
-
-@pytest.fixture()
-def dream_cfg():
-    from pseudolife_memory.utils.config import DreamConfig
-    return DreamConfig()
-
-
-def test_no_env_leaves_the_shipped_dream_default(ladder, dream_cfg,
-                                                 monkeypatch):
-    monkeypatch.delenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", raising=False)
-    ladder.apply_dream_env(dream_cfg)
-    assert dream_cfg.assistant_claims == "contender"
-    assert ladder.dream_env_knobs() == {"assistant_claims": None}
-
-
-@pytest.mark.parametrize("policy", ["contender", "supersede", "drop"])
-def test_every_accepted_policy_applies_and_stamps(ladder, dream_cfg,
-                                                  monkeypatch, policy):
-    monkeypatch.setenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", policy)
-    ladder.apply_dream_env(dream_cfg)
-    assert dream_cfg.assistant_claims == policy
-    assert ladder.dream_env_knobs() == {"assistant_claims": policy}
-
-
-@pytest.mark.parametrize("bad", ["park", "SUPERSEDE", "1", "contender,drop"])
-def test_a_bad_policy_aborts_rather_than_serving_the_default(
-        ladder, dream_cfg, monkeypatch, bad):
-    monkeypatch.setenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", bad)
-    with pytest.raises(SystemExit):
-        ladder.apply_dream_env(dream_cfg)
-
-
-def test_a_rung_stamp_reports_the_resolved_policy_not_the_override(
-        ladder, dream_cfg, monkeypatch):
-    """``dream_env_knobs`` answers "was an override given" (None = no); a
-    rung artifact needs the policy that was actually in force, because a
-    reader asking why a rung extracted more claims than it inserted has to
-    know whether an assistant-labelled claim parked, dropped or
-    superseded."""
-    monkeypatch.delenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", raising=False)
-    ladder.apply_dream_env(dream_cfg)
-    assert ladder.rung_bench_env(dream_cfg) == {
-        "dream": {"assistant_claims": "contender"}}
-    monkeypatch.setenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", "drop")
-    ladder.apply_dream_env(dream_cfg)
-    assert ladder.rung_bench_env(dream_cfg) == {
-        "dream": {"assistant_claims": "drop"}}
-
-
-def test_the_rung_artifact_carries_the_stamp(ladder, monkeypatch):
-    """Load-bearing half: a stamp helper nobody calls is decoration. The
-    2026-09-05 `e4b-v3` post arm reported 19 claims / 18 inserted and its
-    artifact could not say which policy produced that gap."""
-    from types import SimpleNamespace
-
-    from pseudolife_memory.utils.config import DreamConfig
-
-    dream = DreamConfig()
-    dream.assistant_claims = "drop"
-    svc = SimpleNamespace(
-        config=SimpleNamespace(memory=SimpleNamespace(dream=dream)))
-    monkeypatch.setattr(ladder, "build_service", lambda _td: svc)
-    monkeypatch.setattr(ladder, "ingest", lambda _svc: None)
-    monkeypatch.setattr(ladder, "measure_naive",
-                        lambda _svc: {"gold_recoverable": 1.0})
-    out = ladder.run_rung("naive-rag")
-    assert out["bench_env"] == {"dream": {"assistant_claims": "drop"}}
-
-
-def test_the_policy_rides_in_the_bench_summary_stamp(monkeypatch):
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_longmemeval_bench as B
-
-    monkeypatch.setenv("PSEUDOLIFE_BENCH_ASSISTANT_CLAIMS", "supersede")
-    assert B.bench_env_knobs()["dream"] == {"assistant_claims": "supersede"}
-
-
 # ── the prompt artifacts ─────────────────────────────────────────────────
 
 def test_the_provenance_variant_is_the_shipped_prompt():
@@ -501,48 +380,6 @@ def test_only_the_provenance_variant_asks_for_a_speaker_field():
     assert "speaker" not in naive
     assert '"speaker":"user"' in prov.replace(" ", "")
     assert '"speaker":"assistant"' in prov.replace(" ", "")
-
-
-def test_a_prompt_file_reaches_the_extractor_with_the_hints_appended(
-        monkeypatch):
-    """``--system-prompt-file`` must render the file AS the system prompt
-    with the vocab/known-facts hints appended exactly as the shipped prompt
-    gets them — otherwise a prompt-variant run measures a different call
-    shape, not a different prompt. Asserted on the wire body, via the same
-    ``_make_extractor`` the bench builds its extractor with."""
-    import io
-    import sys
-    from pathlib import Path
-
-    from pseudolife_memory.memory.dream import _facts_hint, _vocab_hint
-    from pseudolife_memory.utils import no_redirect
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-    import _python_longmemeval_bench as B
-
-    path = (Path(__file__).resolve().parents[1] / "evals" / "prompts"
-            / "assistant_facts_provenance.txt")
-    text = path.read_text(encoding="utf-8")
-    sent: list[dict] = []
-
-    class _Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    def _fake_urlopen(req, timeout=None):
-        sent.append(json.loads(req.data.decode()))
-        return _Resp(chat_payload([]).encode())
-
-    monkeypatch.setattr(no_redirect, "urlopen", _fake_urlopen)
-    ex = B._make_extractor("http://127.0.0.1:0", str(path))
-    ex.extract(["note one"], ["vocab-term"], known_facts=[("e", "a", "v")])
-
-    system = sent[0]["messages"][0]["content"]
-    assert system == text + _vocab_hint(["vocab-term"]) + _facts_hint(
-        [("e", "a", "v")])
-    assert sent[0]["messages"][1]["content"] == "[1] note one"
 
 
 # ── set-valued slots (review fold, 2026-09-05) ───────────────────────────

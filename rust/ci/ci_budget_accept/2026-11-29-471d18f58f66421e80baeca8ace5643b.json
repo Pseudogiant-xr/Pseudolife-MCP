@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "e1248b6576dbe10e",
+  "fingerprint": "3cee495f9aaa12fd",
+  "reason": "W141: the Live tests that read rust/ files step drops tests/test_ci_release_cut.py, deleted with ops/ci_release_cut.py; one file fewer, so its cost holds or falls."
+}
