@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "workflow": "rust.yml",
-  "job": "rust",
-  "before": "c2ba4fef78310097",
-  "fingerprint": "f54724cb6e0084ef",
-  "reason": "Cost falls, never rises: the no-default check, clippy and Nextest select only pseudolife-stdio (the one workspace member with a default feature) instead of the whole workspace, and that Nextest no longer waits on the PDFium step (the shim has no PDF tests); Daemon override build configurations runs on Linux only and drops its mutants dev build. On batch run 46218574602 those steps took 0.8+0.9+13.9+17.4 min on hosted Windows (job 141208151269) and 0.5+0.7+8.6+9.0 min on hosted Linux (job 141208151306), where the mutants dev build was 0.8 of the 9.0. No step was added and no other step changed; the batch re-measures the minutes."
-}

@@ -66,16 +66,98 @@ RUST_CHECK_CONDITIONS = {
 }
 
 
-def default_feature_members():
-    """The workspace members whose manifest declares a default feature."""
+def workspace_manifests(root=None):
+    """Every workspace member's manifest, as Cargo counts them: the listed
+    members plus each path dependency under the workspace root (an implicit
+    member), recursively, less `exclude`."""
     import tomllib
-    workspace = tomllib.loads((ROOT / "rust/Cargo.toml").read_text(encoding="utf-8"))
-    members = []
-    for member in workspace["workspace"]["members"]:
-        manifest = tomllib.loads((ROOT / "rust" / member / "Cargo.toml").read_text(encoding="utf-8"))
-        if manifest.get("features", {}).get("default"):
-            members.append(manifest["package"]["name"])
-    return sorted(members)
+    root = (root or ROOT / "rust").resolve()
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    excluded = {(root / path).resolve() for path in workspace.get("exclude", [])}
+    pending = [(root / member).resolve() for member in workspace["members"]]
+    manifests = {}
+    while pending:
+        directory = pending.pop()
+        if directory in manifests or directory in excluded or not directory.is_relative_to(root):
+            continue
+        manifest = tomllib.loads((directory / "Cargo.toml").read_text(encoding="utf-8"))
+        manifests[directory] = manifest
+        for table in [manifest, *manifest.get("target", {}).values()]:
+            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for spec in (table.get(kind) or {}).values():
+                    if isinstance(spec, dict) and "path" in spec:
+                        pending.append((directory / spec["path"]).resolve())
+    return list(manifests.values())
+
+
+def default_feature_members(root=None):
+    """The workspace members whose manifest declares a default feature."""
+    return sorted(manifest["package"]["name"] for manifest in workspace_manifests(root)
+                  if manifest.get("features", {}).get("default"))
+
+
+def builds_debug_mutants_daemon(words):
+    """A `cargo build` of the daemon in a debug profile with its mutants
+    feature (the retired bind fixture)."""
+    if words[:1] != ["cargo"]:
+        return False
+    args = [word for word in words[1:] if not word.startswith("+")]
+    if "--" in args:
+        args = args[:args.index("--")]
+    if args[:1] != ["build"]:
+        return False
+    packages, features, release = [], [], False
+    for index, word in enumerate(args):
+        value = args[index + 1] if index + 1 < len(args) else ""
+        if word in ("-p", "--package"):
+            packages.append(value)
+        elif word.startswith("--package="):
+            packages.append(word.split("=", 1)[1])
+        elif word in ("-F", "--features"):
+            features += value.replace(",", " ").split()
+        elif word.startswith("--features="):
+            features += word.split("=", 1)[1].replace(",", " ").split()
+        elif word in ("-r", "--release") or (word == "--profile" and value != "dev") or (
+                word.startswith("--profile=") and word != "--profile=dev"):
+            release = True
+    daemon = "pseudolife-daemon" in packages or "--workspace" in args or "--all" in args
+    mutants = any(feature in ("mutants", "pseudolife-daemon/mutants") for feature in features)
+    return daemon and mutants and not release
+
+
+@pytest.mark.parametrize("command, refused", [
+    ("cargo +1.94.0 build --manifest-path rust/Cargo.toml --locked -p pseudolife-daemon --features mutants -j 3", True),
+    ("cargo build --package=pseudolife-daemon --features=harness,mutants", True),
+    ("cargo build --workspace -F mutants", True),
+    ("cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness -j 3", False),
+    ("cargo build -r -p pseudolife-daemon --features mutants", False),
+    ("cargo build --profile release -p pseudolife-daemon --features mutants", False),
+    ("cargo build -p pseudolife-stdio --target-dir target/mutants", False),
+    ("cargo build -p pseudolife-daemon", False),
+    ("cargo test -p pseudolife-daemon --features mutants", False),
+])
+def test_the_debug_mutants_build_guard_refuses_only_that_build(command, refused):
+    assert builds_debug_mutants_daemon(shlex.split(command)) is refused
+
+
+def test_default_feature_members_counts_implicit_path_members(tmp_path):
+    def write(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    write(tmp_path / "Cargo.toml", '[workspace]\nmembers = ["a"]\nexclude = ["skipped"]\n')
+    write(tmp_path / "a/Cargo.toml", '[package]\nname = "a"\n[features]\ndefault = []\n'
+          '[dev-dependencies]\nb = { path = "../b" }\nskipped = { path = "../skipped" }\n'
+          '[target."cfg(unix)".dependencies]\nc = { path = "../c" }\n')
+    write(tmp_path / "b/Cargo.toml", '[package]\nname = "b"\n[features]\ndefault = ["x"]\nx = []\n')
+    write(tmp_path / "c/Cargo.toml", '[package]\nname = "c"\n[features]\ndefault = ["y"]\ny = []\n')
+    write(tmp_path / "skipped/Cargo.toml", '[package]\nname = "skipped"\n[features]\ndefault = ["z"]\nz = []\n')
+    # a's default is empty, so switching it off changes nothing.
+    assert default_feature_members(tmp_path) == ["b", "c"]
+    # Today's workspace: the shim, the daemon and the implicit extractor
+    # fixtures crate; only the shim declares a default feature.
+    names = sorted(manifest["package"]["name"] for manifest in workspace_manifests())
+    assert names == ["pseudolife-daemon", "pseudolife-extractor-fixtures", "pseudolife-stdio"]
+    assert default_feature_members() == ["pseudolife-stdio"]
 
 
 def selected_packages(words):
@@ -273,7 +355,7 @@ def check_executable_coverage(jobs):
             if no_defaults:
                 # Exactly the members with a default feature to switch off:
                 # the rest would only rerun their default-feature build.
-                assert "--workspace" not in commands(rust[label]["run"])[0], label
+                assert not {"--workspace", "--all"}.intersection(commands(rust[label]["run"])[0]), label
                 assert selected_packages(commands(rust[label]["run"])[0]) == default_feature_members(), label
 
     parity_steps = jobs["parity-checks"]["steps"]
@@ -358,9 +440,22 @@ def check_executable_coverage(jobs):
         required += ("--release", "--features", "mutants") if release else ()
         require_command(override, ("cargo", "+1.94.0", "test"), required, () if release else ("--release", "--features"))
     # Both tests run with the switch set, and each must report its one test
-    # passing: a filter that matched nothing would also exit 0.
-    assert "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'" in override_run
-    assert override_run.count(r"-Pattern 'test result: ok\. 1 passed;'") == 2
+    # passing: a filter that matched nothing would also exit 0. Comments do
+    # not count, and the order does: set, test, check, test, check, with the
+    # switch removed only after the second test.
+    active = [line.strip() for line in override_run.splitlines()
+              if line.strip() and not line.strip().startswith("#")]
+
+    def lines(match):
+        return [index for index, line in enumerate(active) if match(line)]
+    switch_on = lines(lambda line: line == "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'")
+    switch_off = lines(lambda line: line == "Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND")
+    tests = lines(lambda line: line.startswith("cargo +1.94.0 test "))
+    checks = lines(lambda line: line.startswith("if ($result -ne 0 -or -not (Select-String ")
+                   and line.endswith(r"-Pattern 'test result: ok\. 1 passed;')) { exit 1 }"))
+    assert len(switch_on) == len(switch_off) == 1 and len(tests) == len(checks) == 2
+    assert switch_on[0] < tests[0] < checks[0] < tests[1] < checks[1]
+    assert tests[1] < switch_off[0]
     # The step builds nothing beyond its two tests.
     assert [words[:3] for words in override] == [["cargo", "+1.94.0", "test"]] * 2
 
@@ -590,9 +685,7 @@ def test_shards_cover_both_systems_and_build_once():
     for job in jobs.values():
         for step in job.get("steps") or []:
             for words in commands(str(step.get("run", ""))):
-                cargo = words[1:] if words[0] == "cargo" else []
-                if "build" in cargo and "mutants" in " ".join(cargo):
-                    assert "--release" in cargo, step.get("name")
+                assert not builds_debug_mutants_daemon(words), step.get("name")
     uploads = [step for step in rust_steps if step.get("uses") == "actions/upload-artifact@v4"]
     assert len(uploads) == 1
     assert uploads[0]["name"] == "Retain ordinary PR parity precheck case IDs"
@@ -1473,6 +1566,10 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Daemon override build configurations", "1 passed;", "passed;"),
     ("Daemon override build configurations", "--release --features mutants", "--features mutants"),
     ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'", ""),
+    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'",
+     "# $env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'"),
+    ("Daemon override build configurations", "if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog",
+     "# if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog"),
     ("Nextest", "cargo nextest run", "cargo --version #"),
     ("Nextest", "--profile ci", ""),
     ("Nextest without default features", "--profile ci", ""),

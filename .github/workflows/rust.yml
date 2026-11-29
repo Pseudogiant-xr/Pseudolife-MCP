@@ -564,12 +564,15 @@ jobs:
       # bearer, token-file and authority rules it covered are asserted by
       # shim/tests/setup_codex.rs, which Nextest runs.
       # The no-default passes select only the workspace members that declare
-      # a default feature (the shim's codex-delivery): the daemon declares
-      # none, so on 29 November 2026 its no-default Nextest re-ran every
-      # daemon test unchanged, 13.9 of the 58.7 minutes of hosted Windows on
-      # batch run 46218574602 (job 141208151269). The daemon's own
-      # feature-unification build, without the shim's dependencies, is still
-      # checked alone by "Check write-path harness targets".
+      # a default feature (the shim's codex-delivery). The daemon declares
+      # none, and switching codex-delivery off changes the features of no
+      # package but the shim and the five crates only it pulls in (cargo
+      # tree, 29 November 2026), so the whole-workspace pass rebuilt the
+      # daemon as the default pass had and re-ran every daemon test on it:
+      # that pass, shim included, took 13.9 of the 58.7 minutes of hosted
+      # Windows on batch run 46218574602 (job 141208151269). The daemon
+      # without the shim's dependencies is still checked alone by "Check
+      # write-path harness targets".
       - name: Check all targets without default features
         id: check_no_default
         if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
@@ -586,8 +589,11 @@ jobs:
         # cfg!(all(feature = "mutants", debug_assertions)), with no OS
         # branch (rust/daemon/src/mutants.rs), so Linux alone asserts that a
         # debug build and a --release --features mutants build both refuse
-        # it; Windows still compiles --features harness,mutants in "Check
-        # write-path harness targets". On hosted Windows this step was 17.4
+        # it; Windows still type-checks --features harness,mutants (a debug
+        # cargo check) in "Check write-path harness targets", and builds the
+        # daemon in release only in a full run's candidate jobs, so a
+        # release-only Windows compile error in an ordinary pull request now
+        # first shows in its batch. On hosted Windows this step was 17.4
         # of the 58.7 minutes of batch run 46218574602 (job 141208151269);
         # it rebuilt the daemon twice. The mutants dev build it also made
         # had no consumer since the debug bind fixture left CI on
