@@ -25,7 +25,8 @@ A selection is one of:
                          every kind, the selection runs alone, not beside
                          the rest of its lane, and only the selected
                          packages are built (the Rust job builds the whole
-                         workspace, and also runs --no-default-features).
+                         workspace, and runs the shim again without default
+                         features).
                          lib is reserved: an integration test target named lib
                          uses test/lib; a binary target named lib is unsupported
                          (bin/lib is refused). Exact tests that need a

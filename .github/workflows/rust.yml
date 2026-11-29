@@ -261,6 +261,9 @@ jobs:
     # 100 -> 127. Ubuntu's slowest were 43.2 (batch run 44957877008) and 72.0
     # (ordinary PR run 45403894527), inside 75 and 100 with 40% to spare, so
     # it keeps them and a hung Ubuntu job holds its slot no longer.
+    # 2026-11-29: Windows no longer runs the override step, and both OSes
+    # run the no-default passes on the shim only; the limits stay until
+    # runs of the shorter job are measured.
     timeout-minutes: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && (matrix.os == 'windows-latest' && 127 || 100) || (matrix.os == 'windows-latest' && 101 || 75) }}
     defaults:
       run:
@@ -450,8 +453,7 @@ jobs:
       - name: Provision the pinned PDFium library for the PDF tests
         id: pdfium
         # It builds only pseudolife-daemon, so a default-feature compile
-        # failure elsewhere still leaves the no-default Nextest pass its
-        # PDF tests.
+        # failure elsewhere does not cost Nextest its PDF tests.
         if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
         # The PDF text tests require it and fail without it: one
         # pin-checked download (about 4 MB) through the daemon's own
@@ -561,33 +563,43 @@ jobs:
       # (shim/tests/setup_codex_parity.py) left with the Python freeze; the
       # bearer, token-file and authority rules it covered are asserted by
       # shim/tests/setup_codex.rs, which Nextest runs.
+      # The no-default passes select only the workspace members that declare
+      # a default feature (the shim's codex-delivery): the daemon declares
+      # none, so on 29 November 2026 its no-default Nextest re-ran every
+      # daemon test unchanged, 13.9 of the 58.7 minutes of hosted Windows on
+      # batch run 46218574602 (job 141208151269). The daemon's own
+      # feature-unification build, without the shim's dependencies, is still
+      # checked alone by "Check write-path harness targets".
       - name: Check all targets without default features
         id: check_no_default
         if: ${{ !cancelled() && steps.install_nextest.outcome == 'success' }}
-        run: cargo check --locked --all-targets --no-default-features -j 4
+        run: cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
-        run: cargo clippy --locked --all-targets --no-default-features -j 4 -- -D warnings
+        run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
       - name: Nextest without default features
-        if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' && steps.pdfium.outcome == 'success' }}
-        run: cargo nextest run --locked --all-targets --no-default-features --profile ci -j 4
+        if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
+        run: cargo nextest run --locked --all-targets --no-default-features -p pseudolife-stdio --profile ci -j 4
 
       - name: Daemon override build configurations
+        # The loopback bind override is compiled in only under
+        # cfg!(all(feature = "mutants", debug_assertions)), with no OS
+        # branch (rust/daemon/src/mutants.rs), so Linux alone asserts that a
+        # debug build and a --release --features mutants build both refuse
+        # it; Windows still compiles --features harness,mutants in "Check
+        # write-path harness targets". On hosted Windows this step was 17.4
+        # of the 58.7 minutes of batch run 46218574602 (job 141208151269);
+        # it rebuilt the daemon twice. The mutants dev build it also made
+        # had no consumer since the debug bind fixture left CI on
+        # 16 November 2026, and was dropped on 29 November 2026.
+        if: runner.os == 'Linux'
         working-directory: ${{ github.workspace }}
-        # Hosted windows: about 7 min cold on 2026-10-10/13 (release build
-        # 5-6 min), 3.2 min warm since 2026-10-14. The cold release build
-        # was still running 6m20s in when job 116323387861 was cancelled.
-        # 2026-11-13, hosted Windows, 20 was no longer enough: run
-        # 43392760359 job 131776517042 took 2m47s for the debug test and
-        # 17m10s for the release test on a cold cache, then timed out as
-        # the mutants dev build started; run 43418298157 job 131866393314
-        # was still compiling the release test at 20 min; run 43364043883
-        # job 131684824680 timed out in the mutants dev build. Even a
-        # full cache hit (master run 43389967460 job 131853299319) took
-        # 2m20s, 9m38s and 1m11s (13.2 min): the release build compiles
-        # the daemon itself from scratch. Cold, about 21 min: 35 leaves a
-        # margin and the job limits above make room for it.
-        timeout-minutes: 35
+        # Hosted Linux, every run of rust.yml created 2026-11-16..29 (75
+        # runs, all successful): median 7.9, slowest 9.5 min (batch run
+        # 46181855726, job 141093052599), including the mutants dev build's
+        # 0.8 min (46218574602: debug test 1.1, release test 6.9). 20 is
+        # about twice the slowest, for a cold cache.
+        timeout-minutes: 20
         shell: pwsh
         run: |
           # Each build's output is printed only once it finishes; these lines
@@ -606,9 +618,6 @@ jobs:
           Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND
           Get-Content $daemonReleaseLog
           if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonReleaseLog -Pattern 'test result: ok\. 1 passed;')) { exit 1 }
-          Write-Host "$(Get-Date -Format o) mutants dev build: start"
-          cargo +1.94.0 build --manifest-path rust/Cargo.toml --locked -p pseudolife-daemon --features mutants -j 3
-          exit $LASTEXITCODE
 
   fixtures:
     # The daemon storage test executable the cli-startup shard runs schema

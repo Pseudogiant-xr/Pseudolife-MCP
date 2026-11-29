@@ -58,8 +58,28 @@ RUST_CHECK_CONDITIONS = {
     "Nextest": f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} }}}}",
     "Check all targets without default features": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
-    "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} && {PDFIUM} }}}}",
+    # Only the shim runs without default features, and it has no PDF tests.
+    "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
+    # The override switch has no OS branch, so one OS asserts it (29 November
+    # 2026); Windows still compiles the feature in the write-path check.
+    "Daemon override build configurations": "runner.os == 'Linux'",
 }
+
+
+def default_feature_members():
+    """The workspace members whose manifest declares a default feature."""
+    import tomllib
+    workspace = tomllib.loads((ROOT / "rust/Cargo.toml").read_text(encoding="utf-8"))
+    members = []
+    for member in workspace["workspace"]["members"]:
+        manifest = tomllib.loads((ROOT / "rust" / member / "Cargo.toml").read_text(encoding="utf-8"))
+        if manifest.get("features", {}).get("default"):
+            members.append(manifest["package"]["name"])
+    return sorted(members)
+
+
+def selected_packages(words):
+    return sorted(words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-p", "--package"))
 # Since the Python freeze (14 November 2026) every parity check replays
 # committed goldens or runs a harness's own tests; no step binds an oracle.
 PARITY_CHECKS = {
@@ -250,6 +270,11 @@ def check_executable_coverage(jobs):
                 required += ("--profile", "ci")
             forbidden = ("--features", "--all-features") if no_defaults else ("--no-default-features",)
             require_command(commands(rust[label]["run"]), prefix, required, forbidden)
+            if no_defaults:
+                # Exactly the members with a default feature to switch off:
+                # the rest would only rerun their default-feature build.
+                assert "--workspace" not in commands(rust[label]["run"])[0], label
+                assert selected_packages(commands(rust[label]["run"])[0]) == default_feature_members(), label
 
     parity_steps = jobs["parity-checks"]["steps"]
     for step in parity_steps:
@@ -326,11 +351,18 @@ def check_executable_coverage(jobs):
     require_command(security, ("python", "rust/daemon/harness/run.py", "golden"),
                     ("--rust-bin", "$candidate", "--only", "--out") + security_rows, ("--record",))
     assert not any(words[0] == "cargo" for words in security)
-    override = commands(rust["Daemon override build configurations"]["run"])
+    override_run = rust["Daemon override build configurations"]["run"]
+    override = commands(override_run)
     for release in (False, True):
         required = ("--locked", "-p", "pseudolife-daemon", "mutants::tests::loopback_bind_override_is_absent_from_production_build", "--exact")
         required += ("--release", "--features", "mutants") if release else ()
         require_command(override, ("cargo", "+1.94.0", "test"), required, () if release else ("--release", "--features"))
+    # Both tests run with the switch set, and each must report its one test
+    # passing: a filter that matched nothing would also exit 0.
+    assert "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'" in override_run
+    assert override_run.count("-Pattern 'test result: ok\. 1 passed;'") == 2
+    # The step builds nothing beyond its two tests.
+    assert [words[:3] for words in override] == [["cargo", "+1.94.0", "test"]] * 2
 
     schema = commands(parity["Daemon schema startup parity"]["run"])
     # Both run the storage test executable the fixtures job built.
@@ -552,13 +584,15 @@ def test_shards_cover_both_systems_and_build_once():
         assert "strategy" not in jobs[name]
     assert jobs["parity-checks"]["needs"] == ["scope", "candidate", "candidate-harness", "fixtures", "parity-pool"]
     rust_steps = jobs["rust"]["steps"]
-    override = commands(next(step["run"] for step in rust_steps
-                             if step.get("name") == "Daemon override build configurations"))
-    require_command(override, ("cargo", "+1.94.0", "build"),
-                    ("--locked", "-p", "pseudolife-daemon", "--features", "mutants"), ("--release",))
-    # The Rust job keeps the mutants dev build as part of that check; the
-    # fixtures job's copy of it (the bind fixture) left with the live
-    # security checks, its only consumer.
+    # No job builds the debug mutants daemon (the bind fixture): the fixtures
+    # job's copy left with the live security checks, its only consumer, on
+    # 16 November 2026, and the Rust job's on 29 November 2026.
+    for job in jobs.values():
+        for step in job.get("steps") or []:
+            for words in commands(str(step.get("run", ""))):
+                cargo = words[1:] if words[0] == "cargo" else []
+                if "build" in cargo and "mutants" in " ".join(cargo):
+                    assert "--release" in cargo, step.get("name")
     uploads = [step for step in rust_steps if step.get("uses") == "actions/upload-artifact@v4"]
     assert len(uploads) == 1
     assert uploads[0]["name"] == "Retain ordinary PR parity precheck case IDs"
@@ -1433,6 +1467,12 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Check write-path harness targets", "--all-targets", ""),
     ("Nextest without default features", "--no-default-features", ""),
     ("Nextest without default features", "--no-default-features", "--no-default-features --features codex-delivery"),
+    ("Nextest without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
+    ("Nextest without default features", "-p pseudolife-stdio", "--workspace"),
+    ("Check all targets without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
+    ("Daemon override build configurations", "1 passed;", "passed;"),
+    ("Daemon override build configurations", "--release --features mutants", "--features mutants"),
+    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'", ""),
     ("Nextest", "cargo nextest run", "cargo --version #"),
     ("Nextest", "--profile ci", ""),
     ("Nextest without default features", "--profile ci", ""),
