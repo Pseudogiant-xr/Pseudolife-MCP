@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "adc8ff728d7fb3f0",
+  "fingerprint": "7c512ef5420dcd73",
+  "reason": "One node id leaves the integrate-script selection: the retired shim-tests gate test is deleted with the gate. Nothing replaces it, so the job runs one test fewer and its measured cost holds."
+}

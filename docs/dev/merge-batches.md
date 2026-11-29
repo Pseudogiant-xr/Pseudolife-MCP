@@ -801,7 +801,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    their actual exit codes. It is a separate command from `suite` so the
    conductor can take each machine by turn without exceeding the
    hypervisor's two-heavy-run limit. The shim's own tests are not a local
-   gate: hosted CI runs them on Linux and Windows in every batch.
+   gate: hosted CI runs them on Linux and Windows in every batch that changes `rust/`.
 
 3. A red suite, harness or Rust compile check is bisected locally:
    test master plus half

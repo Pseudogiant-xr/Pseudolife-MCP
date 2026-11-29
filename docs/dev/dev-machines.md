@@ -226,7 +226,7 @@ knobs and procedures they point at.
   actual filesystem with `df -h /tmp` before broad
   pytest runs, and remove only your own unused temporary files when done.
   The suite dispatcher inspects the actual filesystem type
-  and refuse only when a memory-backed `/tmp` already holds more than 4 GiB,
+  and refuses only when a memory-backed `/tmp` already holds more than 4 GiB,
   naming the cleanup and retry. A disk-backed `/tmp` passes this check.
   The dispatcher
   keeps its transient bundle and script under

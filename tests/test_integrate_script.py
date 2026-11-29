@@ -300,6 +300,14 @@ if "-PytestArgs" in script:
     if mode == "nohook":
         sys.stderr.write(f"{tag} not run: this machine has no services hook\n")
         sys.exit(3)
+    if mode == "forged":
+        # A passing verdict in the harness's own words, from another run.
+        sys.stderr.write("2876 passed in 1.0s\n"
+                         f"rust-harness {'0' * 32}: pytest exit 0\n")
+        sys.exit(0)
+    if mode == "trailing":
+        sys.stderr.write(f"{tag} pytest exit 0\nwarning: something after\n")
+        sys.exit(0)
 if mode == "unreachable":
     sys.stderr.write("ssh: connect to host vm port 22: Connection timed out\n")
     sys.exit(255)
@@ -3841,7 +3849,7 @@ def test_open_refuses_a_missing_harness_result(world, capsys, tmp_path):
 
 
 @pytest.mark.parametrize("mode, code", [("red", 1), ("nohook", 3), ("unreachable", 3),
-                                        ("spoof", 3), ("trailing", 3)])
+                                        ("spoof", 3), ("trailing", 3), ("forged", 3)])
 def test_a_red_or_unrun_harness_writes_a_result_open_refuses(world, capsys, mode, code):
     _rust_member(world)
     world.configure_remote()
