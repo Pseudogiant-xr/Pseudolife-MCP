@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "8cfca871e98fcb9d",
+  "fingerprint": "e0fea67dee1fb150",
+  "reason": "Drops tests/test_pdfium_pin.py from the Rust-reader step's pytest list, because the file is deleted with ops/requirements.lock.txt (its only subject was the lock's pypdfium2 pin). One small in-process test fewer; the job's measured cost holds."
+}
