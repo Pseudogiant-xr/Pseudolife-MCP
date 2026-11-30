@@ -507,7 +507,7 @@ native_fetch_refuse() {  # $1 = what was fetched (SHA256SUMS or the archive name
     case "$2" in
         2)
             if [ "$1" = SHA256SUMS ] && [ -z "${PSEUDOLIFE_NATIVE_ARCHIVE_URL:-}" ]; then
-                native_fallback "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (it is not published yet, or predates the native client)" "Update this checkout to a published release (git pull, or git checkout of a newer tag) and rerun."
+                native_refuse "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NATIVE_NEWEST_RELEASE (if that checks out v$NATIVE_VERSION itself, its release is still being published: rerun in a few minutes)."
             elif [ "$1" = SHA256SUMS ]; then
                 native_refuse "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (releases before the native client carry none)" "Update this checkout to a newer release (git pull, or git checkout of a newer tag) and rerun."
             fi
@@ -615,13 +615,12 @@ native_refuse() {  # $1 = cause, $2 = fix
         fi
         native_left=" Nothing else was changed: $native_kept in $native_dir is kept for a rerun (delete it to free the space)."
     fi
-    native_python_route=""
-    if [ "${PSEUDOLIFE_INSTALLER_DEFAULTED:-}" = 1 ]; then
-        native_python_route=" To install the Python client instead, rerun with PSEUDOLIFE_SHIM_ENGINE=python."
-    fi
-    echo "The native pseudolife-mcp client cannot be installed: $1. $2$native_left$native_python_route" >&2
+    echo "The native pseudolife-mcp client cannot be installed: $1. $2$native_left" >&2
     exit 1
 }
+# The one command that checks out the newest release tag, printed as the fix
+# when this checkout's release cannot serve this installer (issue #1994).
+NATIVE_NEWEST_RELEASE="git fetch --tags origin && git checkout \"\$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)\""
 native_fallback() {  # $1 = cause, $2 = fix: a refusal, unless the native client was the default
     # ops/install.sh chose the native client by default
     # (PSEUDOLIFE_INSTALLER_DEFAULTED=1): before anything on the host
@@ -800,7 +799,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
     # `[ -lt ]` below never sees a number it cannot compare.
     case "$native_level" in ""|*[!0-9]*|0?*|??????????*) native_level=-1 ;; esac
     if [ "$native_level" -lt "$NATIVE_INSTALLER_PROTOCOL" ]; then
-        native_fallback "the native client $NATIVE_VERSION predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NATIVE_INSTALLER_PROTOCOL or newer, so it lacks installer steps this checkout runs" "Install the Python client by rerunning the installer with PSEUDOLIFE_SHIM_ENGINE=python, then move this machine with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only; this native installer itself works from a checkout of a release that carries it."
+        native_refuse "the native client $NATIVE_VERSION predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NATIVE_INSTALLER_PROTOCOL or newer, so it lacks installer steps this checkout runs (a checkout of master can be ahead of the newest release)" "Check out the newest release and rerun its installer: $NATIVE_NEWEST_RELEASE"
     fi
     # A tunnel registered to start by itself through this machine's Python
     # client keeps it on that client (issue #1632): refused here, before the
@@ -811,7 +810,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
     native_check_says="$(native_bounded both "$NATIVE_STAGED" runtime install --check)" || native_check_status=$?
     if [ "$native_check_status" = 3 ]; then
         printf '%s\n' "$native_check_says" >&2
-        native_fallback "a tunnel is registered to start by itself through this machine's Python client. The native client has no tunnel service command to manage that registration after the move. It can run the tunnel in the foreground with pseudolife-mcp tunnel run" "Rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in place of PSEUDOLIFE_SHIM_ENGINE=native to keep the Python client. To move to the native client, remove the autostart as the line above says, then rerun. Removing autostart means the tunnel will no longer start on its own."
+        native_refuse "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
     elif [ "$native_check_status" = 124 ]; then
         echo "  the tunnel-service check did not answer in $NATIVE_PROBE_SECONDS s; runtime install checks again later" >&2
     elif [ "$native_check_status" = 0 ] && [ -n "$native_check_says" ]; then
@@ -1554,6 +1553,22 @@ if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
     exit 2
 fi
 # <<< engine flag <<<
+# >>> daemon architecture >>>
+# The daemon and PostgreSQL images are published for linux/amd64 only, so an
+# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
+# every client-only inference and before anything on the host changes. A
+# client-only install there (the native client runs on arm64) goes on.
+if [ -z "$CLIENT_ONLY" ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
+    case "$(uname -m 2>/dev/null)" in
+        aarch64|arm64)
+            # A rerun stages the client before this check; its download stays.
+            arch_left="Nothing was changed."
+            [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+            echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux $(uname -m 2>/dev/null). Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
+            exit 1 ;;
+    esac
+fi
+# <<< daemon architecture <<<
 # ── 1. provider selection (before preflight, so it checks what you picked) ─
 if [ -z "$CLIENT" ]; then
     if { [ -n "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] || [ ! -t 0 ]; }; then

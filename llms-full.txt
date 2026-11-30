@@ -18,6 +18,12 @@ Never hand-write or flatten a compose file to install or move a bank.
 
 ## Daemon engine
 
+The daemon runs on a Linux x86_64 (amd64) Docker host, or through x64
+Docker Desktop running Linux containers on Windows or an Intel Mac: its
+images are published for linux/amd64 only. The installers refuse an arm64 Linux host
+as a daemon host before changing anything; such a machine connects to a
+daemon elsewhere with a client-only install.
+
 A new Docker install runs the Rust daemon, from the image the checkout's
 release publishes: it checks free disk space, pulls that image and
 downloads the pinned models (about 2.4 GB, once, into their own
@@ -222,6 +228,9 @@ message, then rerun the original installer:
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
+| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
+| The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
+| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, rerun the installer, then run the tunnel in the foreground with `pseudolife-mcp tunnel run`. |
 
 ## Running under Portainer or another stack manager
 

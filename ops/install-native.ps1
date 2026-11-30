@@ -394,6 +394,11 @@ function Get-NativeTarget {
     }
     return $null
 }
+function Get-DaemonHostPlatform {
+    # "Linux <machine>" on Linux (the daemon's architecture check), else $null.
+    if ($IsLinux) { return "Linux $(& uname -m 2>$null)" }
+    return $null
+}
 function Stop-NativeInstall([string]$Cause, [string]$Fix) {
     Remove-NativeStage
     if ($script:nativeHostChanging) {
@@ -411,13 +416,12 @@ function Stop-NativeInstall([string]$Cause, [string]$Fix) {
                 $script:nativeSums -and (Test-Path -LiteralPath $script:nativeSums)) { $kept = "SHA256SUMS" }
         $left = " Nothing else was changed: $kept in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
     }
-    $pythonRoute = ""
-    if ($global:PseudolifeClientDefaulted -eq $true) {
-        $pythonRoute = " To install the Python client instead, rerun after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python'."
-    }
-    [Console]::Error.WriteLine("The native pseudolife-mcp client cannot be installed: $Cause. $Fix$left$pythonRoute")
+    [Console]::Error.WriteLine("The native pseudolife-mcp client cannot be installed: $Cause. $Fix$left")
     exit 1
 }
+# The one command that checks out the newest release tag, printed as the fix
+# when this checkout's release cannot serve this installer (issue #1994).
+$NativeNewestRelease = "git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)"
 function Stop-NativeOrFallBack([string]$Cause, [string]$Fix) {
     # A refusal, unless ops\install.ps1 chose the native client by default:
     # before anything on the host changed, the line goes to the global it
@@ -516,7 +520,7 @@ function Initialize-NativeClient {
     if (($sumsFetch -eq "missing") -and -not $env:PSEUDOLIFE_NATIVE_ARCHIVE_URL) {
         # This checkout's release is not published yet (a version cut before
         # its assets), or predates the native client.
-        Stop-NativeOrFallBack "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Update this checkout to a published release (git pull, or git checkout of a newer tag) and rerun."
+        Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NativeNewestRelease (if that checks out v$($script:nativeVersion) itself, its release is still being published: rerun in a few minutes)."
     }
     if ($sumsFetch -eq "missing") {
         Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (releases before the native client carry none)" "Update this checkout to a newer release (git pull, or git checkout of a newer tag) and rerun."
@@ -614,7 +618,7 @@ function Initialize-NativeClient {
         if (($probe.Code -eq 0) -and ($answer.Count -eq 1) -and ($answer[0] -cmatch '^pseudolife-mcp installer-protocol (0|[1-9][0-9]{0,8})$')) { $level = [int]$Matches[1] }
     } catch { $level = -1 }
     if ($level -lt $NativeInstallerProtocol) {
-        Stop-NativeOrFallBack "the native client $($script:nativeVersion) predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NativeInstallerProtocol or newer, so it lacks installer steps this checkout runs" "Install the Python client by rerunning the installer after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python', then move this machine with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'; pseudolife-mcp update --clients-only); this native installer itself works from a checkout of a release that carries it."
+        Stop-NativeInstall "the native client $($script:nativeVersion) predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NativeInstallerProtocol or newer, so it lacks installer steps this checkout runs (a checkout of master can be ahead of the newest release)" "Check out the newest release and rerun its installer: $NativeNewestRelease"
     }
     # A tunnel registered to start by itself through this machine's Python
     # client keeps it on that client (issue #1632): refused here, before the
@@ -629,7 +633,7 @@ function Initialize-NativeClient {
         $says = "$($check.Err)$($check.Out)".Trim()
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
-            Stop-NativeOrFallBack "a tunnel is registered to start by itself through this machine's Python client. The native client has no tunnel service command to manage that registration after the move. It can run the tunnel in the foreground with pseudolife-mcp tunnel run" "Rerun the installer after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' to keep the Python client. To move to the native client, remove the autostart as the line above says, then rerun. Removing autostart means the tunnel will no longer start on its own."
+            Stop-NativeInstall "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
         } elseif (($check.Code -eq 0) -and $says) {
             [Console]::Error.WriteLine($says)
         }
@@ -1387,6 +1391,23 @@ if ($Engine -eq 'rust' -and -not $rustBearer) {
     exit 2
 }
 # <<< engine flag <<<
+# >>> daemon architecture >>>
+# The daemon and PostgreSQL images are published for linux/amd64 only, so an
+# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
+# every client-only inference and before anything on the host changes. A
+# client-only install there (the native client runs on arm64) goes on.
+$daemonPlatform = Get-DaemonHostPlatform
+if (-not $ClientOnly -and ($daemonPlatform -cin @("Linux aarch64", "Linux arm64"))) {
+    # A rerun stages the client before this check; its download stays.
+    $archLeft = "Nothing was changed."
+    if ($script:nativeStaged -and $script:nativeDownloads) {
+        $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+    }
+    [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
+    Remove-NativeStage
+    exit 1
+}
+# <<< daemon architecture <<<
 # -- 1. provider selection (before preflight, so it checks what you picked) ------
 # The official Windows CLI may be installed outside PATH. Keep its forwarding
 # command in this script's scope so discovery, preflight and registration use

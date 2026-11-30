@@ -304,13 +304,13 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
     assert!(line.contains("Nothing was changed"), "{line}");
     assert!(
         line.starts_with(
-            "this machine stays on the Python client: a tunnel is registered to start by itself. Nothing was changed; to stay on it, rerun the same command with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native (on the daemon's host --daemon-only updates the daemon alone)."
+            "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved. Nothing was changed (on the daemon's host --daemon-only updates the daemon alone). To move this machine to the native client, first remove the autostart, then rerun it with PSEUDOLIFE_SHIM_ENGINE=native in front of it;"
         ),
         "{line}"
     );
     assert!(
         line.contains(
-            "The native client has no tunnel service command to manage that registration after the move."
+            "the native client has no tunnel service command to manage that registration."
         ) && line.contains("Run it in the foreground with pseudolife-mcp tunnel run.")
             && line.matches("foreground").count() == 1
             && line.contains("has no automatic or background start")
@@ -318,10 +318,9 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
             && !line.contains(concat!("cannot run ", "a tunnel yet")),
         "{line}"
     );
-    // True before and after the native client became the default: without
-    // the variable a later release moves the machine, with python it stays.
+    // The Python client is retired: no refusal offers staying on it.
     assert!(
-        !line.contains("without PSEUDOLIFE_SHIM_ENGINE=native"),
+        !line.contains("PSEUDOLIFE_SHIM_ENGINE=python") && !line.contains("to stay on it"),
         "{line}"
     );
     // The removal that needs no Python client comes first; the Python
@@ -329,7 +328,7 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
     // alternative while the machine still runs it.
     assert!(
         line.contains(&format!(
-            "first remove the autostart with the service manager: systemctl --user disable --now pseudolife-tunnel-dot.service && rm {} && systemctl --user daemon-reload && rm {} (or, while this machine runs the Python client, with pseudolife-mcp tunnel service remove --profile dot --profile-dir {}), then rerun it.",
+            "Remove it with the service manager: systemctl --user disable --now pseudolife-tunnel-dot.service && rm {} && systemctl --user daemon-reload && rm {} (or, while this machine runs the Python client, with pseudolife-mcp tunnel service remove --profile dot --profile-dir {}). Registered: ",
             quote(&unit.to_string_lossy(), false),
             quote(&Path::new(&f.store()).join("pseudolife-tunnel-dot.service-owner").to_string_lossy(), false),
             quote(&f.store(), false)
@@ -654,19 +653,12 @@ fn the_installer_refusal_names_the_installer_rerun() {
         || true,
     ));
     assert!(
-        line.contains(
-            "Nothing was changed; to stay on it, rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native."
+        line.starts_with(
+            "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved. Nothing was changed. To move this machine to the native client, first remove the autostart, then rerun the installer;"
         ),
         "{line}"
     );
-    assert!(
-        !line.contains("without PSEUDOLIFE_SHIM_ENGINE=native"),
-        "{line}"
-    );
-    assert!(
-        line.contains("), then rerun the installer. Registered: "),
-        "{line}"
-    );
+    assert!(!line.contains("PSEUDOLIFE_SHIM_ENGINE"), "{line}");
 }
 
 #[test]
@@ -743,9 +735,7 @@ fn a_registered_scheduled_task_refuses_after_read_only_queries() {
         "{line}"
     );
     assert!(
-        line.contains(
-            "rerun the same command after $env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell"
-        ),
+        line.contains("then rerun it after $env:PSEUDOLIFE_SHIM_ENGINE='native' in PowerShell;"),
         "{line}"
     );
     assert!(
@@ -921,7 +911,7 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
         Path::new("/home/alexandra"),
     );
     assert!(
-        checkout.contains("rerun ops/update.sh or ops/update.ps1 without --native, PSEUDOLIFE_NATIVE_UPDATE and PSEUDOLIFE_NATIVE_CLI"),
+        checkout.contains("Nothing was changed. To move this machine to the native client, first remove the autostart, then rerun it;"),
         "{checkout}"
     );
     let unattended = refusal(
@@ -938,7 +928,7 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
     // machine: only a person's run does, and the line names it exactly.
     assert!(
         unattended.contains(
-            "then move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`."
+            "then move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`;"
         ) && !unattended.contains("next run"),
         "{unattended}"
     );
@@ -950,10 +940,11 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
     );
     assert!(
         daemon.starts_with(
-            "this machine stays on the Python client: a tunnel is registered to start by itself. This unattended run updates the daemon alone and leaves this machine's client as it is."
+            "this machine runs the Python client and a tunnel is registered to start by itself through it, so this unattended run updates the daemon alone and leaves the client as it is."
         ) && daemon.contains(
-            "then move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`."
-        ) && !daemon.contains("next unattended run"),
+            "then move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`;"
+        ) && !daemon.contains("Nothing was changed")
+            && !daemon.contains("next unattended run"),
         "{daemon}"
     );
     let windows_daemon = refusal(
@@ -964,7 +955,7 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
     );
     assert!(
         windows_daemon.contains(
-            "then move it in PowerShell with `$env:PSEUDOLIFE_SHIM_ENGINE='native'; pseudolife-mcp update --clients-only`."
+            "then move it in PowerShell with `$env:PSEUDOLIFE_SHIM_ENGINE='native'; pseudolife-mcp update --clients-only`;"
         ),
         "{windows_daemon}"
     );
@@ -986,13 +977,15 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
     );
     assert!(
         installer.contains(
-            "to stay on it, rerun the installer after $env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell, without setting it to native again."
+            "Nothing was changed. To move this machine to the native client, first remove the autostart, then rerun the installer;"
         ),
         "{installer}"
     );
     for line in [&checkout, &unattended, &daemon, &update, &installer] {
         assert!(
-            !line.contains("without PSEUDOLIFE_SHIM_ENGINE=native")
+            !line.contains("PSEUDOLIFE_SHIM_ENGINE=python")
+                && !line.contains("PSEUDOLIFE_SHIM_ENGINE='python'")
+                && !line.contains("to stay on it")
                 && !line.contains("Remove-Item Env:"),
             "{line}"
         );
@@ -1000,7 +993,7 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
     for line in [checkout, unattended, update] {
         // What a 0.23.x hand-off parent keeps of a warning.
         let kept: String = line.chars().take(400).collect();
-        assert!(kept.contains("Nothing was changed; "), "{kept}");
+        assert!(kept.contains("Nothing was changed"), "{kept}");
         assert!(
             line.contains(
                 "--profile-dir '/home/alexandra/.local/share/pseudolife/tunnel profiles'"
@@ -1159,22 +1152,26 @@ fn every_refusal_keeps_its_cause_and_stay_fix_in_the_first_400_characters() {
         ] {
             let line = refusal(&found, windows, mover, home);
             let kept: String = line.chars().take(400).collect();
-            let stay = match mover {
-                Mover::Update | Mover::Installer if windows => {
-                    "$env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell, without setting it to native again"
+            // The cause and the way to move, before any command.
+            let way = match mover {
+                Mover::Update if windows => {
+                    "first remove the autostart, then rerun it after $env:PSEUDOLIFE_SHIM_ENGINE='native' in PowerShell;"
                 }
-                Mover::Update | Mover::Installer => {
-                    "PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native"
+                Mover::Update => {
+                    "first remove the autostart, then rerun it with PSEUDOLIFE_SHIM_ENGINE=native in front of it;"
                 }
-                Mover::Checkout => {
-                    "without --native, PSEUDOLIFE_NATIVE_UPDATE and PSEUDOLIFE_NATIVE_CLI"
+                Mover::Checkout => "first remove the autostart, then rerun it;",
+                Mover::Installer => "first remove the autostart, then rerun the installer;",
+                Mover::Unattended | Mover::UnattendedDaemon if windows => {
+                    "first remove the autostart, then move it in PowerShell with `$env:PSEUDOLIFE_SHIM_ENGINE='native'; pseudolife-mcp update --clients-only`;"
                 }
-                Mover::Unattended => "this unattended run leaves the client as it is",
-                Mover::UnattendedDaemon => "leaves this machine's client as it is",
+                Mover::Unattended | Mover::UnattendedDaemon => {
+                    "first remove the autostart, then move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`;"
+                }
             };
             assert!(
-                kept.starts_with("this machine stays on the Python client: a tunnel is registered to start by itself.")
-                    && kept.contains(stay),
+                kept.starts_with("this machine runs the Python client and a tunnel is registered to start by itself through it, so ")
+                    && kept.contains(way),
                 "{mover:?} windows={windows}: {kept}"
             );
             // Both services are removed, each with its own commands and its
@@ -1226,7 +1223,7 @@ fn a_launchd_refusal_removes_the_plist_and_the_python_record() {
 }
 
 #[test]
-fn a_hand_made_task_names_the_powershell_way_to_keep_the_python_client() {
+fn a_hand_made_task_names_no_way_to_keep_the_python_client() {
     let task = Registered {
         kind: Kind::Task,
         name: "\\pseudolife-tunnel-dot".into(),
@@ -1234,13 +1231,12 @@ fn a_hand_made_task_names_the_powershell_way_to_keep_the_python_client() {
         file: None,
         command: None,
     };
-    let line = made_by_hand(&task, false, Mover::Installer);
+    let line = made_by_hand(&task);
     assert!(
-        line.ends_with(
-            "(or keep the Python client: rerun the installer after $env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell, without setting it to native again)"
-        ),
+        line.ends_with("; the task can then be deleted too."),
         "{line}"
     );
+    assert!(!line.contains("Python client"), "{line}");
 }
 
 #[test]
@@ -1346,19 +1342,16 @@ fn a_service_made_by_hand_is_warned_about_never_refused() {
         ),
         "{lines:?}"
     );
-    // This run moves the client: no rerun hint, which would be false here.
-    assert!(
-        lines[0].ends_with(&format!(
-            "can then be deleted. This run moves the client now; to go back to the Python client see {NATIVE_CLIENT_DOCS}"
-        )),
-        "{lines:?}"
-    );
+    // This run moves the client: no rerun hint, which would be false here,
+    // and no way back to the retired Python client.
+    assert!(lines[0].ends_with("can then be deleted."), "{lines:?}");
+    assert!(!lines[0].contains("Python client"), "{lines:?}");
     assert!(!lines[0].contains("rerun"), "{lines:?}");
     assert!(
         !lines[0].contains("&& rm"),
         "what the user wrote is disabled, not deleted: {lines:?}"
     );
-    // The installer's preflight may still say how to keep the Python client.
+    // The installer's preflight names no way to keep the Python client.
     let Decision::Proceed(installer) = decide(
         &f.layout,
         &linux(),
@@ -1369,12 +1362,7 @@ fn a_service_made_by_hand_is_warned_about_never_refused() {
     ) else {
         panic!()
     };
-    assert!(
-        installer[0].ends_with(
-            "can then be deleted. (or keep the Python client: rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native)"
-        ),
-        "{installer:?}"
-    );
+    assert_eq!(installer, lines, "the installer's note is the update's");
     // On a native machine the same unit is still named, without the stay hint.
     let g = Fixture::new();
     g.native_launcher();

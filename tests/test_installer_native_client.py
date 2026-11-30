@@ -76,7 +76,7 @@ case "$1" in
     runtime)
         if [ "$2" = install ] && [ "$3" = --check ]; then
             if [ -n "$STUB_REFUSE_TUNNEL" ]; then
-                echo "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself" >&2
+                echo "runtime install refused: this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" >&2
                 exit 3
             fi
             exit 0
@@ -402,10 +402,10 @@ def test_a_release_older_than_this_installer_is_refused_before_anything_changes(
     # The true cause and the one fix: which release, from which checkout.
     assert f"the native client {VERSION} predates this installer" in line
     assert "installer --capability" in line and f"installer-protocol {LEVEL} or newer" in line
-    # The route that works today: the Python client, then update moves it.
-    assert "rerunning the installer with PSEUDOLIFE_SHIM_ENGINE=python" in line
-    assert "without PSEUDOLIFE_SHIM_ENGINE" not in line
-    assert "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only" in line
+    # The one fix: the newest release's checkout, as a command that runs as
+    # printed (test_the_newest_release_command_checks_out_the_newest_tag).
+    assert f"Check out the newest release and rerun its installer: {NEWEST_RELEASE}" in line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "Python" not in line
     assert "release_assets" not in line and "PSEUDOLIFE_NATIVE_ARCHIVE_URL" not in line
     # What a refusal after the download leaves: the verified download only.
     assert "Nothing else was changed" in line and "kept for a rerun" in line
@@ -414,6 +414,41 @@ def test_a_release_older_than_this_installer_is_refused_before_anything_changes(
     assert "installer --capability" in calls
     assert not any(call.startswith(("runtime", "installer expose", "installer migrate")) for call in calls)
     assert not (tmp_path / "home/share/pseudolife-mcp/bin/pseudolife-mcp").exists()
+
+
+NEWEST_RELEASE = "git fetch --tags origin && git checkout \"$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)\""
+
+
+def _git(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def test_the_newest_release_command_checks_out_the_newest_tag(tmp_path):
+    # The command the refusals print, run as printed in a clone whose origin
+    # carries tags that sort differently as text and as versions.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git("init", "-q", "-b", "master", cwd=origin)
+    commit = ("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q")
+    for tag in ("v0.9.0", "v0.10.0", "v0.10.1"):
+        (origin / "f").write_text(tag, encoding="utf-8")
+        _git("add", "f", cwd=origin)
+        _git(*commit, "-m", tag, cwd=origin)
+        _git("tag", tag, cwd=origin)
+    (origin / "f").write_text("master", encoding="utf-8")
+    _git(*commit, "-am", "ahead", cwd=origin)
+    _git("tag", "not-a-release", cwd=origin)
+    _git("clone", "-q", "--no-tags", str(origin), "clone", cwd=tmp_path)
+    clone = tmp_path / "clone"
+    result = subprocess.run([BASH, "-c", NEWEST_RELEASE], cwd=clone, capture_output=True, text=True, timeout=60,
+                            env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    assert result.returncode == 0, result.stderr
+    assert (clone / "f").read_text(encoding="utf-8") == "v0.10.1"
+    # The installer prints exactly this command.
+    (tmp_path / "printed").mkdir()
+    printed = _run(tmp_path / "printed", 'echo "$NATIVE_NEWEST_RELEASE"', release=False)
+    assert printed.stdout.strip() == NEWEST_RELEASE
 
 
 @pytest.mark.parametrize("level", [str(LEVEL), str(LEVEL + 1), "17"])
@@ -468,14 +503,17 @@ def test_a_registered_tunnel_service_refuses_before_anything_changes(tmp_path):
     result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_REFUSE_TUNNEL": "1"})
     assert result.returncode == 1, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
-    assert "runtime install refused: this machine stays on the Python client" in result.stderr
+    assert "runtime install refused: this machine runs the Python client" in result.stderr
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert (
-        "a tunnel is registered to start by itself through this machine's Python client. "
-        "The native client has no tunnel service command to manage that registration after the move."
-    ) in result.stderr
-    assert "pseudolife-mcp tunnel run" in result.stderr
+        "cannot be installed: a tunnel is registered to start by itself through this machine's Python client, "
+        "and the native client has no tunnel service command to take that registration over. "
+        "Remove the autostart with the command the line above names, then rerun the installer. "
+        "Removing it means the tunnel no longer starts on its own; run it in the foreground with "
+        "pseudolife-mcp tunnel run."
+    ) in line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line
     assert ("cannot run " "a tunnel yet") not in result.stderr
-    assert "the tunnel will no longer start on its own" in result.stderr
     # The verified download is kept for the rerun; nothing else changed.
     assert "Nothing else was changed: the download in" in result.stderr
     assert not any(c.startswith("runtime install --archive") for c in _calls(tmp_path))
@@ -485,6 +523,10 @@ def test_a_registered_tunnel_service_refuses_before_anything_changes(tmp_path):
 FALLBACK_CAUSES = [
     ("platform", "native_target() { :; }; ", {}, "no native client is published for this platform"),
     ("does-not-run", "", {"STUB_BROKEN": "1"}, "the downloaded client does not run on this host"),
+]
+# Ruling 3 (maintainer, 30 November 2026): these refuse even when the native
+# client was the default, naming no Python route, and change nothing.
+REFUSED_CAUSES = [
     ("old-release", "", {"STUB_V0240": "1"}, f"the native client {VERSION} predates this installer"),
     ("tunnel", "", {"STUB_REFUSE_TUNNEL": "1"}, "a tunnel is registered to start by itself"),
 ]
@@ -556,12 +598,12 @@ def test_a_defaulted_rerun_on_a_native_machine_refuses_rather_than_hand_back(tmp
     assert not log.exists()
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert cause in line
-    assert line.endswith("To install the Python client instead, rerun with PSEUDOLIFE_SHIM_ENGINE=python."), line
+    assert "To install the Python client instead" not in line, line
     assert launcher.read_bytes() == before
 
 
-def test_a_defaulted_refusal_names_the_python_route_and_an_explicit_one_does_not(tmp_path):
-    for index, (defaulted, said) in enumerate((("1", True), ("", False))):
+def test_no_refusal_names_the_python_route_defaulted_or_not(tmp_path):
+    for index, (defaulted, said) in enumerate((("1", False), ("", False))):
         (tmp_path / f"run{index}").mkdir()
         result = _run(tmp_path / f"run{index}", 'native_stage', sums_override="f" * 64,
                       env={"PSEUDOLIFE_INSTALLER_DEFAULTED": defaulted})
@@ -579,17 +621,20 @@ def test_a_release_whose_sums_list_no_client_for_this_platform_hands_back(tmp_pa
     assert f"publishes no native client for {TARGET}" in log.read_text(encoding="utf-8")
 
 
-def test_an_unpublished_release_hands_back_but_a_mirror_without_it_refuses(tmp_path):
+def test_an_unpublished_release_refuses_naming_the_newest_release_even_when_defaulted(tmp_path):
     # The canonical release not published yet (a version cut before its
-    # assets): the default falls back. A mirror the user named that lacks it
-    # is refused, as before.
+    # assets, issue #1994): a refusal naming the newest release's checkout,
+    # never a hand-back. A mirror the user named that lacks it is refused too.
     first = _fake_curl(tmp_path, 'printf 404\nexit 0\n')
     log = _python_path(tmp_path)
     canonical = {"PSEUDOLIFE_INSTALLER_DEFAULTED": "1", "HANDBACK_LOG": _p(log), "PSEUDOLIFE_NATIVE_ARCHIVE_URL": ""}
     result = _run(tmp_path, f"{first}; native_stage", release=False, env=canonical)
-    assert result.returncode == 0, result.stdout + result.stderr
-    line = log.read_text(encoding="utf-8")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not log.exists(), "no hand-back to the Python client"
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "has no SHA256SUMS at https://github.com/" in line and "not published yet" in line
+    assert f"Check out the newest published release and rerun its installer: {NEWEST_RELEASE} (if that" in line
+    assert "Python" not in line and "PSEUDOLIFE_SHIM_ENGINE" not in line
     mirror = tmp_path / "mirror"
     mirror.mkdir()
     # Its own hand-back wrapper, so a hand-back here would happen and show.
@@ -611,6 +656,25 @@ def test_an_explicit_native_run_still_refuses_what_it_cannot_serve(tmp_path, cas
     assert cause in line
     assert "PSEUDOLIFE_SHIM_ENGINE=python" in line, line
     assert "without PSEUDOLIFE_SHIM_ENGINE" not in line
+
+
+@pytest.mark.parametrize("case, prefix, env, cause", REFUSED_CAUSES, ids=[c[0] for c in REFUSED_CAUSES])
+@pytest.mark.parametrize("defaulted", ["1", ""], ids=["defaulted", "explicit"])
+def test_a_ruled_case_refuses_without_a_python_route_and_changes_nothing(tmp_path, case, prefix, env, cause,
+                                                                        defaulted):
+    log = _python_path(tmp_path)
+    result = _run(tmp_path, prefix + 'native_stage; ensure_shim; echo "STAGED"',
+                  env={**env, "PSEUDOLIFE_INSTALLER_DEFAULTED": defaulted, "HANDBACK_LOG": _p(log)})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
+    assert not log.exists(), "no hand-back to the Python client"
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
+    assert cause in line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "the Python client instead" not in line, line
+    assert "Nothing else was changed: the download in" in line
+    assert not any(c.startswith("runtime install --archive") for c in _calls(tmp_path))
+    assert not (tmp_path / "home" / "share").exists()
+    assert not list((tmp_path / "tmp").glob("pseudolife-native.*")), "the staged copy is removed"
 
 
 def test_no_hand_back_once_the_host_has_changed(tmp_path):
