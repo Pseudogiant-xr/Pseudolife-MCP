@@ -2181,6 +2181,15 @@ impl Update {
                     "cannot resolve the project's Compose configuration; restore its files and retry; nothing was deployed",
                 )
             })?;
+        // This path rebuilds the Python daemon. Since its image retired (with
+        // ops/Dockerfile.daemon) the checkout's Compose files give the daemon
+        // no build, and `up --build` would build nothing and report the
+        // running image as deployed. The signal is exactly that: a resolved
+        // daemon service without a build. An older checkout still builds.
+        let service = &config["services"][DAEMON_SERVICE];
+        if service.is_object() && service["build"].is_null() {
+            return Err(engine::retired_python_build(&repo));
+        }
         // A checkout can name a different Compose project. Never read a global
         // daemon or back up a different bank while recreating this project.
         let daemon = engine::container(self, &compose, Some(&env), DAEMON_SERVICE)?;

@@ -1036,7 +1036,7 @@ fn stopped_preflight(
     };
     if choice == "rust" && schema < 57 {
         return Err(UpdateError::usage(
-            "Rust activation requires schema v57 or later and imported counters; run update --engine python --checkout <repo> first; nothing was changed",
+            "Rust activation requires schema v57 or later and imported counters; use pseudolife-mcp update on the release deployment to import the bank before selecting a Rust checkout; nothing was changed",
         ));
     }
     let old_rust = running["Config"]["Labels"][ENGINE_LABEL] == "rust";
@@ -1084,6 +1084,11 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
     let env = compose_environment(std::slice::from_ref(&env_file), &build_environment(&tree));
     if u.o.shadow && choice == "python" {
         return shadow::remove(u, &ops, &base, &env);
+    }
+    // The Python candidate below builds ops/Dockerfile.daemon, which left the
+    // checkout with the retired Python daemon image; an older checkout has it.
+    if choice == "python" && !ops.join("Dockerfile.daemon").is_file() {
+        return Err(retired_python_build(&repo));
     }
     if u.o.no_backup {
         return Err(UpdateError::usage(
@@ -1451,6 +1456,14 @@ pub(super) fn uses_models_volume(running: &Value) -> bool {
             .into_iter()
             .flatten()
             .any(|mount| mount["Destination"] == "/models")
+}
+/// The refusal for a checkout that would have to build the retired Python
+/// daemon image, raised before anything is backed up, tagged or built.
+pub(super) fn retired_python_build(repo: &Path) -> UpdateError {
+    UpdateError::usage(format!(
+        "this checkout cannot build the Python daemon: its image was retired with ops/Dockerfile.daemon. Move this host to the Rust daemon with pseudolife-mcp update --engine rust --checkout {}; nothing was changed",
+        seams::quote(&repo.to_string_lossy())
+    ))
 }
 
 #[cfg(test)]
