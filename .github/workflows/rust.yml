@@ -1906,17 +1906,10 @@ jobs:
           save-if: false
       - name: Build candidate
         run: cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
-      - name: Check Windows release client DLL imports
-        if: runner.os == 'Windows'
-        working-directory: .
-        shell: python
-        env:
-          PYTHONPATH: .
-        run: |
-          from pathlib import Path
-          from rust.ci.windows_imports import check_windows_imports
-
-          check_windows_imports(Path("rust/target/release/pseudolife-stdio.exe").read_bytes())
+      # No DLL-import guard here: the candidate job runs it on every tree a
+      # batch or push builds, and a stress loop tests behaviour, not
+      # packaging. The batch controller classifies only master's guard sites
+      # (ops/harness_selection.py WINDOWS_IMPORT_PROFILES).
       - name: Retain default static candidate
         working-directory: ${{ github.workspace }}
         shell: pwsh

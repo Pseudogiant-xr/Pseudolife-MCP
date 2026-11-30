@@ -38,7 +38,7 @@ def workflow(tree, job, command):
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
 
 
-@pytest.mark.parametrize("job,profile", [("rust", "debug"), ("candidate", "release"), ("stress-candidate", "release")])
+@pytest.mark.parametrize("job,profile", [("rust", "debug"), ("candidate", "release")])
 def test_real_workflow_accepts_windows_import_guard_and_refuses_unclassified_sibling(job, profile):
     root = Path(__file__).resolve().parents[1]
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, encoding="utf-8").rstrip("\0").split("\0")

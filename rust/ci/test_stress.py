@@ -771,11 +771,15 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     assert job["timeout-minutes"] == base["timeout-minutes"] and job["defaults"] == base["defaults"]
     # The same steps, so the loop runs the binaries the parity shards run,
     # except that it restores the ordinary build's cache and never saves one
-    # (two jobs saving one key race; ci_budget.py refuses it).
+    # (two jobs saving one key race; ci_budget.py refuses it), and it skips
+    # the Windows DLL-import guard: the ordinary candidate runs it on every
+    # tree, and the batch controller classifies only master's guard sites.
+    guard = "Check Windows release client DLL imports"
     steps = [dict(step) for step in job["steps"]]
+    assert guard not in [step.get("name") for step in steps]
     cache = next(step for step in steps if step.get("uses") == "Swatinem/rust-cache@v2")
     assert cache["with"].pop("save-if") is False
-    assert steps == base["steps"]
+    assert steps == [step for step in base["steps"] if step.get("name") != guard]
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
     upload = next(step for step in base["steps"] if step.get("uses") == "actions/upload-artifact@v4")
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
