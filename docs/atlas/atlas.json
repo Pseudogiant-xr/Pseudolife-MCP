@@ -1184,9 +1184,9 @@
    "y": 1795,
    "t": "preflight",
    "s": "read-only doctor",
-   "p": "ops/preflight.ps1",
+   "p": "ops/preflight-native.ps1",
    "d": [
-    "Docker, Compose v2, buildx, ports 8765/5433, git, python3, client CLI",
+    "Docker, Compose v2, buildx, ports 8765/5433, git, client CLI; the Docker ownership check is the native client's installer preflight-check",
     "One exact fix line per failure; changes nothing"
    ]
   },
@@ -1227,7 +1227,7 @@
    "s": "checkout-mode wrapper over pseudolife-mcp update",
    "p": "ops/update.ps1",
    "d": [
-    "Maps its switches onto pseudolife_memory/update_cli.py through ops/update.py --checkout <repo>, or onto the installed native updater with -Native / --native or PSEUDOLIFE_NATIVE_UPDATE=1, or when no Python 3.10+ is found; -ClientsOnly is refused (ops/update_clients.py); -NoTestLogin / --no-test-login pass --no-test-login through (skips the checkout-mode test-suite login step)",
+    "Maps its switches onto the installed native client's pseudolife-mcp update --checkout <repo> once it answers update --native-capability, else refuses naming the installer (the Python updater and ops/update.py are retired); -ClientsOnly is refused (ops/update_clients.py); -NoTestLogin / --no-test-login pass --no-test-login through (skips the checkout-mode test-suite login step)",
     "Refuses a dirty tree, or one git cannot describe, unless -AllowDirty",
     "Stamps git sha / dirty / build time into image labels + /health build",
     "backup → rollback tag <tag>-pre-update-<ts> (rollback tags retained, not pruned: legacy names cannot prove project ownership)",
@@ -2395,7 +2395,7 @@
   {
    "f": "update",
    "t": "updatecli",
-   "l": "--checkout <repo> (ops/update.py)",
+   "l": "--checkout <repo> (native pseudolife-mcp update)",
    "k": "deploy"
   },
   {
