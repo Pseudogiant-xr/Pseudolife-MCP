@@ -144,6 +144,7 @@ live test_installer_reruns.py
 live test_installer_reruns_native.py
 live test_installer_resources.py
 live test_installer_resources_native.py
+live test_installer_retired_daemon.py
 live test_installer_sandbox.py
 live test_installer_shim_upgrade.py
 live test_installer_test_login.py

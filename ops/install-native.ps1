@@ -3,9 +3,9 @@
 #   garbles the first key of ops/.env and can break settings.json parsing —
 #   run this under pwsh 7+ (winget install Microsoft.PowerShell).
 # The native client's installer: ops\install.ps1 runs it, with the same
-# parameters, by default (the native client is the default client) and when
-# PSEUDOLIFE_SHIM_ENGINE=native asks for it; PSEUDOLIFE_SHIM_ENGINE=python or
-# a recorded Python choice takes the Python client's path instead.
+# parameters. The native client is the only client the installers install:
+# the Python client is retired, and ops\install.ps1 refuses
+# PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python choice.
 # Prompt, rerun and refusal behaviour follow docs/dev/install-ux.md; read it
 # before changing what this script asks or prints.
 # One-shot idempotent installer for the Pseudolife-MCP stack (issue #13
@@ -154,7 +154,7 @@ param(
     [string]$PairingCode = "",
     # Client-only: the daily client update task (see the header).
     [string]$ClientUpdateSchedule = "ask",
-    # Guided Secure MCP Tunnel setup needs the Python client.
+    # Refused: the native client has no guided tunnel setup.
     [switch]$Tunnel,
     # Also give the test suite its own Postgres login (see the header).
     [switch]$TestLogin,
@@ -166,7 +166,6 @@ if ($Tunnel) {
     [Console]::Error.WriteLine('The native client has no guided tunnel setup yet. Nothing was changed. Rerun without -Tunnel.')
     [Console]::Error.WriteLine('After install, prepare a native tunnel profile with pseudolife-mcp tunnel setup --daemon-url "<daemon-url>" --token-file "<owner-only token file>" --accept-access.')
     [Console]::Error.WriteLine('Save its ID with pseudolife-mcp tunnel setup --tunnel-id "<tunnel-id>", import the key with pseudolife-mcp tunnel setup --read-key, then run pseudolife-mcp tunnel run in a terminal you keep open. See docs/guide/tunnels.md.')
-    [Console]::Error.WriteLine("For guided setup with the Python client, run `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' and rerun .\ops\install.ps1 -Tunnel with your other install options.")
     exit 1
 }
 $ErrorActionPreference = "Stop"
@@ -189,7 +188,7 @@ if (-not $interactive -or $script:installerRerun) {
     Write-Host "Unattended install: no prompts; documented defaults apply (explicit flags override)."
 }
 # <<< unattended mode <<<
-Write-Host "Native client install (the default client; PSEUDOLIFE_SHIM_ENGINE=python installs the Python client instead)."
+Write-Host "Native client install."
 # >>> client update schedule flag >>>
 if ("$ClientUpdateSchedule" -notmatch '^(ask|yes|no|([01]?[0-9]|2[0-3]):[0-5][0-9])$') {
     Write-Host "invalid -ClientUpdateSchedule '$ClientUpdateSchedule' (ask|yes|no, or a time of day as HH:MM)"
@@ -365,7 +364,6 @@ $script:nativeProbed = $false
 # changed" (the try/finally at the end). nativeInstalledAt names the native
 # client once it is installed.
 $script:nativeHostChanging = $false
-$script:nativeKeptPython = $false
 $script:nativeInstalledAt = $null
 $script:nativePartWaySaid = $false
 $script:nativeRunDone = $false
@@ -423,27 +421,10 @@ function Stop-NativeInstall([string]$Cause, [string]$Fix) {
 # The one command that checks out the newest release tag, printed as the fix
 # when this checkout's release cannot serve this installer (issue #1994).
 $NativeNewestRelease = "git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)"
-function Stop-NativeOrFallBack([string]$Cause, [string]$Fix) {
-    # A refusal, unless ops\install.ps1 chose the native client by default:
-    # before anything on the host changed, the line goes to the global it
-    # reads and it carries on with the Python client. An explicit
-    # PSEUDOLIFE_SHIM_ENGINE=native, or a step after the first host change,
-    # refuses as before.
-    # Never where the native client is installed already: a rerun must not
-    # swap a working native client for the Python one.
-    if (($global:PseudolifeClientDefaulted -eq $true) -and -not $script:nativeHostChanging -and
-            -not (Get-NativeInstalledLauncher)) {
-        Remove-NativeStage
-        $kept = ""
-        if ($script:nativeDownloads -and (Test-Path -LiteralPath $script:nativeDownloads) -and
-                @(Get-ChildItem -LiteralPath $script:nativeDownloads -Force -ErrorAction SilentlyContinue).Count) {
-            $kept = "; what it downloaded stays in $($script:nativeDownloads) for a later run"
-        }
-        $global:PseudolifeClientFallback = "the native client cannot serve this machine ($Cause), so this install uses the Python client$kept; `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' makes this a refusal, and `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' chooses the Python client for later runs too"
-        exit 0
-    }
-    Stop-NativeInstall $Cause $Fix
-}
+# A tunnel registered to start by itself through this machine's Python
+# client (issue #1632) stops the install, before the host changes or, when
+# runtime install itself refuses later, part way.
+$NativeTunnelCause = "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over"
 function Remove-NativeStage {
     # This run's staging directory; the verified download is kept.
     if ($script:nativeStageDir -and (Test-Path -LiteralPath $script:nativeStageDir)) {
@@ -500,7 +481,7 @@ function Initialize-NativeClient {
         if ($env:PSEUDOLIFE_NATIVE_TARGET) {
             Stop-NativeInstall "PSEUDOLIFE_NATIVE_TARGET names $($env:PSEUDOLIFE_NATIVE_TARGET), which no release publishes" "Set it to one of x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc, or unset it."
         }
-        Stop-NativeOrFallBack "no native client is published for this platform ($env:PROCESSOR_ARCHITECTURE); releases carry Windows x86_64, Linux x86_64 and aarch64, and macOS Intel and Apple silicon" "Run this installer on one of those (a machine there can use a daemon elsewhere with -ClientOnly), or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall "no native client is published for this platform ($env:PROCESSOR_ARCHITECTURE); releases carry Windows x86_64, Linux x86_64 and aarch64, and macOS Intel and Apple silicon" "Run this installer on one of those (a machine there can use a daemon elsewhere with -ClientOnly)."
     }
     $isZip = $target -like "*windows*"
     $name = "pseudolife-mcp-$($script:nativeVersion)-$target." + $(if ($isZip) { "zip" } else { "tar.gz" })
@@ -544,7 +525,7 @@ function Initialize-NativeClient {
         Stop-NativeInstall "SHA256SUMS of release v$($script:nativeVersion) lists $name 0 times, not once (a line names it in no standard checksum form)" "Rerun later; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
     }
     if ($lines.Count -eq 0) {
-        Stop-NativeOrFallBack "release v$($script:nativeVersion) publishes no native client for $target (its SHA256SUMS lists no $name)" "Run this installer on a platform the release carries, or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall "release v$($script:nativeVersion) publishes no native client for $target (its SHA256SUMS lists no $name)" "Run this installer on a platform the release carries."
     }
     if ($lines.Count -ne 1) {
         Stop-NativeInstall "SHA256SUMS of release v$($script:nativeVersion) lists $name $($lines.Count) times, not once" "Rerun later; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
@@ -593,7 +574,7 @@ function Initialize-NativeClient {
     } catch { $says = $_.Exception.Message; $ran = $false }
     if (-not $ran) {
         if ($target -like "*windows*" -and $answer.Code -eq -1073741515) {
-            Stop-NativeOrFallBack "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
+            Stop-NativeInstall "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
         }
         $runFix = if ($target -like "*windows*") { "Check that nothing (an antivirus or an execution policy) blocks it, and rerun." } elseif ($target -like "*linux*") { "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system." } else { "The macOS client needs macOS 11 or newer." }
         $detail = ($says -split "`n", 2)[0].Trim()
@@ -602,7 +583,7 @@ function Initialize-NativeClient {
         }
         $cause = "the downloaded client does not run on this host"
         if ($detail) { $cause += " ($detail)" }
-        Stop-NativeOrFallBack $cause "$runFix Or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall $cause $runFix
     }
     # The installer steps this script runs belong to the staged release
     # (ops/install-native.sh, NATIVE_INSTALLER_PROTOCOL, says why): exactly
@@ -639,7 +620,7 @@ function Initialize-NativeClient {
         $says = $says -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
-            Stop-NativeInstall "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
+            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
         } elseif (($check.Code -eq 0) -and $says) {
             [Console]::Error.WriteLine($says)
         }
@@ -698,11 +679,15 @@ function Install-NativeClient {
     } catch { return $null }
     $installExit = $LASTEXITCODE
     if ($installExit -eq 3) {
-        # Refused before it changed anything (a tunnel registered to start by
-        # itself runs this machine's Python client; its line is above).
+        # runtime install refused before it changed anything (a tunnel
+        # registered to start by itself runs this machine's Python client; its
+        # line is above): the install stops, part way when an earlier step
+        # changed the host.
         $script:nativeHostChanging = $changingBefore
-        $script:nativeKeptPython = $true
-        return $null
+        if ($script:nativeHostChanging) {
+            Stop-NativeInstall "$NativeTunnelCause, so the native client was not installed" "Remove the autostart with the command the line above names (the tunnel then no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run)."
+        }
+        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
     }
     if (($installExit -ne 0) -or (-not $launcher)) { return $null }
     $launcher = "$launcher".Trim()
@@ -717,7 +702,7 @@ function Install-NativeClient {
             Remove-Item -LiteralPath $engineRecord -Force
             Write-Host "  The recorded Python client choice ($engineRecord) is removed: later installer runs and updates keep the native client."
         } catch {
-            [Console]::Error.WriteLine("WARNING: the recorded Python client choice $engineRecord could not be removed ($($_.Exception.Message)), so a later installer run without PSEUDOLIFE_SHIM_ENGINE=native installs the Python client; delete that file.")
+            [Console]::Error.WriteLine("WARNING: the recorded Python client choice $engineRecord could not be removed ($($_.Exception.Message)), so a later installer run without PSEUDOLIFE_SHIM_ENGINE=native is refused; delete that file.")
         }
     }
     # The installer steps now run the launcher just installed: the same
@@ -1646,6 +1631,43 @@ if ($ClientOnly) {
     if ($LASTEXITCODE -ne 0) { throw "Preflight failed - fix the line(s) above and re-run." }
 }
 
+# >>> retired daemon >>>
+# The installer no longer starts the retired Python daemon (maintainer
+# ruling, 1 December 2026). A host it serves is moved to the Rust daemon
+# after the install (the engine switch) only while it runs and answers
+# /health with its version, which that switch reads; a stopped one, and a
+# bank no daemon runs, are refused here, after preflight and before
+# anything on the host changes.
+function Write-RetiredBankRefusal([string]$Bank) {
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. Nothing was changed.")
+}
+if (-not $ClientOnly) {
+    $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    if ($retiredEngine -eq 'python') {
+        $retiredVersion = $null
+        try {
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3
+            if ($retiredHealth.status -eq 'ok') { $retiredVersion = "$($retiredHealth.version)" }
+        } catch { $retiredVersion = $null }
+        if (-not $retiredVersion) {
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. Nothing was changed.")
+            exit 1
+        }
+    } elseif ($retiredEngine -eq 'none') {
+        $retiredVolumes = @(Invoke-NativeHelper volume-names --repo $repo --env-file $envFile)
+        if ($LASTEXITCODE -ne 0 -or $retiredVolumes.Count -ne 2) { throw "Could not resolve Docker volumes; check ops/.env with ops/preflight-native.ps1 and rerun." }
+        $retiredBank = "$($retiredVolumes[0])"
+        $retiredExisting = @(docker volume ls --format '{{.Name}}')
+        if ($LASTEXITCODE -ne 0) { throw "Could not list Docker volumes; check docker info and rerun." }
+        if ($retiredBank -and ($retiredExisting -contains $retiredBank)) {
+            Write-RetiredBankRefusal $retiredBank
+            exit 1
+        }
+    }
+}
+# <<< retired daemon <<<
+
 # -- 3. extractor choice (explicit, no default) ---------------------------------
 # A client-only install has none: the remote daemon runs its own extractor.
 $extractorRequested = $restoredExtractorRequested -or ([bool]$Extractor -and -not $restoredExtractor)
@@ -1875,14 +1897,15 @@ if (-not $ClientOnly) {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     if ($installedEngine -eq 'none') {
         # An existing bank reaches Rust only through update, which checks its
-        # schema and counters first.
-        if ($bankExisted) { $composeEngine = 'python'; $switchEngine = 'rust' }
-        else { $composeEngine = 'rust' }
+        # schema and counters first, and that needs its daemon running.
+        if ($bankExisted) { Write-RetiredBankRefusal $bankVol; exit 1 }
+        $composeEngine = 'rust'
     } elseif ($installedEngine -eq 'rust-unaccepted') {
         # This checkout's own unfinished Rust install: redo it.
         $composeEngine = 'rust'
     } elseif ($installedEngine -eq 'python') {
-        # A host still on the retired Python daemon moves after the install.
+        # A host whose retired Python daemon runs keeps it as it is (stage 7
+        # starts nothing) and moves after the install.
         $composeEngine = 'python'; $switchEngine = 'rust'
     } else {
         $composeEngine = $installedEngine
@@ -2135,7 +2158,15 @@ if ($ClientOnly) {
 # <<< sidecar override <<<
 
 # -- 7. bring the stack up --------------------------------------------------------
-if (-not $ClientOnly) {
+# >>> keep the retired daemon >>>
+# The running retired Python daemon is never recreated or rebuilt: the engine
+# switch after the install moves it to Rust, recreating it then.
+$engineStateArgs = @()
+if (-not $ClientOnly -and $composeEngine -eq 'python') {
+    Step "Daemon left as it is: the retired Python daemon runs until the switch to the Rust daemon after the install."
+    $composePlan = 'unchanged'
+} elseif (-not $ClientOnly) {
+# <<< keep the retired daemon <<<
     $compose = @("-p", "pseudolife-mcp", "--env-file", $envFile, "-f", $composeFile)
     if (Test-Path $overrideFile) { $compose += @("-f", $overrideFile) }
     # The engine overlays (stage 4b) follow, in the planner's checks too.
@@ -2403,9 +2434,6 @@ function Install-ShimOnce {
         $script:shimInstallPath = $launcher
         $script:shimManagerKind = "runtime"
         $script:shimInstallResult = $true
-    } elseif ($script:nativeKeptPython) {
-        Write-Warning "The native client was not installed (the reason is above); this machine keeps the Python client, and its client registrations are left as they are."
-        $script:shimInstallResult = $false
     } else {
         Write-Warning "The native client could not be installed from $($script:nativeArchive) (see above); rerun the installer, which reuses the verified download."
         $script:shimInstallResult = $false
@@ -4177,7 +4205,9 @@ if ($script:bankLocation -eq "shared") { Show-SharedBankNotes; Write-Host "" }
 if ($script:bankLocation -eq "shared") { Invoke-SharedBankExposeOffer }
 if ($script:shimUpgradeHeld) { Write-Warning $script:shimUpgradeHeld }
 # >>> record successful deployment >>>
-if (-not $ClientOnly) {
+# Not for a kept retired daemon: stage 7 verified no stack, and the switch
+# below recreates the daemon anyway.
+if (-not $ClientOnly -and $composeEngine -ne 'python') {
     $recordArgs = @('record', '--expected-stdin', '--repo', $repo, '--env-file', $envFile, '--override', $overrideFile)
     if ($resolvedInstructionChoices['gemini']) { $recordArgs += @('--instruction-gemini', $resolvedInstructionChoices['gemini']) }
     if ($resolvedInstructionChoices['generic']) { $recordArgs += @('--instruction-generic', $resolvedInstructionChoices['generic']) }
