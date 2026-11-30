@@ -278,18 +278,35 @@ def _approval(state, *environments):
     ([_approval("rejected", "release")], 0, False),
     ([_approval("approved", "pypi")], 0, False),
     ([_approval("approved")], 0, False),
+    ([_approval("approved", "pypi", "release")], 0, True),
+    # GitHub treats environment names case-insensitively.
+    ([_approval("approved", "Release")], 0, True),
+    ([_approval("pending", "release")], 0, False),
     ([_approval("approved", "release")], 1, False),
+    # Output the count filter never prints today, as a later edit or gh
+    # change could: anything but a positive count must fail.
+    ("", 0, False),
+    ("x", 0, False),
+    ("null", 0, False),
 ], ids=["approved", "approved-after-a-rejection", "no-approval-reviewers-alone", "rejected",
-        "other-environment", "no-environment", "api-error"])
+        "other-environment", "no-environment", "approved-with-another-environment",
+        "approved-other-case", "pending",
+        "api-error", "empty-output", "non-numeric-output", "null-output"])
 def test_the_approval_check_fails_closed(jobs, tmp_path, approvals, status, ok):
-    (tmp_path / "approvals.json").write_text(json.dumps(approvals), encoding="utf-8")
+    fixture = tmp_path / "approvals.json"
+    if isinstance(approvals, str):
+        # The stub prints this text as the filter's output.
+        emit = f"printf '%s\\n' '{approvals}'"
+    else:
+        fixture.write_text(json.dumps(approvals), encoding="utf-8")
+        emit = f'exec jq -r "$4" "{fixture}"'
     stub = tmp_path / "bin" / "gh"
     stub.parent.mkdir()
     # gh api <path> --jq <expr>: print the filtered fixture, as gh does, or fail.
     stub.write_text(f"""#!/usr/bin/env bash
 [ "$1 $2" = "api repos/owner/repo/actions/runs/42/approvals" ] && [ "$3" = "--jq" ] || exit 64
 [ {status} = 0 ] || {{ echo "gh: HTTP 403" >&2; exit 1; }}
-exec jq -r "$4" "{tmp_path / 'approvals.json'}"
+{emit}
 """, encoding="utf-8")
     stub.chmod(0o755)
     env = {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",

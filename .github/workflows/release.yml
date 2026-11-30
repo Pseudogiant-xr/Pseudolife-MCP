@@ -78,9 +78,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           approved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
-            --jq '[.[] | select(.state == "approved") | select(any(.environments[]?; .name == "release"))] | length')"
-          if [ "${approved}" -lt 1 ]; then
-            echo "::error::nobody approved the release environment for this run; if it has no required reviewer (GitHub creates a missing environment unprotected), add one (Settings → Environments → release), then re-run the failed jobs and approve them" >&2
+            --jq '[.[] | select(.state == "approved") | select(any(.environments[]?; (.name | ascii_downcase) == "release"))] | length')"
+          # A positive test: anything but a count of one or more fails.
+          if ! [ "${approved}" -ge 1 ] 2>/dev/null; then
+            echo "::error::nobody approved the release environment for this run (its review history holds no approval of it). If the environment has no required reviewer (GitHub creates a missing environment unprotected), add one (Settings → Environments → release); if the job was started by bypassing protection rules, do not bypass. Then re-run the failed jobs and approve them" >&2
             exit 1
           fi
           echo "release environment approved for this run (${approved} approval(s))"
