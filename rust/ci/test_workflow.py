@@ -483,6 +483,12 @@ def check_executable_coverage(jobs):
     steps = jobs["parity-checks"]["steps"]
     at = next(i for i, step in enumerate(steps) if step.get("name") == "CLI updater transaction harness part 2")
     assert not [step.get("name") for step in steps[at + 1:] if "cli-store" in str(step.get("if", ""))]
+    assert at < next(i for i, step in enumerate(steps) if step.get("name") == "Retain parity pytest reports")
+    # Its condition reads the shard's last shared setup step: one every
+    # shard runs after the self-hosted yield and disk checks, unconditionally.
+    setup = [i for i, step in enumerate(steps) if step.get("id") == "shard_setup"]
+    assert len(setup) == 1 and setup[0] < at
+    assert steps[setup[0]].get("name") == "Download harness candidate" and "if" not in steps[setup[0]]
     require_command(commands(parity["Prepare disposable PostgreSQL for CLI lease row"]["run"]),
                     ("python", "rust/cli_harness/lease_ci.py"))
     background = commands(parity["Daemon background pruning golden"]["run"])
@@ -818,7 +824,7 @@ def test_original_checks_remain_gated_on_the_expected_shards():
             if name in ("Daemon resident startup parity", "Daemon resident startup parity part 2"):
                 expected = "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
             if name == "CLI updater transaction harness part 2":
-                expected = "${{ !cancelled() && matrix.suite == 'cli-store' }}"
+                expected = "${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
             if job == "rust":
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
@@ -1787,19 +1793,27 @@ def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new)
         test_original_checks_remain_gated_on_the_expected_shards()
 
 
-@pytest.mark.parametrize("mutation", ["cli-shard", "skipped-after-a-failure", "before-store-steps"])
+@pytest.mark.parametrize("mutation", ["cli-shard", "skipped-after-a-failure", "runs-after-failed-setup",
+                                      "setup-id-moved", "before-store-steps", "after-junit-upload"])
 def test_updater_transaction_part_2_runs_last_in_cli_store(monkeypatch, mutation):
     changed = copy.deepcopy(workflow())
     steps = changed["jobs"]["parity-checks"]["steps"]
     index = next(i for i, s in enumerate(steps) if s.get("name") == "CLI updater transaction harness part 2")
     if mutation == "cli-shard":
-        steps[index]["if"] = "${{ !cancelled() && matrix.suite == 'cli' }}"
+        steps[index]["if"] = steps[index]["if"].replace("'cli-store'", "'cli'")
     elif mutation == "skipped-after-a-failure":
-        steps[index]["if"] = "matrix.suite == 'cli-store'"
+        steps[index]["if"] = "${{ matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
+    elif mutation == "runs-after-failed-setup":
+        steps[index]["if"] = "${{ !cancelled() && matrix.suite == 'cli-store' }}"
+    elif mutation == "setup-id-moved":
+        setup = next(s for s in steps if s.get("id") == "shard_setup")
+        del setup["id"]
+        next(s for s in steps if s.get("name") == "Prepare disposable PostgreSQL for CLI lease row")["id"] = "shard_setup"
     else:
         step = steps.pop(index)
-        before = next(i for i, s in enumerate(steps) if s.get("name") == "Dream cursor golden harness")
-        steps.insert(before, step)
+        anchor = "Dream cursor golden harness" if mutation == "before-store-steps" else "Retain parity pytest reports"
+        at = next(i for i, s in enumerate(steps) if s.get("name") == anchor)
+        steps.insert(at if mutation == "before-store-steps" else at + 1, step)
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
     with pytest.raises(AssertionError):
         test_original_checks_remain_gated_on_the_expected_shards()
