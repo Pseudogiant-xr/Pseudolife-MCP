@@ -66,7 +66,9 @@ SHARDS = [
     # cli-store: dream cursor, static, graph store, background and
     # principal steps, 9.6 min; since the freeze also the body and security
     # golden replays from cli-live (whose live passes took most of their
-    # Windows 2.5 and 8.6 minutes).
+    # Windows 2.5 and 8.6 minutes); since 2026-11-30 also the second half of
+    # the updater transaction tests from cli (6.8 and 8.8 min on Windows in
+    # batch runs 46272789572 and 46313166477).
     {"suite": "cli-store", "job_timeout": 35},
     # Both existing logical parts share checkout, downloads and Python setup.
     # Batch 2 (2026-11-05): the old jobs totaled about 12.2 minutes on Ubuntu

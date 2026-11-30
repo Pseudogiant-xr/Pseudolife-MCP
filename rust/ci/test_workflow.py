@@ -463,22 +463,26 @@ def check_executable_coverage(jobs):
     assert '$env:PSEUDOLIFE_RUST_BINARY = $candidate' in backup_proofs
     assert "$env:PSEUDOLIFE_BACKUP_NATIVE_REQUIRED = '1'" in backup_proofs
     # The updater transaction tests are split by test function into two
-    # files of about equal hosted Windows time, one per shard; each half
-    # runs in exactly one parity step, with the lane candidate, before the
-    # PostgreSQL step writes GITHUB_ENV (as the first half does in cli).
+    # files of about equal hosted Windows time, one per shard: every such
+    # file runs in exactly one parity step, part 2 with the lane candidate
+    # and after every other cli-store step, so neither half hides the
+    # other's failures.
     part2 = parity["CLI updater transaction harness part 2"]
     require_command(commands(part2["run"]), ("python", "-m", "pytest"),
                     ("rust/cli_harness/test_update_transactions_part2.py",), PYTEST_FILTERS)
     assert "$env:PSEUDOLIFE_RUST_BINARY = $candidate" in part2["run"]
     assert "rust/target/release" in part2["run"]
-    for half in ("rust/cli_harness/test_update_transactions.py",
-                 "rust/cli_harness/test_update_transactions_part2.py"):
+    halves = sorted(path.relative_to(ROOT).as_posix()
+                    for path in (ROOT / "rust/cli_harness").glob("test_update_transactions*.py"))
+    assert halves == ["rust/cli_harness/test_update_transactions.py",
+                      "rust/cli_harness/test_update_transactions_part2.py"]
+    for half in halves:
         holders = [name for name, step in parity.items()
                    if any(half in words for words in commands(step.get("run", "")))]
         assert len(holders) == 1, (half, holders)
-    names = [step.get("name") for step in jobs["parity-checks"]["steps"]]
-    assert (names.index("CLI updater transaction harness part 2")
-            < names.index("Prepare disposable PostgreSQL for CLI lease row"))
+    steps = jobs["parity-checks"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == "CLI updater transaction harness part 2")
+    assert not [step.get("name") for step in steps[at + 1:] if "cli-store" in str(step.get("if", ""))]
     require_command(commands(parity["Prepare disposable PostgreSQL for CLI lease row"]["run"]),
                     ("python", "rust/cli_harness/lease_ci.py"))
     background = commands(parity["Daemon background pruning golden"]["run"])
@@ -813,6 +817,8 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                         f"matrix.suite == '{suite}'" if suite else None)
             if name in ("Daemon resident startup parity", "Daemon resident startup parity part 2"):
                 expected = "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
+            if name == "CLI updater transaction harness part 2":
+                expected = "${{ !cancelled() && matrix.suite == 'cli-store' }}"
             if job == "rust":
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
@@ -1781,17 +1787,19 @@ def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new)
         test_original_checks_remain_gated_on_the_expected_shards()
 
 
-@pytest.mark.parametrize("mutation", ["cli-shard", "after-postgres"])
-def test_updater_transaction_part_2_stays_in_cli_store_before_postgres(monkeypatch, mutation):
+@pytest.mark.parametrize("mutation", ["cli-shard", "skipped-after-a-failure", "before-store-steps"])
+def test_updater_transaction_part_2_runs_last_in_cli_store(monkeypatch, mutation):
     changed = copy.deepcopy(workflow())
     steps = changed["jobs"]["parity-checks"]["steps"]
     index = next(i for i, s in enumerate(steps) if s.get("name") == "CLI updater transaction harness part 2")
     if mutation == "cli-shard":
-        steps[index]["if"] = "matrix.suite == 'cli'"
+        steps[index]["if"] = "${{ !cancelled() && matrix.suite == 'cli' }}"
+    elif mutation == "skipped-after-a-failure":
+        steps[index]["if"] = "matrix.suite == 'cli-store'"
     else:
         step = steps.pop(index)
-        after = next(i for i, s in enumerate(steps) if s.get("name") == "Prepare disposable PostgreSQL for CLI lease row")
-        steps.insert(after + 1, step)
+        before = next(i for i, s in enumerate(steps) if s.get("name") == "Dream cursor golden harness")
+        steps.insert(before, step)
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
     with pytest.raises(AssertionError):
         test_original_checks_remain_gated_on_the_expected_shards()

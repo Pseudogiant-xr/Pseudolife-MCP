@@ -1177,25 +1177,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/cli_harness --row mail --row hook --row episode --row update --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-golden.json')
           exit $LASTEXITCODE
-      # The second half of the updater transaction tests by test function,
-      # with the same candidate, serial run and runner as in cli (the shared
-      # fixture is rust/cli_harness/update_transactions_support.py). From the
-      # junit of batch runs 46272789572 and 46313166477: 6.8 and 8.8 min on
-      # windows-latest, 4.7 and 4.4 on ubuntu-latest (the first half: 6.5
-      # and 8.8, 4.4 and 4.1). 15 is about 1.7 times the slower; self-hosted
-      # Windows ran these cases at about 5.4 s against hosted's 2.5 s (job
-      # 131853441705), so 165 cases near 15 min there, and 25. It runs
-      # before the PostgreSQL step, which writes GITHUB_ENV, as in cli.
-      - name: CLI updater transaction harness part 2
-        if: matrix.suite == 'cli-store'
-        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
-        shell: pwsh
-        run: |
-          $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
-          $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
-          $env:PSEUDOLIFE_RUST_BINARY = $candidate
-          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_update_transactions_part2.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-update-transactions-part2.xml')
-          exit $LASTEXITCODE
       - name: Prepare disposable PostgreSQL for CLI lease row
         # Every cli shard's daemon harnesses take their banks from it.
         if: startsWith(matrix.suite, 'cli')
@@ -1420,6 +1401,29 @@ jobs:
             ${{ runner.temp }}/graph-store-golden.json
             ${{ runner.temp }}/graph-read-golden.json
           if-no-files-found: error
+      # The second half of the updater transaction tests by test function,
+      # with the same candidate and serial run as in cli (the shared fixture
+      # is rust/cli_harness/update_transactions_support.py). It runs after
+      # every other cli-store step and whatever they did, so neither half of
+      # the shard hides the other's failures. The PostgreSQL step's
+      # GITHUB_ENV lines (PSEUDOLIFE_TEST_PG_*) do not reach the updater: the
+      # fixture host passes it an allowlist, and the one client fixture that
+      # copies the environment drops every PSEUDOLIFE_ variable. From the
+      # junit of batch runs 46272789572 and 46313166477: 6.8 and 8.8 min on
+      # windows-latest, 4.7 and 4.4 on ubuntu-latest (the first half: 6.5
+      # and 8.8, 4.4 and 4.1). 15 is about 1.7 times the slower; self-hosted
+      # Windows ran these cases at about 5.4 s against hosted's 2.5 s (job
+      # 131853441705), so 165 cases near 15 min there, and 25.
+      - name: CLI updater transaction harness part 2
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        shell: pwsh
+        run: |
+          $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
+          $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
+          $env:PSEUDOLIFE_RUST_BINARY = $candidate
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_update_transactions_part2.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-update-transactions-part2.xml')
+          exit $LASTEXITCODE
       # The original two parts keep their selectors and separate receipts.
       # The shared-setup barrier keeps disk/lease/setup failures fatal before
       # either part; explicit status permits comparison-failure continuation.
