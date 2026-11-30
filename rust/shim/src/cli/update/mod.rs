@@ -1368,6 +1368,13 @@ fn ask(question: &str) -> bool {
         && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
+/// The refusal for an option this update no longer runs, if `arguments`
+/// carries one: `--python-runtime` selected the retired Python updater.
+pub(super) fn retired_option(arguments: &[OsString]) -> Option<&'static str> {
+    arguments.iter().any(|s| s == "--python-runtime").then_some(
+        "--python-runtime is retired: the Python updater gets no more releases. Run pseudolife-mcp update without it. Nothing was changed.",
+    )
+}
 pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
     // Read once and removed, so nothing this run starts inherits them.
     let handoff = clients::handoff::take_environment();
@@ -1413,30 +1420,14 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         }
         return 2;
     }
-    // The lite/legacy Python updater is available only by an explicit
-    // interpreter selection; native operation never searches for Python.
-    if let Some(index) = arguments.iter().position(|s| s == "--python-runtime") {
-        let Some(interpreter) = arguments.get(index + 1) else {
-            let _ = output("--python-runtime needs an interpreter path\n", true);
-            return 2;
-        };
-        let mut argv = vec![
-            interpreter.to_string_lossy().into_owned(),
-            "-m".into(),
-            "pseudolife_memory.cli".into(),
-            "update".into(),
-        ];
-        argv.extend(
-            arguments
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != index && *i != index + 1)
-                .map(|(_, s)| s.to_string_lossy().into_owned()),
-        );
-        return run_cli(&argv, None, 14400, true).0.clamp(0, 255) as u8;
+    // The Python updater is retired (maintainer ruling, 1 December 2026):
+    // its explicit selection is refused before anything runs.
+    if let Some(message) = retired_option(&arguments) {
+        let _ = output(&format!("{message}\n"), true);
+        return 2;
     }
     if arguments.iter().any(|s| s == "--help" || s == "-h") {
-        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust] [--shadow]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--python-runtime INTERPRETER] (explicit legacy/lite updater)\n",false).is_ok(){0}else{120};
+        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust] [--shadow]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n",false).is_ok(){0}else{120};
     }
     let argv = arguments
         .iter()

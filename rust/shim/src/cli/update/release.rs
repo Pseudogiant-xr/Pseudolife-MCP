@@ -79,7 +79,7 @@ pub(super) fn verified_compose(
         .collect();
     if matches.is_empty() {
         return Err(UpdateError::usage(
-            "this release does not publish checksums for its native Compose bundle; use the Python updater, or --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
+            "this release does not publish checksums for its native Compose bundle; --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
         ));
     }
     if matches.len() != 1
@@ -763,7 +763,7 @@ impl Update {
             Ok(())
         };
         verify().err().unwrap_or_else(|| UpdateError::usage(
-            "this release does not publish the native Compose bundle and checksums; use the Python updater, or --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
+            "this release does not publish the native Compose bundle and checksums; --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
         ))
     }
     fn release_compose(&self, target: &str) -> Result<PathBuf> {

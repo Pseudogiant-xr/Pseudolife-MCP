@@ -1983,3 +1983,28 @@ fn private_scratch_resolves_a_symlinked_temporary_folder() {
     assert!(error.contains("set TMPDIR to a real folder"), "{error}");
     let _ = fs::remove_dir_all(&base);
 }
+
+/// `--python-runtime` selected the Python updater, which is retired
+/// (maintainer ruling, 1 December 2026): it is refused wherever it stands,
+/// with or without an interpreter after it, and no other option is.
+#[test]
+fn the_retired_python_runtime_option_is_refused() {
+    let retired = |args: &[&str]| retired_option(&args.iter().map(OsString::from).collect::<Vec<_>>());
+    let refusal = "--python-runtime is retired: the Python updater gets no more releases. Run pseudolife-mcp update without it. Nothing was changed.";
+    for args in [
+        &["--python-runtime", "/usr/bin/python3"][..],
+        &["--python-runtime"][..],
+        &["--clients-only", "--python-runtime", "python"][..],
+    ] {
+        assert_eq!(retired(args), Some(refusal), "{args:?}");
+    }
+    for args in [
+        &[][..],
+        &["--clients-only"][..],
+        &["--python-runtimes"][..],
+        &["--tag", "python-runtime"][..],
+        &["--engine", "python"][..],
+    ] {
+        assert_eq!(retired(args), None, "{args:?}");
+    }
+}
