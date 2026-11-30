@@ -77,6 +77,22 @@ def require_native_binary() -> Path:
     pytest.skip(reason)
 
 
+NOT_BUILT = "runs the native client, which is not built"
+
+
+def skip_if_a_step_was_not_built(result):
+    """After a run through the stand-in: a native step that found no build
+    skips the test (or fails it under PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1)
+    instead of letting it fail on what that step would have answered. A run
+    that never reached such a step is left to its own assertions."""
+    out, err = result.stdout or "", result.stderr or ""
+    text = (out.decode(errors="replace") if isinstance(out, bytes) else out) + (
+        err.decode(errors="replace") if isinstance(err, bytes) else err)
+    if NOT_BUILT in text:
+        require_native_binary()
+    return result
+
+
 def _report():
     try:
         return json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))

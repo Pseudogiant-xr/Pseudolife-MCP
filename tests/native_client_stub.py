@@ -27,6 +27,17 @@ import sys
 from pathlib import Path
 
 from tests.installer_protocol import LEVEL
+from tests.native_helper_standin import native_binary
+
+# The stand-in runs the native client for the steps whose Python helper is
+# gone. A fixture environment does not carry PSEUDOLIFE_NATIVE_TEST_BINARY,
+# so the build this process resolved is handed to it explicitly.
+_STANDIN_BINARY = native_binary()
+_BINARY_SH = f'PSEUDOLIFE_NATIVE_TEST_BINARY="{_STANDIN_BINARY.as_posix()}" ' if _STANDIN_BINARY else ""
+# For a fixture launcher that runs the stand-in itself (`VAR=value exec ...`).
+STANDIN_ENV_SH = _BINARY_SH
+_BINARY_PS = ("    $env:PSEUDOLIFE_NATIVE_TEST_BINARY = '" + str(_STANDIN_BINARY).replace("'", "''") + "'\n"
+              if _STANDIN_BINARY else "")
 
 _STANDIN = (Path(__file__).resolve().parent / "native_helper_standin.py").as_posix()
 _PYTHON = Path(sys.executable).as_posix()
@@ -37,12 +48,12 @@ _PYTHON = Path(sys.executable).as_posix()
 # A slice without the native block also gets a staging step that has
 # already succeeded (the loopback test stages on first use).
 HELPER_SH = f'''
-native_helper() {{ "{_PYTHON}" "{_STANDIN}" "$repo" "$@"; }}
+native_helper() {{ {_BINARY_SH}"{_PYTHON}" "{_STANDIN}" "$repo" "$@"; }}
 declare -F native_stage >/dev/null || native_stage() {{ :; }}
 '''
 HELPER_PS = f'''
 function Invoke-NativeHelper {{
-    if ($MyInvocation.ExpectingInput) {{ $input | & "{_PYTHON}" "{_STANDIN}" $repo @args }}
+{_BINARY_PS}    if ($MyInvocation.ExpectingInput) {{ $input | & "{_PYTHON}" "{_STANDIN}" $repo @args }}
     else {{ & "{_PYTHON}" "{_STANDIN}" $repo @args }}
 }}
 if (-not (Get-Command Initialize-NativeClient -ErrorAction SilentlyContinue)) {{
@@ -223,7 +234,7 @@ def native_cli(directory) -> Path:
         "#!/bin/sh\n"
         '[ "$1" = installer ] || { echo "stub client: only installer steps" >&2; exit 2; }\n'
         "shift\n"
-        f'exec "{_PYTHON}" "{_STANDIN}" "{_ROOT}" "$@"\n',
+        f'{_BINARY_SH}exec "{_PYTHON}" "{_STANDIN}" "{_ROOT}" "$@"\n',
         encoding="utf-8", newline="\n")
     launcher.chmod(0o755)
     return launcher

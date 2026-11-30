@@ -13,6 +13,7 @@ import subprocess
 
 import pytest
 
+from tests.native_helper_standin import skip_if_a_step_was_not_built
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token
@@ -55,8 +56,8 @@ class _Shell:
             + native_stub.HELPER_SH
             + "step() { printf 'STEP: %s\\n' \"$*\"; }\n"
         )
-        return subprocess.run([self.bash], input=prelude + body, capture_output=True,
-                              text=True, timeout=120, env=self.env, check=False)
+        return skip_if_a_step_was_not_built(subprocess.run([self.bash], input=prelude + body, capture_output=True,
+                              text=True, timeout=120, env=self.env, check=False))
 
 
 def _mint(shell: _Shell, env_file: Path, *, no_token: str = "", transport: str = "shim",

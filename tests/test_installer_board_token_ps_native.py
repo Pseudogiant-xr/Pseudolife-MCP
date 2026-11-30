@@ -14,6 +14,7 @@ import subprocess
 
 import pytest
 
+from tests.native_helper_standin import skip_if_a_step_was_not_built
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token
@@ -66,9 +67,9 @@ class _PowerShell:
         script.write_text(prelude + body, encoding="utf-8")
         env = dict(self.env)
         env.update(extra_env or {})
-        return subprocess.run(
+        return skip_if_a_step_was_not_built(subprocess.run(
             [self.pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
-            capture_output=True, text=True, timeout=120, env=env, check=False)
+            capture_output=True, text=True, timeout=120, env=env, check=False))
 
 
 def _output(proc: subprocess.CompletedProcess[str]) -> str:

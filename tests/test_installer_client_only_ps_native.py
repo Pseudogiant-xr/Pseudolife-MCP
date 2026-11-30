@@ -22,6 +22,7 @@ import pytest
 
 from rust.ci import release_version
 
+from tests.native_helper_standin import skip_if_a_step_was_not_built
 from tests import installer_sandbox
 from tests import native_client_stub as native_stub
 
@@ -128,9 +129,9 @@ class _PowerShell:
         stdin = {"input": stdin_text} if stdin_text is not None else {
             "stdin": subprocess.DEVNULL}
         installer_sandbox.require(env, self.tmp)
-        return subprocess.run(
+        return skip_if_a_step_was_not_built(subprocess.run(
             [self.pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
-            capture_output=True, text=True, encoding="utf-8", timeout=120, env=env, check=False, **stdin)
+            capture_output=True, text=True, encoding="utf-8", timeout=120, env=env, check=False, **stdin))
 
 
 def test_the_new_parameters_are_declared_and_documented():
@@ -1419,7 +1420,7 @@ def _whole_client_only_run(tmp_path, daemon_server, *, connect_report: str = FRE
     release_env = native_stub.write_release(
         tmp_path / "release", version,
         verify + "if [ \"$1\" = installer ] && [ \"$2\" != migrate-registrations ]; then\n"
-        f"  shift; exec '{sys.executable}' '{standin}' '{ROOT}' \"$@\"\nfi\n"
+        f"  shift; {native_stub.STANDIN_ENV_SH}exec '{sys.executable}' '{standin}' '{ROOT}' \"$@\"\nfi\n"
         f"printf 'shim|%s\\n' \"$*\" >>'{ps.calls}'\n"
         "if [ \"$1\" = connect ]; then\n"
         f"  case \" $* \" in *' --client gemini '*) echo '{FRESH_CONNECT}'; exit 3 ;; esac\n"
@@ -1461,6 +1462,7 @@ def _whole_client_only_run(tmp_path, daemon_server, *, connect_report: str = FRE
              "-NoArt"],
             capture_output=True, text=True, timeout=300, env=env, root=tmp_path, check=False,
             stdin=subprocess.DEVNULL)
+    skip_if_a_step_was_not_built(proc)
     return env, installed, proc, ps, repo, shim, token
 
 

@@ -43,13 +43,13 @@ native_helper() {{
         codex-credentials|codex-runtime-defaults)
             local flag="--${{1#codex-}}"; shift
             "{_PYTHON}" "$repo/ops/setup-codex-coordination.py" "$flag" "$@" ;;
-        *) "{_PYTHON}" "{_STANDIN}" "$repo" "$@" ;;
+        *) {native_stub.STANDIN_ENV_SH}"{_PYTHON}" "{_STANDIN}" "$repo" "$@" ;;
     esac
 }}
 '''
 CODEX_STEPS_PS = f'''
 function Invoke-NativeHelper {{
-    if ($args[0] -in @('codex-credentials', 'codex-runtime-defaults')) {{
+{native_stub._BINARY_PS}    if ($args[0] -in @('codex-credentials', 'codex-runtime-defaults')) {{
         $call = @("$repo/ops/setup-codex-coordination.py", ('--' + $args[0].Substring(6))) + @($args | Select-Object -Skip 1)
     }} else {{
         $call = @("{_STANDIN}", $repo) + $args
