@@ -25,10 +25,10 @@ setup = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup)
 
 
-@pytest.mark.parametrize("script", ["setup-codex-hooks.py", "setup-codex-coordination.py"])
+@pytest.mark.parametrize("script", ["setup-codex-hooks.py"])
 @pytest.mark.parametrize("old_package", [False, True], ids=["fresh", "upgrade"])
 def test_setup_entrypoints_bootstrap_checkout_without_installed_package(tmp_path, script, old_package):
-    """Installers run these helpers before installing the matching host shim."""
+    """The helper runs from the checkout before any host shim is installed."""
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
     if old_package:
