@@ -179,9 +179,11 @@ BUILD_JOBS = {"candidate": "Stress / candidate", "candidate-harness": "Stress / 
 BUILD_ARTIFACTS = {"candidate": "rust-shim-<OS>", "candidate-harness": "rust-shim-harness-<OS>"}
 OS_PLATFORMS = {"windows-latest": "windows", "ubuntu-latest": "linux"}
 # The items of one replay selection run one after another in one harness
-# process inside one stress job (timeout-minutes 45): the retired row: and
-# scenario: kinds' cap, since one W1-C shard's rows already take 20-36
-# minutes of replay (parity_scope.py's w1c_timeout).
+# process inside one stress job (timeout-minutes 45). The retired row: and
+# scenario: kinds' cap, kept as a bound on the selection, not a promise that
+# it fits: one W1-C shard's rows take 20-36 minutes of replay
+# (parity_scope.py's w1c_timeout), so a single long row may need a loop of
+# its own.
 MAX_REPLAY_ITEMS = 6
 GOLDEN_ROW_FORM = "golden-row:<row>[/<case>]"
 GOLDEN_SCENARIO_FORM = "golden-scenario:<scenario>"
@@ -205,14 +207,15 @@ def replay_rows() -> list[str]:
     return sorted(ROW_SUITES)
 
 
-def join_case_words(tokens: list[str]) -> list[str]:
+def join_case_words(tokens: list[str], kinds: tuple[str, ...] = ("golden-row",)) -> list[str]:
     """A golden-row case id may hold a space (invite's and maintainer's
-    ``container-<no value>``), so a bare word after a golden-row case item
-    that is no selection item itself (no kind prefix, not a pytest node)
-    continues that case."""
+    ``container-<no value>``), so a bare word after a case item of one of
+    ``kinds`` that is no selection item itself (no kind prefix, not a
+    pytest node) continues that case. parse also joins the retired row:
+    kind's, so its golden-row: suggestion names the whole case."""
     joined = []
     for token in tokens:
-        if (joined and token_kind(joined[-1]) == "golden-row" and "/" in joined[-1]
+        if (joined and token_kind(joined[-1]) in kinds and "/" in joined[-1]
                 and token_kind(token) == "pytest" and not NODE.fullmatch(token)):
             joined[-1] += " " + token
         else:
@@ -241,9 +244,10 @@ def parse_replay(kind: str, selection: str, tokens: list[str]) -> list[str]:
     if duplicate is not None:
         raise ValueError(f"{kind} selection {selection!r}: {kind}:{duplicate} is named twice; name each once")
     if len(items) > MAX_REPLAY_ITEMS:
-        raise ValueError(f"{kind} selection {selection!r} names {len(items)} items; an iteration replays at "
-                         f"most {MAX_REPLAY_ITEMS}, one after another inside one 45-minute job, so split the "
-                         "dispatch into several of at most that many")
+        raise ValueError(f"{kind} selection {selection!r} names {len(items)} items; a selection holds at most "
+                         f"{MAX_REPLAY_ITEMS}, because its items replay one after another in one 45-minute "
+                         "stress job, so split the dispatch. The cap counts items, not minutes: a whole W1-C "
+                         "row alone can take 20-36 minutes, so give long rows a loop each")
     if kind == "golden-row":
         valid = replay_rows()
         for item in items:
@@ -355,7 +359,9 @@ def parse(selection: str) -> tuple[str, list[str]]:
     """The selection's kind and its names, or ValueError naming the fix."""
     selection = selection.strip()
     tokens = selection.split()
-    retired = next((token for token in tokens if token_kind(token) in RETIRED_KINDS), None)
+    # Joined first, so row:invite/container-<no value> suggests the whole case.
+    retired = next((token for token in join_case_words(tokens, ("golden-row", "row"))
+                    if token_kind(token) in RETIRED_KINDS), None)
     if retired is not None:
         old = token_kind(retired)
         replacement = RETIRED_KINDS[old] + retired[len(old):]

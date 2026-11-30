@@ -1670,3 +1670,23 @@ def test_plan_refuses_a_case_when_the_rows_golden_cannot_be_read(tmp_path, monke
     code, lines = plan_lines(tmp_path, "golden-row:console/help")
     assert code == 2 and lines is None
     assert "cannot read row console's windows golden" in capsys.readouterr().err
+
+
+def test_a_retired_case_holding_a_space_suggests_the_whole_case():
+    # The suggestion is built from the case-joined tokens, so it is one the
+    # planner accepts, not golden-row:invite/container-<no.
+    with pytest.raises(ValueError, match="retired with it") as refused:
+        stress.parse("row:invite/container-<no value>")
+    message = str(refused.value)
+    assert repr("golden-row:invite/container-<no value>") in message
+    assert "replay its committed golden with" in message and "has no golden replay either" not in message
+    assert stress.parse("golden-row:invite/container-<no value>") == ("golden-row", ["invite/container-<no value>"])
+
+
+def test_the_item_cap_does_not_promise_the_items_fit_the_job():
+    rows = stress.replay_rows()
+    with pytest.raises(ValueError) as refused:
+        stress.parse(" ".join(f"golden-row:{row}" for row in rows[:stress.MAX_REPLAY_ITEMS + 1]))
+    message = str(refused.value)
+    assert "counts items, not minutes" in message and "20-36 minutes" in message
+    assert "fit" not in message
