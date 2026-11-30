@@ -1,5 +1,5 @@
-"""Executable contracts for how ``ops/install.sh`` and ``ops/update.sh`` read
-``ops/.env``.
+"""Executable contracts for how ``ops/install-native.sh`` (the installer
+``ops/install.sh`` runs) and ``ops/update.sh`` read ``ops/.env``.
 
 An ``ops/.env`` copied from a Windows host arrives with CRLF line endings.
 Docker Compose tolerates that; the installer's own reads did not: a volume
@@ -18,7 +18,7 @@ import stat
 
 import pytest
 
-from tests.test_installer_client_only import BASH, ROOT, _Shell
+from tests.test_installer_client_only_native import BASH, ROOT, _Shell
 
 CRLF = b"PSEUDOLIFE_BANK_VOLUME=custom-bank\r\nPSEUDOLIFE_STATE_VOLUME=custom-state\r\n"
 LF = CRLF.replace(b"\r\n", b"\n")
@@ -51,7 +51,7 @@ def _mode(path: Path) -> int:
 def _install(shell: _Shell, env: Path, *blocks: str, client_only: str = ""):
     return shell.run(f"env_file='{shell.path(env)}'\nCLIENT_ONLY='{client_only}'\n"
                      + "resolve_installer_volumes() { get_env PSEUDOLIFE_BANK_VOLUME; get_env PSEUDOLIFE_STATE_VOLUME; }\n"
-                     + "".join(_block("install.sh", b) for b in blocks))
+                     + "".join(_block("install-native.sh", b) for b in blocks))
 
 
 def _raw_calls(shell: _Shell) -> bytes:
@@ -158,5 +158,5 @@ def test_update_rewrites_a_crlf_env_file_the_same_way(bash, tmp_path):
 
 def test_both_scripts_carry_the_same_rewrite() -> None:
     """One implementation, twice: a fix in one script must not drift from the other."""
-    assert _block("install.sh", "env line endings").replace(
+    assert _block("install-native.sh", "env line endings").replace(
         '[ -n "$CLIENT_ONLY" ] || ', "") == _block("update.sh", "env line endings")
