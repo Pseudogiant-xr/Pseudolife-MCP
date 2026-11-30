@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import shlex
 import urllib.error
 from pathlib import Path
 
@@ -52,9 +53,13 @@ RUST_JOBS = [("Scope", "success"), ("Rust / ubuntu-latest", "success"),
              ("Parity / ubuntu-latest", "success")]
 
 
-def job(name, conclusion, *, attempt=1, sha=HEAD, status="completed"):
-    return {"name": name, "status": status, "conclusion": conclusion,
-            "run_attempt": attempt, "head_sha": sha}
+def job(name, conclusion, *, attempt=1, sha=HEAD, status="completed", steps=None):
+    value = {"name": name, "status": status, "conclusion": conclusion,
+             "run_attempt": attempt, "head_sha": sha}
+    if steps is not None:
+        value["steps"] = [{"name": step, "status": "completed", "conclusion": result, "number": number}
+                          for number, (step, result) in enumerate(steps, start=1)]
+    return value
 
 
 def jobs_path(run=RUN, attempt=1, page=1):
@@ -120,7 +125,9 @@ def routes(jobs=CI_JOBS, *, workflow=CI, pulls=None, head_tree=TREE, runs=None, 
                               "workflow_runs": [run(workflow=workflow, attempt=attempt)]
                               if runs is None else runs},
         jobs_path(attempt=attempt): {"total_count": len(jobs),
-                                     "jobs": [job(n, c, attempt=attempt) for n, c in jobs]},
+                                     "jobs": [job(*entry[:2], attempt=attempt,
+                                                  steps=entry[2] if len(entry) > 2 else None)
+                                              for entry in jobs]},
     }
 
 
@@ -428,8 +435,11 @@ def test_both_scope_jobs_ask_on_a_master_push_only(name, scope_id):
     # fail scope, which would fail rust.yml's parity matrix closed.
     assert step["continue-on-error"] is True
     assert step["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
-    assert step["run"].split() == ["python3", "ops/ci_batch_passed.py", "--workflow",
-                                   f".github/workflows/{name}", "--github-output", '"$GITHUB_OUTPUT"']
+    extra = (["--require-step", "guards=Tree-wide guards",
+              "--require-step", "guards=Live tests that read rust/ files"] if name == "ci.yml" else [])
+    assert shlex.split(step["run"]) == ["python3", "ops/ci_batch_passed.py", "--workflow",
+                                        f".github/workflows/{name}", "--github-output", "$GITHUB_OUTPUT",
+                                        *extra]
     checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")
     assert scope["steps"].index(checkout) < scope["steps"].index(step)
 
@@ -475,9 +485,45 @@ def test_rust_skips_only_the_image_check_and_parity_pairs():
 
 # A master push skips the same-tree builds and guards only in the exact case:
 # a merged integrate/* batch whose head has the pushed tree and whose own run
-# passed those jobs. These tests chain the decision above into what each
-# workflow does with it (parity_scope's `builds` output, the guards steps),
-# so dropping a check in decide() turns them red, not only the unit cases.
+# passed those jobs (and, for guards, the steps the push would run). These
+# tests chain the decision above into what each workflow does with it
+# (parity_scope's `builds` output, the guards steps' conditions), so dropping
+# a check in decide() turns them red, not only the unit cases.
+
+GUARDS_MARKER = "The merged batch passed guards on this tree"
+GUARDS_WORK = ["actions/checkout@v4", "actions/setup-python@v5",
+               "Install (CPU torch first; tests.helpers imports torch)", "Tree-wide guards",
+               "Live tests that read rust/ files"]
+# guards on a Rust-only batch: both steps a batch merge's push runs passed.
+RUST_ONLY_GUARDS = [("Set up job", "success"), ("Tree-wide guards", "success"),
+                    ("Documentation guards and readers", "skipped"),
+                    ("Live tests that read rust/ files", "success")]
+# guards on a docs-only batch (say rust/CUTOVER.md alone): only the
+# documentation step ran, while its master push runs the other two.
+DOCS_ONLY_GUARDS = [("Set up job", "success"), ("Tree-wide guards", "skipped"),
+                    ("Documentation guards and readers", "success"),
+                    ("Live tests that read rust/ files", "skipped")]
+
+
+def ci_jobs(guards_steps=RUST_ONLY_GUARDS, guards="success"):
+    return [(name, guards, guards_steps) if name == "guards" else (name, result) for name, result in CI_JOBS]
+
+
+def ci_required_steps():
+    """--require-step as ci.yml's scope passes it."""
+    step = next(s for s in load("ci.yml")["jobs"]["scope"]["steps"] if s.get("id") == "batch")
+    words = shlex.split(step["run"])
+    required = {}
+    for index, word in enumerate(words):
+        if word == "--require-step":
+            job_name, _, step_name = words[index + 1].partition("=")
+            required[job_name] = (*required.get(job_name, ()), step_name)
+    return required
+
+
+def decide_ci(github):
+    return decide(github, required_steps=ci_required_steps())
+
 
 def rust_batch_jobs(failed=()):
     from rust.ci import parity_scope
@@ -499,35 +545,40 @@ def builds_output(tmp_path, passed):
 
 
 def guards_steps_that_run(passed, outputs=None):
-    """The names of the guards steps GitHub runs for these scope outputs,
-    evaluating each step's `if` for the exact shapes ci.yml uses."""
-    import re
-    context = {"batch_passed": json.dumps(passed), "python": "false", "docs": "", "rust_only": "true",
-               **(outputs or {})}
-    batch_list = json.loads(context["batch_passed"] or "[]")
+    """The guards steps GitHub runs for these scope outputs, each `if`
+    evaluated by ci_budget's GitHub expression evaluator."""
+    from rust.ci.ci_budget import Evaluator, condition_text
+
+    values = {"batch_passed": json.dumps(passed), "python": "false", "docs": "", "rust_only": "true",
+              **(outputs or {})}
+
+    class ScopeOutputs(Evaluator):
+        def lookup(self, path):
+            if path[:3] == ["needs", "scope", "outputs"]:
+                return values.get(path[3], "")
+            return super().lookup(path)
+
+        def call(self, name):
+            if name == "fromJSON":
+                self.take()
+                data = self.disjunction()
+                assert self.peek(")")
+                self.take()
+                return json.loads(data)
+            return super().call(name)
+
     ran = []
     for step in load("ci.yml")["jobs"]["guards"]["steps"]:
-        condition = step.get("if", "${{ True }}")
-        condition = condition.removeprefix("${{ ").removesuffix(" }}")
-        condition = condition.replace(f"contains({PASSED}, 'guards')", str("guards" in batch_list))
-        condition = re.sub(r"needs\.scope\.outputs\.(\w+) (==|!=) '([^']*)'",
-                           lambda m: str((context[m[1]] == m[3]) == (m[2] == "==")), condition)
-        condition = condition.replace("&&", " and ").replace("!", " not ")
-        assert re.fullmatch(r"[\s()a-zTFrueals]*", condition), condition
-        if eval(condition):  # noqa: S307 - only True/False/and/not left, checked above
+        result = ScopeOutputs("push", ["scope"], set()).run(condition_text(step.get("if", "true")))
+        assert result in (True, False), (step, result)
+        if result:
             ran.append(step.get("name") or step.get("uses"))
     return ran
 
 
-GUARDS_WORK = ["actions/checkout@v4", "actions/setup-python@v5",
-               "Install (CPU torch first; tests.helpers imports torch)", "Tree-wide guards",
-               "Live tests that read rust/ files"]
-GUARDS_MARKER = "The merged batch passed guards on this tree"
-
-
 def test_the_exact_case_skips_the_builds_and_the_guards_steps(tmp_path):
-    ci, _ = decide(FakeGitHub(routes()))
-    assert "guards" in ci
+    ci, reason = decide_ci(FakeGitHub(routes(ci_jobs())))
+    assert "guards" in ci, reason
     assert guards_steps_that_run(ci) == [GUARDS_MARKER]
     rust, reason = decide(FakeGitHub(routes(rust_batch_jobs(), workflow=RUST)), workflow=RUST)
     assert builds_output(tmp_path, rust) == {"parity_any": "false", "builds": "false"}, reason
@@ -544,7 +595,7 @@ NEAR_MISSES = {
 
 @pytest.mark.parametrize("case", sorted(NEAR_MISSES))
 def test_a_near_miss_runs_the_builds_and_guards(tmp_path, case):
-    ci, reason = decide(FakeGitHub(routes(**NEAR_MISSES[case])))
+    ci, reason = decide_ci(FakeGitHub(routes(ci_jobs(), **NEAR_MISSES[case])))
     assert ci == [], reason
     assert guards_steps_that_run(ci) == GUARDS_WORK
     rust_routes = routes(rust_batch_jobs(), workflow=RUST, **NEAR_MISSES[case])
@@ -557,10 +608,39 @@ def test_a_near_miss_runs_the_builds_and_guards(tmp_path, case):
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "skipped"])
 def test_a_guards_job_the_batch_did_not_pass_runs_on_the_push(conclusion):
-    jobs = [(name, conclusion if name == "guards" else result) for name, result in CI_JOBS]
-    ci, _ = decide(FakeGitHub(routes(jobs)))
+    ci, _ = decide_ci(FakeGitHub(routes(ci_jobs(guards=conclusion))))
     assert "guards" not in ci and "lock-resolve" in ci
     assert guards_steps_that_run(ci) == GUARDS_WORK
+
+
+@pytest.mark.parametrize("steps", [
+    DOCS_ONLY_GUARDS,
+    # Either step a batch merge's push runs, skipped or failed on the batch.
+    [("Tree-wide guards", "success"), ("Live tests that read rust/ files", "skipped")],
+    [("Tree-wide guards", "failure"), ("Live tests that read rust/ files", "success")],
+    [("Live tests that read rust/ files", "success")],
+    # A step listed twice is ambiguous; a job without a steps list proves nothing.
+    [("Tree-wide guards", "success"), ("Tree-wide guards", "success"),
+     ("Live tests that read rust/ files", "success")],
+    None,
+])
+def test_guards_counts_only_when_the_batch_ran_the_steps_the_push_runs(steps):
+    ci, _ = decide_ci(FakeGitHub(routes(ci_jobs(guards_steps=steps))))
+    assert "guards" not in ci and "lock-resolve" in ci
+    assert guards_steps_that_run(ci) == GUARDS_WORK
+
+
+def test_a_listing_without_steps_counts_every_job_but_guards():
+    # The batch #912 listing carries no steps; only guards asks for any.
+    passed, _ = decide_ci(FakeGitHub(routes()))
+    assert passed == ["frontend", "lock-resolve", "scope"]
+
+
+def test_the_required_steps_are_the_guards_steps_a_batch_merges_push_runs():
+    steps = {step.get("name") for step in load("ci.yml")["jobs"]["guards"]["steps"]}
+    required = ci_required_steps()
+    assert required == {"guards": ("Tree-wide guards", "Live tests that read rust/ files")}
+    assert set(required["guards"]) <= steps
 
 
 @pytest.mark.parametrize("failed", ["Candidate / windows-latest", "Fixtures / ubuntu-latest",
@@ -579,7 +659,6 @@ def test_the_guards_job_still_runs_and_succeeds_when_its_steps_skip():
     workflow = load("ci.yml")
     guards = workflow["jobs"]["guards"]
     assert guards["if"] == "needs.scope.outputs.python == 'false'"
-    assert "batch_passed" not in guards["if"]
     steps = guards["steps"]
     assert steps[0]["name"] == GUARDS_MARKER
     assert steps[0]["if"] == f"${{{{ contains({PASSED}, 'guards') }}}}"
@@ -589,6 +668,45 @@ def test_the_guards_job_still_runs_and_succeeds_when_its_steps_skip():
     assert nightly["run"].split()[-2:] == ["--not-if-job-passed", "guards"]
 
 
-def test_a_failed_or_empty_scope_runs_every_guards_step():
-    for outputs in ({"batch_passed": ""}, {"batch_passed": "[]"}):
-        assert guards_steps_that_run([], outputs) == GUARDS_WORK
+@pytest.mark.parametrize("outputs", [{"batch_passed": ""}, {"batch_passed": "[]"}])
+def test_a_failed_or_empty_scope_runs_every_guards_step(outputs):
+    assert guards_steps_that_run([], outputs) == GUARDS_WORK
+
+
+SETUP = ["actions/checkout@v4", "actions/setup-python@v5", "Install (CPU torch first; tests.helpers imports torch)"]
+
+
+@pytest.mark.parametrize("outputs, expected", [
+    ({"docs": "docs", "rust_only": ""}, [*SETUP, "Documentation guards and readers"]),
+    ({"rust_only": ""}, [*SETUP, "Tree-wide guards"]),
+])
+def test_without_batch_proof_the_steps_keep_their_own_conditions(outputs, expected):
+    assert guards_steps_that_run([], outputs) == expected
+
+
+def set_push_env(monkeypatch, github):
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setattr(batch, "github_get", lambda token, api: github)
+    for name, value in {"GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_NAME": "push",
+                        "GITHUB_REF": "refs/heads/master", "GITHUB_SHA": MERGE}.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("argument", ["guards", "=Tree-wide guards", "guards=", ""])
+def test_a_malformed_required_step_skips_nothing(tmp_path, monkeypatch, capsys, argument):
+    set_push_env(monkeypatch, FakeGitHub(routes(ci_jobs())))
+    output = tmp_path / "out"
+    assert batch.main(["--workflow", CI, "--github-output", str(output), "--require-step", argument]) == 0
+    assert output.read_text(encoding="utf-8") == "passed=[]\n"
+    assert "running every job" in capsys.readouterr().out
+
+
+def test_main_passes_the_required_steps_through(tmp_path, monkeypatch):
+    set_push_env(monkeypatch, FakeGitHub(routes(ci_jobs(guards_steps=DOCS_ONLY_GUARDS))))
+    output = tmp_path / "out"
+    arguments = ["--workflow", CI, "--github-output", str(output)]
+    assert batch.main(arguments) == 0
+    assert "guards" in json.loads(output.read_text(encoding="utf-8").removeprefix("passed="))
+    output.unlink()
+    assert batch.main([*arguments, "--require-step", "guards=Tree-wide guards"]) == 0
+    assert "guards" not in json.loads(output.read_text(encoding="utf-8").removeprefix("passed="))

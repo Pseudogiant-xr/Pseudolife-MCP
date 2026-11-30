@@ -1048,9 +1048,15 @@ def test_the_artifact_builds_skip_only_on_scopes_builds_false():
         assert clause == str(builds).lower(), value
 
 
-@pytest.mark.parametrize("event", ["push", "pull_request", "merge_group", "schedule", "workflow_dispatch"])
-@pytest.mark.parametrize("parity_any", ["false", "true", "", None])
-@pytest.mark.parametrize("builds", ["false", "true", "", None])
+# Each case starts one pwsh: every value pair on a push, and the accepting
+# pair on every other event (the eval shard runs all of rust/ci).
+NO_BUILDS_CASES = ([("push", parity_any, builds) for parity_any in ("false", "true", "", None)
+                    for builds in ("false", "true", "", None)]
+                   + [(event, "false", "false") for event in ("pull_request", "merge_group", "schedule",
+                                                              "workflow_dispatch")])
+
+
+@pytest.mark.parametrize("event, parity_any, builds", NO_BUILDS_CASES)
 def test_only_a_push_with_no_pairs_and_no_builds_left_skips_the_candidate(event, parity_any, builds):
     # A master push whose merged batch passed every pair and all six builds
     # (parity_scope's builds=false, which needs parity_any=false) skips the
@@ -1063,16 +1069,19 @@ def test_only_a_push_with_no_pairs_and_no_builds_left_skips_the_candidate(event,
     accepted = event == "push" and parity_any == "false" and builds == "false"
     executed = run_verdict(needs, event)
     assert executed.returncode == (0 if accepted else 1), executed.stderr
-    # It never excuses a failed candidate or a skipped Rust job, and a
-    # passing parity-checks does not change the candidate's verdict.
-    needs["candidate"]["result"] = "failure"
-    assert run_verdict(needs, event).returncode == 1
+
+
+@pytest.mark.parametrize("change", ["candidate failure", "candidate cancelled", "rust skipped",
+                                    "parity-checks failure"])
+def test_the_no_builds_skip_never_excuses_anything_else(change):
+    # The accepting push outputs, with one other job not as the skip leaves it.
+    needs = {name: {"result": "success"} for name in GATE_NEEDS}
+    needs["scope"]["outputs"] = {"parity_any": "false", "builds": "false"}
     needs["candidate"]["result"] = "skipped"
-    needs["rust"]["result"] = "skipped"
-    assert run_verdict(needs, event).returncode == 1
-    needs["rust"]["result"] = "success"
-    needs["parity-checks"]["result"] = "success"
-    assert run_verdict(needs, event).returncode == (0 if accepted else 1)
+    needs["parity-checks"]["result"] = "skipped"
+    job, result = change.split()
+    needs[job]["result"] = result
+    assert run_gate(needs, "push").returncode == 1
 
 
 def test_a_failed_scope_never_excuses_a_skipped_candidate():

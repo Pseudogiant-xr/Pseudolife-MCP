@@ -115,8 +115,10 @@ Each change waits for hosted CI once, on its batch:
   reusable. Meanwhile `guards`, which runs exactly on such a push, runs
   every test that reads a `rust/` file, with a throwaway PostgreSQL
   (`tests/test_suite_classes.py` keeps that list complete); when the batch
-  passed `guards` on the same tree the job still runs and succeeds but
-  skips its steps, so the nightly still sees it. The
+  passed `guards` on the same tree, with its tree-wide and Rust-reader steps
+  run and passed (a docs-only batch runs only its documentation step, and
+  the push that merges it runs those two), the job still runs and succeeds
+  but skips its steps, so the nightly still sees it. The
   `test-lite-linux` lane, the whole suite on embedded PostgreSQL, left with
   the lite tier. The test files that exercised only the frozen package, and
   every run that selected them (`--include-frozen`, the weekly frozen

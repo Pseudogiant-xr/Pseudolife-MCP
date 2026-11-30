@@ -142,7 +142,12 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 ops/ci_batch_passed.py --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT"
+        # guards counts only when the batch ran the two steps a batch merge's
+        # push runs: a docs-only batch passes it through its documentation
+        # step alone, and docs_scope never takes a batch merge's push as docs.
+        run: >-
+          python3 ops/ci_batch_passed.py --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT"
+          --require-step "guards=Tree-wide guards" --require-step "guards=Live tests that read rust/ files"
 
       # A successful push on this exact SHA already covered the ordinary
       # lanes. Keep nightly-only evidence and its build prerequisites.
@@ -262,7 +267,9 @@ jobs:
       PSEUDOLIFE_TEST_DATABASE_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory_test
       PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
     # A master push whose merged batch passed this job on the same tree
-    # (ops/ci_batch_passed.py) runs none of its steps but still succeeds:
+    # (ops/ci_batch_passed.py, which counts it only when its "Tree-wide
+    # guards" and "Live tests that read rust/ files" steps passed too, the
+    # two a batch merge's push runs) runs none of its steps but still succeeds:
     # the nightly reads this job's success as "the push skipped the Python
     # lanes" (ops/ci_push_passed.py --not-if-job-passed guards), so a
     # job-level skip would let the nightly reuse a push that ran no lane.
