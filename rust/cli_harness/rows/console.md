@@ -266,7 +266,7 @@ recorded the oracle after issue #1497's fixes: Windows from this checkout (CPyth
 The browser cases start a process (the stand-in) and wait on its exit and a
 release file, so before the row's new cases join a required lane they need
 20 clean hosted `windows-latest` runs: the Rust workflow's `mode=stress`
-dispatch with `selection: row:console`.
+dispatch with `selection: golden-row:console`.
 
 Local evidence (2026-11-13, after issue #1497's fixes): Windows
 workstation, 166/166 live and golden and all 15 of its mutants caught

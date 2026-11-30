@@ -65,7 +65,7 @@ python rust/cli_harness --row maintainer_setup --candidate <native-binary>
 python rust/cli_harness --row maintainer_setup --golden --candidate <native-binary>
 ```
 
-Windows stress selections: `row:maintainer_setup` and
+Windows stress selections: `golden-row:maintainer_setup` and
 `cargo:pseudolife-stdio/lib::cli::maintainer::setup::system::tests::timeout_preserves_the_enable_link_and_reaps_its_child`
 (20 hosted runs each).
 

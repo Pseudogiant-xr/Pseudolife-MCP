@@ -50,4 +50,4 @@ The Linux native build and all 20 live cases passed, including restored-bank
 rebind and reservation replacement. Native Windows contract tests passed. A Python-free Rust image proof recovered
 and rebound a stopped bank while retaining pending mail; all 20 Windows live cases and all nine golden cases also passed. Hosted
 Windows stress remains pending.
-Windows stress selection: `row:coordination_recovery` (20 hosted runs).
+Windows stress selection: `golden-row:coordination_recovery` (20 hosted runs).

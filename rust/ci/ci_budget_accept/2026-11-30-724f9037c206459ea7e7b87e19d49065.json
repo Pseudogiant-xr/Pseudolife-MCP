@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate-harness",
+  "before": "10010eb37de862fc",
+  "fingerprint": "4d28002e304a369b",
+  "reason": "W148 merge forward over batch 3 (#2086): the merged condition is master's (with #2086's scope builds clause) minus the stress-mode clause, because a stress loop now builds in stress-candidate-harness on its own OS only. On every other event it evaluates and builds exactly as master's, so its measured minutes hold."
+}

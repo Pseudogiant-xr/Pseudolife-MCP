@@ -921,7 +921,10 @@ def test_artifact_is_from_this_run_and_executable_on_linux():
 
 def test_daemon_artifact_is_built_once_and_shared_with_graph():
     jobs = workflow()["jobs"]
-    builds = [step for job in jobs.values() for step in job.get("steps", [])
+    # A stress loop's copy of the build runs instead of it, never beside it
+    # (test_stress.py pins the copy equal).
+    builds = [step for name, job in jobs.items() if not name.startswith("stress-")
+              for step in job.get("steps", [])
               if "cargo build" in step.get("run", "") and
               "-p pseudolife-daemon" in step["run"]]
     assert len(builds) == 1
@@ -1066,12 +1069,13 @@ def test_the_artifact_builds_skip_only_on_scopes_builds_false():
     for job_id in BUILD_JOBS:
         assert jobs[job_id]["if"].endswith(" && needs.scope.outputs.builds != 'false' }}"), job_id
         assert jobs[job_id]["if"].count("needs.scope.outputs.builds") == 1, job_id
-    # The parity jobs, the pool and the stress loop read the builds' results,
-    # so they skip with them; nothing else on a push needs them.
+    # The parity jobs and the pool read the builds' results, so they skip
+    # with them; nothing else on a push needs them (a stress loop builds its
+    # own candidates in its stress-candidate jobs).
     readers = {job_id for job_id, job in jobs.items()
                if set(BUILD_JOBS) & set([job.get("needs")] if isinstance(job.get("needs"), str)
                                         else job.get("needs", []))}
-    assert readers == {"parity-pool", "parity-checks", "parity-selfhosted", "parity", "parity-windows", "stress"}
+    assert readers == {"parity-pool", "parity-checks", "parity-selfhosted", "parity", "parity-windows"}
     for value, builds in (("false", False), ("true", True), ("", True)):
         clause = github_expression("needs.scope.outputs.builds != 'false'",
                                    {"needs.scope.outputs.builds": value})
@@ -1642,14 +1646,14 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     gated = ("${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') "
              "&& (github.event_name != 'workflow_dispatch' || %s) "
              "&& needs.scope.outputs.rust != 'false'%s }}")
-    # The candidate build also serves a stress loop; the rest is ordinary CI.
-    # Only the candidate build (and through it the parity matrix) leaves an
+    # All of them are ordinary CI: a stress loop builds the candidates it
+    # opens in its own stress-candidate jobs. Only the candidate build (and through it the parity matrix) leaves an
     # ordinary pull request; the Rust job and the image job's static steps
     # are its fast lanes (the image build and run wait for the batch).
     # The image check also leaves a master push whose merged batch passed it
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
-                             ("candidate", "(inputs.mode == 'ci' || inputs.mode == 'stress')",
+                             ("candidate", "inputs.mode == 'ci'",
                               " && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false'"),
                              ("daemon-image", "inputs.mode == 'ci'",
                               " && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), "
