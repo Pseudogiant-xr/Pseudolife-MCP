@@ -20,12 +20,6 @@ on:
         options: [ci, stress]
         default: ci
         required: true
-      # evals/rust_port/oracle_selection.py binds a master stress dispatch's
-      # oracle to this commit (an oracle-dependent selection fails without it).
-      frozen_head:
-        description: 'Stress on master only: full reviewed commit ID, equal to the dispatched checkout head'
-        type: string
-        required: false
       # A machine's trial (docs/specs/2026-10-19-self-hosted-parity-lane.md):
       # its runner is online but the watcher keeps it out of the variable, so
       # nightlies never route to it until one dispatched run has passed there.
@@ -33,13 +27,13 @@ on:
         description: 'ci only: the self-hosted machines this run uses, as JSON such as ["windows"], instead of PARITY_SELFHOSTED_RUNNERS'
         type: string
         required: false
-      # Stress (rust/ci/stress.py): before a new live parity row or a
-      # timing-sensitive test joins a required lane, it must pass 20 clean
+      # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
+      # required lane, it must pass 20 clean
       # hosted windows-latest runs (CLAUDE.md). Each iteration is its own
       # job on a fresh runner, reusing this run's candidate build; a cargo
       # selection's test binaries are built once, by stress-build.
       selection:
-        description: 'Stress only: row:<row>[/<case>], scenario:<run.py scenario>, cargo:<package>/[bin/]<test binary>[::<test>] (space-separated), or pytest node ids'
+        description: 'Stress only: cargo:<package>/[bin/]<test binary>[::<test>] (space-separated), or pytest node ids'
         type: string
         required: false
       iterations:
@@ -245,8 +239,8 @@ jobs:
     # Nextest 9.6, no-default 7.4 and override builds 11.9 min, while master
     # run 41699732205 at the same code took 11.8, 8.7 and 15.9 min and was
     # cancelled at the 45-minute limit inside the override builds.
-    # Ordinary PRs may also replay touched goldens before batching; batches
-    # keep their existing separate parity jobs.
+    # Ordinary PRs may also replay touched goldens before batching, on
+    # Linux only; batches keep their existing separate parity jobs.
     # 2026-11-14: the override step's limit went from 20 to 35 (see it),
     # so each job limit is where that step starts plus 35, plus a margin.
     # Hosted Windows reached it 34.5 min in on batch run 43418298157 (job
@@ -264,6 +258,8 @@ jobs:
     # 2026-11-29: Windows no longer runs the override step, and both OSes
     # run the no-default passes on the shim only; the limits stay until
     # runs of the shorter job are measured.
+    # 2026-11-30: the override step left the job and the no-default Nextest
+    # runs only the board tests; the limits still stay until measured.
     timeout-minutes: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && (matrix.os == 'windows-latest' && 127 || 100) || (matrix.os == 'windows-latest' && 101 || 75) }}
     defaults:
       run:
@@ -295,9 +291,18 @@ jobs:
           "PSEUDOLIFE_MCP_PYTHON=$selectedPython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install the Python SDK fixture dependency
         run: python -m pip install "mcp==2.2.0"
+      # Linux only since 30 November 2026 (maintainer ruling): an ordinary
+      # PR replays no golden on Windows, where the replay and its setup took
+      # 17.4 hosted minutes on #2076's run 46256278905 (job 141325572914:
+      # replay 14.92, candidate build 1.35, runtime 0.6, wheel cache 0.48)
+      # and only ever caught stale Windows recordings. Every step below that
+      # reads these outputs skips on Windows with it; "Replay touched PR
+      # goldens" stays in both jobs, skipped there, because ops/integrate.py
+      # admits a member on that step in each. The batch's parity matrix
+      # replays each row its diff reaches on both systems.
       - name: Select ordinary PR parity prechecks
         id: precheck
-        if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'
         working-directory: .
         shell: pwsh
         run: |
@@ -321,7 +326,7 @@ jobs:
         run: |
           python -m pip install pytest pyyaml "psycopg[binary]" psutil httpx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_w2e_recall_llm.py rust/daemon/harness/test_real_bank_timer_env.py rust/cli_harness/test_native_runtime_contract.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_shadow_compare.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_w2d_trace_compare.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
+          python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_w2e_recall_llm.py rust/daemon/harness/test_real_bank_timer_env.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_shadow_compare.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_w2d_trace_compare.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/producer_census.py --ci-check
           exit $LASTEXITCODE
@@ -434,8 +439,8 @@ jobs:
       # an earlier lint said; none continues on error, so the job still
       # fails when any of them does. Nextest runs the `ci` profile
       # (rust/.config/nextest.toml), which does not fail fast. The goldens
-      # replay, the DLL import check and the override builds keep the
-      # default and are skipped after any failure.
+      # replay and the DLL import check keep the default and are skipped
+      # after any failure.
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check all targets
@@ -580,51 +585,25 @@ jobs:
       - name: Clippy without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
         run: cargo clippy --locked --all-targets --no-default-features -p pseudolife-stdio -j 4 -- -D warnings
+      # Only the board code changes with codex-delivery: every cfg site sits
+      # in src/board.rs and src/board/adapter.rs (30 November 2026), so this
+      # pass runs the board module's unit tests and every tests/board_*.rs
+      # binary, which drive that code through Board::attach_options (the
+      # feature-off contract is tests/board_without_delivery.rs, named on
+      # its own as well so that a missing contract fails the step). The
+      # whole-shim pass re-ran about 2,900 tests that do not change with the
+      # feature, 9.52 Windows and 7.07 Linux minutes on #2076's run
+      # 46256278905. The check and Clippy above still cover every target.
       - name: Nextest without default features
         if: ${{ !cancelled() && steps.check_no_default.outcome == 'success' }}
-        run: cargo nextest run --locked --all-targets --no-default-features -p pseudolife-stdio --profile ci -j 4
-
-      - name: Daemon override build configurations
-        # The loopback bind override is compiled in only under
-        # cfg!(all(feature = "mutants", debug_assertions)), with no OS
-        # branch (rust/daemon/src/mutants.rs), so Linux alone asserts that a
-        # debug build and a --release --features mutants build both refuse
-        # it; Windows still type-checks --features harness,mutants (a debug
-        # cargo check) in "Check write-path harness targets", and builds the
-        # daemon in release only in a full run's candidate jobs, so a
-        # release-only Windows compile error in an ordinary pull request now
-        # first shows in its batch. On hosted Windows this step was 17.4
-        # of the 58.7 minutes of batch run 46218574602 (job 141208151269);
-        # it rebuilt the daemon twice. The mutants dev build it also made
-        # had no consumer since the debug bind fixture left CI on
-        # 16 November 2026, and was dropped on 29 November 2026.
-        if: runner.os == 'Linux'
-        working-directory: ${{ github.workspace }}
-        # Hosted Linux, every attempt of the 881 rust.yml runs created
-        # 2026-11-16..29: 632 runs of this step, 621 successful (11
-        # cancelled before 7 min), median 7.6, slowest 11.4 min (run
-        # 43793383944, job 133056837298), each with the mutants dev build
-        # (0.8 min on 46218574602, beside debug test 1.1, release test 6.9).
-        # 20 is 75% over the slowest; no cold-cache Linux run was isolated.
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          # Each build's output is printed only once it finishes; these lines
-          # show which one was running if the step times out.
-          $env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'
-          $daemonDefaultLog = Join-Path $env:RUNNER_TEMP 'daemon-default-override.log'
-          Write-Host "$(Get-Date -Format o) debug override test: start"
-          cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked -p pseudolife-daemon -j 3 mutants::tests::loopback_bind_override_is_absent_from_production_build -- --exact *> $daemonDefaultLog
-          $result = $LASTEXITCODE
-          Get-Content $daemonDefaultLog
-          if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog -Pattern 'test result: ok\. 1 passed;')) { exit 1 }
-          $daemonReleaseLog = Join-Path $env:RUNNER_TEMP 'daemon-release-override.log'
-          Write-Host "$(Get-Date -Format o) release override test: start"
-          cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked --release --features mutants -p pseudolife-daemon -j 3 mutants::tests::loopback_bind_override_is_absent_from_production_build -- --exact *> $daemonReleaseLog
-          $result = $LASTEXITCODE
-          Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND
-          Get-Content $daemonReleaseLog
-          if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonReleaseLog -Pattern 'test result: ok\. 1 passed;')) { exit 1 }
+        run: cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' --test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail
+      # The loopback bind override's absence from production builds is
+      # asserted at the bind decision itself: daemon/tests/security_startup.rs
+      # under Nextest above (a debug build, both OSes) and the release-artifact
+      # test in the batch's cli-store shard (both release binaries). The
+      # "Daemon override build configurations" step that rebuilt the daemon
+      # twice to run a unit test with the switch set left on 30 November 2026
+      # (6.45 of Linux's 41.85 minutes on #2076's run 46256278905).
 
   fixtures:
     # The daemon storage test executable the cli-startup shard runs schema
@@ -1358,6 +1337,9 @@ jobs:
           $mutants = (Resolve-Path (Join-Path 'rust/target/release' $mutantName)).Path
           $env:PL_SECURITY_DEFAULT_BIN = $candidate
           $env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants
+          # The release-artifact cases fail here instead of skipping: they
+          # are the only release-build check of the loopback bind override.
+          $env:PL_SECURITY_RELEASE_REQUIRED = '1'
           python -m pytest -q rust/daemon/harness/test_security_cases.py rust/daemon/harness/test_principals_settle.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-security-admission-parity.xml')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/daemon/harness/run.py golden --rust-bin $candidate --only security-open security-closed security-encodings security-encoding-priority security-terminal-byte --out (Join-Path $env:RUNNER_TEMP 'daemon-security-golden.json')
@@ -1571,11 +1553,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # An ordinary pull request (any head branch but integrate/*) runs only
+      # this step and the contract tests, which build no image and run
+      # nowhere else; its batch, master
+      # pushes, the nightly and manual CI build and run the image. Over the
+      # 600 rust.yml runs of 19-30 November 2026 (every attempt), no image
+      # job failed: 242 ordinary-PR builds took a median 9.3 minutes, a job
+      # whose build was skipped 0.52. Only a successful scope job defers: a
+      # failed one may still publish `full`, and then the image is built.
       - name: Select changed image inputs
         id: image-inputs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: python rust/daemon/container_inputs.py --base "$BASE_SHA" --head "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+          ORDINARY_PR: ${{ github.event_name == 'pull_request' && needs.scope.outputs.full == 'false' && needs.scope.result == 'success' }}
+        run: python rust/daemon/container_inputs.py --base "$BASE_SHA" --head "$GITHUB_SHA" --ordinary-pr "$ORDINARY_PR" --github-output "$GITHUB_OUTPUT"
       - name: Check the opt-in container contract
         run: python rust/daemon/test_container.py
       - name: Build the CPU image without publishing
@@ -1711,23 +1702,8 @@ jobs:
       # true for a cargo selection whose tests need a disposable PostgreSQL
       # (stress.py CARGO_DATABASE_PROFILES); the other kinds always get one.
       postgres: ${{ steps.plan.outputs.postgres }}
-      oracle_base: ${{ steps.oracle.outputs.oracle_base }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Freeze the branch-stress oracle base
-        id: oracle
-        # Actions string comparisons ignore case; Git branch refs do not.
-        shell: python
-        run: |
-          import os
-          import subprocess
-          if os.environ["GITHUB_REF"] != "refs/heads/master":
-              base = subprocess.check_output(
-                  ["git", "rev-parse", "--verify", "refs/remotes/origin/master^{commit}"], text=True).strip()
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                  output.write(f"oracle_base={base}\n")
       - name: Check the selection and list the iterations
         id: plan
         env:
@@ -1908,20 +1884,6 @@ jobs:
         with:
           name: stress-tests-${{ runner.os }}
           path: ${{ runner.temp }}/stress-tests
-      # Best effort for selections that do not consume the event oracle.
-      # Branch stress freezes the merge base with master. Oracle-dependent
-      # selections still fail if binding fails, including an unaccepted
-      # production source pin. Stress is a manual dispatch; no pull request,
-      # batch, push or scheduled run starts it.
-      - name: Bind the event-selected Python oracle when the dispatch has one
-        continue-on-error: true
-        shell: pwsh
-        env:
-          GITHUB_REF: ${{ github.ref }}
-          PSEUDOLIFE_PORT_DISPATCH_BASE: ${{ needs.stress-plan.outputs.oracle_base }}
-        run: |
-          python -m evals.rust_port.oracle_selection --out (Join-Path $env:RUNNER_TEMP 'oracle-selection.json') --github-env $env:GITHUB_ENV
-          exit $LASTEXITCODE
       # The Rust job's Nextest step points cli_version_contract at the
       # checkout's pyproject.toml; a cargo iteration does the same.
       - name: Point the Rust identity contract at the checkout's package metadata

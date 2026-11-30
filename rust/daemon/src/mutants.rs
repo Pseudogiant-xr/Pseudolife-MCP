@@ -30,7 +30,9 @@ pub fn supports_loopback_bind_fixture() -> bool {
 mod tests {
     #[test]
     fn loopback_bind_override_is_absent_from_production_build() {
-        // CI also runs this with the fixture environment switch set to 1.
+        // Without the switch this only reads the build's gate; the bind
+        // decision itself is checked with the switch set by
+        // tests/security_startup.rs and the harness's release-artifact test.
         assert!(!super::loopback_bind_fixture());
     }
 }

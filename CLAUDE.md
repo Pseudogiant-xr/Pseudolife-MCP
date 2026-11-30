@@ -93,8 +93,8 @@ each exists because it was violated at least once.
     replay them and no PR, batch, push or nightly job compares against a
     live Python oracle, so a change that moves a golden on purpose updates
     it in the same PR and says so (read `rust/cli_harness/README.md`
-    "Goldens after the freeze" first, because `--record` still records the
-    frozen Python).
+    "Goldens after the freeze" first, because `--record-candidate` records
+    only this platform's golden).
 
 ## Install and update experience
 
@@ -227,17 +227,17 @@ touched, with no retrofit sweep.
   module-level state,
   conftest, suite admission or an imported helper, or their cross-file
   effect is uncertain.
-- **An integration batch** runs `python ops/integrate.py suite`, `harness`
-  and `shim-tests` on its head before `open` pushes it (`build` prints each
-  and handles `cargo check`), because that costs less than one CI run and
-  the suite never collects `rust/`.
+- **An integration batch** runs `python ops/integrate.py suite` and
+  `harness` on its head before `open` pushes it (`build` prints each and
+  handles `cargo check`), because that costs less than one CI run and the
+  suite never collects `rust/`.
 - Nothing is fixed inside a batch except the generated census commit (a
   conflicting member or a red batch's culprit is dropped with a comment,
   and a census-only conflict is regenerated and a compatible budget-only
   one normalized, not a drop), and it merges with a merge commit, never
   squash, so GitHub marks its members merged.
 - **A batch built again after a drop** (`build --after-drop`) skips the
-  suite, harness and shim-tests gates, never the compile check, under the
+  suite and harness gates, never the compile check, under the
   conditions of `docs/dev/merge-batches.md` "After a drop" (read before
   using it).
 - **The next batch may be built and gated on an open batch's head**, and
@@ -339,7 +339,7 @@ touched, with no retrofit sweep.
 - **Never the live bank:** every dev machine tests against its own test
   PostgreSQL, never the live bank's server or the Windows host's bench.
 - One full suite per machine under its own lock and `full-suite@<name>`
-  lease, two heavy runs (suite, `harness` or `shim-tests`) per hypervisor,
+  lease, two heavy runs (suite or `harness`) per hypervisor,
   never three, and your board status says which you hold.
 - **A Windows-only hosted CI failure gets one rerun** on the current merge
   ref naming the test and its flake issue (open one if none exists), unless

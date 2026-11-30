@@ -39,7 +39,6 @@
         "test_audit_no_bank_reference_is_the_frozen_diagnostic",
         "test_audit_projected_redaction_accepts_only_the_analyze_instrument",
         "test_audit_redaction_prefix_references_refuse_a_changed_seed",
-        "test_audit_redaction_diagnostics_match_frozen_source_by_ast",
         "test_audit_file_references_are_frozen_and_registered",
         "test_audit_file_reference_resolves_the_supplied_archive_head",
         "test_audit_file_reference_streams_match_shared_goldens"
@@ -85,9 +84,7 @@
         "test_python_image_retains_the_oracle_helper_command",
         "test_write_keeps_unrelated_values_and_original_backup",
         "test_restart_failure_does_not_discard_the_saved_name",
-        "test_native_image_harness_seam_executes_the_real_oracle",
-        "test_setup_rejects_invalid_retained_rate_limit_before_backup",
-        "test_invalid_rate_limit_harness_case_uses_the_real_oracle"
+        "test_setup_rejects_invalid_retained_rate_limit_before_backup"
       ]
     },
     "rust/cli_harness/test_maintainer_setup_terminal.py": {

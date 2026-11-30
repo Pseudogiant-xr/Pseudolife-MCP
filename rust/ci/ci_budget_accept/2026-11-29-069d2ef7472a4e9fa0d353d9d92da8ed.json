@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "f54724cb6e0084ef",
+  "fingerprint": "a6261cc237acc1ff",
+  "reason": "W142 merged forward over #2076/#2077/#2078: the rust job differs from master's only by dropping rust/cli_harness/test_native_runtime_contract.py (a binary-free comparison with the frozen Python source) from the 'Check port inventories and producer census' pytest step; no step, setup or runner is added, so master's accepted minutes are an upper bound"
+}

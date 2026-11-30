@@ -146,6 +146,28 @@ class ContainerTests(unittest.TestCase):
         self.assertFalse(gate.needs_image(["README.md", "docs/guide/configuration.md",
                                           "pseudolife_memory/service.py", "frontend/src/main.ts"]))
 
+    def test_ordinary_pull_requests_leave_the_image_build_to_their_batch(self):
+        gate = load("container_inputs")
+        self.assertFalse(gate.builds_image(True, "true"))
+        for value in ("false", "", "True", "1"):
+            with self.subTest(ordinary_pr=value):
+                self.assertTrue(gate.builds_image(True, value))
+        for value in ("true", "false", ""):
+            with self.subTest(changed=False, ordinary_pr=value):
+                self.assertFalse(gate.builds_image(False, value))
+        script = Path(__file__).with_name("container_inputs.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            for flag, needed in ((["--ordinary-pr", "true"], "false"),
+                                 (["--ordinary-pr", "false"], "true"), ([], "true")):
+                with self.subTest(flag=flag):
+                    output = Path(tmp) / ("out-" + "-".join(flag or ["none"]))
+                    printed = subprocess.run([sys.executable, str(script), "--base", "", *flag,
+                                              "--github-output", str(output)],
+                                             capture_output=True, text=True, check=True).stdout
+                    self.assertEqual(output.read_text(encoding="utf-8"), "needed=" + needed + "\n")
+                    self.assertIn("Rust daemon image inputs changed: true", printed)
+                    self.assertEqual("built and run on its batch" in printed, needed == "false")
+
     def test_image_ships_the_native_operator_cli(self):
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         self.assertIn("--bin pseudolife-stdio", dockerfile)

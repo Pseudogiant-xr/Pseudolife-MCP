@@ -59,28 +59,6 @@ def test_transport_export_requires_owner_only_permissions(tmp_path):
     case.after(arm, {"exit": 0})
 
 
-def test_live_reference_runs_only_the_candidate(monkeypatch, tmp_path):
-    calls = []
-
-    def reference(home):
-        calls.append(("reference", home))
-        return {"exit": 0, "stdout": "", "stderr": ""}
-
-    def run_arm(case, target, home):
-        assert target.name == "rust", "the live reference launched the Python arm"
-        calls.append(("rust", home))
-        return {"exit": 1, "stdout": "", "stderr": ""}
-
-    monkeypatch.setattr(core, "_home_root", lambda: tmp_path / "case")
-    monkeypatch.setattr(core, "run_arm", run_arm)
-    case = core.Case("reference", [])
-    case.reference = reference
-    expected, actual = core.run_case(case, core.Target("python", []), core.Target("rust", []))
-
-    assert calls == [("reference", tmp_path / "case/h"), ("rust", tmp_path / "case/h")]
-    assert expected["exit"] == 0 and actual["exit"] == 1
-
-
 @pytest.mark.skipif(core.WINDOWS, reason="POSIX permission bits")
 @pytest.mark.parametrize(("mask", "directory", "file_mode"), [
     (0o002, "0o775", "0o664"),

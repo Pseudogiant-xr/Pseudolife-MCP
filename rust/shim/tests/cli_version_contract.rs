@@ -100,7 +100,7 @@ fn assert_output(output: Output, expected: &str) {
 #[test]
 fn crate_version_matches_the_pinned_python_package() {
     let root = std::env::var_os("PSEUDOLIFE_PORT_ORACLE_ROOT")
-        .expect("prepare pinned metadata with evals.rust_port.phase1_oracle --metadata-only");
+        .expect("set PSEUDOLIFE_PORT_ORACLE_ROOT to a checkout holding pyproject.toml");
     let metadata = fs::read_to_string(Path::new(&root).join("pyproject.toml")).unwrap();
     let version = metadata
         .lines()

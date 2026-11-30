@@ -217,6 +217,37 @@ fn a_token_map_naming_only_reserved_principals_refuses_to_start() {
 }
 
 #[test]
+fn the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone() {
+    // The harness's loopback bind fixture (src/mutants.rs) moves the
+    // listener to 127.0.0.1 only in a debug build with the mutants feature.
+    // Every other build must bind the configured host even with the switch
+    // set, which the listener step's message shows: it names the host after
+    // the override decision, while the trust-bind line names it before.
+    let fixture = cfg!(all(feature = "mutants", debug_assertions));
+    let (want, never) = if fixture {
+        ("127.0.0.1", "0.0.0.0")
+    } else {
+        ("0.0.0.0", "127.0.0.1")
+    };
+    let err = admitted(
+        "loopback switch on a trusted wildcard",
+        &[
+            ("PSEUDOLIFE_MCP_HOST", "0.0.0.0"),
+            ("PSEUDOLIFE_MCP_TRUST_BIND", "1"),
+            ("PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND", "1"),
+        ],
+    );
+    assert!(
+        err.contains(&format!("bind {want}:70000: port out of range")),
+        "fixture build {fixture}: want the listener on {want}: {err}"
+    );
+    assert!(
+        !err.contains(&format!("bind {never}:70000")),
+        "fixture build {fixture}: the listener moved to {never}: {err}"
+    );
+}
+
+#[test]
 fn an_unparsable_token_map_cannot_open_a_trusted_wildcard_bind() {
     // The map guard runs before the bind guard, so even the trust opt-in
     // does not turn a broken map into an open daemon.

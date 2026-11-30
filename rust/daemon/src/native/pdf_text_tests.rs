@@ -201,6 +201,6 @@ fn the_goldens_cover_exactly_the_corpus() {
     on_disk.sort();
     assert_eq!(
         on_disk, in_golden,
-        "regenerate goldens/pdf_text.json with harness/gen_pdf_goldens.py"
+        "goldens/pdf_text.json must list every corpus file: update it with the corpus"
     );
 }

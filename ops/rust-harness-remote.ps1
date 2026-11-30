@@ -1,6 +1,6 @@
 # The far half of `python ops/integrate.py harness`: a batch's Rust harness
 # Python tests (integrate.py RUST_HARNESS) on the dev machine that
-# rust-check.remote names (docs/dev/dev-machines.md, "Batch harness and shim tests").
+# rust-check.remote names (docs/dev/dev-machines.md, "Batch harness").
 #
 # As for ops/rust-check-remote.ps1, the script arrives on ssh's stdin behind
 # a short bootstrap, followed by a git bundle of the batch, so nothing is

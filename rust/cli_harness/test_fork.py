@@ -15,17 +15,16 @@ def test_fork_refuses_inherited_harness_state(seeded):
 import atexit
 import json
 import os
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from rust.cli_harness import core
-from rust.cli_harness.rows import _bank, _daemon, audit, backup, invite, maintainer, transfer
+from rust.cli_harness.rows import _bank, audit, backup, invite, maintainer, transfer
 from rust.daemon.harness import pgdisposable as pg
 from tests import test_transfer_cli
 
 # All database effects are mocked; do not clean up a synthetic seeded bank.
 for cleanup in (backup._drop_source, invite._drop_all, maintainer._drop_all,
-                audit._drop_all, _daemon._shutdown_all):
+                audit._drop_all):
     atexit.unregister(cleanup)
 seeded = __SEEDED__
 cli_name = backup.DB
@@ -63,10 +62,6 @@ with patch.object(_bank, "_login", return_value=("pseudolife_test", "fixture")),
     labels = dict(_bank.NAMES.labels)
     # A cached Case can carry a DSN without calling a row accessor again.
     case = core.Case("fork", [], env={"PSEUDOLIFE_MCP_DATABASE_URL": parent_dsn})
-    factory = _daemon.shared("fork")
-    _daemon._POOL["fork_python"] = SimpleNamespace(settle=lambda: None, shutdown=lambda: None)
-    daemon = _daemon.RealDaemon.__new__(_daemon.RealDaemon)
-    daemon.proc = SimpleNamespace(poll=lambda: None, terminate=no_database)
     with patch.object(_bank, "create", side_effect=no_database), \
          patch.object(_bank, "_connect", side_effect=no_database), \
          patch.object(pg.psycopg, "connect", side_effect=no_database):
@@ -85,9 +80,6 @@ with patch.object(_bank, "_login", return_value=("pseudolife_test", "fixture")),
                 "invite": lambda: invite.ensure("noschema"),
                 "maintainer": lambda: maintainer.ensure("notables"),
                 "audit": lambda: audit.export_bytes("rich"),
-                "daemon cache": lambda: factory("python"),
-                "daemon settle": daemon.settle,
-                "daemon shutdown": daemon.shutdown,
                 "cached case": lambda: core.run_arm(case, None, None),
                 "daemon name": lambda: pg.name(pg.PREFIX + "child"),
                 "daemon dsn": lambda: pg.dsn(daemon_name),
@@ -113,7 +105,6 @@ with patch.object(_bank, "_login", return_value=("pseudolife_test", "fixture")),
     assert _bank.NAMES.labels == labels
     assert pg.NAMES.owns(daemon_name)
     backup._CREATED = False
-    _daemon._POOL.clear()
 '''
     result = subprocess.run([sys.executable, "-c", script.replace("__SEEDED__", repr(seeded))],
                             capture_output=True, text=True, timeout=30)

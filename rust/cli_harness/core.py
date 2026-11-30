@@ -1,10 +1,10 @@
-"""Differential runner: one case, two arms, one comparison.
+"""Golden runner: one case, the candidate's run, one comparison.
 
-Each arm runs in the same disposable home path, reset between arms, with a
+The candidate runs in a disposable home path, reset between cases, with a
 minimal allowlisted environment: no live token, daemon URL, digest directory
-or lock directory from the caller can leak in. The Python arm runs the oracle
-checkout's ``pseudolife_memory.cli``; the Rust arm runs the candidate binary.
-An observation is the exit code, both raw streams, every file under the home
+or lock directory from the caller can leak in. The goldens were recorded the
+same way, first from the frozen Python oracle and since the freeze from the
+candidate (``--record-candidate``). An observation is the exit code, both raw streams, every file under the home
 (bytes, or a typed marker for directories and links), the HTTP requests a
 fixture daemon received and any database rows a case dumps. Comparison is
 exact except for the named rules a case opts into (``normalize.py``).
@@ -85,12 +85,12 @@ class Case:
     stderr_closed: bool = False  # the arm's stderr is a pipe whose reader closed
     daemon: Callable[[], Any] | None = None
     skip_if: Callable[[], bool] | None = None  # e.g. root makes a chmod case vacuous
-    # Needs real oracle daemons on disposable banks: live local acceptance
-    # only, never golden replay (the candidate still needs the oracle daemon).
+    # Needed real oracle daemons on disposable banks: it ran only live, beside
+    # the retired Python oracle, so golden replay leaves it out.
     bank: bool = False
     # False: the observation shows state the row seeds afresh in every harness
-    # process (wall-clock stamps, random codes), so the case runs live only;
-    # --record and --golden leave it out. The row's .md names the reason.
+    # process (wall-clock stamps, random codes), so the case ran live only;
+    # --golden and --record-candidate leave it out. The row's .md names the reason.
     golden: bool = True
     # The case exists to show both arms succeed (a trickle, an https daemon):
     # an arm with empty stdout makes the case differ instead of matching
@@ -103,9 +103,9 @@ class Case:
     programs: tuple[str, ...] = ()
     real_programs: tuple[str, ...] = ()
     note: str = ""
-    # A live case can build its expected observation from the case inputs
-    # and fixed rules. It runs before the candidate and receives no output
-    # from it. Recording and golden replay run their arms directly.
+    # The expected observation built from the case inputs and fixed rules
+    # alone, which replaced the oracle for the live comparison; the row's
+    # own tests compare it with the candidate. Golden replay never reads it.
     reference: Callable[[Path], dict] | None = None
 
     def runs_here(self) -> bool:
@@ -119,30 +119,6 @@ class Target:
     name: str
     command: list[str]
     env: dict[str, str] = dataclasses.field(default_factory=dict)
-
-
-_NO_PYCACHE: str | None = None
-
-
-def _empty_pycache_prefix() -> str:
-    """An empty directory for ``PYTHONPYCACHEPREFIX``: CPython then looks for
-    bytecode only there, never in the source tree's ``__pycache__``, so a
-    stale cache whose header matches its source cannot run in place of the
-    source. With ``PYTHONDONTWRITEBYTECODE`` nothing is written to it."""
-    global _NO_PYCACHE
-    if _NO_PYCACHE is None:
-        import atexit  # noqa: PLC0415
-        _NO_PYCACHE = tempfile.mkdtemp(prefix="cli-harness-no-pycache-")
-        atexit.register(shutil.rmtree, _NO_PYCACHE, True)
-    return _NO_PYCACHE
-
-
-def python_target(python: str, source: Path) -> Target:
-    # -P keeps the arm's cwd off sys.path; PYTHONPATH selects the oracle source.
-    return Target("python", [python, "-P", "-m", "pseudolife_memory.cli"],
-                  {"PYTHONPATH": str(source), "PYTHONIOENCODING": "utf-8",
-                   "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1",
-                   "PYTHONPYCACHEPREFIX": _empty_pycache_prefix()})
 
 
 def rust_target(binary: Path) -> Target:
@@ -385,8 +361,7 @@ def run_arm(case: Case, target: Target, home: Path) -> dict:
             # On the empty home, before setup: whatever resolves now lies
             # outside the home, whatever setup installs later.
             checked = _environment(case, arm, target)
-            python = target.command[0] if target.name == "python" else sys.executable
-            check_programs(case, checked, arm.cwd, home, python)
+            check_programs(case, checked, arm.cwd, home, sys.executable)
         if case.setup:
             case.setup(arm)
         env = _environment(case, arm, target)
@@ -497,25 +472,6 @@ def decode(observation: dict, field: str) -> bytes:
 def _home_root() -> Path:
     # Default TEMP on purpose: owner-only credential checks need its ACLs.
     return Path(tempfile.gettempdir()) / f"pl-cli-diff-{os.getpid()}"
-
-
-def run_case(case: Case, oracle: Target, candidate: Target) -> tuple[dict, dict]:
-    root = _home_root()
-    home = root / "h"
-    finished = False
-    try:
-        expected = case.reference(home) if case.reference is not None else run_arm(case, oracle, home)
-        rust = run_arm(case, candidate, home)
-        finished = True
-    finally:
-        if root.exists():
-            try:
-                _remove(root)
-            except OSError:
-                # Never let teardown replace the case's own failure.
-                if finished:
-                    raise
-    return expected, rust
 
 
 def describe(observation: dict) -> dict:

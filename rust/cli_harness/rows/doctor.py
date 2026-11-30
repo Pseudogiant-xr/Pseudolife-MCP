@@ -6,24 +6,19 @@ and ``doctor --host codex|claude-code|claude-desktop|generic``, with
 ``--timeout SECONDS`` and ``--agent-state FILE``. A nonempty
 ``--disposable-proof`` uses the live acceptance cell in test_doctor_proof.py.
 
-Each case runs against the stdlib fixture daemon below, bound to
-one loopback port for both arms, so the daemon URL, the shim's handshake
-cache name and every request line agree. The daemon reports each arm's own
-package version unless a case says otherwise: the oracle's version comes
-from its interpreter's installed metadata and the candidate's from Cargo,
-and the four interpreter identity fields differ by construction (declared
-substitution ``doctor-runtime-identity``).
+Each case runs against the stdlib fixture daemon below, bound to one
+loopback port, so the daemon URL, the shim's handshake cache name and every
+request line agree with the golden. The daemon reports the candidate's Cargo
+version unless a case says otherwise, and the four interpreter identity
+fields are tokens (declared substitution ``doctor-runtime-identity``), as in
+the goldens first recorded from the Python oracle.
 """
 
 from __future__ import annotations
 
-import functools
-import importlib.metadata
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -43,42 +38,14 @@ RULES = ("doctor-runtime-identity", "doctor-context-nonce", "shim-handshake-cach
          "python-proactor-self-pipe-abort")
 
 
-def oracle_python() -> str:
-    """The oracle interpreter the runner launches (``--oracle-python``)."""
-    from . import _daemon  # noqa: PLC0415
-    return _daemon.ORACLE.get("python") or sys.executable
-
-
-def oracle_source() -> Path:
-    """The oracle checkout the runner puts on the oracle's PYTHONPATH."""
-    return producers._SOURCE or RUST.parent
-
-
-@functools.lru_cache(maxsize=None)
-def oracle_version(python: str | None = None) -> str:
-    """``importlib.metadata.version("pseudolife-mcp")`` as the oracle arm
-    sees it: ``python`` (default: the oracle interpreter) with the oracle
-    source on its path, under the harness's isolated home."""
-    python = python or oracle_python()
-    target = core.python_target(python, oracle_source())
-    scratch = core._home_root().with_name(core._home_root().name + "-version")
-    core._reset(scratch)
-    try:
-        arm = core.Arm("python", scratch, scratch)
-        env = core._environment(Case("version", []), arm, target)
-        result = subprocess.run(
-            [python, "-P", "-c",
-             "import importlib.metadata as m; print(m.version('pseudolife-mcp'))"],
-            env=env, cwd=scratch, capture_output=True, text=True, timeout=60)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"oracle version probe failed: {result.stderr[-400:]}")
-    return result.stdout.strip()
+def codex_stand_in() -> str:
+    """The interpreter the plugin-hook cases name as their Codex binary
+    (``PSEUDOLIFE_CODEX_BIN``): the harness's own, which replay already used."""
+    return sys.executable
 
 
 def own_version(arm) -> str:
-    return oracle_version() if arm.name == "python" else CARGO_VERSION
+    return CARGO_VERSION
 
 
 # --- the fixture daemon -------------------------------------------------------
@@ -343,7 +310,6 @@ _TOP = re.compile(rb'(\n  "(interpreter|source|pseudolife-mcp|mcp|daemon_version
 _VERSION = re.compile(r"^[0-9]+(\.[0-9]+)*([.+-][0-9A-Za-z.+-]*)?$")
 # The oracle's MCP SDK line, with its line break and the comma after it (the
 # key is never last: credential_source follows it).
-_MCP_LINE = re.compile(rb'\r?\n  "mcp": "((?:[^"\\\r\n]|\\.)*)",')
 
 
 def _fields(out: bytes) -> dict:
@@ -360,23 +326,18 @@ def _resolves_to(reported: str, expected: str, *, directory: bool = False) -> bo
 
 
 def expected_identity(arm: str, launched: str) -> dict:
-    """What the process the harness launched must report: the candidate its
-    own executable (``launched``, resolved), the directory that resolves
-    into and its Cargo version; the oracle the interpreter it was launched
-    with, the package directory of the oracle checkout on its PYTHONPATH and
-    that interpreter's installed package version."""
-    if arm == "rust":
-        executable = os.path.realpath(launched)
-        return {"interpreter": executable, "source": os.path.dirname(executable),
-                "pseudolife-mcp": CARGO_VERSION}
-    return {"interpreter": launched, "source": str(oracle_source() / "pseudolife_memory"),
-            "pseudolife-mcp": oracle_version(launched)}
+    """What the candidate the harness launched must report: its own
+    executable (``launched``, resolved), the directory that resolves into
+    and its Cargo version."""
+    executable = os.path.realpath(launched)
+    return {"interpreter": executable, "source": os.path.dirname(executable),
+            "pseudolife-mcp": CARGO_VERSION}
 
 
 def identity_problems(arm: str, launched: str | None, fields: dict) -> list[str]:
     """Why ``fields`` (a report's top-level identity values) are not the
     identity of the process launched as ``launched``; empty when they are."""
-    if arm not in ("python", "rust") or not launched:
+    if arm != "rust" or not launched:
         return [f"no launched target recorded for arm {arm!r}"]
     want = expected_identity(arm, launched)
     problems = []
@@ -386,12 +347,9 @@ def identity_problems(arm: str, launched: str | None, fields: dict) -> list[str]
         problems.append("source is not the launched runtime's directory")
     if fields.get("pseudolife-mcp") != want["pseudolife-mcp"]:
         problems.append("pseudolife-mcp is not the launched runtime's version")
-    mcp = fields.get("mcp")
-    if arm == "rust" and mcp is not None:
+    if fields.get("mcp") is not None:
         # Maintainer decision 2026-10-09: the native report has no `mcp`.
         problems.append("the native report carries mcp")
-    if arm == "python" and not (isinstance(mcp, str) and _VERSION.match(mcp)):
-        problems.append("the oracle's mcp is not a version")
     return problems
 
 
@@ -399,15 +357,10 @@ def tokenize_identity(arm: str, fields: dict, out: bytes, err: bytes) -> tuple[b
     """The validated identity replaced by tokens: the three shared fields,
     that arm's own version where the report or the shim's stderr repeats it
     (``daemon_version`` when the fixture echoes it, the version-mismatch
-    recovery and the shim's mismatch warning), and the oracle's ``mcp`` line
-    deleted, so the native report must equal the rest of Python's byte for
-    byte. None when the oracle's ``mcp`` line is not exactly the one field."""
+    recovery and the shim's mismatch warning). The goldens recorded from the
+    oracle had its extra ``mcp`` line deleted, so the native report equals
+    the rest of Python's byte for byte."""
     own = fields["pseudolife-mcp"]
-    if arm == "python":
-        lines = _MCP_LINE.findall(out)
-        if len(lines) != 1 or json.loads(b'"' + lines[0] + b'"') != fields["mcp"]:
-            return None
-        out = _MCP_LINE.sub(b"", out)
 
     def swap(match: re.Match) -> bytes:
         key = match.group(2).decode()
@@ -450,14 +403,10 @@ def bind_identity(arm, obs: dict) -> None:
         obs["identity"] = "no report"
         return
     problems = identity_problems(arm.name, arm.state.get("launched"), fields)
-    tokenized = None if problems else tokenize_identity(
-        arm.name, fields, out, normalize._get(obs, "stderr"))
-    if tokenized is None:
-        problems = problems or ["the oracle's mcp line is not exactly one field"]
-        if arm.name == "python":
-            raise RuntimeError(f"doctor: the oracle's identity did not bind: {problems}")
+    if problems:
         obs["identity"] = "unbound: " + "; ".join(problems)
         return
+    tokenized = tokenize_identity(arm.name, fields, out, normalize._get(obs, "stderr"))
     normalize._put(obs, "stdout", tokenized[0])
     normalize._put(obs, "stderr", tokenized[1])
     obs["identity"] = "bound:" + arm.name
@@ -1137,7 +1086,7 @@ def cases() -> list[Case]:
     for state in ("trusted", "modified", "disabled", "not-loaded", "unavailable"):
         item = case("codex-hooks-plugin-matching-" + state, ["--host", "codex"],
                     steps=[plugin_hook_fixture(state)],
-                    env={} if state == "unavailable" else {"PSEUDOLIFE_CODEX_BIN": oracle_python()},
+                    env={} if state == "unavailable" else {"PSEUDOLIFE_CODEX_BIN": codex_stand_in()},
                     routes={"/health": matching_plugin_health})
         item.real_programs = ("python",)
         item.after = observe_plugin_runtime(state)

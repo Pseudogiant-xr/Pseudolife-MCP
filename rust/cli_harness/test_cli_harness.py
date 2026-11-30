@@ -133,7 +133,7 @@ def test_migrate_flat_backup_paths_accept_short_aliases(tmp_path, monkeypatch, s
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX umask inheritance")
 @pytest.mark.parametrize("inherited", [0o002, 0o077])
-@pytest.mark.parametrize("mode", [[], ["--record"], ["--golden"]])
+@pytest.mark.parametrize("mode", [["--record-candidate"], ["--golden"]])
 def test_harness_process_pins_only_recorded_fixture_and_child_modes(tmp_path, inherited, mode):
     import json
     import subprocess
@@ -158,40 +158,8 @@ print(json.dumps([stat.S_IMODE((root / path).stat().st_mode)
     result = subprocess.run([sys.executable, "-B", "-c", script, str(entry),
                              str(inherited), str(tmp_path), json.dumps(mode)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    expected = 0o022 if mode else inherited
+    expected = 0o022
     assert json.loads(result.stdout.splitlines()[-1]) == [0o777 & ~expected, 0o666 & ~expected, 0o666 & ~expected]
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX mode comparison")
-def test_live_077_detects_hard_coded_file_mode_mutant(tmp_path):
-    import json
-    import subprocess
-
-    writer = tmp_path / "writer.py"
-    writer.write_text("from pathlib import Path\nimport sys\np=Path.home()/'mode.txt'\np.write_bytes(b'fixture')\nif '--mutant' in sys.argv: p.chmod(0o644)\n")
-    driver = tmp_path / "driver.py"
-    driver.write_text(r'''import os,sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from cli_harness import core,rows,runner
-os.umask(0o077)
-rows.ROWS["umask_probe"]="CLI-UMASK-PROBE"
-rows.load=lambda row:[core.Case("inherited-mode",[])]
-core.python_target=lambda *args:core.Target("python",[sys.executable,sys.argv[2]])
-core.rust_target=lambda *args:core.Target("rust",[sys.executable,sys.argv[2],*sys.argv[4:]])
-raise SystemExit(runner.main(["--row","umask_probe","--candidate",sys.executable,"--out",sys.argv[3]]))
-''')
-    for mutant in (False, True):
-        report = tmp_path / ("mutant.json" if mutant else "baseline.json")
-        args = [sys.executable, "-B", str(driver), str(Path(__file__).resolve().parent.parent),
-                str(writer), str(report), *(["--mutant"] if mutant else [])]
-        result = subprocess.run(args, capture_output=True, text=True, timeout=30)
-        assert result.returncode == int(mutant), result.stdout + result.stderr
-        row = json.loads(report.read_text())["rows"]["umask_probe"]
-        assert row["diffs"] == (["inherited-mode"] if mutant else [])
-        if mutant:
-            detail = " ".join(row["results"]["inherited-mode"]["detail"])
-            assert "mode.txt" in detail and "0o600" in detail and "0o644" in detail
 
 
 @pytest.mark.parametrize("fault", [
@@ -316,7 +284,7 @@ def test_invalid_acl_golden_cannot_be_replayed(monkeypatch, acl):
         raise AssertionError("invalid golden must be refused before an arm runs")
     monkeypatch.setattr(core, "run_arm", unexpected_run)
     with pytest.raises(SystemExit, match="refusing golden"):
-        runner.run_row("test_login", [core.Case("probe", [])], None, object(),
+        runner.run_row("test_login", [core.Case("probe", [])], object(),
                        {"cases": {"probe": obs(db={"file_acl": acl})}}, False)
 
 
@@ -326,10 +294,10 @@ def test_verbose_diff_printing_survives_a_legacy_console_encoding(monkeypatch):
     raw = io.BytesIO()
     output = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
     monkeypatch.setattr(sys, "stdout", output)
-    monkeypatch.setattr(core, "run_case", lambda *args: (obs(stdout=b"old"),
-                                                       obs(stdout="\u0444".encode())))
+    monkeypatch.setattr(core, "run_arm", lambda *args: obs(stdout="\u0444".encode()))
     cases = [core.Case("first", []), core.Case("later", [])]
-    results = runner.run_row("probe", cases, object(), object(), None, True)
+    golden = {"cases": {"first": obs(stdout=b"old"), "later": obs(stdout=b"old")}}
+    results = runner.run_row("probe", cases, object(), golden, True)
     output.flush()
     assert list(results) == ["first", "later"]
     assert all(result["status"] == "DIFF" for result in results.values())
@@ -670,11 +638,13 @@ def test_recording_runtime_input_projection_refuses_the_final_marker_as_a_mutati
     monkeypatch.setattr(core, "run_arm", lambda *args: captured)
     output = tmp_path / "golden.json"
     monkeypatch.setattr(runner, "_golden_path", lambda row: output)
-    oracle = core.python_target(sys.executable, tmp_path)
+    candidate = tmp_path / "pseudolife-stdio"
+    candidate.write_bytes(b"not a real binary")
     case = core.Case("fixture", [], rules=("connect-runtime-image",))
-    with pytest.raises(SystemExit, match="runtime fixture image failed"):
-        runner.record("connect", [case], oracle, tmp_path, {})
-    assert not output.exists()
+    report = runner.record_candidate("connect", [case], [case], core.Target("rust", []), candidate,
+                                     write=True)
+    assert "runtime fixture image failed" in report["refused"]["fixture"]
+    assert not report["written"] and not output.exists()
 
 
 def test_runtime_image_projection_never_opens_a_fixture_for_writing(tmp_path, monkeypatch):
@@ -1306,21 +1276,6 @@ def test_run_arm_refuses_before_setup_and_before_the_arm(tmp_path):
     assert ran == ["setup"] and marker.exists()
 
 
-def test_record_scrubs_host_paths_from_oracle_streams(tmp_path):
-    from cli_harness import runner  # noqa: PLC0415
-    source = tmp_path / "checkout"
-    python = Path(sys.executable)
-    trace = (f'  File "{source / "pseudolife_memory" / "cli.py"}", line 1\n'
-             f'  File "{python.parent / "Lib" / "runpy.py"}", line 2\n').encode()
-    normal = {"stdout": base64.b64encode(b"plain").decode(),
-              "stderr": base64.b64encode(trace).decode()}
-    runner._scrub(normal, runner._host_paths(source, str(python)))
-    stderr = base64.b64decode(normal["stderr"])
-    assert str(source).encode() not in stderr and str(python.parent).encode() not in stderr
-    assert b"{ORACLE}" in stderr and b"{PYTHON}" in stderr
-    assert base64.b64decode(normal["stdout"]) == b"plain"
-
-
 def test_closed_stderr_arm_still_observes(tmp_path):
     case = core.Case("c", [], stderr_closed=True)
     target = core.Target("python", [sys.executable, "-c",
@@ -1423,27 +1378,6 @@ _SCRAM = (b"SCRAM-SHA-256$4096:" + base64.b64encode(b"s" * 16) + b"$"
           + base64.b64encode(b"k" * 32) + b":" + base64.b64encode(b"v" * 32))
 
 
-def test_recorder_writes_no_scram_verifier(tmp_path, monkeypatch):
-    import json  # noqa: PLC0415
-    from cli_harness import runner  # noqa: PLC0415
-    echo = b"test-login: ... PASSWORD '" + _SCRAM + b"'\n"
-    monkeypatch.setattr(runner.rows, "ROWS", {"probe": "CLI-PROBE"})
-    monkeypatch.setattr(runner, "_golden_path", lambda row: tmp_path / f"{row}.json")
-    monkeypatch.setattr(core, "run_arm", lambda case, target, home: obs(
-        exit=1, stdout=echo, stderr=echo, files={"login.env": b"V=" + _SCRAM + b"\n"},
-        home=str(home)))
-    path = runner.record("probe", [core.Case("c", [])], core.Target("python", [sys.executable]),
-                         tmp_path, {"oracle_commit": "0" * 40, "oracle_commit_source": "git"})
-    golden = json.loads(path.read_text(encoding="utf-8"))
-    assert normalize.scram_marks(golden) == []
-    case = golden["cases"]["c"]
-    for field in ("stdout", "stderr"):
-        assert base64.b64decode(case[field]) == b"test-login: ... PASSWORD '" + \
-            normalize.SCRAM_TOKEN + b"'\n"
-    assert base64.b64decode(case["files"]["login.env"][5:]) == b"V=" + normalize.SCRAM_TOKEN + b"\n"
-    assert golden["oracle_commit"] == "0" * 40
-
-
 def test_golden_writer_refuses_a_scram_verifier_anywhere(tmp_path):
     from cli_harness import runner  # noqa: PLC0415
     for golden in ({"cases": {"c": obs(stdout=b"x " + _SCRAM)}},
@@ -1525,438 +1459,15 @@ def test_verifier_echo_rule_meets_the_recorded_token():
     assert compare.diff(golden, obs(exit=1, stdout=b"PASSWORD '" + _SCRAM[:-2] + b"'\n"), rule)
 
 
-def _make_repo(path: Path) -> str:
-    import subprocess  # noqa: PLC0415
-    (path / "pseudolife_memory").mkdir(parents=True)
-    (path / "pseudolife_memory" / "cli.py").write_bytes(b"print('oracle')\n")
-    vcs = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.com",
-           "-c", "core.autocrlf=false"]
-    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
-        subprocess.run(vcs + args, check=True, capture_output=True)
-    return subprocess.run(vcs + ["rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True).stdout.strip()
-
-
-def test_record_binds_a_checkout_to_its_clean_head(tmp_path, monkeypatch):
-    from cli_harness import runner  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    head = _make_repo(tmp_path / "repo")
-    binding = runner.oracle_binding(tmp_path / "repo", None)
-    assert binding == {"oracle_commit": head, "oracle_commit_source": "git"}
-    with pytest.raises(SystemExit, match="is not"):
-        runner.oracle_binding(tmp_path / "repo", "0" * 40)
-    (tmp_path / "repo" / "pseudolife_memory" / "cli.py").write_bytes(b"changed\n")
-    with pytest.raises(SystemExit, match="not HEAD's"):
-        runner.oracle_binding(tmp_path / "repo", None)
-
-
-@pytest.mark.parametrize("stray", ["shadow.py", "sub/shadow.py", "shadow.pyc"])
-def test_record_refuses_untracked_or_ignored_oracle_modules(tmp_path, monkeypatch, stray):
-    from cli_harness import runner  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    _make_repo(repo)
-    (repo / ".git" / "info").mkdir(exist_ok=True)
-    (repo / ".git" / "info" / "exclude").write_text("*.pyc\n__pycache__/\n")
-    package = repo / "pseudolife_memory"
-    (package / "__pycache__").mkdir()
-    (package / "__pycache__" / "cli.cpython-311.pyc").write_bytes(b"bytecode")
-    # Bytecode under __pycache__ alone still binds.
-    assert runner.oracle_binding(repo, None)["oracle_commit_source"] == "git"
-    (package / stray).parent.mkdir(parents=True, exist_ok=True)
-    (package / stray).write_bytes(b"print('shadow')\n")
-    with pytest.raises(SystemExit, match="not HEAD's"):
-        runner.oracle_binding(repo, None)
-
-
-def test_record_reads_the_bytes_on_disk_not_the_index(tmp_path, monkeypatch):
-    import subprocess  # noqa: PLC0415
-    from cli_harness import runner  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    _make_repo(repo)
-    subprocess.run(["git", "-C", str(repo), "update-index", "--assume-unchanged",
-                    "pseudolife_memory/cli.py"], check=True, capture_output=True)
-    (repo / "pseudolife_memory" / "cli.py").write_bytes(b"print('edited')\n")
-    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--ignored",
-                             "--untracked-files=all"], capture_output=True, text=True)
-    assert status.stdout == ""  # git itself no longer sees the edit
-    with pytest.raises(SystemExit, match="changed pseudolife_memory/cli.py"):
-        runner.oracle_binding(repo, None)
-
-
-@pytest.mark.parametrize("broken", ["git-file", "git-dir-env"])
-def test_record_refuses_when_git_fails(tmp_path, monkeypatch, broken):
-    from cli_harness import runner  # noqa: PLC0415
-    repo = tmp_path / "repo"
-    head = _make_repo(repo)
-    if broken == "git-file":
-        (repo / ".git").rename(tmp_path / "moved.git")
-        (repo / ".git").write_text("gitdir: nowhere\n")
-    else:
-        monkeypatch.setenv("GIT_DIR", str(tmp_path / "nowhere"))
-    # Even with the right commit declared, a failing git is never an export.
-    monkeypatch.setenv(runner.COMMIT_ENV, head)
-    with pytest.raises(SystemExit, match="git exited 128"):
-        runner.oracle_binding(repo, None, repo)
-
-
-def test_record_refuses_bytecode_without_its_source(tmp_path, monkeypatch):
-    from cli_harness import runner  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    _make_repo(repo)
-    (repo / ".git" / "info").mkdir(exist_ok=True)
-    (repo / ".git" / "info" / "exclude").write_text("__pycache__/\n")
-    cache = repo / "pseudolife_memory" / "__pycache__"
-    cache.mkdir()
-    (cache / "cli.cpython-311.pyc").write_bytes(b"bytecode")
-    assert runner.oracle_binding(repo, None)["oracle_commit_source"] == "git"
-    (cache / "gone.cpython-311.pyc").write_bytes(b"stale shadow")
-    with pytest.raises(SystemExit, match="cache without its source"):
-        runner.oracle_binding(repo, None)
-
-
-def test_oracle_arm_never_runs_in_tree_bytecode(tmp_path):
-    """A stale cache whose header matches its source (mtime and size) runs
-    in place of the source under CPython's default check; the oracle arm's
-    environment makes CPython ignore the tree's __pycache__ altogether."""
-    import importlib._bootstrap_external as bootstrap  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    package = tmp_path / "pkg"
-    package.mkdir()
-    module = package / "probe_mod.py"
-    module.write_text("print('source')\n")
-    stat = module.stat()
-    stale = compile("print('shadow')\n", str(module), "exec")
-    (package / "__pycache__").mkdir()
-    (package / "__pycache__" / f"probe_mod.{sys.implementation.cache_tag}.pyc").write_bytes(
-        bootstrap._code_to_timestamp_pyc(stale, int(stat.st_mtime), stat.st_size))
-    oracle_env = core.python_target(sys.executable, package).env
-
-    def run(env):
-        env = {**os.environ, **env, "PYTHONPATH": str(package)}
-        return subprocess.run([sys.executable, "-c", "import probe_mod"], env=env, cwd=tmp_path,
-                              capture_output=True, text=True, check=True).stdout.strip()
-
-    control = {k: v for k, v in oracle_env.items() if k != "PYTHONPYCACHEPREFIX"}
-    assert run(control) == "shadow"  # the stale cache is what a plain launch runs
-    assert run(oracle_env) == "source"
-
-
-_ISOLATION_PROBE = '''
-import json
-import os
-import subprocess
-import sys
-from pathlib import Path
-sys.path.insert(0, RUST_PATH)
-from cli_harness import runner
-
-depth = int(os.environ.get("CLI_HARNESS_TEST_DEPTH", "0"))
-trace = Path(sys.argv[1])
-with trace.open("a", encoding="utf-8") as stream:
-    stream.write(json.dumps({"depth": depth, "prefix": sys.pycache_prefix}) + "\\n")
-original_run = subprocess.run
-
-
-def bounded_run(command, **kwargs):
-    # This test must stay bounded even against the pre-fix implementation.
-    if depth >= 1:
-        raise SystemExit("test prevented a second relaunch")
-    kwargs["env"]["CLI_HARNESS_TEST_DEPTH"] = str(depth + 1)
-    return original_run(command, timeout=10, **kwargs)
-
-
-runner.subprocess.run = bounded_run
-if depth and sys.argv[3] == "corrupt":
-    sys.dont_write_bytecode = False
-code = runner.isolated_relaunch()
-if code is None:
-    print(json.dumps({"argv": sys.argv[1:], "depth": depth,
-                      "prefix": sys.pycache_prefix,
-                      "dont_write_bytecode": sys.dont_write_bytecode,
-                      "cache_files": list(Path(sys.pycache_prefix).rglob("*"))}))
-    code = int(sys.argv[2])
-raise SystemExit(code)
-'''
-
-
-def _isolation_probe(tmp_path, flags=(), entry="script", exit_code=0, corrupt=False):
-    import json
-    import subprocess
-
-    driver = tmp_path / "isolation_probe.py"
-    driver.write_text(_ISOLATION_PROBE.replace(
-        "RUST_PATH", repr(str(Path(__file__).resolve().parent.parent))), encoding="utf-8")
-    trace = tmp_path / "trace.jsonl"
-    args = [str(trace), str(exit_code), "corrupt" if corrupt else "keep",
-            "--row", "case with spaces", "-I"]
-    if entry == "module":
-        invocation = ["-m", "isolation_probe"]
-    elif entry == "command":
-        invocation = ["-Ic", f"exec(compile(open({str(driver)!r}).read(), {str(driver)!r}, 'exec'))"]
-    else:
-        invocation = [str(driver)]
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
-                        "CLI_HARNESS_PYCACHE_PREFIX", "CLI_HARNESS_RELAUNCH_DEPTH",
-                        "CLI_HARNESS_TEST_DEPTH")}
-    done = subprocess.run([sys.executable, *flags, *invocation, *args], env=env,
-                          cwd=tmp_path, capture_output=True, text=True, timeout=20)
-    launches = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
-    return done, launches, args
-
-
-@pytest.mark.parametrize("flags, entry", [
-    ([], "script"), (["-I"], "script"), (["-E"], "script"),
-    ([], "module"), (["-E"], "module"), ([], "command"),
-    (["-I", "-X", "pycache_prefix=ignored-cache"], "script"),
-])
-@pytest.mark.parametrize("exit_code", [0, 23])
-def test_isolated_relaunch_preserves_invocation_and_cleans_cache(tmp_path, flags, entry, exit_code):
-    import json
-
-    done, launches, args = _isolation_probe(tmp_path, flags, entry, exit_code)
-    assert done.returncode == exit_code, done.stdout + done.stderr
-    assert [launch["depth"] for launch in launches] == [0, 1]
-    isolated = json.loads(done.stdout)
-    assert isolated["argv"] == args
-    assert isolated["depth"] == 1
-    assert isolated["dont_write_bytecode"] is True
-    assert isolated["cache_files"] == []
-    assert isolated["prefix"] == launches[1]["prefix"]
-    assert not Path(isolated["prefix"]).exists()
-
-
-def test_isolated_relaunch_refuses_a_second_attempt_when_flags_do_not_take_effect(tmp_path):
-    done, launches, _ = _isolation_probe(tmp_path, ["-I"], corrupt=True)
-    assert done.returncode != 0
-    assert "isolation failed after one relaunch" in done.stderr
-    assert "test prevented" not in done.stderr
-    assert [launch["depth"] for launch in launches] == [0, 1]
-    assert not Path(launches[1]["prefix"]).exists()
-
-
-@pytest.mark.parametrize("original, before, after", [
-    (["-I", "-W", "ignore", "-X", "dev", "-m", "pkg", "--flag"],
-     ["-I", "-W", "ignore", "-X", "dev"], ["-m", "pkg", "--flag"]),
-    (["-Wignore", "-Xdev", "--check-hash-based-pycs", "always", "--", "script.py", "-B"],
-     ["-Wignore", "-Xdev", "--check-hash-based-pycs", "always"], ["--", "script.py", "-B"]),
-    (["-Impkg", "value"], ["-I"], ["-mpkg", "value"]),
-    (["-IXpycache_prefix=old", "script.py", "-X", "argument"],
-     ["-IXpycache_prefix=fresh"], ["script.py", "-X", "argument"]),
-    (["-X", "pycache_prefix", "script.py"], ["-X", "pycache_prefix=fresh"], ["script.py"]),
-    (["-Xpycache_prefix=old", "-cpass", "-Xpycache_prefix=argument"],
-     ["-Xpycache_prefix=fresh"], ["-cpass", "-Xpycache_prefix=argument"]),
-    (["-E", "-"], ["-E"], ["-"]),
-])
-def test_isolated_relaunch_flags_precede_entrypoint_and_preserve_its_arguments(
-        monkeypatch, original, before, after):
-    from cli_harness import runner
-
-    argv = [sys.executable, *original]
-    monkeypatch.setattr(sys, "orig_argv", argv)
-    assert runner._isolated_argv("fresh") == [sys.executable, *before, "-B", "-X",
-                                               "pycache_prefix=fresh", *after]
-    assert sys.orig_argv == [sys.executable, *original]
-
-
-@pytest.mark.parametrize("depth", ["1", "2", "invalid"])
-def test_isolated_relaunch_depth_guard_never_spawns_again(monkeypatch, depth):
-    from cli_harness import runner
-
-    monkeypatch.setenv(runner.ISOLATION_DEPTH_ENV, depth)
-    monkeypatch.setattr(sys, "pycache_prefix", None)
-
-    def unexpected_spawn(*args, **kwargs):
-        raise AssertionError("the depth guard must refuse before spawning")
-
-    monkeypatch.setattr(runner.subprocess, "run", unexpected_spawn)
-    message = "isolation failed after one relaunch" if depth == "1" else "invalid relaunch depth"
-    with pytest.raises(SystemExit, match=message):
-        runner.isolated_relaunch()
-
-
-_PARENT_DRIVER = '''
-import sys
-from pathlib import Path
-sys.path.insert(0, {rust!r})
-from cli_harness import core, rows, runner
-
-runner.GOLDENS = Path(sys.argv[1])
-
-
-def seed(arm):
-    from pseudolife_memory.seeder import VALUE  # a seeder helper, imported here
-    (arm.home / "seeded.txt").write_text(VALUE)
-
-
-rows.ROWS["parent_cache_probe"] = "CLI-PROBE"
-rows.load = lambda row: [core.Case("seeded", ["x"], setup=seed)]
-relaunch = getattr(runner, "isolated_relaunch", lambda: None)  # as __main__ does
-code = relaunch()
-if code is None:
-    code = runner.main(["--row", "parent_cache_probe", "--record", "--oracle-source", sys.argv[2]])
-raise SystemExit(code)
-'''
-
-
-def test_parent_process_records_the_source_not_a_stale_seeder_cache(tmp_path):
-    """The harness process imports oracle seeders itself. A stale cache for
-    one, headed with its source's mtime and size, is what a plain import
-    runs; the recorded bytes must come from the bound source instead."""
-    import importlib._bootstrap_external as bootstrap  # noqa: PLC0415
+def _empty_goldens(tmp_path, *rows):
+    """A golden directory holding an empty golden for each of ``rows``, so
+    --golden reads them; the tests replace run_row, so no case runs."""
     import json  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    repo = tmp_path / "oracle"
-    package = repo / "pseudolife_memory"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("")
-    (package / "cli.py").write_text("print('oracle')\n")
-    seeder = package / "seeder.py"
-    seeder.write_text('VALUE = "source"\n')
-    vcs = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
-           "-c", "core.autocrlf=false"]
-    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
-        subprocess.run(vcs + args, check=True, capture_output=True)
-    head = subprocess.run(vcs + ["rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True).stdout.strip()
-    stat = seeder.stat()
-    (package / "__pycache__").mkdir()
-    (package / "__pycache__" / f"seeder.{sys.implementation.cache_tag}.pyc").write_bytes(
-        bootstrap._code_to_timestamp_pyc(compile('VALUE = "shadow"\n', str(seeder), "exec"),
-                                         int(stat.st_mtime), stat.st_size))
-    driver = tmp_path / "driver.py"
-    driver.write_text(_PARENT_DRIVER.format(rust=str(Path(__file__).resolve().parent.parent)))
     goldens = tmp_path / "goldens"
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE",
-                        "CLI_HARNESS_PYCACHE_PREFIX", "CLI_HARNESS_RELAUNCH_DEPTH")}
-    done = subprocess.run([sys.executable, str(driver), str(goldens), str(repo)], env=env,
-                          cwd=tmp_path, capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0, done.stdout + done.stderr
-    golden = json.loads(next(goldens.glob("parent_cache_probe.*.json")).read_text("utf-8"))
-    assert golden["oracle_commit"] == head
-    seeded = golden["cases"]["seeded"]["files"]["seeded.txt"]
-    assert base64.b64decode(seeded[5:]) == b"source"
-
-
-def test_record_refuses_an_oracle_file_edited_between_rows(tmp_path, monkeypatch):
-    from cli_harness import runner  # noqa: PLC0415
-    from cli_harness.rows import _daemon  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    _make_repo(repo)
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    for name in [n for n in sys.modules if n.split(".")[0] == "pseudolife_memory"]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setattr(sys, "pycache_prefix", str(empty))
-    monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(_daemon, "ORACLE", dict(_daemon.ORACLE))
-    goldens = tmp_path / "goldens"
-    monkeypatch.setattr(runner, "GOLDENS", goldens)
-    monkeypatch.setattr(runner.rows, "ROWS", {"first": "CLI-A", "second": "CLI-B"})
-
-    def load(row):
-        if row == "second":  # an oracle subprocess of this row would import the edit
-            (repo / "pseudolife_memory" / "cli.py").write_bytes(b"print('edited')\n")
-        return []
-
-    monkeypatch.setattr(runner.rows, "load", load)
-    with pytest.raises(SystemExit, match="changed pseudolife_memory/cli.py"):
-        runner.main(["--row", "first", "--row", "second", "--record",
-                     "--oracle-source", str(repo)])
-    assert [p.name.split(".")[0] for p in goldens.glob("*.json")] == ["first"]
-
-
-def test_record_refuses_an_oracle_file_edited_after_binding(tmp_path, monkeypatch):
-    """The tree is bound, then a tracked file changes before the first row:
-    the start-of-run verify refuses, and nothing is recorded."""
-    from cli_harness import runner  # noqa: PLC0415
-    from cli_harness.rows import _daemon  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    head = _make_repo(repo)
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    for name in [n for n in sys.modules if n.split(".")[0] == "pseudolife_memory"]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setattr(sys, "pycache_prefix", str(empty))
-    monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(_daemon, "ORACLE", dict(_daemon.ORACLE))
-    goldens = tmp_path / "goldens"
-    monkeypatch.setattr(runner, "GOLDENS", goldens)
-    monkeypatch.setattr(runner.rows, "ROWS", {"only": "CLI-A"})
-    monkeypatch.setattr(runner.rows, "load", lambda row: [])
-    bind = runner.oracle_binding
-    bound = []
-
-    def bind_then_edit(source, declared, *rest):
-        binding = bind(source, declared, *rest)
-        bound.append(binding)
-        (repo / "pseudolife_memory" / "cli.py").write_bytes(b"print('edited')\n")
-        return binding
-
-    monkeypatch.setattr(runner, "oracle_binding", bind_then_edit)
-    with pytest.raises(SystemExit) as refused:
-        runner.main(["--row", "only", "--record", "--oracle-source", str(repo)])
-    assert bound == [{"oracle_commit": head, "oracle_commit_source": "git"}]
-    assert str(refused.value) == (f"--record: {repo.resolve()}'s pseudolife_memory/ is no "
-                                  "longer the bound commit's: changed pseudolife_memory/cli.py")
-    assert not goldens.exists() or not list(goldens.iterdir())
-
-
-def test_parent_module_check_refuses_an_unisolated_or_foreign_load(tmp_path, monkeypatch):
-    from cli_harness import runner  # noqa: PLC0415
-    # Other test files may have imported the oracle package into this process.
-    for name in [n for n in sys.modules if n.split(".")[0] == "pseudolife_memory"]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setattr(sys, "pycache_prefix", None)
-    assert "cached bytecode" in runner.parent_module_problems(tmp_path, None)[0]
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setattr(sys, "pycache_prefix", str(empty))
-    monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    assert runner.parent_module_problems(tmp_path, None) == []
-    # An oracle module loaded from somewhere other than the bound source.
-    foreign = type(sys)("pseudolife_memory")
-    foreign.__spec__ = type("Spec", (), {"origin": str(tmp_path / "elsewhere" / "__init__.py"),
-                                         "has_location": True, "cached": None})()
-    monkeypatch.setitem(sys.modules, "pseudolife_memory", foreign)
-    assert "was loaded from" in runner.parent_module_problems(tmp_path, None)[0]
-
-
-def test_record_refuses_an_unbound_or_mismatched_export(tmp_path, monkeypatch):
-    import shutil  # noqa: PLC0415
-    from cli_harness import runner  # noqa: PLC0415
-    monkeypatch.delenv(runner.COMMIT_ENV, raising=False)
-    repo = tmp_path / "repo"
-    head = _make_repo(repo)
-    export = tmp_path / "export"
-    shutil.copytree(repo / "pseudolife_memory", export / "pseudolife_memory")
-    with pytest.raises(SystemExit, match="unbound"):
-        runner.oracle_binding(export, None, repo)
-    with pytest.raises(SystemExit, match="full 40-character"):
-        runner.oracle_binding(export, head[:8], repo)
-    monkeypatch.setenv(runner.COMMIT_ENV, head)
-    assert runner.oracle_binding(export, None, repo) == {
-        "oracle_commit": head, "oracle_commit_source": "verified-tree"}
-    # A CRLF export of an LF blob is the same file.
-    (export / "pseudolife_memory" / "cli.py").write_bytes(b"print('oracle')\r\n")
-    assert runner.oracle_binding(export, None, repo)["oracle_commit_source"] == "verified-tree"
-    (export / "pseudolife_memory" / "cli.py").write_bytes(b"print('other')\n")
-    with pytest.raises(SystemExit, match="changed pseudolife_memory/cli.py"):
-        runner.oracle_binding(export, None, repo)
-    (export / "pseudolife_memory" / "extra.py").write_bytes(b"")
-    with pytest.raises(SystemExit, match="not in the commit"):
-        runner.oracle_binding(export, None, repo)
-    # With no checkout to ask, the commit is recorded as declared.
-    assert runner.oracle_binding(export, None, export) == {
-        "oracle_commit": head, "oracle_commit_source": "declared"}
+    goldens.mkdir()
+    for row in rows:
+        (goldens / f"{row}.{core.PLATFORM}.json").write_text(json.dumps({"cases": {}}), encoding="utf-8")
+    return goldens
 
 
 def test_summary_keeps_completed_rows_when_a_later_row_crashes(tmp_path, monkeypatch):
@@ -1971,14 +1482,17 @@ def test_summary_keeps_completed_rows_when_a_later_row_crashes(tmp_path, monkeyp
         return {"case": {"status": "match"}}
 
     monkeypatch.setattr(runner, "run_row", run_row)
-    out = tmp_path / "summary.json"
+    monkeypatch.setattr(runner, "GOLDENS", runner.GOLDENS)
+    goldens = _empty_goldens(tmp_path, "first", "second")
+    out = tmp_path / "out" / "summary.json"
+    out.parent.mkdir()
     with pytest.raises(RuntimeError, match="row crashed"):
-        runner.main(["--row", "first", "--row", "second", "--candidate", sys.executable,
-                     "--out", str(out)])
+        runner.main(["--row", "first", "--row", "second", "--golden", "--golden-dir", str(goldens),
+                     "--candidate", sys.executable, "--out", str(out)])
     summary = json.loads(out.read_text(encoding="utf-8"))
     assert summary["complete"] is False and list(summary["rows"]) == ["first"]
     assert summary["rows"]["first"]["results"] == {"case": {"status": "match"}}
-    assert [p.name for p in tmp_path.iterdir()] == ["summary.json"]
+    assert [p.name for p in out.parent.iterdir()] == ["summary.json"]
 
 
 def test_summary_keeps_rows_that_share_a_parity_id(tmp_path, monkeypatch):
@@ -1987,9 +1501,11 @@ def test_summary_keeps_rows_that_share_a_parity_id(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.rows, "ROWS", {"invite": "CLI-PAIRING", "pair": "CLI-PAIRING"})
     monkeypatch.setattr(runner.rows, "load", lambda row: [])
     monkeypatch.setattr(runner, "run_row", lambda row, *a: {f"{row}-case": {"status": "match"}})
+    monkeypatch.setattr(runner, "GOLDENS", runner.GOLDENS)
+    goldens = _empty_goldens(tmp_path, "invite", "pair")
     out = tmp_path / "summary.json"
-    assert runner.main(["--row", "invite", "--row", "pair", "--candidate", sys.executable,
-                        "--out", str(out)]) == 0
+    assert runner.main(["--row", "invite", "--row", "pair", "--golden", "--golden-dir", str(goldens),
+                        "--candidate", sys.executable, "--out", str(out)]) == 0
     summary = json.loads(out.read_text(encoding="utf-8"))["rows"]
     assert set(summary) == {"invite", "pair"}
     assert summary["invite"]["parity"] == summary["pair"]["parity"] == "CLI-PAIRING"
@@ -2332,117 +1848,6 @@ def test_tls_fixture_is_warm_before_an_arm_connects(monkeypatch):
         daemon.close()
 
 
-# ---- RealDaemon start: the readiness contract, and an oracle older than it --
-
-def _health_stub(answers):
-    """A /health server replaying ``answers`` (the last repeats); returns
-    (server, url, hits)."""
-    import json
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    hits = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            status, body = answers[min(len(hits), len(answers) - 1)]
-            hits.append(status)
-            raw = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, f"http://127.0.0.1:{server.server_port}", hits
-
-
-def _started(url):
-    from types import SimpleNamespace
-    from cli_harness.rows import _daemon
-    fake = SimpleNamespace(url=url, proc=SimpleNamespace(poll=lambda: None), tail=lambda size=3000: "")
-    _daemon.RealDaemon._await_health(fake)
-
-
-def test_real_daemon_waits_for_the_principals_stage():
-    server, url, hits = _health_stub([
-        (503, {"status": "degraded", "ready": False, "pending": ["init", "principals"]}),
-        (200, {"status": "ok", "ready": False, "pending": ["principals"]}),
-        (200, {"status": "ok", "ready": False, "pending": ["init"]})])
-    try:
-        _started(url)
-        assert hits == [503, 200, 200]
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_real_daemon_accepts_an_oracle_older_than_the_contract():
-    # `--oracle-source` may name a checkout whose /health has no ready or
-    # pending key: its own protocol, status ok, starts it.
-    server, url, hits = _health_stub([(200, {"status": "ok"})])
-    try:
-        _started(url)
-        assert hits == [200]
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_real_daemon_start_never_imports_the_oracle_package(monkeypatch):
-    # producers.use_oracle puts the oracle checkout first on sys.path; one
-    # that predates pseudolife_memory/readiness.py must not break the start.
-    import types
-    stub = types.ModuleType("pseudolife_memory")
-    stub.__path__ = []
-    monkeypatch.setitem(sys.modules, "pseudolife_memory", stub)
-    monkeypatch.delitem(sys.modules, "pseudolife_memory.readiness", raising=False)
-    server, url, _hits = _health_stub([(200, {"status": "ok", "ready": True, "pending": []})])
-    try:
-        _started(url)
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_real_daemon_retries_a_503_whose_body_is_cut_off():
-    # A daemon dying mid-answer: the 503's body ends early (IncompleteRead
-    # while reading the HTTPError). That is "not up yet", never a crash.
-    import socket
-    import threading
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    listener.listen()
-    seen = []
-
-    def serve():
-        while True:
-            try:
-                conn, _ = listener.accept()
-            except OSError:
-                return
-            with conn:
-                conn.recv(65536)
-                seen.append(1)
-                if len(seen) == 1:
-                    conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
-                                 b"Content-Length: 100\r\nConnection: close\r\n\r\n{\"st")
-                else:
-                    body = b'{"status": "ok", "ready": true, "pending": []}'
-                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-                                 + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
-    threading.Thread(target=serve, daemon=True).start()
-    try:
-        _started(f"http://127.0.0.1:{listener.getsockname()[1]}")
-        assert len(seen) >= 2
-    finally:
-        listener.close()
-
-
 # --- the test-login row's throwaway clusters run the pg0 bundle's programs ---
 
 def _bundle(tmp_path, monkeypatch):
@@ -2519,7 +1924,7 @@ def test_the_runner_pins_the_umask_before_recording_or_replaying(monkeypatch):
     def pin():
         raise Pinned
     monkeypatch.setattr(core, "pin_umask", pin)
-    for mode in (["--record"], ["--golden"]):
+    for mode in (["--record-candidate"], ["--golden"]):
         with pytest.raises(Pinned):
             runner.main(["--row", "invite", *mode])
 
@@ -2536,14 +1941,12 @@ def _candidate_rig(tmp_path, monkeypatch, outputs: dict, committed: dict | None 
     ``tmp_path / goldens`` holding ``committed`` (case id -> observation)."""
     import json  # noqa: PLC0415
     from cli_harness import runner  # noqa: PLC0415
-    from cli_harness.rows import _daemon  # noqa: PLC0415
     goldens = tmp_path / "goldens"
     goldens.mkdir()
     monkeypatch.setattr(runner, "GOLDENS", goldens)
     monkeypatch.setattr(runner.rows, "ROWS", {"probe": "CLI-PROBE"})
     monkeypatch.setattr(runner.rows, "load", lambda row: [core.Case(cid, []) for cid in outputs])
     monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(_daemon, "ORACLE", dict(_daemon.ORACLE))
     ran = []
 
     def run_arm(case, target, home):
@@ -2947,3 +2350,44 @@ assert not any(name == "pseudolife_memory" or name.startswith("pseudolife_memory
     child = subprocess.run([sys.executable, "-I", "-c", script, str(repo)],
                            capture_output=True, text=True, timeout=60)
     assert child.returncode == 0, child.stderr
+
+
+def test_the_runner_takes_only_replay_or_candidate_recording(monkeypatch, capsys):
+    # The live mode (oracle beside candidate) and the oracle recorder left
+    # with the Python oracle: no mode, or --record, is a usage error before
+    # anything runs; --golden and --record-candidate (the near misses) parse.
+    from cli_harness import runner  # noqa: PLC0415
+
+    class Parsed(Exception):
+        pass
+
+    def parsed():
+        raise Parsed
+    monkeypatch.setattr(core, "pin_umask", parsed)
+    for argv in (["--row", "mail"], ["--row", "mail", "--record"], ["--row", "mail", "--rec"],
+                 ["--row", "mail", "--record-cand"], ["--row", "mail", "--gold"],
+                 ["--row", "mail", "--oracle-python", sys.executable, "--golden"]):
+        with pytest.raises(SystemExit) as refused:
+            runner.main(argv)
+        assert refused.value.code == 2, argv
+    # The old recorder's flag names what replaced it.
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        runner.main(["--row", "mail", "--record"])
+    assert "re-record from the candidate with --record-candidate" in capsys.readouterr().err
+    for mode in ("--golden", "--record-candidate"):
+        with pytest.raises(Parsed):
+            runner.main(["--row", "mail", mode])
+
+
+def test_replay_leaves_out_bank_and_live_only_cases():
+    # Cases that needed real oracle daemons (bank) or ran live only
+    # (golden False) are never replayed or recorded from the candidate.
+    from cli_harness import runner  # noqa: PLC0415
+    plain = core.Case("plain", [])
+    bank = core.Case("bank", [], bank=True)
+    live = core.Case("live", [], golden=False)
+    assert runner._select([plain, bank, live], []) == [plain]
+    for wanted in ("bank", "live"):
+        with pytest.raises(SystemExit, match="unknown or skipped"):
+            runner._select([plain, bank, live], [wanted])

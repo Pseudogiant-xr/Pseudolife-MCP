@@ -40,7 +40,6 @@ RUST_CHECKS = (
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
     "Nextest without default features",
-    "Daemon override build configurations",
 )
 # A red Rust job reports its lint and test failures together (28 November
 # 2026): a Clippy or format failure no longer skips Nextest, which runs the
@@ -60,10 +59,16 @@ RUST_CHECK_CONDITIONS = {
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.
     "Nextest without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
-    # The override switch has no OS branch, so one OS asserts it (29 November
-    # 2026); Windows still compiles the feature in the write-path check.
-    "Daemon override build configurations": "runner.os == 'Linux'",
 }
+# The no-default Nextest runs only the tests codex-delivery changes (30
+# November 2026): the board module's unit tests and every tests/board_*.rs
+# binary, the feature-off contract among them.
+NO_DEFAULT_TESTS = "board_*"
+NO_DEFAULT_FILTER = "test(/^board::/) | binary(/^board_/)"
+NO_DEFAULT_CONTRACT = "board_without_delivery"
+# Every source file holding a codex-delivery cfg; the filter covers the
+# board module, so a site outside it needs the filter widened.
+DELIVERY_CFG_FILES = {"rust/shim/src/board.rs", "rust/shim/src/board/adapter.rs"}
 
 
 def workspace_manifests(root=None):
@@ -330,6 +335,56 @@ def check_w1c_shards(jobs):
             assert "w1c-" not in step["if"] and CACHED_SUITES == {"eval", "cli"}
 
 
+def check_no_default_nextest(invocations):
+    """The no-default Nextest runs the board tests, and only refuses to pass
+    when its selection is empty."""
+    assert len(invocations) == 1, invocations
+    words = invocations[0]
+    assert words[:3] == ["cargo", "nextest", "run"], words
+
+    def value(option):
+        assert words.count(option) == 1, (option, words)
+        return words[words.index(option) + 1]
+    for flag in ("--locked", "--no-default-features", "--lib"):
+        assert flag in words, (flag, words)
+    assert value("-p") == "pseudolife-stdio"
+    # The glob, and the contract by name, so a missing contract is an error.
+    tests = [words[i + 1] for i, word in enumerate(words[:-1]) if word == "--test"]
+    assert tests == [NO_DEFAULT_TESTS, NO_DEFAULT_CONTRACT], tests
+    assert value("-E") == NO_DEFAULT_FILTER
+    assert value("--no-tests") == "fail"
+    assert value("--profile") == "ci"
+    # Nothing that turns the feature back on or runs a subset of the filter.
+    assert not {"--features", "-F", "--all-features", "--workspace", "--all", "--partition",
+                "--run-ignored", "--bin", "--bins", "--example", "--examples", "--bench",
+                "--benches", "--tests", "--all-targets"}.intersection(
+        word.split("=", 1)[0] for word in words), words
+
+
+def test_codex_delivery_cfg_sites_stay_inside_the_no_default_filter():
+    """Every codex-delivery cfg in the shim sits where the narrowed no-default
+    Nextest looks: the sources in the board module, the tests in a
+    tests/board_*.rs binary. A site elsewhere needs the filter widened."""
+    shim = ROOT / "rust/shim"
+    sources, tests = set(), set()
+    for path in shim.rglob("*.rs"):
+        relative = path.relative_to(ROOT).as_posix()
+        if "/target/" in f"/{relative}":
+            continue
+        if 'feature = "codex-delivery"' in path.read_text(encoding="utf-8"):
+            (tests if relative.startswith("rust/shim/tests/") else sources).add(relative)
+    assert sources == DELIVERY_CFG_FILES, sources
+    outside = {t for t in tests if not re.fullmatch(r"rust/shim/tests/board_[a-z0-9_]+\.rs", t)}
+    assert not outside, outside
+    # The feature-off contract binary exists, is compiled only without the
+    # feature, and holds a test that runs, so the step cannot pass with it
+    # empty while the board unit tests keep --no-tests satisfied.
+    contract = (shim / "tests" / f"{NO_DEFAULT_CONTRACT}.rs").read_text(encoding="utf-8")
+    assert contract.startswith('#![cfg(not(feature = "codex-delivery"))]\n')
+    assert re.search(r"^#\[tokio::test\]\nasync fn \w+\(", contract, re.M), contract[:200]
+    assert "#[ignore" not in contract
+
+
 def check_executable_coverage(jobs):
     rust = {step.get("name"): step for step in jobs["rust"]["steps"]}
     require_command(commands(rust["Check write-path harness targets"]["run"]),
@@ -347,6 +402,9 @@ def check_executable_coverage(jobs):
             continue
         for no_defaults in (False, True):
             label = name + (" without default features" if no_defaults else "")
+            if name == "Nextest" and no_defaults:
+                check_no_default_nextest(commands(rust[label]["run"]))
+                continue
             required = ("--locked", "--all-targets") + (("--no-default-features",) if no_defaults else ())
             if name == "Nextest":
                 required += ("--profile", "ci")
@@ -433,31 +491,27 @@ def check_executable_coverage(jobs):
     require_command(security, ("python", "rust/daemon/harness/run.py", "golden"),
                     ("--rust-bin", "$candidate", "--only", "--out") + security_rows, ("--record",))
     assert not any(words[0] == "cargo" for words in security)
-    override_run = rust["Daemon override build configurations"]["run"]
-    override = commands(override_run)
-    for release in (False, True):
-        required = ("--locked", "-p", "pseudolife-daemon", "mutants::tests::loopback_bind_override_is_absent_from_production_build", "--exact")
-        required += ("--release", "--features", "mutants") if release else ()
-        require_command(override, ("cargo", "+1.94.0", "test"), required, () if release else ("--release", "--features"))
-    # Both tests run with the switch set, and each must report its one test
-    # passing: a filter that matched nothing would also exit 0. Comments do
-    # not count, and the order does: set, test, check, test, check, with the
-    # switch removed only after the second test.
-    active = [line.strip() for line in override_run.splitlines()
+    # The loopback bind override's absence is asserted at the bind decision
+    # by tests Nextest and the cli-store shard run, not by a step of its own.
+    assert "Daemon override build configurations" not in rust
+    startup = (ROOT / "rust/daemon/tests/security_startup.rs").read_text(encoding="utf-8")
+    case = startup.split("#[test]\nfn the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone() {\n", 1)
+    assert len(case) == 2, "the bind-decision case is missing or not a plain #[test]"
+    body = case[1].split("\n}\n", 1)[0]
+    for var in ('("PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND", "1")', '("PSEUDOLIFE_MCP_TRUST_BIND", "1")',
+                '("PSEUDOLIFE_MCP_HOST", "0.0.0.0")'):
+        assert var in body, var
+    assert "#[ignore" not in startup
+    # The release half: both release binaries, and the cases may not skip
+    # (they are the only release-build check). Set before the pytest run.
+    active = [line.strip() for line in parity["Daemon security admission golden"]["run"].splitlines()
               if line.strip() and not line.strip().startswith("#")]
-
-    def lines(match):
-        return [index for index, line in enumerate(active) if match(line)]
-    switch_on = lines(lambda line: line == "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'")
-    switch_off = lines(lambda line: line == "Remove-Item env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND")
-    tests = lines(lambda line: line.startswith("cargo +1.94.0 test "))
-    checks = lines(lambda line: line.startswith("if ($result -ne 0 -or -not (Select-String ")
-                   and line.endswith(r"-Pattern 'test result: ok\. 1 passed;')) { exit 1 }"))
-    assert len(switch_on) == len(switch_off) == 1 and len(tests) == len(checks) == 2
-    assert switch_on[0] < tests[0] < checks[0] < tests[1] < checks[1]
-    assert tests[1] < switch_off[0]
-    # The step builds nothing beyond its two tests.
-    assert [words[:3] for words in override] == [["cargo", "+1.94.0", "test"]] * 2
+    pytest_line = next(i for i, line in enumerate(active) if line.startswith("python -m pytest")
+                       and "test_security_cases.py" in line)
+    for setting in ("$env:PL_SECURITY_DEFAULT_BIN = $candidate",
+                    "$env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants",
+                    "$env:PL_SECURITY_RELEASE_REQUIRED = '1'"):
+        assert setting in active[:pytest_line], setting
 
     schema = commands(parity["Daemon schema startup parity"]["run"])
     # Both run the storage test executable the fixtures job built.
@@ -790,9 +844,9 @@ def test_the_live_comparison_jobs_and_dispatch_modes_are_gone():
     inputs = raw[True]["workflow_dispatch"]["inputs"]
     assert inputs["mode"]["options"] == ["ci", "stress"]
     assert "case_list" not in inputs
-    # A master stress dispatch still binds its oracle to this input
-    # (oracle_selection.select reads inputs.frozen_head; Codex review of 462ada24).
-    assert inputs["frozen_head"]["type"] == "string" and inputs["frozen_head"]["required"] is False
+    # The stress loop's oracle binding and its frozen_head input left with
+    # the live selections that needed them.
+    assert "frozen_head" not in inputs
 
 
 def test_artifact_is_from_this_run_and_executable_on_linux():
@@ -1105,7 +1159,6 @@ DOCS_ONLY_CHANGES = [
 CODE_CHANGES = [
     ["CLAUDE.md", "rust/README.md"],
     ["rust/daemon/src/main.rs"],
-    ["evals/rust_port/README.md"],
     ["evals/README.md"],
     ["pseudolife_memory/README.md"],
     ["plugin/README.md"],
@@ -1374,6 +1427,98 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
     assert upload["with"]["if-no-files-found"] == "error"
 
 
+# The image job's steps that build no image from this tree (the contract
+# tests may still start stock containers when Docker works): they run on
+# every event, ordinary pull requests included, because they run nowhere else.
+IMAGE_STATIC_STEPS = ("actions/checkout@v4", "actions/setup-python@v5",
+                      "Select changed image inputs", "Check the opt-in container contract")
+IMAGE_GATE = "steps.image-inputs.outputs.needed == 'true'"
+
+
+def image_step_label(step):
+    return step.get("name") or step.get("uses")
+
+
+def image_steps_outside_the_gate(steps):
+    """Steps that break the split: a static step with a condition, or any
+    other step (a build, a run, a cache or an upload) without the gate."""
+    wrong = []
+    for step in steps:
+        condition = step.get("if", "")
+        if image_step_label(step) in IMAGE_STATIC_STEPS:
+            if condition:
+                wrong.append(image_step_label(step))
+        elif condition not in (IMAGE_GATE, "always() && " + IMAGE_GATE):
+            wrong.append(image_step_label(step))
+    return wrong
+
+
+def github_expression(expression, context):
+    """Evaluate a GitHub expression of `name == 'x' && name != 'y'` clauses,
+    rendered the way an env value receives it ('true' or 'false'); any other
+    shape fails the test rather than guessing."""
+    result = True
+    for clause in expression.split("&&"):
+        match = re.fullmatch(r"\s*([\w.]+)\s*(==|!=)\s*'([^']*)'\s*", clause)
+        assert match, clause
+        name, operator, literal = match.groups()
+        result = result and ((context[name] == literal) == (operator == "=="))
+    return str(result).lower()
+
+
+def test_ordinary_pull_requests_keep_only_the_static_image_steps():
+    jobs = workflow()["jobs"]
+    steps = jobs["daemon-image"]["steps"]
+    assert [image_step_label(s) for s in steps[:len(IMAGE_STATIC_STEPS)]] == list(IMAGE_STATIC_STEPS)
+    assert image_steps_outside_the_gate(steps) == []
+    # An ordinary pull request (not an `integrate/*` batch, so scope says
+    # `full=false`), and only from a scope job that succeeded (a failed one
+    # may still publish `full`). Written out here rather than read from the
+    # Rust job's precheck `if`, which carries its own platform condition.
+    inputs = next(s for s in steps if s.get("id") == "image-inputs")
+    expression = ("github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'"
+                  " && needs.scope.result == 'success'")
+    assert inputs["env"]["ORDINARY_PR"] == "${{ " + expression + " }}"
+    require_command(commands(inputs["run"]), ("python", "rust/daemon/container_inputs.py"),
+                    ("--base", "--head", "--ordinary-pr", "--github-output"))
+    assert '--ordinary-pr "$ORDINARY_PR"' in inputs["run"]
+    sys.path.insert(0, str(ROOT / "rust" / "daemon"))
+    try:
+        from container_inputs import builds_image
+    finally:
+        sys.path.pop(0)
+    # (event, scope's `full`, scope's result) -> builds when the image inputs
+    # changed, evaluating the workflow's own expression.
+    rendered = inputs["env"]["ORDINARY_PR"].removeprefix("${{ ").removesuffix(" }}")
+    for event, full, result, builds in (("pull_request", "false", "success", False),
+                                        ("pull_request", "false", "failure", True),
+                                        ("pull_request", "", "failure", True),
+                                        ("pull_request", "true", "success", True),
+                                        ("pull_request", "", "success", True),
+                                        ("merge_group", "true", "success", True),
+                                        ("push", "true", "success", True),
+                                        ("push", "", "failure", True),
+                                        ("schedule", "true", "success", True),
+                                        ("workflow_dispatch", "true", "success", True)):
+        ordinary = github_expression(rendered, {"github.event_name": event,
+                                                "needs.scope.outputs.full": full,
+                                                "needs.scope.result": result})
+        assert builds_image(True, ordinary) is builds, (event, full, result)
+        assert builds_image(False, ordinary) is False, (event, full, result)
+
+
+@pytest.mark.parametrize("mutation", ["drop a build gate", "gate a static step", "ungate the upload"])
+def test_the_image_step_split_check_catches_each_break(mutation):
+    steps = copy.deepcopy(workflow()["jobs"]["daemon-image"]["steps"])
+    if mutation == "drop a build gate":
+        next(s for s in steps if s.get("name") == "Build the CPU image without publishing").pop("if")
+    elif mutation == "gate a static step":
+        next(s for s in steps if s.get("name") == "Check the opt-in container contract")["if"] = IMAGE_GATE
+    else:
+        next(s for s in steps if s.get("name") == "Retain network-disabled model proof")["if"] = "always()"
+    assert image_steps_outside_the_gate(steps) != []
+
+
 def test_scope_gates_every_heavy_job_and_fails_safe():
     jobs = workflow()["jobs"]
     scope = jobs["scope"]
@@ -1395,7 +1540,8 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
              "&& needs.scope.outputs.rust != 'false'%s }}")
     # The candidate build also serves a stress loop; the rest is ordinary CI.
     # Only the candidate build (and through it the parity matrix) leaves an
-    # ordinary pull request; the Rust job and image check are its fast lanes.
+    # ordinary pull request; the Rust job and the image job's static steps
+    # are its fast lanes (the image build and run wait for the batch).
     # The image check also leaves a master push whose merged batch passed it
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
@@ -1563,13 +1709,20 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Nextest without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
     ("Nextest without default features", "-p pseudolife-stdio", "--workspace"),
     ("Check all targets without default features", "-p pseudolife-stdio", "-p pseudolife-daemon"),
-    ("Daemon override build configurations", "1 passed;", "passed;"),
-    ("Daemon override build configurations", "--release --features mutants", "--features mutants"),
-    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'", ""),
-    ("Daemon override build configurations", "$env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'",
-     "# $env:PSEUDOLIFE_DAEMON_TEST_LOOPBACK_BIND = '1'"),
-    ("Daemon override build configurations", "if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog",
-     "# if ($result -ne 0 -or -not (Select-String -LiteralPath $daemonDefaultLog"),
+    ("Nextest without default features", "--test 'board_*'", ""),
+    ("Nextest without default features", "--test 'board_*' ", ""),
+    ("Nextest without default features", "--test board_without_delivery ", ""),
+    ("Nextest without default features", "--test board_without_delivery ", "--test board_channel_contract "),
+    ("Nextest without default features", "--lib ", ""),
+    ("Nextest without default features", "--no-tests fail", ""),
+    ("Nextest without default features", "--no-tests fail", "--no-tests warn"),
+    ("Nextest without default features", "test(/^board::/) | ", ""),
+    ("Nextest without default features", "binary(/^board_/)", "binary(=board_without_delivery)"),
+    ("Nextest without default features", "-j 4", "-j 4 -F codex-delivery"),
+    ("Nextest without default features", "-j 4", "-j 4 --partition count:1/2"),
+    ("Daemon security admission golden", "$env:PL_SECURITY_RELEASE_REQUIRED = '1'", ""),
+    ("Daemon security admission golden", "$env:PL_SECURITY_RELEASE_MUTANTS_BIN = $mutants", ""),
+    ("Daemon security admission golden", "$env:PL_SECURITY_DEFAULT_BIN = $candidate", ""),
     ("Nextest", "cargo nextest run", "cargo --version #"),
     ("Nextest", "--profile ci", ""),
     ("Nextest without default features", "--profile ci", ""),
@@ -1894,8 +2047,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "if" not in step
     assert step["working-directory"] == "."
     require_command(commands(step["run"]), ("python", "-m", "pytest"),
-                    ("rust/cli_harness/test_native_runtime_contract.py",
-                     "rust/daemon/harness/test_json_fidelity.py",
+                    ("rust/daemon/harness/test_json_fidelity.py",
                      "rust/daemon/harness/test_schema_clocks.py",
                      "rust/daemon/harness/test_schema_generation.py",
                      "rust/daemon/harness/test_schema_guards.py",
@@ -1913,12 +2065,11 @@ def test_binaryless_harness_units_run_on_both_platforms():
     assert "httpx" in step["run"]  # test_cli_harness.py's mail cases import it
 
 
-def test_rust_job_fits_a_cold_cache_and_bounds_the_override_builds():
+def test_rust_job_fits_a_cold_cache():
     job = workflow()["jobs"]["rust"]
-    override = next(step for step in job["steps"] if step.get("name") == "Daemon override build configurations")
     # Hosted windows 2026-10-13: a cold-cache run took 23.9 minutes; on
-    # 2026-10-15 three cold runs were cancelled at 25 inside this step. A
-    # cancelled run saves no cache, so the next run on that image is cold too.
+    # 2026-10-15 three cold runs were cancelled at 25. A cancelled run saves
+    # no cache, so the next run on that image is cold too.
     from ci_budget import Evaluator, condition_text
     class TimeoutContext(Evaluator):
         def lookup(self, path):
@@ -1930,7 +2081,6 @@ def test_rust_job_fits_a_cold_cache_and_bounds_the_override_builds():
             timeout = TimeoutContext(event, ["scope"], set(), {"os": system}).run(
                 condition_text(job["timeout-minutes"]))
             assert timeout >= 45, (event, full, system)
-            assert 0 < override["timeout-minutes"] < timeout
 
 
 # --- self-hosted comparison lane (docs/specs/2026-10-19-self-hosted-parity-lane.md) ---
@@ -2360,14 +2510,13 @@ def test_job_environments_use_only_pre_runner_contexts():
 
 def test_no_ordinary_ci_job_selects_or_exports_a_python_oracle():
     # The Python freeze (14 November 2026): nothing a pull request, a batch,
-    # a master push or a schedule starts binds an event oracle; only the
-    # manual stress loop keeps its best-effort binding.
+    # a master push or a schedule starts binds an event oracle, and since the
+    # stress loop's live selections were retired, neither does a stress loop.
     jobs = workflow()["jobs"]
     assert not any(s.get("id") == "ci_oracle" for s in jobs["scope"]["steps"])
     assert "oracle_base" not in jobs["scope"]["outputs"]
+    assert "oracle_base" not in jobs["stress-plan"]["outputs"]
     for name, job in jobs.items():
-        if name.startswith("stress"):
-            continue
         for step in job.get("steps", []):
             assert "oracle_selection" not in step.get("run", ""), (name, step.get("name"))
             assert "phase1_oracle" not in step.get("run", ""), (name, step.get("name"))
@@ -2388,24 +2537,3 @@ def test_failed_manual_ci_scope_spends_no_build_slots(name):
     # classifier cannot suppress valid PR, merge-group, push or nightly work.
     for event in ("pull_request", "merge_group", "push", "schedule"):
         assert Evaluator(event, ["scope"], set()).run(condition) is not False
-
-
-def test_a_master_stress_dispatch_binds_its_oracle_to_the_frozen_head_input():
-    # Codex review of 462ada24: the stress loop's best-effort oracle binding
-    # reads inputs.frozen_head on master, so the workflow keeps declaring it.
-    import sys
-    sys.path.insert(0, str(ROOT))
-    # By name, not an import statement: rust/ci/parity_scope.py's scan would
-    # read one as a harness dependency and route the module to every suite.
-    import importlib
-    oracle_selection = importlib.import_module("evals.rust_port." + "oracle_selection")
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                          check=True).stdout.strip()
-    raw = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    assert "frozen_head" in raw[True]["workflow_dispatch"]["inputs"]
-    with pytest.raises(KeyError):
-        oracle_selection.select(ROOT, "workflow_dispatch", {"inputs": {"mode": "stress"}}, head,
-                                github_ref="refs/heads/master")
-    selected = oracle_selection.select(ROOT, "workflow_dispatch", {"inputs": {"mode": "stress", "frozen_head": head}},
-                                       head, github_ref="refs/heads/master")
-    assert head in str(selected)

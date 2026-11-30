@@ -18,8 +18,9 @@ Each change waits for hosted CI once, on its batch:
   `frontend`; the `test` job and the lite OS lanes are skipped. In
   `rust.yml`: `Scope`, the `Rust` job (format, clippy, builds, nextest and
   the selected early parity replay described below),
-  the disposable-image check and the `Parity` gate; the candidate, harness
-  candidate and fixtures builds and the parity matrix are skipped. Both `scope` jobs decide this from
+  the disposable-image job's static checks and the `Parity` gate (the image
+  is built and run on batches, other pushes and nightly); the candidate,
+  harness candidate and fixtures builds and the parity matrix are skipped. Both `scope` jobs decide this from
   `github.head_ref` (an absent one runs everything), whatever the pull
   request changes; only one whose diff is empty or cannot be read runs as
   a batch would. The required `test`
@@ -33,15 +34,18 @@ Each change waits for hosted CI once, on its batch:
   by the PR's diff before batching. Python ownership follows command
   modules and their static first-party imports; Rust command ownership uses
   the existing parity map, and unknown runtime inputs select
-  conservatively. Ubuntu runs each selected row; Windows runs rows whose
-  recorded observations or case sets differ, ignoring only recording clocks
-  and arm metadata. Lease, lease-operator, transfer, maintainer and invite
-  use an owned PostgreSQL fixture for their database-backed cases. Stale
-  records fail on the PR before Nextest. The native candidate shares the
+  conservatively. Only the Ubuntu job replays them, each selected row; the
+  Windows job replays none, even of a Windows recording the PR edits, and
+  skips the step. The batch's parity matrix replays, on both systems, every
+  row the batch's diff reaches, so a Windows-only recording difference shows
+  at the batch; the master push that merges it replays the rest on both.
+  Lease, lease-operator, transfer, maintainer and invite use an owned
+  PostgreSQL fixture for their database-backed cases. Stale Linux records
+  fail on the PR before Nextest. The native candidate shares the
   Rust job's debug dependencies and the daemon it already built for PDF
   provisioning; Python dependencies remain in a separate runtime and reuse
   the existing wheel cache. The job summary and its artifact
-  (`pr-parity-precheck-<OS>`) name each failed case with its phase; golden
+  (`pr-parity-precheck-Linux`) name each failed case with its phase; golden
   replay failures fail `Rust` and its `Parity` gate. Batches retain their
   parity matrix and do not repeat this ordinary-PR path.
 
@@ -60,7 +64,8 @@ Each change waits for hosted CI once, on its batch:
   left on 16 November 2026: Rust tests the Rust job runs now hold the
   startup bind and token-map refusals and the 0.0.0.0-configured
   Host/Origin and bearer cases. The source mutants were retired on
-  17 November 2026; manual stress remains the named live-oracle exception.
+  17 November 2026, and the manual stress loop's live-oracle selections
+  (`row:`, `scenario:`) on 30 November 2026.
 - **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
   refuses an ordinary pull request whose net change touches
   `pseudolife_memory/`. It decides on the diff's paths and the exact label
@@ -302,12 +307,13 @@ both `Rust / ubuntu-latest` and `Rust / windows-latest` jobs from
 and step metadata, never log output, and verifies the PR head SHA, workflow
 path, pull-request event and latest run attempt. Similarly named checks
 and results from another head or workflow cannot satisfy the checkpoint.
-Each replay must be completed with a passing or skipped conclusion;
-a skip after a prerequisite failure waits for the job's verdict, since
-report-only setup steps can fail under `continue-on-error` when no goldens
-are selected on that OS. A passing job satisfies that skip; a failing job
-is red. Cancellation before replay leaves it pending. Remaining Rust
-steps and other CI may still be running.
+Each replay must be completed with a passing or skipped conclusion (the
+Windows job's is always skipped, since it replays no goldens on an ordinary
+pull request); a skip after a prerequisite failure waits for the job's
+verdict, since report-only setup steps can fail under `continue-on-error`
+when no goldens are selected on that OS. A passing job satisfies that skip;
+a failing job is red. Cancellation before replay leaves it pending.
+Remaining Rust steps and other CI may still be running.
 
 The frozen batch base's early-replay selector determines whether any
 changed file reaches snapshot rows, using the net merge-tree diff against
@@ -381,8 +387,7 @@ the batch head (one that landed on master after the cut was folded, or one
 the cut adds) is left out instead, with the fix in its comment, and the
 others batch as usual. Nothing in CI compares a cut with the old Python
 release since the Python freeze, so a cut no longer has to be version-only
-for CI (`release_cut()` in `evals/rust_port/oracle_selection.py` is used
-by a manual stress dispatch); it still needs `freeze-exception`, a
+for CI; it still needs `freeze-exception`, a
 label only the maintainer's ruling for that cut puts on it, while it edits
 `pseudolife_memory/compose/docker-compose.yml`, and a cut that changes any
 other package path is refused, label or no label.
@@ -393,8 +398,7 @@ python ops/integrate.py build --dry-run
 python ops/integrate.py build            # with the Rust compile check when rust/ changed
 python ops/integrate.py suite > <log> 2>&1   # the full suite on the box, with the native client
 python ops/integrate.py harness > <harness.log> 2>&1
-python ops/integrate.py shim-tests > <shim.log> 2>&1
-python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>
+python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
@@ -450,8 +454,8 @@ another still succeeds and gates the wrong set.
   was not checked. A result for a selected run, or one from a launcher too
   old to record its pytest arguments or the real client, is refused, so a
   batch suite run before this rule needs a rerun.
-  `--harness` and `--shim-tests` take the result JSON their commands write.
-  Each must bind the exact full head, gate kind, complete command and selection,
+  `--harness` takes the result JSON `harness` writes.
+  It must bind the exact full head, gate kind, complete command and selection,
   designated machine role, exit 0, a positive passing count without failures,
   and valid start/end timestamps. An interrupted, partial, wrong-head or
   not-run result refuses publication. There is no `--harness-note` bypass.
@@ -551,7 +555,7 @@ member. A legacy branch changing the parity resolver must first merge
 master and use acceptance fragments, since its resolver is not executed
 inside the batch controller.
 
-The suite's client build and the shim unit tests do not compile every
+The suite's client build does not compile every
 workspace target, so two members that each compile alone can break the
 batch together: on
 2026-10-28 #991 changed `record()`'s signature, #994 called it the old way,
@@ -635,10 +639,8 @@ plan says. Notes:
   URL (a database DSN with its password, or a proxy with one).
 - It compiles default features on the platform of the machine that runs it
   only. Feature- and
-  platform-gated code, clippy and fmt stay CI's, as do the crates under
-  `evals/rust_port/` (outside the workspace) and a non-`rust/` change that
-  breaks an `include_str!` there (`ops/requirements.lock.txt`,
-  `tests/cli_audit_float_repr.tsv`).
+  platform-gated code, clippy and fmt stay CI's, as does a change outside
+  `rust/` that breaks a workspace `include_str!` (`ops/requirements.lock.txt`).
 
 The script resolves only the derived metadata exceptions above (it merges
 with `rerere` off, so a remembered resolution is not replayed either) and
@@ -798,18 +800,13 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    - Offline, busy past the wait, missing tools/services, or less than 8 GB
      free beside the worktree produces **not run**, never a local fallback.
 
-   `python ops/integrate.py shim-tests` separately runs
-   `cargo nextest run --locked -p pseudolife-stdio --lib --bins -j 4 --no-fail-fast`
-   on the **second Linux dev box**, configured by `shim-tests.remote`. It
-   sends the unpushed head as a bundle to its own clone/worktree and target,
-   under that box's full-suite lock. A bounded lock wait, offline machine,
-   missing cargo/nextest or less than 8 GB free on the work/cache filesystem
-   gives **not run**, with no local fallback. Both commands print the result
-   JSON paths to give `open`; failed tests keep their actual exit codes.
-   They are separate commands so the conductor can take each machine by turn
-   without exceeding the hypervisor's two-heavy-run limit.
+   `harness` prints the result JSON path to give `open`; failed tests keep
+   their actual exit codes. It is a separate command from `suite` so the
+   conductor can take each machine by turn without exceeding the
+   hypervisor's two-heavy-run limit. The shim's own tests are not a local
+   gate: hosted CI runs them on Linux and Windows in every batch that changes `rust/`.
 
-3. A red suite, harness, shim test run or Rust compile check is bisected locally:
+3. A red suite, harness or Rust compile check is bisected locally:
    test master plus half
    the members, then the half that fails, until one member is left. Drop
    that culprit with a comment on its pull request and remove its label,
@@ -850,7 +847,6 @@ at `origin/master`. Keep the open batch's original build worktree and plan.
 python ops/integrate.py build --stacked
 python ops/integrate.py suite
 python ops/integrate.py harness
-python ops/integrate.py shim-tests
 ```
 
 `build --stacked` verifies the sole open batch's plan, local branch, and
@@ -867,7 +863,7 @@ Once the parent merges, fetch master and switch a clean worktree to
 
 ```bash
 python ops/integrate.py build --from-stacked stacked/<date>-batch-N
-python ops/integrate.py open --suite <suite.json> --harness <harness.json> --shim-tests <shim.json>
+python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 ```
 
 The first command rebuilds the integration batch on current master. It
@@ -906,8 +902,8 @@ python ops/integrate.py merge   # once `test` passed on the new head
 ```
 
 **What it skips.** The whole off-PC gate except the compile check: the
-local full suite, the Rust harness and the shim unit tests. `open` requires
-none of those three results when absent, and the body says they were not run.
+local full suite and the Rust harness. `open` requires
+neither result when absent, and the body says they were not run.
 Any supplied result is checked exactly as for an ordinary batch: it must
 pass on this head, and its passing evidence is recorded in the body. A
 failed, not-run or mismatched supplied result refuses the open. This is

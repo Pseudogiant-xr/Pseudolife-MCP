@@ -50,8 +50,8 @@ lite bank is refused with the Docker migration instruction.
 - CPython's ignored-exception trailer after a refused stdout (exit 120 kept):
   named substitution `audit-stdout-closed-trailer`. No live comparison starts
   the frozen CLI any more and the redaction reference expects no trailer, but
-  `--record` still records the frozen arm, and replaying such a recording
-  needs the rule; it retires with that path. The closed-stdout verify case is
+  goldens the oracle recorded still carry the trailer, and replaying them
+  needs the rule. The closed-stdout verify case is
   different: its reference is the frozen result itself, trailer included, and
   the case stays a known difference.
 - Snapshot mechanics (one transaction instead of commit-then-reopen; database
@@ -305,10 +305,10 @@ both remain known differences, and their committed goldens pin the native
 results. `test_audit_live_row_starts_no_frozen_python_cli` holds that every
 case on both platforms' rosters has a reference. The transport cases' docker
 stand-in is a fixture script run by the harness's own interpreter and imports
-nothing from the package. Two things still depend on the frozen package and
-retire with it: the historical `--record` path, which runs the frozen Python
-to record goldens and is not converted, and the AST test of the nine refusal
-messages, which reads `pseudolife_memory/board_audit_cli.py`.
+nothing from the package. The two things that still depended on the frozen
+package, the `--record` path that ran it to record goldens and the AST test
+of the nine refusal messages that read `pseudolife_memory/board_audit_cli.py`,
+left with the Python oracle.
 
 The payload fixture covers non-finite floats,
 200-digit integers, nesting beyond 128, Unicode key order and lone surrogates.

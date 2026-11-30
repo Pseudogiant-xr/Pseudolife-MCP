@@ -128,3 +128,79 @@ def test_foreign_decisions_change_no_scenario_check(bank):
     after = answers()
     moved = [name for (name, _), b, a in zip(checks, before, after) if b != a]
     assert moved == [], f"checks that read decisions they did not make: {sorted(set(moved))}"
+
+
+class _BeforeTemplate(Exception):
+    """Raised by a stand-in prepare_template: the live run got past its refusals."""
+
+
+@pytest.mark.parametrize("documents", [True, False])
+def test_a_live_documents_scenario_is_refused_before_any_bank_work(monkeypatch, documents):
+    # Documents scenarios compared with, and recorded from, the frozen Python
+    # daemon's parser, which left with the Python oracle; a live run of one
+    # is refused before a template or daemon is made. Any other scenario
+    # (the near miss) still reaches its template.
+    import w2e_documents
+
+    def template(*args, **kwargs):
+        raise _BeforeTemplate
+    monkeypatch.setattr(w2e, "prepare_template", template)
+    if documents:
+        name = next(iter(w2e_documents.SCENARIOS))
+    else:
+        name = next(n for n, s in w2e.SCENARIOS.items()
+                    if n not in w2e_documents.SCENARIOS and not s.get("clean_stop"))
+    expected = SystemExit if documents else _BeforeTemplate
+    with pytest.raises(expected) as raised:
+        w2e._run_live(name, {}, "t", Path("rust-bin"), Path("root"), False, {}, None, [], {})
+    if documents:
+        assert "retired with the Python oracle" in str(raised.value)
+
+
+class _FirstScenario(Exception):
+    """Raised by a stand-in run_scenario: main() reached its first scenario."""
+
+
+@pytest.mark.parametrize("mode", ["live", "calibrate", "mutants", "golden"])
+def test_a_full_live_run_skips_the_documents_scenarios_and_an_explicit_one_is_refused(
+        monkeypatch, tmp_path, mode):
+    # A full live run (no --only) must not stop at the first documents
+    # scenario after running the ones before it: it plans without them. An
+    # explicit --only of one is refused before any scenario runs. Golden
+    # replay (the near miss) still plans them.
+    import w2e_documents
+
+    documents = sorted(w2e_documents.SCENARIOS)
+    started = []
+
+    def run_scenario(name, *args, **kwargs):
+        started.append(name)
+        if mode == "mutants":
+            return {"steps": []}
+        raise _FirstScenario
+    monkeypatch.setattr(w2e, "run_scenario", run_scenario)
+    monkeypatch.setattr(w2e, "run_root", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(w2e, "_DATABASE_TURN_MARKER", tmp_path / "no-turn")
+    out = tmp_path / "receipt.json"
+    argv = ["w2e.py", mode, "--rust-bin", "rust-bin", "--out", str(out)]
+    if mode == "mutants":
+        # Mutants mode writes no receipt: it runs every planned scenario
+        # against each mutant, so one mutant shows the whole plan.
+        monkeypatch.setattr(sys, "argv", argv + ["--mutants", w2e.MUTANTS[0]])
+        w2e.main()
+        assert started and not set(started) & set(documents)
+    else:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(_FirstScenario):
+            w2e.main()
+        planned = json.loads(out.read_text(encoding="utf-8"))["planned_scenarios"]
+        assert planned and (set(documents) <= set(planned)) == (mode == "golden")
+
+    started.clear()
+    monkeypatch.setattr(sys, "argv", ["w2e.py", mode, "--rust-bin", "rust-bin", "--only", documents[0]])
+    expected = _FirstScenario if mode == "golden" else SystemExit
+    with pytest.raises(expected) as raised:
+        w2e.main()
+    if mode != "golden":
+        assert "retired with the Python oracle" in str(raised.value)
+        assert started == []

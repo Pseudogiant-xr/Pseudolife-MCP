@@ -53,22 +53,39 @@ def missing_compile_inputs(root: Path) -> list[str]:
     return sorted(missing)
 
 
+def builds_image(changed: bool, ordinary_pr: str) -> bool:
+    """Build and run the image when its inputs changed, except on an ordinary PR.
+
+    An ordinary pull request (any head branch but ``integrate/*``) keeps the
+    static checks and leaves the build and run to its batch, master pushes,
+    the nightly and manual CI. Only the literal ``true`` defers: an empty or
+    unexpected value (a failed scope job) builds, as a batch would.
+    """
+    return changed and ordinary_pr != "true"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--ordinary-pr", default="false",
+                        help="'true' on a pull request from any branch but integrate/*")
     parser.add_argument("--github-output", type=Path, required=True)
     args = parser.parse_args()
     # Dispatches and the first push have no comparison base: prove the image.
     if not args.base or set(args.base) == {"0"}:
-        needed = True
+        changed = True
     else:
         paths = subprocess.check_output(
             ["git", "diff", "--name-only", "-z", args.base, args.head], text=True).split("\0")
-        needed = needs_image(paths)
+        changed = needs_image(paths)
+    needed = builds_image(changed, args.ordinary_pr)
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write("needed=" + str(needed).lower() + "\n")
-    print("Rust daemon image inputs changed: " + str(needed).lower())
+    print("Rust daemon image inputs changed: " + str(changed).lower())
+    if changed and not needed:
+        print("Ordinary pull request: the image is built and run on its batch, "
+              "master pushes, the nightly and manual CI")
 
 
 if __name__ == "__main__":

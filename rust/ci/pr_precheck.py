@@ -166,27 +166,6 @@ def rows_for(path: str, owners: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     return ROWS
 
 
-def windows_differs(root: Path, row: str) -> bool:
-    """Only observational data decides equality; capture clocks are metadata.
-
-    Different case sets, streams, files, modes or requests retain Windows.
-    Missing/malformed records cannot establish equivalence.
-    """
-    try:
-        values = []
-        for platform in ("linux", "windows"):
-            record = json.loads((root / f"rust/cli_harness/goldens/{row}.{platform}.json").read_text(encoding="utf-8"))
-            cases = record["cases"]
-            if not isinstance(cases, dict) or not cases or any(not isinstance(case, dict) for case in cases.values()):
-                return True
-            values.append({key: {name: value for name, value in case.items()
-                                  if name not in ("home", "window", "utc_offset", "arm")}
-                           for key, case in cases.items()})
-        return values[0] != values[1]
-    except (OSError, ValueError, KeyError, TypeError):
-        return True
-
-
 def select(files: list[str] | None, root: Path = ROOT) -> dict:
     """The rows whose committed goldens this PR replays.
 
@@ -194,13 +173,18 @@ def select(files: list[str] | None, root: Path = ROOT) -> dict:
     a live Python oracle: the frozen judge probes left CI (``judges`` is
     always empty), and so did the rows whose only CI replay read a recording
     made from the oracle in the same run (parity_scope.UNREPLAYED_ROWS).
+
+    Windows replays none (maintainer ruling, 30 November 2026): every
+    Windows-only catch had been a stale Windows recording fixed by a
+    re-record, and the batch's parity matrix replays each row its diff
+    reaches on both systems. ``windows`` stays in the plan, always empty,
+    for pr_precheck_run.py's schema.
     """
     from parity_scope import UNREPLAYED_ROWS
     owners = python_owners(root)
     reached = set(ROWS) if files is None else {row for path in files for row in rows_for(path, owners)}
     linux = [row for row in ROWS if row in reached and row not in UNREPLAYED_ROWS]
-    windows = [row for row in linux if windows_differs(root, row)]
-    return {"schema": 1, "linux": linux, "windows": windows, "judges": []}
+    return {"schema": 1, "linux": linux, "windows": [], "judges": []}
 
 
 def changed_files() -> list[str] | None:

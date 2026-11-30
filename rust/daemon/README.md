@@ -34,10 +34,11 @@ and `PSEUDOLIFE_PLUGIN_DIR` at the plugin tree for `hooks_digest`.
 ## The harness
 
 MCP tool argument binding has an in-process sweep that needs no database,
-model or daemon (pinned pydantic 2.14.0 / core 2.50.0, as in CI):
+model or daemon (pinned pydantic 2.14.0 / core 2.50.0, as in CI). The binding
+table it reads (`src/mcp/binding.json`) was generated from the frozen Python
+server by `mcp_binding_table.py`, which left with the Python oracle:
 
 ```bash
-python rust/daemon/harness/mcp_binding_table.py --check
 python rust/daemon/harness/mcp_binding_sweep.py --rust-bin <pseudolife-daemon built with --features mutants> --mutants
 ```
 
@@ -65,8 +66,9 @@ starts empty, since a seeded template carries run-specific values.
 `run.py golden --record-candidate` and `w2e.py golden --record-candidate`
 re-record goldens from the Rust candidate through that same replay path
 (a dry run unless `--write`; see [`rust/DEV.md`](../DEV.md)).
-`gen_schema_sql.py --check` validates the native schema inputs and
-`record_routes.py --check` compares the route table with the Python source.
+`gen_schema_sql.py --check` validates the native schema inputs. The route
+table and the embedded check-in texts were recorded from the Python source by
+`record_routes.py`, which left with the Python oracle.
 
 Dream cursor snapshots use `python rust/daemon/harness/dream_cursors.py golden
 --rust-bin <dream-contract> --record-candidate [--write] [--only <scenario>]`.
