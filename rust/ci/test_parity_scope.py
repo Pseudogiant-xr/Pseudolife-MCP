@@ -741,8 +741,11 @@ def test_one_pair_left_to_run_builds_all_six(tmp_path, left):
 @pytest.mark.parametrize("event", ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
 def test_only_a_push_skips_the_builds(tmp_path, monkeypatch, event):
     monkeypatch.setattr(parity_scope, "changed_files", lambda: None)
-    passed = json.dumps(checks(*FULL_PAIRS) + BUILDS)
-    run_main(tmp_path, "--event", event, "--batch-passed", passed, builds="true")
+    passed = checks(*FULL_PAIRS) + BUILDS
+    run_main(tmp_path, "--event", event, "--batch-passed", json.dumps(passed), builds="true")
+    # Another event never gets an empty suite list from pruned(), so ask
+    # builds_needed directly: it still builds.
+    assert parity_scope.builds_needed(event, passed, parity_scope.matrix([])) is True
 
 
 @pytest.mark.parametrize("raw", ["", "[]", "not json", '{"a": 1}', "[1, 2]"])

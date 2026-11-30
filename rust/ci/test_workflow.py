@@ -1072,15 +1072,21 @@ def test_only_a_push_with_no_pairs_and_no_builds_left_skips_the_candidate(event,
 
 
 @pytest.mark.parametrize("change", ["candidate failure", "candidate cancelled", "rust skipped",
-                                    "parity-checks failure"])
+                                    "parity-checks failure", "parity_any true"])
 def test_the_no_builds_skip_never_excuses_anything_else(change):
-    # The accepting push outputs, with one other job not as the skip leaves it.
+    # The accepting push outputs, with one thing not as the skip leaves it.
     needs = {name: {"result": "success"} for name in GATE_NEEDS}
     needs["scope"]["outputs"] = {"parity_any": "false", "builds": "false"}
     needs["candidate"]["result"] = "skipped"
     needs["parity-checks"]["result"] = "skipped"
-    job, result = change.split()
-    needs[job]["result"] = result
+    name, value = change.split()
+    if name == "parity_any":
+        # builds=false with pairs left (parity_scope never writes it, but the
+        # gate must not rely on that): parity-checks ran, the candidate did not.
+        needs["scope"]["outputs"]["parity_any"] = value
+        needs["parity-checks"]["result"] = "success"
+    else:
+        needs[name]["result"] = value
     assert run_gate(needs, "push").returncode == 1
 
 
