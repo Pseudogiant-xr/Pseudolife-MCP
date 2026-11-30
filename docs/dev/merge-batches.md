@@ -65,7 +65,9 @@ Each change waits for hosted CI once, on its batch:
   startup bind and token-map refusals and the 0.0.0.0-configured
   Host/Origin and bearer cases. The source mutants were retired on
   17 November 2026, and the manual stress loop's live-oracle selections
-  (`row:`, `scenario:`) on 30 November 2026.
+  (`row:`, `scenario:`) on 30 November 2026; its `golden-row:` and
+  `golden-scenario:` selections replay the same rows and scenarios against
+  their committed goldens instead.
 - **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
   refuses an ordinary pull request whose net change touches
   `pseudolife_memory/`. It decides on the diff's paths and the exact label

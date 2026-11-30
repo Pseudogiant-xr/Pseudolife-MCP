@@ -45,7 +45,8 @@ JOB_MODULES = {"scope": {"ops.ci_push_passed", "rust.ci.docs_scope"}}
 # These artifact checks need a built Windows binary. Their synthetic reader
 # tests are already in RUST_HARNESS via rust/ci. Python-shell source also
 # keeps the probes readable by controllers from before this classification.
-WINDOWS_IMPORT_PROFILES = {"rust": "debug", "candidate": "release"}
+# A stress loop's candidate build runs the candidate job's steps (rust.yml).
+WINDOWS_IMPORT_PROFILES = {"rust": "debug", "candidate": "release", "stress-candidate": "release"}
 
 
 class SelectionError(ValueError):

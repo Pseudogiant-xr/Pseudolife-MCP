@@ -30,10 +30,11 @@ on:
       # Stress (rust/ci/stress.py): before a timing-sensitive test joins a
       # required lane, it must pass 20 clean
       # hosted windows-latest runs (CLAUDE.md). Each iteration is its own
-      # job on a fresh runner, reusing this run's candidate build; a cargo
-      # selection's test binaries are built once, by stress-build.
+      # job on a fresh runner. A cargo selection's test binaries are built
+      # once, by stress-build; the other kinds get only the candidate builds
+      # the plan names, on the loop's OS (stress-candidate*).
       selection:
-        description: 'Stress only: cargo:<package>/[bin/]<test binary>[::<test>] (space-separated), or pytest node ids'
+        description: 'Stress only: cargo:<package>/[bin/]<test binary>[::<test>], golden-row:<row>[/<case>] or golden-scenario:<scenario> items (space-separated), or pytest node ids'
         type: string
         required: false
       iterations:
@@ -215,8 +216,8 @@ jobs:
 
   rust:
     # Fail-safe: run unless scope affirmatively says skip. Ordinary CI only:
-    # a wait-mail capture or a stress loop needs no Rust or parity job, and
-    # a stress loop takes only scope and candidate.
+    # a stress loop needs no Rust or parity job, and builds what it opens in
+    # its own stress jobs.
     needs: scope
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && needs.scope.outputs.push_passed != 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' }}
     name: Rust / ${{ matrix.os }}
@@ -699,8 +700,9 @@ jobs:
   candidate:
     needs: scope
     # The parity jobs need its release builds, so skipping it on an ordinary
-    # pull request (scope's `full`) skips the parity matrix as well.
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    # pull request (scope's `full`) skips the parity matrix as well. A stress
+    # loop runs these steps in stress-candidate, on its own OS only.
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
     name: Candidate / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -711,6 +713,7 @@ jobs:
     defaults:
       run:
         working-directory: rust
+    # stress-candidate runs these steps on inputs.os (test_stress.py pins them equal).
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -793,7 +796,7 @@ jobs:
     # its own; the cli-daemon parity cache this workflow stopped using frees
     # about as much.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
     name: Candidate harness / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -804,6 +807,7 @@ jobs:
     defaults:
       run:
         working-directory: rust
+    # stress-candidate-harness runs these steps on inputs.os (test_stress.py pins them equal).
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -1686,10 +1690,11 @@ jobs:
     steps: *parity_verdict_steps
 
   # A stress loop (mode=stress): run one selection on N fresh hosted runners
-  # and report every iteration (rust/ci/stress.py). It compares against this
-  # checkout's Python on any branch; branch dispatches also bind an event oracle
-  # from the merge base with master, frozen once by the plan for every iteration.
-  # Inputs reach the scripts only through env,
+  # and report every iteration (rust/ci/stress.py). No kind starts a Python
+  # oracle: the golden-row and golden-scenario kinds replay committed goldens.
+  # The plan names the candidate builds the selection opens, and only those
+  # run, on the loop's OS (a cargo loop builds none: its archive holds its
+  # tests). Inputs reach the scripts only through env,
   # never inlined into a script.
   stress-plan:
     name: Stress / plan
@@ -1702,6 +1707,11 @@ jobs:
       # true for a cargo selection whose tests need a disposable PostgreSQL
       # (stress.py CARGO_DATABASE_PROFILES); the other kinds always get one.
       postgres: ${{ steps.plan.outputs.postgres }}
+      # true when the selection opens that candidate build (stress.py
+      # needed_builds); stress-candidate and stress-candidate-harness build
+      # only those, on inputs.os.
+      candidate: ${{ steps.plan.outputs.candidate }}
+      candidate_harness: ${{ steps.plan.outputs.candidate_harness }}
     steps:
       - uses: actions/checkout@v4
       - name: Check the selection and list the iterations
@@ -1709,7 +1719,8 @@ jobs:
         env:
           STRESS_SELECTION: ${{ inputs.selection }}
           STRESS_ITERATIONS: ${{ inputs.iterations }}
-        run: python3 rust/ci/stress.py plan --selection "$STRESS_SELECTION" --iterations "$STRESS_ITERATIONS" --github-output "$GITHUB_OUTPUT"
+          STRESS_OS: ${{ inputs.os }}
+        run: python3 rust/ci/stress.py plan --selection "$STRESS_SELECTION" --iterations "$STRESS_ITERATIONS" --os "$STRESS_OS" --github-output "$GITHUB_OUTPUT"
 
   # A cargo selection's test binaries, compiled once with the Rust job's
   # toolchain, lockfile, profile and default features, into a nextest
@@ -1795,10 +1806,161 @@ jobs:
             ${{ runner.temp }}/stress-tests.tar.zst.workspace
           if-no-files-found: error
 
+  # The candidate builds a stress selection opens (the plan's candidate and
+  # candidate_harness outputs), by the candidate jobs' own steps, on the
+  # loop's OS only. Before these a loop always built both on both OSes,
+  # about 27 runner-minutes a dispatch (27.37 and 26.68 measured) that a
+  # cargo selection never opened.
+  stress-candidate:
+    name: Stress / candidate ${{ inputs.os }}
+    needs: stress-plan
+    if: ${{ !cancelled() && needs.stress-plan.result == 'success' && needs.stress-plan.outputs.candidate == 'true' }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.94.0
+      - name: Keep only the pinned Rust toolchain
+        if: runner.environment != 'self-hosted'
+        shell: pwsh
+        run: |
+          $toolchainFile = Join-Path $env:GITHUB_WORKSPACE 'rust/rust-toolchain.toml'
+          $match = Select-String -LiteralPath $toolchainFile -Pattern '^channel = "([^"]+)"$' | Select-Object -First 1
+          if (-not $match) { throw "rust/rust-toolchain.toml names no channel; nothing is known to keep" }
+          $pinned = $match.Matches[0].Groups[1].Value
+          foreach ($line in @(rustup toolchain list)) {
+            $name = ($line -split '\s+')[0]
+            if ($name -and -not $name.StartsWith("$pinned-")) {
+              rustup toolchain uninstall $name
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          rustup toolchain list
+          exit $LASTEXITCODE
+      # The Rust caches' key starts with this UTC ISO week (the Rust job's
+      # rust-cache step says why), so its entries are never a week old.
+      - name: Name this week's Rust cache
+        id: cache_week
+        shell: pwsh
+        run: |
+          $now = [DateTime]::UtcNow
+          $week = '{0}-W{1:D2}' -f [System.Globalization.ISOWeek]::GetYear($now), [System.Globalization.ISOWeek]::GetWeekOfYear($now)
+          "week=$week" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Rust cache week: $week"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
+          workspaces: rust
+          shared-key: shim-release
+          cache-on-failure: true
+          # A loop restores the candidate job's cache and never saves its own.
+          save-if: false
+      - name: Build candidate
+        run: cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3
+      - name: Check Windows release client DLL imports
+        if: runner.os == 'Windows'
+        working-directory: .
+        shell: python
+        env:
+          PYTHONPATH: .
+        run: |
+          from pathlib import Path
+          from rust.ci.windows_imports import check_windows_imports
+
+          check_windows_imports(Path("rust/target/release/pseudolife-stdio.exe").read_bytes())
+      - name: Retain default static candidate
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: |
+          $daemonName = if ($IsWindows) { 'pseudolife-daemon.exe' } else { 'pseudolife-daemon' }
+          $staticName = if ($IsWindows) { 'pseudolife-daemon-static.exe' } else { 'pseudolife-daemon-static' }
+          Copy-Item -LiteralPath (Join-Path 'rust/target/release' $daemonName) -Destination (Join-Path 'rust/target/release' $staticName)
+      # The default daemon ships as pseudolife-daemon-static; the artifact's
+      # pseudolife-daemon is candidate-harness's mutants build, and both
+      # artifacts download into one directory.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-shim-${{ runner.os }}
+          path: |
+            rust/target/release/pseudolife-stdio
+            rust/target/release/pseudolife-stdio.exe
+            rust/target/release/pseudolife-daemon-static
+            rust/target/release/pseudolife-daemon-static.exe
+          if-no-files-found: error
+
+  stress-candidate-harness:
+    name: Stress / candidate harness ${{ inputs.os }}
+    needs: stress-plan
+    if: ${{ !cancelled() && needs.stress-plan.result == 'success' && needs.stress-plan.outputs.candidate_harness == 'true' }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.94.0
+      - name: Keep only the pinned Rust toolchain
+        if: runner.environment != 'self-hosted'
+        shell: pwsh
+        run: |
+          $toolchainFile = Join-Path $env:GITHUB_WORKSPACE 'rust/rust-toolchain.toml'
+          $match = Select-String -LiteralPath $toolchainFile -Pattern '^channel = "([^"]+)"$' | Select-Object -First 1
+          if (-not $match) { throw "rust/rust-toolchain.toml names no channel; nothing is known to keep" }
+          $pinned = $match.Matches[0].Groups[1].Value
+          foreach ($line in @(rustup toolchain list)) {
+            $name = ($line -split '\s+')[0]
+            if ($name -and -not $name.StartsWith("$pinned-")) {
+              rustup toolchain uninstall $name
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          rustup toolchain list
+          exit $LASTEXITCODE
+      # The Rust caches' key starts with this UTC ISO week (the Rust job's
+      # rust-cache step says why), so its entries are never a week old.
+      - name: Name this week's Rust cache
+        id: cache_week
+        shell: pwsh
+        run: |
+          $now = [DateTime]::UtcNow
+          $week = '{0}-W{1:D2}' -f [System.Globalization.ISOWeek]::GetYear($now), [System.Globalization.ISOWeek]::GetWeekOfYear($now)
+          "week=$week" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Rust cache week: $week"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
+          workspaces: rust
+          shared-key: shim-harness
+          cache-on-failure: true
+          # A loop restores the candidate job's cache and never saves its own.
+          save-if: false
+      - name: Build embedding candidate
+        run: cargo build --locked --release -p pseudolife-daemon --bins --features mutants,graph-harness,contract-harness,principal-harness -j 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-shim-harness-${{ runner.os }}
+          path: |
+            rust/target/release/pseudolife-daemon
+            rust/target/release/pseudolife-daemon.exe
+            rust/target/release/graph-contract
+            rust/target/release/graph-contract.exe
+            rust/target/release/dream-contract
+            rust/target/release/dream-contract.exe
+          if-no-files-found: error
+
   stress:
     name: Stress / ${{ inputs.os }} / ${{ matrix.iteration }}
-    needs: [stress-plan, candidate, candidate-harness, stress-build]
-    if: ${{ !cancelled() && needs.stress-plan.result == 'success' && needs.candidate.result == 'success' && needs.candidate-harness.result == 'success' && (needs.stress-plan.outputs.kind != 'cargo' || needs.stress-build.result == 'success') }}
+    needs: [stress-plan, stress-candidate, stress-candidate-harness, stress-build]
+    # Each build must have passed only when the plan asked for it.
+    if: ${{ !cancelled() && needs.stress-plan.result == 'success' && (needs.stress-plan.outputs.candidate != 'true' || needs.stress-candidate.result == 'success') && (needs.stress-plan.outputs.candidate_harness != 'true' || needs.stress-candidate-harness.result == 'success') && (needs.stress-plan.outputs.kind != 'cargo' || needs.stress-build.result == 'success') }}
     strategy:
       fail-fast: false
       # Half the account's 20-job cap, so a loop never starves other runs.
@@ -1850,17 +2012,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-compile -e ".[dev,lite]" "mcp==2.2.0" "onnx==1.22.0" "onnxruntime==1.27.0" "optimum==2.1.0" "optimum-onnx==0.1.0" "pydantic==2.14.0" "pydantic-core==2.50.0"
           exit $LASTEXITCODE
-      - uses: actions/download-artifact@v4
+      # Only the builds the plan asked for exist; stress.py run refuses an
+      # iteration whose binaries are missing, naming the build.
+      - name: Download candidate
+        if: needs.stress-plan.outputs.candidate == 'true'
+        uses: actions/download-artifact@v4
         with:
           name: rust-shim-${{ runner.os }}
           path: rust/target/release
       - name: Download harness candidate
+        if: needs.stress-plan.outputs.candidate_harness == 'true'
         uses: actions/download-artifact@v4
         with:
           name: rust-shim-harness-${{ runner.os }}
           path: rust/target/release
       - name: Restore executable permission
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (needs.stress-plan.outputs.candidate == 'true' || needs.stress-plan.outputs.candidate_harness == 'true')
         run: chmod +x rust/target/release/*
       - name: Install pinned nextest in the runner temporary directory
         if: env.STRESS_KIND == 'cargo'

@@ -38,17 +38,48 @@ A selection is one of:
                          as run, which is why such tests are selected by name.
   <node id> [<node id>]  pytest node ids, run with -ra and a junit report, with
                          the parity shards' candidate binaries in the env
+  golden-row:<row>[/<case>] [golden-row:...]
+                         a CLI harness row's committed golden replay
+                         (``python rust/cli_harness --row <row> --golden``)
+                         against the stdio candidate, as its parity shard
+                         replays it. The row must be one a shard replays
+                         (parity_scope.ROW_SUITES) with a golden for the
+                         loop's OS; /<case> narrows it to cases of that
+                         golden, and a selection naming cases names one row.
+  golden-scenario:<scenario> [golden-scenario:...]
+                         a daemon harness scenario's committed golden replay
+                         (``run.py golden --only <scenario>``) on the binary,
+                         slice and flags its parity step uses
+                         (GOLDEN_SCENARIOS); one selection holds scenarios of
+                         one profile, since they share one harness process.
+
+Every iteration of a pytest, golden-row or golden-scenario selection gets
+the checkout install and a disposable PostgreSQL; a cargo one gets them only
+for a database profile. A replay starts no Python oracle: both harnesses
+compare the candidate with committed goldens only.
+
+Each kind builds only the candidates it opens (``needed_builds``), on the
+loop's OS only: a cargo selection none (its archive holds its tests), a
+golden-row selection the stdio candidate, a golden-scenario selection its
+profile's build, and a pytest selection both, since the parity shards'
+binaries it exports may be read by any test. ``plan`` writes them as the
+candidate and candidate_harness outputs, rust.yml's stress candidate jobs
+build only those, and ``run`` refuses an iteration whose binaries are
+missing with the cause and the fix.
 
 An iteration passes only with evidence: a pytest or cargo run where every
 selected test ran and passed (a runtime skip is not evidence; nextest's
 default-excluded #[ignore] tests are not selected; a Rust test that returns early
 still counts as run, so a cargo row lists each test's seconds, and a database
-profile sets its tests' REQUIRED flag so a missing input panics instead).
+profile sets its tests' REQUIRED flag so a missing input panics instead), or
+a replay whose summary shows every selected row or scenario replayed at least
+one case and none differed (golden mode skips a live-only scenario and exits
+0, so its exit code alone is not evidence).
 
 The row:<row> and scenario:<name> selections ran a CLI harness row's or a
 daemon scenario's live comparison against this checkout's frozen Python
 oracle; they were retired with the oracle (maintainer ruling, 30 November
-2026), and ``plan`` refuses them with the forms that replace them.
+2026), and ``plan`` refuses them with the golden replay that replaces each.
 
 Subcommands: ``plan`` checks the inputs and
 lists the iterations, ``archive`` builds a cargo selection's archive,
@@ -107,17 +138,172 @@ CARGO_DATABASE_PROFILES = {
         "ort_env": "ORT_DYLIB_PATH",
     },
 }
+REPO = Path(__file__).resolve().parents[2]
+ROW_GOLDENS = REPO / "rust" / "cli_harness" / "goldens"
+SCENARIO_GOLDENS = HARNESS / "goldens"
+# The daemon harness scenarios rust.yml's parity steps replay with
+# ``run.py golden --only``, each by the profile of the step that replays it:
+# the binary (and the candidate build that makes it), the pgdisposable slice
+# and the extra flags. test_stress.py keeps this equal to those steps.
+GOLDEN_SCENARIO_PROFILES = {
+    # Daemon static HTTP, body admission and security admission goldens:
+    # the default (static) daemon on the http slice.
+    "http": {"binary": "pseudolife-daemon-static", "env": {"PL_HARNESS_SLICE": "http"}, "args": ()},
+    # Daemon background pruning golden: the harness-feature daemon on the
+    # w3i slice, its scratch under the runner's temporary directory.
+    "pruning": {"binary": "pseudolife-daemon", "env": {"PL_HARNESS_SLICE": "w3i"},
+                "scratch": "daemon-background-harness", "args": ("--no-refusals",)},
+}
+GOLDEN_SCENARIOS = {
+    **dict.fromkeys(("static-build", "static-paths", "static-missing", "static-root-link",
+                     "body-limits", "body-view-open", "body-pair-budget", "body-text-window",
+                     "security-open", "security-closed", "security-encodings",
+                     "security-encoding-priority", "security-terminal-byte"), "http"),
+    "sweep-pruning": "pruning",
+}
+# Scenarios whose golden is recorded per OS (run.py's run_scenario).
+PER_OS_SCENARIO_GOLDENS = ("static-build", "static-paths", "static-root-link")
+# The candidate builds a stress loop can need, by rust.yml's stress job that
+# makes them, and the binaries each uploads (rust.yml's candidate and
+# candidate-harness jobs, whose steps the stress candidate jobs reuse).
+BUILDS = {
+    "candidate": ("pseudolife-stdio", "pseudolife-daemon-static"),
+    "candidate-harness": ("pseudolife-daemon", "graph-contract", "dream-contract"),
+}
+BUILD_JOBS = {"candidate": "Stress / candidate", "candidate-harness": "Stress / candidate harness"}
+BUILD_ARTIFACTS = {"candidate": "rust-shim-<OS>", "candidate-harness": "rust-shim-harness-<OS>"}
+OS_PLATFORMS = {"windows-latest": "windows", "ubuntu-latest": "linux"}
+GOLDEN_ROW_FORM = "golden-row:<row>[/<case>]"
+GOLDEN_SCENARIO_FORM = "golden-scenario:<scenario>"
+REPLAY_KINDS = ("golden-row", "golden-scenario")
 
 
 def token_kind(token: str) -> str:
     """The kind one space-separated selection item names."""
     prefix, colon, _ = token.partition(":")
-    return prefix if colon and prefix in ("row", "scenario", "cargo") else "pytest"
+    return prefix if colon and prefix in ("row", "scenario", "cargo", *REPLAY_KINDS) else "pytest"
 
 
 # The selection kinds that ran a live comparison against the frozen Python
-# oracle, retired with it.
-RETIRED_KINDS = ("row", "scenario")
+# oracle, retired with it, and the golden replay kind that replaces each.
+RETIRED_KINDS = {"row": "golden-row", "scenario": "golden-scenario"}
+
+
+def replay_rows() -> list[str]:
+    """The CLI harness rows a parity shard replays (parity_scope.ROW_SUITES)."""
+    from parity_scope import ROW_SUITES
+    return sorted(ROW_SUITES)
+
+
+def parse_replay(kind: str, selection: str, tokens: list[str]) -> list[str]:
+    """A golden-row or golden-scenario selection's items, or ValueError
+    naming the fix. One selection is one harness process, so it holds one
+    kind, each item once, one profile's scenarios, and cases of one row."""
+    stray = next((token for token in tokens if token_kind(token) != kind), None)
+    if stray is not None:
+        raise ValueError(f"{kind} selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; "
+                         f"a selection holds one kind, so dispatch the {token_kind(stray)} item separately")
+    items = [token[len(kind) + 1:] for token in tokens]
+    duplicate = next((item for index, item in enumerate(items) if item in items[:index]), None)
+    if duplicate is not None:
+        raise ValueError(f"{kind} selection {selection!r}: {kind}:{duplicate} is named twice; name each once")
+    if kind == "golden-row":
+        valid = replay_rows()
+        for item in items:
+            row, slash, case = item.partition("/")
+            if not NAME.fullmatch(row) or (slash and not case.strip()):
+                raise ValueError(f"golden-row selection {selection!r}: expected {GOLDEN_ROW_FORM} items, "
+                                 "separated by spaces")
+            if row not in valid:
+                raise ValueError(f"golden-row selection {selection!r}: {row!r} is not a row a parity shard "
+                                 f"replays; choose from {', '.join(valid)}")
+        rows = dict.fromkeys(item.partition("/")[0] for item in items)
+        if any("/" in item for item in items) and len(rows) > 1:
+            raise ValueError(f"golden-row selection {selection!r} names cases of several rows; the harness "
+                             "narrows every row of one run to the named cases, so dispatch each row's "
+                             "cases separately")
+        if any("/" in item for item in items) and any("/" not in item for item in items):
+            raise ValueError(f"golden-row selection {selection!r} names row {next(iter(rows))!r} whole and "
+                             "by case; name the row or its cases, not both")
+        return items
+    for item in items:
+        if item not in GOLDEN_SCENARIOS:
+            raise ValueError(f"golden-scenario selection {selection!r}: {item!r} is not a scenario a parity "
+                             f"step replays with run.py golden; choose from {', '.join(sorted(GOLDEN_SCENARIOS))}")
+    profiles = dict.fromkeys(GOLDEN_SCENARIOS[item] for item in items)
+    if len(profiles) > 1:
+        listed = ", ".join(f"{item!r} ({GOLDEN_SCENARIOS[item]})" for item in items)
+        raise ValueError(f"golden-scenario selection mixes replay profiles: {listed}; one harness process "
+                         "runs one binary on one slice, so dispatch each profile's scenarios separately")
+    return items
+
+
+def replay_problem(kind: str, names: list[str], platform: str) -> str:
+    """Why a replay selection has no committed golden to replay on platform
+    (linux or windows), or "" when every item has one."""
+    if kind == "golden-row":
+        rows = list(dict.fromkeys(name.partition("/")[0] for name in names))
+        missing = [row for row in rows if not (ROW_GOLDENS / f"{row}.{platform}.json").is_file()]
+        if missing:
+            return (f"no committed {platform} golden for row(s) {', '.join(missing)} "
+                    f"(rust/cli_harness/goldens/<row>.{platform}.json); record one with --record-candidate, "
+                    "or stress the row on the other OS")
+        cases = [name.partition("/")[2] for name in names if "/" in name]
+        if cases:
+            row = rows[0]  # parse_replay allows cases of one row only
+            try:
+                recorded = json.loads((ROW_GOLDENS / f"{row}.{platform}.json").read_text(encoding="utf-8"))["cases"]
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                return f"cannot read row {row}'s {platform} golden: {type(error).__name__}: {error}"
+            unknown = [case for case in cases if case not in recorded]
+            if unknown:
+                listed = sorted(recorded)
+                shown = ", ".join(listed[:12]) + (f", ... ({len(listed)} in all)" if len(listed) > 12 else "")
+                return (f"row {row}'s {platform} golden has no case(s) {', '.join(unknown)}; its cases are "
+                        f"the keys of \"cases\" in rust/cli_harness/goldens/{row}.{platform}.json: {shown}")
+        return ""
+    missing = [name for name in names
+               if not (SCENARIO_GOLDENS / (f"{name}-{platform}.json" if name in PER_OS_SCENARIO_GOLDENS
+                                           else f"{name}.json")).is_file()]
+    return (f"no committed {platform} golden for scenario(s) {', '.join(missing)} under "
+            "rust/daemon/harness/goldens/" if missing else "")
+
+
+def needed_builds(kind: str, names: list[str]) -> tuple[str, ...]:
+    """The candidate builds (BUILDS keys) a selection's iterations open."""
+    if kind == "cargo":
+        return ()
+    if kind == "golden-row":
+        return ("candidate",)
+    if kind == "golden-scenario":
+        binary_name = GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]["binary"]
+        return tuple(build for build, binaries in BUILDS.items() if binary_name in binaries)
+    return tuple(BUILDS)
+
+
+def needed_binaries(kind: str, names: list[str]) -> tuple[str, ...]:
+    """The candidate binaries an iteration of the selection runs or exports."""
+    if kind == "golden-row":
+        return ("pseudolife-stdio",)
+    if kind == "golden-scenario":
+        return (GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]["binary"],)
+    if kind == "pytest":
+        # Every binary environment() exports to a pytest selection.
+        return ("pseudolife-stdio", "pseudolife-daemon-static", "pseudolife-daemon", "dream-contract")
+    return ()
+
+
+def missing_binaries(kind: str, names: list[str], candidates: Path) -> str:
+    """Why an iteration cannot run for want of a candidate binary, or ""."""
+    missing = [name for name in needed_binaries(kind, names) if not binary(candidates, name).is_file()]
+    if not missing:
+        return ""
+    builds = dict.fromkeys(build for build, binaries in BUILDS.items() for name in missing if name in binaries)
+    return (f"candidate binary(s) {', '.join(missing)} missing from {candidates}: this {kind} selection "
+            f"needs {' and '.join(BUILD_JOBS[build] for build in builds)} "
+            f"(artifact {', '.join(BUILD_ARTIFACTS[build] for build in builds)}); check that job built and "
+            "uploaded it, and if the plan did not ask for it, add the build to stress.py needed_builds "
+            "and dispatch again")
 
 
 def parse(selection: str) -> tuple[str, list[str]]:
@@ -126,12 +312,20 @@ def parse(selection: str) -> tuple[str, list[str]]:
     tokens = selection.split()
     retired = next((token for token in tokens if token_kind(token) in RETIRED_KINDS), None)
     if retired is not None:
-        raise ValueError(f"selection {selection!r}: {retired!r} is a {token_kind(retired)} item, and the "
-                         "row: and scenario: selections ran live comparisons against the frozen Python "
-                         "oracle, which were retired with it; stress the golden replay's own tests "
-                         "by their pytest node ids (rust/cli_harness/test_*.py, "
-                         "rust/daemon/harness/test_*.py) or the Rust tests with "
+        old = token_kind(retired)
+        replacement = RETIRED_KINDS[old] + retired[len(old):]
+        raise ValueError(f"selection {selection!r}: {retired!r} is a {old} item, and the row: and scenario: "
+                         "selections ran live comparisons against the frozen Python oracle, which were "
+                         f"retired with it; replay its committed golden with {replacement!r} instead "
+                         f"({GOLDEN_ROW_FORM} or {GOLDEN_SCENARIO_FORM}), or stress the Rust tests with "
                          f"{CARGO_FORM}")
+    if tokens and token_kind(tokens[0]) in REPLAY_KINDS:
+        kind = token_kind(tokens[0])
+        return kind, parse_replay(kind, selection, tokens)
+    if any(token_kind(token) in REPLAY_KINDS for token in tokens):
+        stray = next(token for token in tokens if token_kind(token) in REPLAY_KINDS)
+        raise ValueError(f"selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; a selection "
+                         f"holds one kind, so dispatch the {token_kind(stray)} item separately")
     nodes = tokens
     if any(node.startswith("cargo:") for node in nodes):
         if not all(CARGO.fullmatch(node) for node in nodes):
@@ -144,8 +338,8 @@ def parse(selection: str) -> tuple[str, list[str]]:
         database_profile([node[6:] for node in nodes])
         return "cargo", [node[6:] for node in nodes]
     if not nodes or not all(NODE.fullmatch(node) and ".." not in node for node in nodes):
-        raise ValueError(f"selection {selection!r}: expected {CARGO_FORM} items, "
-                         "or pytest node ids such as tests/test_x.py::test_y")
+        raise ValueError(f"selection {selection!r}: expected {CARGO_FORM} items, {GOLDEN_ROW_FORM} or "
+                         f"{GOLDEN_SCENARIO_FORM} items, or pytest node ids such as tests/test_x.py::test_y")
     return "pytest", nodes
 
 
@@ -260,8 +454,8 @@ def command(kind: str, names: list[str], candidates: Path, scratch: Path,
         # Extracted over the workspace, the archive's target dir lands where
         # the build job's was. A hosted runner's checkout path is the same in
         # every job of one OS, so the paths the tests compiled in with env!()
-        # (CARGO_BIN_EXE_pseudolife-stdio) resolve. --extract-overwrite keeps
-        # the candidate binaries already in rust/target/release.
+        # (CARGO_BIN_EXE_pseudolife-stdio) resolve. A cargo loop downloads no
+        # candidate, so nothing else is in rust/target to overwrite.
         workspace = str(WORKSPACE.resolve())
         # --test-threads 4 is the Rust job's `cargo nextest run -j 4`. A
         # database profile's tests share one bank and serialize on an
@@ -272,8 +466,27 @@ def command(kind: str, names: list[str], candidates: Path, scratch: Path,
                 "--workspace-remap", workspace, "--extract-to", workspace, "--extract-overwrite",
                 "--profile", "stress", "--retries", "0", "--no-fail-fast", "--no-tests", "fail",
                 "--test-threads", threads, "-E", filterset(names)]
+    if kind == "golden-row":
+        # The parity shards' replay: python rust/cli_harness --row <row>
+        # --golden --candidate <stdio> -v --out <summary>.
+        rows = list(dict.fromkeys(name.partition("/")[0] for name in names))
+        cases = [name.partition("/")[2] for name in names if "/" in name]
+        return [sys.executable, "rust/cli_harness", *[arg for row in rows for arg in ("--row", row)],
+                *[arg for case in cases for arg in ("--case", case)], "--golden",
+                "--candidate", str(binary(candidates, "pseudolife-stdio").resolve()), "-v",
+                "--out", str(replay_summary(scratch))]
+    if kind == "golden-scenario":
+        profile = GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]
+        return [sys.executable, "rust/daemon/harness/run.py", "golden",
+                "--rust-bin", str(binary(candidates, profile["binary"]).resolve()), "--only", *names,
+                *profile["args"], "--out", str(replay_summary(scratch))]
     return [sys.executable, "-m", "pytest", *names, "-ra", "--durations=30",
             "--junitxml", str(scratch / "junit.xml")]
+
+
+def replay_summary(scratch: Path) -> Path:
+    """Where a replay iteration's harness writes its JSON summary."""
+    return scratch / "replay.json"
 
 
 def environment(kind: str, names: list[str], candidates: Path, scratch: Path) -> dict:
@@ -285,6 +498,13 @@ def environment(kind: str, names: list[str], candidates: Path, scratch: Path) ->
         profile = database_profile(names)
         return {"PSEUDOLIFE_MCP_PYTHON": sys.executable,
                 **(CARGO_DATABASE_PROFILES[profile]["env"] if profile else {})}
+    if kind == "golden-scenario":
+        # The env the scenario's parity step sets for its run.py golden line.
+        profile = GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]
+        env = dict(profile["env"])
+        if profile.get("scratch"):
+            env["PL_HARNESS_SCRATCH"] = str(scratch.parent / profile["scratch"])
+        return env
     env = {"PSEUDOLIFE_RUST_BINARY": str(binary(candidates, "pseudolife-stdio"))}
     if kind == "pytest":
         # The variables the parity steps give the harness self-tests, so a
@@ -370,8 +590,54 @@ def cargo_evidence(names: list[str], report: Path) -> str:
     return "no test ran for " + ", ".join(missing) if missing else ""
 
 
+def replay_evidence(kind: str, names: list[str], summary: Path) -> tuple[str, dict]:
+    """Why a replay's JSON summary shows the selection did not all replay
+    and match, or "" when it did, with each item's replayed case count."""
+    try:
+        document = json.loads(summary.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return f"no readable replay summary ({type(error).__name__}: {error})", {}
+    if not isinstance(document, dict):
+        return "the replay summary is not a JSON object", {}
+    counts, problems = {}, []
+    if kind == "golden-row":
+        if document.get("complete") is not True:
+            return "the replay summary is incomplete: a row did not finish", {}
+        rows = document.get("rows") if isinstance(document.get("rows"), dict) else {}
+        for row in dict.fromkeys(name.partition("/")[0] for name in names):
+            result = rows.get(row)
+            if not isinstance(result, dict) or type(result.get("cases")) is not int:
+                problems.append(f"row {row} has no result")
+                continue
+            counts[row] = result["cases"]
+            if not result["cases"]:
+                problems.append(f"row {row} replayed no case on this OS")
+            elif result.get("diffs") != []:
+                problems.append(f"row {row}: {len(result.get('diffs') or [None])} case(s) differ from the golden")
+        return "; ".join(problems), counts
+    scenarios = {entry.get("scenario"): entry for entry in document.get("scenarios") or []
+                 if isinstance(entry, dict)}
+    for name in names:
+        entry = scenarios.get(name)
+        if entry is None:
+            problems.append(f"scenario {name} did not replay (golden mode skips a live-only scenario)")
+            continue
+        cases = entry.get("cases") if isinstance(entry.get("cases"), list) else []
+        counts[name] = len(cases)
+        if not cases:
+            problems.append(f"scenario {name} replayed no case")
+        differing = [case.get("case") for case in cases if not isinstance(case, dict) or case.get("diffs")]
+        if differing:
+            problems.append(f"scenario {name}: {len(differing)} case(s) differ from the golden")
+        if entry.get("db_diffs"):
+            problems.append(f"scenario {name}: its bank state differs from the golden")
+    return "; ".join(problems), counts
+
+
 def evidence(kind: str, names: list[str], scratch: Path) -> str:
     """Why a run that exited 0 is still no evidence, or "" when it is."""
+    if kind in REPLAY_KINDS:
+        return replay_evidence(kind, names, replay_summary(scratch))[0]
     if kind == "pytest":
         total, skipped = junit_counts(scratch / "junit.xml")
         if total == 0:
@@ -407,19 +673,31 @@ def plan(options) -> int:
     try:
         kind, names = parse(options.selection)
         count = iterations(options.iterations)
+        if options.os not in OS_PLATFORMS:
+            raise ValueError(f"os={options.os!r}: choose one of {', '.join(OS_PLATFORMS)}")
+        problem = replay_problem(kind, names, OS_PLATFORMS[options.os]) if kind in REPLAY_KINDS else ""
+        if problem:
+            raise ValueError(f"selection {options.selection.strip()!r} on {options.os}: {problem}")
     except ValueError as error:
         print(f"stress: {error}; nothing was started", file=sys.stderr)
         return 2
     # postgres=true only for a cargo selection with a database profile: the
     # other kinds always prepare PostgreSQL (rust.yml's step condition).
     profile = database_profile(names) if kind == "cargo" else None
+    builds = needed_builds(kind, names)
     with open(options.github_output, "a", encoding="utf-8") as output:
         output.write(f"iterations={json.dumps(list(range(1, count + 1)))}\n")
         output.write(f"kind={kind}\n")
         output.write(f"postgres={'true' if profile else 'false'}\n")
+        # rust.yml's stress candidate jobs build only these, on options.os.
+        for build in BUILDS:
+            output.write(f"{build.replace('-', '_')}={'true' if build in builds else 'false'}\n")
     database = (f"; database profile {profile}: a fresh disposable PostgreSQL each iteration, "
                 "tests run one at a time") if profile else ""
-    print(f"stress: {count} iterations of {options.selection.strip()}{database}")
+    print(f"stress: {count} iterations of {options.selection.strip()} on {options.os}{database}")
+    built = ", ".join(f"{BUILD_JOBS[build]} {options.os}" for build in builds)
+    print(f"stress: candidate builds: {built or 'none'}"
+          + (" (the stress-build archive holds the tests)" if kind == "cargo" else ""))
     if kind == "cargo":
         for name in whole_binary_database_targets(names):
             print(f"stress: warning: {name!r} selects a whole binary that holds database tests; they get no "
@@ -561,6 +839,11 @@ def run_once(options, kind: str, names: list[str], scratch: Path, archive_file: 
     """One run of the selection, judged and written as its row."""
     started, code, note, tests, judged = time.monotonic(), None, "", None, False
     try:
+        note = missing_binaries(kind, names, Path(options.candidates))
+        if note:
+            code = 1
+            print(f"stress: {note}", flush=True)
+            return code
         if kind == "cargo":
             note = checkout_mismatch(archive_file)
             if note:
@@ -585,6 +868,9 @@ def run_once(options, kind: str, names: list[str], scratch: Path, archive_file: 
                 # The row's artifact keeps the report; evidence reads this copy.
                 (scratch / "junit.xml").write_bytes(cargo_junit(WORKSPACE).read_bytes())
                 tests = cargo_times(names, scratch / "junit.xml")
+            if kind in REPLAY_KINDS:
+                # Each row's or scenario's replayed case count, whatever it exited.
+                tests = replay_evidence(kind, names, replay_summary(scratch))[1]
             if code == 0:
                 note = evidence(kind, names, scratch)
                 if note:
@@ -699,6 +985,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("plan")
     p.add_argument("--selection", required=True)
     p.add_argument("--iterations", required=True)
+    p.add_argument("--os", required=True, help="the hosted runner the loop runs on: " + ", ".join(OS_PLATFORMS))
     p.add_argument("--github-output", required=True)
     r = sub.add_parser("run")
     r.add_argument("--selection", required=True)

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate",
+  "before": "740f8e476b6a8454",
+  "fingerprint": "d881433aea8ce725",
+  "reason": "W148: only its condition changed: it drops the stress-mode clause, because a stress loop now builds in stress-candidate on its own OS only. On pull requests, batches, master pushes, the nightly and manual CI it evaluates and builds exactly as before, so its measured minutes hold."
+}

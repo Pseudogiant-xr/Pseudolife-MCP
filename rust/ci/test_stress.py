@@ -22,6 +22,19 @@ def raw_workflow():
     return yaml.safe_load((ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8"))
 
 
+def candidates(directory: Path, names=None) -> str:
+    """A candidates directory holding the named stand-in binaries (default
+    every binary a stress kind needs), as the stress job's downloads leave it."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names if names is not None else {n for b in stress.BUILDS.values() for n in b}:
+        stress.binary(directory, name).write_bytes(b"")
+    return str(directory)
+
+
+PLAN_BOTH = "candidate=true\ncandidate_harness=true\n"
+PLAN_NONE = "candidate=false\ncandidate_harness=false\n"
+
+
 @pytest.mark.parametrize("selection, parsed", [
     ("tests/test_wait_mail_cli.py::test_ring_wakes", ("pytest", ["tests/test_wait_mail_cli.py::test_ring_wakes"])),
     ("tests/test_a.py::test_x[1-2] rust/daemon/harness/test_mcp_wire.py",
@@ -38,10 +51,12 @@ def test_a_selection_names_pytest_nodes(selection, parsed):
 ])
 def test_the_retired_row_and_scenario_selections_name_their_replacements(selection):
     # They ran live comparisons against the frozen Python oracle; the
-    # refusal names what stresses the same code now.
+    # refusal names the golden replay of the same item, which replaces it.
     with pytest.raises(ValueError, match="retired with it") as refused:
         stress.parse(selection)
-    assert "pytest node ids" in str(refused.value) and stress.CARGO_FORM in str(refused.value)
+    retired = next(token for token in selection.split() if token.split(":")[0] in ("row", "scenario"))
+    assert repr("golden-" + retired) in str(refused.value)
+    assert stress.GOLDEN_ROW_FORM in str(refused.value) and stress.CARGO_FORM in str(refused.value)
 
 
 @pytest.mark.parametrize("selection", [
@@ -557,7 +572,7 @@ def test_an_all_skipped_pytest_iteration_fails(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(stress.subprocess, "run", skipped)
     assert stress.main(["run", "--selection", "rust/cli_harness/test_fork.py", "--iteration", "1",
-                        "--candidates", str(tmp_path), "--out", str(out)]) == 1
+                        "--candidates", candidates(tmp_path), "--out", str(out)]) == 1
     row = json.loads(out.read_text(encoding="utf-8"))
     assert row["outcome"] == "fail" and "skipped" in row["note"]
 
@@ -566,17 +581,18 @@ def test_an_all_skipped_pytest_iteration_fails(tmp_path, monkeypatch):
                                              ("cargo:pseudolife-stdio/board", "cargo")])
 def test_plan_lists_the_iterations_and_the_kind(tmp_path, selection, kind):
     output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", selection, "--iterations", "3", "--github-output", str(output)]) == 0
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", selection, "--iterations", "3", "--github-output", str(output)]) == 0
     # Only a cargo selection with a database profile says postgres=true; the
     # other kinds always get PostgreSQL (the workflow's step condition).
-    assert output.read_text(encoding="utf-8") == f"iterations=[1, 2, 3]\nkind={kind}\npostgres=false\n"
+    builds = PLAN_NONE if kind == "cargo" else PLAN_BOTH
+    assert output.read_text(encoding="utf-8") == f"iterations=[1, 2, 3]\nkind={kind}\npostgres=false\n{builds}"
 
 
 @pytest.mark.parametrize("selection, count", [("-k x", "20"), ("row:hook", "20"),
                                               ("tests/test_a.py", "0")])
 def test_plan_refuses_before_starting_anything(tmp_path, capsys, selection, count):
     output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", selection, "--iterations", count,
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", selection, "--iterations", count,
                         "--github-output", str(output)]) == 2
     assert not output.exists()
     assert "nothing was started" in capsys.readouterr().err
@@ -597,7 +613,7 @@ def test_run_writes_its_row_whatever_the_outcome(tmp_path, monkeypatch, code, ou
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     out = tmp_path / "stress" / "stress-row-4.json"
     assert stress.main(["run", "--selection", "tests/test_a.py::test_x", "--iteration", "4",
-                        "--candidates", str(tmp_path / "bin"), "--out", str(out)]) == code
+                        "--candidates", candidates(tmp_path / "bin"), "--out", str(out)]) == code
     row = json.loads(out.read_text(encoding="utf-8"))
     assert row["iteration"] == 4 and row["outcome"] == outcome and row["exit_code"] == code
     assert row["attempt"] == 2
@@ -612,7 +628,7 @@ def test_run_writes_a_failed_row_when_the_command_cannot_start(tmp_path, monkeyp
     out = tmp_path / "stress-row-1.json"
     with pytest.raises(FileNotFoundError):
         stress.main(["run", "--selection", "tests/test_a.py", "--iteration", "1",
-                     "--candidates", str(tmp_path), "--out", str(out)])
+                     "--candidates", candidates(tmp_path), "--out", str(out)])
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "fail"
 
 
@@ -665,27 +681,40 @@ def test_dispatch_inputs():
     assert inputs["os"]["default"] == "windows-latest"
 
 
-def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
+def test_stress_jobs_run_only_in_stress_mode_and_build_only_what_the_plan_names():
     jobs = raw_workflow()["jobs"]
     plan, loop, report = jobs["stress-plan"], jobs["stress"], jobs["stress-report"]
     assert plan["if"] == "github.event_name == 'workflow_dispatch' && inputs.mode == 'stress'"
     assert plan["outputs"] == {"iterations": "${{ steps.plan.outputs.iterations }}",
                                "kind": "${{ steps.plan.outputs.kind }}",
-                               "postgres": "${{ steps.plan.outputs.postgres }}"}
-    assert loop["needs"] == ["stress-plan", "candidate", "candidate-harness", "stress-build"]
+                               "postgres": "${{ steps.plan.outputs.postgres }}",
+                               "candidate": "${{ steps.plan.outputs.candidate }}",
+                               "candidate_harness": "${{ steps.plan.outputs.candidate_harness }}"}
+    # The plan reads the loop's OS (each replay needs a golden for it).
+    planned = step_named(plan, "Check the selection and list the iterations")
+    assert planned["env"]["STRESS_OS"] == "${{ inputs.os }}" and '--os "$STRESS_OS"' in planned["run"]
+    assert loop["needs"] == ["stress-plan", "stress-candidate", "stress-candidate-harness", "stress-build"]
+    # A build gates the loop only when the plan asked for it, so a cargo
+    # loop waits for no candidate and a replay for only its own.
     assert loop["if"] == ("${{ !cancelled() && needs.stress-plan.result == 'success' "
-                          "&& needs.candidate.result == 'success' "
-                          "&& needs.candidate-harness.result == 'success' "
+                          "&& (needs.stress-plan.outputs.candidate != 'true' || needs.stress-candidate.result == 'success') "
+                          "&& (needs.stress-plan.outputs.candidate_harness != 'true' "
+                          "|| needs.stress-candidate-harness.result == 'success') "
                           "&& (needs.stress-plan.outputs.kind != 'cargo' || needs.stress-build.result == 'success') }}")
     assert loop["strategy"] == {"fail-fast": False, "max-parallel": 10,
                                 "matrix": {"iteration": "${{ fromJSON(needs.stress-plan.outputs.iterations) }}"}}
     assert loop["runs-on"] == "${{ inputs.os }}"
     assert loop["name"] == "Stress / ${{ inputs.os }} / ${{ matrix.iteration }}"
-    download = next(step for step in loop["steps"] if step.get("uses") == "actions/download-artifact@v4"
-                    and step["with"]["name"].startswith("rust-shim-"))
+    download = step_named(loop, "Download candidate")
+    assert download["if"] == "needs.stress-plan.outputs.candidate == 'true'"
     assert download["with"] == {"name": "rust-shim-${{ runner.os }}", "path": "rust/target/release"}
-    harness = next(step for step in loop["steps"] if step.get("name") == "Download harness candidate")
+    harness = step_named(loop, "Download harness candidate")
+    assert harness["if"] == "needs.stress-plan.outputs.candidate_harness == 'true'"
     assert harness["with"] == {"name": "rust-shim-harness-${{ runner.os }}", "path": "rust/target/release"}
+    # chmod of an empty glob would fail a cargo loop on Linux.
+    permission = step_named(loop, "Restore executable permission")
+    assert permission["if"] == ("runner.os == 'Linux' && (needs.stress-plan.outputs.candidate == 'true' "
+                                "|| needs.stress-plan.outputs.candidate_harness == 'true')")
     # An iteration never compiles: a cargo selection runs stress-build's archive.
     for step in loop["steps"]:
         assert not re.search(r"\bcargo (build|test|nextest (archive|run))\b|\bcargo \+", step.get("run", "")), \
@@ -708,9 +737,35 @@ def test_stress_jobs_run_only_in_stress_mode_and_reuse_the_candidate():
     assert report["if"] == "${{ always() && needs.stress-plan.result == 'success' }}"
     upload = next(step for step in report["steps"] if step.get("name") == "Retain the stress report")
     assert upload["if"] == "always()" and upload["with"]["path"] == "stress-report.json"
-    # The candidate build (and scope, which it needs) runs for a stress loop.
-    for name in ("scope", "candidate"):
-        assert CI_OR_STRESS in jobs[name]["if"], name
+    # Scope still runs for a stress loop; the ordinary candidate builds do not.
+    assert CI_OR_STRESS in jobs["scope"]["if"]
+    for name in ("candidate", "candidate-harness"):
+        assert CI_ONLY in jobs[name]["if"] and "'stress'" not in jobs[name]["if"], name
+
+
+@pytest.mark.parametrize("build, ordinary, output", [("stress-candidate", "candidate", "candidate"),
+                                                     ("stress-candidate-harness", "candidate-harness",
+                                                      "candidate_harness")])
+def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(build, ordinary, output):
+    jobs = raw_workflow()["jobs"]
+    job, base = jobs[build], jobs[ordinary]
+    assert job["needs"] == "stress-plan"
+    assert job["if"] == (f"${{{{ !cancelled() && needs.stress-plan.result == 'success' "
+                         f"&& needs.stress-plan.outputs.{output} == 'true' }}}}")
+    assert job["runs-on"] == "${{ inputs.os }}" and "strategy" not in job
+    assert job["timeout-minutes"] == base["timeout-minutes"] and job["defaults"] == base["defaults"]
+    # The same steps, so the loop runs the binaries the parity shards run,
+    # except that it restores the ordinary build's cache and never saves one
+    # (two jobs saving one key race; ci_budget.py refuses it).
+    steps = [dict(step) for step in job["steps"]]
+    cache = next(step for step in steps if step.get("uses") == "Swatinem/rust-cache@v2")
+    assert cache["with"].pop("save-if") is False
+    assert steps == base["steps"]
+    # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
+    upload = next(step for step in base["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+    assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
+    for binary in stress.BUILDS[ordinary]:
+        assert f"rust/target/release/{binary}" in upload["with"]["path"].splitlines(), binary
 
 
 def step_named(job, name):
@@ -785,9 +840,10 @@ def test_a_cargo_iteration_gets_the_rust_jobs_setup_and_not_the_parity_lanes():
 def test_the_selection_input_lists_every_kind():
     description = raw_workflow().get("on", raw_workflow().get(True))["workflow_dispatch"]["inputs"]["selection"][
         "description"]
-    for kind in (stress.CARGO_FORM, "pytest node ids"):
+    for kind in (stress.CARGO_FORM, stress.GOLDEN_ROW_FORM, stress.GOLDEN_SCENARIO_FORM, "pytest node ids"):
         assert kind in description, kind
-    assert "row:" not in description and "scenario:" not in description
+    # The retired live kinds are named nowhere but as part of their replays.
+    assert not re.search(r"(?<!golden-)\b(row|scenario):", description)
 
 
 def test_a_stress_loop_runs_no_ordinary_ci_job():
@@ -821,7 +877,7 @@ def test_stress_loops_get_a_concurrency_group_per_run():
 def run_row(tmp_path, selection):
     out = tmp_path / "stress" / "stress-row-1.json"
     code = stress.main(["run", "--selection", selection, "--iteration", "1",
-                        "--candidates", str(tmp_path / "bin"), "--out", str(out)])
+                        "--candidates", candidates(tmp_path / "bin"), "--out", str(out)])
     return code, json.loads(out.read_text(encoding="utf-8"))
 
 
@@ -902,7 +958,7 @@ def test_an_interrupt_before_evidence_is_judged_leaves_a_failed_row(tmp_path, mo
     out = tmp_path / "stress" / "stress-row-1.json"
     with pytest.raises(KeyboardInterrupt):
         stress.main(["run", "--selection", selection, "--iteration", "1",
-                     "--candidates", str(tmp_path / "bin"), "--out", str(out)])
+                     "--candidates", candidates(tmp_path / "bin"), "--out", str(out)])
     row = json.loads(out.read_text(encoding="utf-8"))
     assert row["outcome"] == "fail" and row["note"] == "interrupted before evidence was judged"
 
@@ -977,10 +1033,10 @@ def test_a_cargo_selection_names_the_database_profile_its_tests_need(names, prof
 @pytest.mark.parametrize("names, profile", [(SHADOW_SERVICE, "true"), ([f"{DAEMON_BIN}::{SHUTDOWN}"], "false")])
 def test_plan_says_whether_a_cargo_selection_needs_postgres(tmp_path, capsys, names, profile):
     output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", cargo_selection(names), "--iterations", "20",
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", cargo_selection(names), "--iterations", "20",
                         "--github-output", str(output)]) == 0
     assert output.read_text(encoding="utf-8") == (
-        f"iterations={json.dumps(list(range(1, 21)))}\nkind=cargo\npostgres={profile}\n")
+        f"iterations={json.dumps(list(range(1, 21)))}\nkind=cargo\npostgres={profile}\n{PLAN_NONE}")
     if profile == "true":
         assert "shadow-refresh" in capsys.readouterr().out
 
@@ -997,7 +1053,7 @@ def test_plan_refuses_a_database_test_no_profile_covers(tmp_path, capsys, item):
     with pytest.raises(ValueError, match="CARGO_DATABASE_PROFILES"):
         stress.parse(f"cargo:{item}")
     output = tmp_path / "out"
-    assert stress.main(["plan", "--selection", f"cargo:{item}", "--iterations", "20",
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", f"cargo:{item}", "--iterations", "20",
                         "--github-output", str(output)]) == 2
     assert not output.exists()
     error = capsys.readouterr().err
@@ -1011,7 +1067,7 @@ def test_plan_refuses_database_tests_mixed_with_tests_of_another_profile(tmp_pat
     selection = cargo_selection([SHADOW_SERVICE[0], other])
     with pytest.raises(ValueError, match="dispatch .* separately"):
         stress.parse(selection)
-    assert stress.main(["plan", "--selection", selection, "--iterations", "20",
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", selection, "--iterations", "20",
                         "--github-output", str(tmp_path / "out")]) == 2
     assert other in capsys.readouterr().err
 
@@ -1053,7 +1109,7 @@ def test_a_database_selection_runs_serially_with_its_required_flag(tmp_path, mon
 def test_plan_warns_that_a_whole_binary_skips_its_database_tests(tmp_path, capsys, names, warned):
     # A whole-binary item gets no database: its db_ tests return early and
     # count as run, so the dispatcher is told to name them.
-    assert stress.main(["plan", "--selection", cargo_selection(names), "--iterations", "20",
+    assert stress.main(["plan", "--os", "windows-latest", "--selection", cargo_selection(names), "--iterations", "20",
                         "--github-output", str(tmp_path / "out")]) == 0
     out = capsys.readouterr().out
     assert ("warning:" in out and "name them as exact tests" in out) is warned
@@ -1238,3 +1294,297 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
     assert "python rust/cli_harness/lease_ci.py" in prepare["run"]
     names = [step.get("name") for step in loop["steps"]]
     assert names.index(install["name"]) < names.index(prepare["name"]) < names.index("Run the selection once")
+
+
+# The golden replay kinds (maintainer ruling, 30 November 2026, option A):
+# a Windows run.py scenario or CLI row gets its 20 hosted runs by replaying
+# its committed golden, as its parity shard does.
+
+
+@pytest.mark.parametrize("selection, parsed", [
+    ("golden-row:console", ("golden-row", ["console"])),
+    (" golden-row:mail golden-row:hook ", ("golden-row", ["mail", "hook"])),
+    ("golden-row:console/help golden-row:console/list", ("golden-row", ["console/help", "console/list"])),
+    ("golden-scenario:sweep-pruning", ("golden-scenario", ["sweep-pruning"])),
+    ("golden-scenario:static-build golden-scenario:security-open",
+     ("golden-scenario", ["static-build", "security-open"])),
+])
+def test_a_selection_can_name_golden_replays(selection, parsed):
+    assert stress.parse(selection) == parsed
+
+
+def test_an_unknown_row_is_refused_with_the_rows_a_shard_replays():
+    from parity_scope import ROW_SUITES, UNREPLAYED_ROWS
+    for row in ("nope", UNREPLAYED_ROWS[0]):
+        with pytest.raises(ValueError, match="not a row a parity shard replays") as refused:
+            stress.parse(f"golden-row:{row}")
+        assert ", ".join(sorted(ROW_SUITES)) in str(refused.value)
+
+
+def test_an_unknown_scenario_is_refused_with_the_scenarios_a_step_replays():
+    # trust-bind needed the debug loopback-bind build and has no golden replay.
+    for scenario in ("nope", "trust-bind"):
+        with pytest.raises(ValueError, match="not a scenario a parity step replays") as refused:
+            stress.parse(f"golden-scenario:{scenario}")
+        assert ", ".join(sorted(stress.GOLDEN_SCENARIOS)) in str(refused.value)
+
+
+@pytest.mark.parametrize("selection, refusal", [
+    ("golden-row:", "expected golden-row:<row>"),
+    ("golden-row:Console", "expected golden-row:<row>"),
+    ("golden-row:console/", "expected golden-row:<row>"),
+    ("golden-row:mail golden-row:mail", "named twice"),
+    ("golden-row:mail/a golden-row:hook/b", "cases of several rows"),
+    ("golden-row:console golden-row:console/help", "whole and by case"),
+    ("golden-row:mail golden-scenario:static-build", "a selection holds one kind"),
+    ("golden-row:mail tests/test_a.py", "a selection holds one kind"),
+    ("tests/test_a.py golden-row:mail", "a selection holds one kind"),
+    ("cargo:pseudolife-stdio/board golden-scenario:static-build", "a selection holds one kind"),
+    ("golden-scenario:static-build golden-scenario:sweep-pruning", "mixes replay profiles"),
+])
+def test_a_malformed_or_mixed_replay_selection_is_refused(selection, refusal):
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        stress.parse(selection)
+
+
+def plan_lines(tmp_path, selection, os_name="windows-latest"):
+    output = tmp_path / "out"
+    code = stress.main(["plan", "--os", os_name, "--selection", selection, "--iterations", "2",
+                        "--github-output", str(output)])
+    return code, (dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                  if output.exists() else None)
+
+
+@pytest.mark.parametrize("selection, candidate, harness", [
+    # A cargo loop's archive holds its tests: no candidate build at all.
+    ("cargo:pseudolife-daemon/security_startup::the_test_loopback_bind_switch_leaves_a_production_wildcard_bind_alone",
+     "false", "false"),
+    ("golden-row:console", "true", "false"),
+    ("golden-scenario:security-open", "true", "false"),
+    ("golden-scenario:sweep-pruning", "false", "true"),
+    # A pytest selection may read any parity binary environment() exports.
+    ("rust/daemon/harness/test_static.py", "true", "true"),
+])
+@pytest.mark.parametrize("os_name", ["windows-latest", "ubuntu-latest"])
+def test_plan_names_only_the_candidate_builds_a_selection_opens(tmp_path, capsys, selection, candidate, harness,
+                                                                 os_name):
+    code, lines = plan_lines(tmp_path, selection, os_name)
+    assert code == 0
+    assert (lines["candidate"], lines["candidate_harness"]) == (candidate, harness)
+    out = capsys.readouterr().out
+    assert f"on {os_name}" in out
+    assert ("candidate builds: none" in out) is (candidate == harness == "false")
+
+
+def test_every_binary_a_kind_needs_comes_from_a_build_it_names():
+    selections = {"pytest": ["tests/test_a.py"], "golden-row": ["console"],
+                  "golden-scenario": ["static-build"], "cargo": ["pseudolife-stdio/board"]}
+    selections.update({f"golden-scenario/{profile}": [next(s for s, p in stress.GOLDEN_SCENARIOS.items() if p == profile)]
+                       for profile in stress.GOLDEN_SCENARIO_PROFILES})
+    for label, names in selections.items():
+        kind = label.partition("/")[0]
+        made = {binary for build in stress.needed_builds(kind, names) for binary in stress.BUILDS[build]}
+        assert set(stress.needed_binaries(kind, names)) <= made, label
+    # pytest's binaries are exactly the ones environment() exports.
+    exported = stress.environment("pytest", ["tests/test_a.py"], Path("bin"), Path("scratch"))
+    named = {Path(value).stem for key, value in exported.items()
+             if key != "PSEUDOLIFE_PORT_EPISODE_JSON" and Path(value).parent == Path("bin")}
+    named |= {Path(v).stem for v in json.loads(exported["PSEUDOLIFE_PORT_EPISODE_JSON"])}
+    assert named == set(stress.needed_binaries("pytest", ["tests/test_a.py"]))
+
+
+@pytest.mark.parametrize("selection, missing", [
+    ("golden-row:console", "console"),
+    ("golden-scenario:static-build", "static-build"),
+    ("golden-scenario:security-open", "security-open"),
+])
+def test_plan_refuses_a_replay_with_no_golden_for_the_loops_os(tmp_path, monkeypatch, capsys, selection, missing):
+    rows, scenarios = tmp_path / "rows", tmp_path / "scenarios"
+    rows.mkdir(), scenarios.mkdir()
+    # Only the other OS's goldens exist.
+    (rows / "console.linux.json").write_text('{"cases": {}}', encoding="utf-8")
+    (scenarios / "static-build-linux.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(stress, "ROW_GOLDENS", rows)
+    monkeypatch.setattr(stress, "SCENARIO_GOLDENS", scenarios)
+    code, lines = plan_lines(tmp_path, selection, "windows-latest")
+    assert code == 2 and lines is None
+    err = capsys.readouterr().err
+    assert "no committed windows golden" in err and missing in err and "nothing was started" in err
+    if selection == "golden-scenario:static-build":
+        # The per-OS golden counts on its own OS.
+        assert plan_lines(tmp_path, selection, "ubuntu-latest")[0] == 0
+
+
+def test_plan_refuses_a_case_its_rows_golden_does_not_hold(tmp_path, capsys):
+    code, lines = plan_lines(tmp_path, "golden-row:console/help golden-row:console/no-such-case")
+    assert code == 2 and lines is None
+    err = capsys.readouterr().err
+    assert "has no case(s) no-such-case" in err and "console.windows.json" in err and "help" in err
+    assert plan_lines(tmp_path, "golden-row:console/help")[0] == 0
+
+
+def test_plan_refuses_an_os_it_does_not_know(tmp_path, capsys):
+    code, lines = plan_lines(tmp_path, "golden-row:console", "macos-latest")
+    assert code == 2 and lines is None
+    assert "choose one of windows-latest, ubuntu-latest" in capsys.readouterr().err
+
+
+def test_every_replayable_row_and_scenario_has_both_oss_goldens(tmp_path):
+    # So the planner never refuses a lane's own replay on either hosted OS.
+    for os_name, platform in stress.OS_PLATFORMS.items():
+        assert stress.replay_problem("golden-row", stress.replay_rows(), platform) == "", os_name
+        for profile in stress.GOLDEN_SCENARIO_PROFILES:
+            names = [name for name, p in stress.GOLDEN_SCENARIOS.items() if p == profile]
+            assert stress.replay_problem("golden-scenario", names, platform) == "", (os_name, profile)
+
+
+def parity_replay_steps():
+    """Each parity step's run.py golden replay: (scenarios, binary, slice,
+    scratch, extra flags), read from its PowerShell the way it runs."""
+    from test_workflow import commands
+    found = []
+    for step in raw_workflow()["jobs"]["parity-checks"]["steps"]:
+        run = step.get("run", "")
+        for words in commands(run):
+            if words[:3] != ["python", "rust/daemon/harness/run.py", "golden"]:
+                continue
+            only = words[words.index("--only") + 1:]
+            scenarios = [word for word in only if not word.startswith("-")][:len(only)]
+            scenarios = scenarios[:next((i for i, w in enumerate(only) if w.startswith("-")), len(only))]
+            variable = re.search(r"\$candidate = \(Resolve-Path \(Join-Path 'rust/target/release' \$(\w+)\)\)",
+                                 run)[1]
+            binary_name = re.search(rf"\${variable} = if \(\$IsWindows\) \{{ '([\w-]+)\.exe' \}}", run)[1]
+            slice_id = (step.get("env") or {}).get("PL_HARNESS_SLICE") or re.search(
+                r"\$env:PL_HARNESS_SLICE = '(\w+)'", run)[1]
+            scratch = re.search(r"\$env:PL_HARNESS_SCRATCH = Join-Path \$env:RUNNER_TEMP '([\w-]+)'", run)
+            flags = tuple(word for word in words[words.index("--rust-bin") + 2:]
+                          if word.startswith("--") and word not in ("--only", "--out"))
+            found.append((scenarios, binary_name, slice_id, scratch[1] if scratch else None, flags))
+    return found
+
+
+def test_the_golden_scenarios_are_the_ones_the_parity_steps_replay_as_they_replay_them():
+    steps = parity_replay_steps()
+    assert sorted(name for scenarios, *_ in steps for name in scenarios) == sorted(stress.GOLDEN_SCENARIOS)
+    for scenarios, binary_name, slice_id, scratch, flags in steps:
+        for name in scenarios:
+            profile = stress.GOLDEN_SCENARIO_PROFILES[stress.GOLDEN_SCENARIOS[name]]
+            assert profile["binary"] == binary_name, name
+            assert profile["env"] == {"PL_HARNESS_SLICE": slice_id}, name
+            assert profile.get("scratch") == scratch, name
+            assert tuple(profile["args"]) == flags, name
+
+
+def test_a_golden_row_iteration_runs_the_shards_replay(tmp_path):
+    bin_dir = Path(candidates(tmp_path / "bin"))
+    argv = stress.command("golden-row", ["mail", "hook"], bin_dir, tmp_path)
+    assert argv[:2] == [sys.executable, "rust/cli_harness"]
+    assert argv[2:] == ["--row", "mail", "--row", "hook", "--golden", "--candidate",
+                        str(stress.binary(bin_dir, "pseudolife-stdio").resolve()), "-v",
+                        "--out", str(tmp_path / "replay.json")]
+    cases = stress.command("golden-row", ["console/help", "console/list"], bin_dir, tmp_path)
+    assert cases[2:8] == ["--row", "console", "--case", "help", "--case", "list"]
+    # A replay starts no oracle and records nothing.
+    for words in (argv, cases):
+        assert "--golden" in words and not {"--record", "--record-candidate", "--write"} & set(words)
+
+
+@pytest.mark.parametrize("names, binary_name, slice_id, extra", [
+    (["static-build", "body-limits"], "pseudolife-daemon-static", "http", []),
+    (["sweep-pruning"], "pseudolife-daemon", "w3i", ["--no-refusals"]),
+])
+def test_a_golden_scenario_iteration_runs_the_steps_replay(tmp_path, names, binary_name, slice_id, extra):
+    bin_dir = Path(candidates(tmp_path / "bin"))
+    scratch = tmp_path / "stress"
+    argv = stress.command("golden-scenario", names, bin_dir, scratch)
+    assert argv == [sys.executable, "rust/daemon/harness/run.py", "golden", "--rust-bin",
+                    str(stress.binary(bin_dir, binary_name).resolve()), "--only", *names, *extra,
+                    "--out", str(scratch / "replay.json")]
+    env = stress.environment("golden-scenario", names, bin_dir, scratch)
+    assert env["PL_HARNESS_SLICE"] == slice_id
+    assert ("PL_HARNESS_SCRATCH" in env) is (binary_name == "pseudolife-daemon")
+    if "PL_HARNESS_SCRATCH" in env:
+        # Beside the uploaded rows, never inside them.
+        assert Path(env["PL_HARNESS_SCRATCH"]).parent == scratch.parent
+
+
+ROW_SUMMARY = {"platform": "windows", "complete": True,
+               "rows": {"mail": {"parity": "CLI-MAIL", "cases": 3, "diffs": [], "results": {}}}}
+SCENARIO_SUMMARY = {"summary": {"cases": 2, "diff_cases": 0},
+                    "scenarios": [{"scenario": "static-build", "cases": [{"case": "a", "diffs": []},
+                                                                         {"case": "b", "diffs": []}],
+                                   "db_diffs": []}]}
+
+
+@pytest.mark.parametrize("kind, names, document, note", [
+    ("golden-row", ["mail"], ROW_SUMMARY, ""),
+    ("golden-row", ["mail"], {**ROW_SUMMARY, "complete": False}, "incomplete"),
+    ("golden-row", ["mail"], {**ROW_SUMMARY, "rows": {"mail": {"cases": 0, "diffs": []}}}, "replayed no case"),
+    ("golden-row", ["mail"], {**ROW_SUMMARY, "rows": {"mail": {"cases": 3, "diffs": ["x"]}}}, "1 case(s) differ"),
+    ("golden-row", ["mail", "hook"], ROW_SUMMARY, "row hook has no result"),
+    ("golden-row", ["mail"], [], "not a JSON object"),
+    ("golden-scenario", ["static-build"], SCENARIO_SUMMARY, ""),
+    # Golden mode skips a live-only scenario and exits 0.
+    ("golden-scenario", ["static-build"], {"summary": {}, "scenarios": []}, "did not replay"),
+    ("golden-scenario", ["static-build"],
+     {"scenarios": [{"scenario": "static-build", "cases": [], "db_diffs": []}]}, "replayed no case"),
+    ("golden-scenario", ["static-build"],
+     {"scenarios": [{"scenario": "static-build", "cases": [{"case": "a", "diffs": ["status"]}], "db_diffs": []}]},
+     "1 case(s) differ"),
+    ("golden-scenario", ["static-build"],
+     {"scenarios": [{"scenario": "static-build", "cases": [{"case": "a", "diffs": []}], "db_diffs": ["row"]}]},
+     "bank state differs"),
+])
+def test_a_replay_passes_only_when_its_summary_shows_every_item_replayed_and_matched(tmp_path, kind, names,
+                                                                                    document, note):
+    (tmp_path / "replay.json").write_text(json.dumps(document), encoding="utf-8")
+    found = stress.evidence(kind, names, tmp_path)
+    assert (note in found and found != "") if note else found == ""
+
+
+def test_a_replay_without_a_summary_is_no_evidence(tmp_path):
+    assert "no readable replay summary" in stress.evidence("golden-row", ["mail"], tmp_path)
+
+
+@pytest.mark.parametrize("selection, document, code", [
+    ("golden-row:mail", ROW_SUMMARY, 0),
+    ("golden-scenario:static-build", SCENARIO_SUMMARY, 0),
+    # Exit 0 with nothing replayed is a failed iteration.
+    ("golden-scenario:static-build", {"scenarios": []}, 1),
+])
+def test_a_replay_iteration_is_judged_by_its_summary(tmp_path, monkeypatch, selection, document, code):
+    def fake(argv, env):
+        Path(argv[argv.index("--out") + 1]).write_text(json.dumps(document), encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(stress.subprocess, "run", fake)
+    out = tmp_path / "stress" / "stress-row-1.json"
+    assert stress.main(["run", "--selection", selection, "--iteration", "1",
+                        "--candidates", candidates(tmp_path / "bin"), "--out", str(out)]) == code
+    row = json.loads(out.read_text(encoding="utf-8"))
+    assert row["outcome"] == ("pass" if code == 0 else "fail")
+    if code == 0:
+        assert row["tests"] == {"mail": 3} if selection.startswith("golden-row") else {"static-build": 2}
+
+
+@pytest.mark.parametrize("selection, present, build", [
+    ("golden-scenario:sweep-pruning", stress.BUILDS["candidate"], "Stress / candidate harness"),
+    ("golden-row:mail", stress.BUILDS["candidate-harness"], "Stress / candidate"),
+    ("golden-scenario:static-build", ("pseudolife-stdio",), "Stress / candidate"),
+    ("tests/test_a.py", ("pseudolife-stdio", "pseudolife-daemon-static", "pseudolife-daemon"),
+     "Stress / candidate harness"),
+])
+def test_an_iteration_whose_binaries_are_missing_refuses_naming_the_build(tmp_path, monkeypatch, selection,
+                                                                          present, build):
+    started = []
+    monkeypatch.setattr(stress.subprocess, "run", lambda argv, env: started.append(argv))
+    out = tmp_path / "stress" / "stress-row-1.json"
+    assert stress.main(["run", "--selection", selection, "--iteration", "1",
+                        "--candidates", candidates(tmp_path / "bin", present), "--out", str(out)]) == 1
+    assert not started
+    row = json.loads(out.read_text(encoding="utf-8"))
+    assert row["outcome"] == "fail" and "missing from" in row["note"]
+    assert f"needs {build}" in row["note"] and "needed_builds" in row["note"]
+
+
+def test_a_cargo_iteration_needs_no_candidate_binary(tmp_path):
+    assert stress.missing_binaries("cargo", ["pseudolife-stdio/board"], tmp_path / "empty") == ""

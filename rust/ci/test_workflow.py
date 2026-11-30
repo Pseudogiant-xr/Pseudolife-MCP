@@ -891,7 +891,10 @@ def test_artifact_is_from_this_run_and_executable_on_linux():
 
 def test_daemon_artifact_is_built_once_and_shared_with_graph():
     jobs = workflow()["jobs"]
-    builds = [step for job in jobs.values() for step in job.get("steps", [])
+    # A stress loop's copy of the build runs instead of it, never beside it
+    # (test_stress.py pins the copy equal).
+    builds = [step for name, job in jobs.items() if not name.startswith("stress-")
+              for step in job.get("steps", [])
               if "cargo build" in step.get("run", "") and
               "-p pseudolife-daemon" in step["run"]]
     assert len(builds) == 1
@@ -1538,14 +1541,14 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     gated = ("${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') "
              "&& (github.event_name != 'workflow_dispatch' || %s) "
              "&& needs.scope.outputs.rust != 'false'%s }}")
-    # The candidate build also serves a stress loop; the rest is ordinary CI.
-    # Only the candidate build (and through it the parity matrix) leaves an
+    # All of them are ordinary CI: a stress loop builds the candidates it
+    # opens in its own stress-candidate jobs. Only the candidate build (and through it the parity matrix) leaves an
     # ordinary pull request; the Rust job and the image job's static steps
     # are its fast lanes (the image build and run wait for the batch).
     # The image check also leaves a master push whose merged batch passed it
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
-                             ("candidate", "(inputs.mode == 'ci' || inputs.mode == 'stress')",
+                             ("candidate", "inputs.mode == 'ci'",
                               " && needs.scope.outputs.full != 'false'"),
                              ("daemon-image", "inputs.mode == 'ci'",
                               " && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), "
