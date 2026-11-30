@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "1d966384daf041e8",
+  "fingerprint": "2a2beb711e5bdef8",
+  "reason": "W152 (#2093): the guards step that runs only on Rust-only changes ('Live tests that read rust/ files') swaps tests/test_installer_engine.py (deleted with the Python-client installer body) for tests/test_installer_engine_native.py and gains test_installer_client_update_schedule.py, test_installer_unattended_native.py and test_register_claude_desktop.py, which now read rust/ (the job names and the Desktop entry name come from the native client's source). The whole step ran 3,263 tests in 452 s with -n 2 --dist loadfile on a Linux dev box without a native build (114 tests skip as 'not built', as this job builds none), against its 25-minute limit; ordinary pull requests skip the step"
+}
