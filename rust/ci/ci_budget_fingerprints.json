@@ -3,12 +3,12 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "8cfca871e98fcb9d",
+      "guards": "1d966384daf041e8",
       "lock-resolve": "9202b1100550c092",
       "scope": "690678d14e188358",
       "test": "3b84579847f935d8",
-      "test-lite-macos": "2bd3e8d8a830efae",
-      "test-lite-windows": "7c512ef5420dcd73"
+      "test-lite-macos": "5ddbf983d1686f13",
+      "test-lite-windows": "96d840276bcc04df"
     },
     "python-freeze.yml": {
       "python-freeze": "966b18bec375a6a2"
@@ -19,7 +19,7 @@
       "daemon-image": "b022a9a62c0f4746",
       "fixtures": "17b3f6468b874a1d",
       "parity": "c428e1b1e849620d",
-      "parity-checks": "0a08707aff3cc375",
+      "parity-checks": "d40612b599e68410",
       "parity-pool": "743ed0bdc6621552",
       "parity-windows": "f2a5a7104f953158",
       "rust": "76942dd8a8a4d66c",
