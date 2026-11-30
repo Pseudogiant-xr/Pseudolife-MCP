@@ -91,9 +91,8 @@ registration through its manager.
 
 A Python-supervised tunnel keeps serving after the client switch. A
 person's `pseudolife-mcp update` makes that switch by default unless a
-tunnel is registered to start by itself; to keep the Python client's
-background launch, run the update with `PSEUDOLIFE_SHIM_ENGINE=python`, or
-rerun the installer with it to record that choice.
+tunnel is registered to start by itself; the Python client is retired, so
+plan for the native client's foreground `tunnel run`.
 For a planned switch, stop it with the Python client before changing clients.
 After switching, run `pseudolife-mcp tunnel stop --profile <name>`. It prints
 a copyable stop command when it can read the saved profile and locate the
@@ -132,31 +131,27 @@ credentials (such as a key-based SSH logon), is reported as `not_verified`.
 `pseudolife-mcp doctor` lists saved tunnels and names only steps this client
 runs. The native client does not register or start a tunnel service. A
 machine whose tunnel the Python client registered to start by itself stays on
-the Python client: an update keeps it, and
+the Python client until that autostart is removed: an update keeps it, the
+installer refuses before it changes anything, and
 `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only` prints
 how to remove the autostart, changing nothing until it is gone (see
 [Autostart and private storage](#autostart-and-private-storage)). Once it
 is gone, that command moves the machine and leaves a running tunnel as it
 is, saying so in its tunnel line (see
-[The native client](configuration.md#the-native-client), which also says how
-to go back).
+[The native client](configuration.md#the-native-client)).
 
 ## Start or resume
 
 Use an always-on host if you need access while a laptop sleeps. Both its daemon
-and tunnel must remain running. With the Python client, install Pseudolife
-normally, then start guided setup:
+and tunnel must remain running. The installer has no guided tunnel setup:
+`--tunnel` (`-Tunnel`) is refused before the host changes, and the refusal
+prints the native profile and key commands above. A machine still on the
+Python client can run its guided setup:
 
 ```sh
 pseudolife-mcp tunnel setup
 ```
 
-With the Python client, the installer can enter this guided flow with
-`PSEUDOLIFE_SHIM_ENGINE=python ops/install.sh --tunnel` or, in PowerShell,
-`$env:PSEUDOLIFE_SHIM_ENGINE = 'python'` and `ops/install.ps1 -Tunnel`.
-Without that setting the installer installs the native client and refuses
-the switch before changing the host. For the native client, rerun
-without the switch and follow the explicit profile and key setup above.
 Guided setup reuses saved choices and does not ask again for access consent
 or a saved key.
 If discovery finds conflicting registrations or only a literal token, select the
@@ -316,12 +311,11 @@ and the native client supports foreground operation through
 move this machine to the native client refuses while an installer-owned
 tunnel service is registered and runs that launcher, including a disabled
 service. An update with
-`PSEUDOLIFE_SHIM_ENGINE=native` exits 2, and the installer with it stops in
-its preflight; `runtime install --check` is the check both use. The refusal
-names the service and changes nothing. Rerun with
-`PSEUDOLIFE_SHIM_ENGINE=python` in place of any `PSEUDOLIFE_SHIM_ENGINE=native`
-to stay on the Python client. To move anyway, first remove the autostart,
-then rerun. The refusal prints the service manager's own commands for that,
+`PSEUDOLIFE_SHIM_ENGINE=native` exits 2, and the installer stops before it
+changes the host (or part way, saying so, when the check comes only after an
+earlier step changed it); `runtime install --check` is the check both use.
+The refusal names the service, and the check itself changes nothing. To
+move, first remove the autostart, then rerun. The refusal prints the service manager's own commands for that,
 which need no Python client:
 - `systemctl disable --now`, then delete the unit file and run
   `daemon-reload`;
@@ -349,9 +343,8 @@ command is the launcher followed by `tunnel run`) is named in a warning and
 never blocks the move. The warning gives the command that disables it
 (`systemctl --user disable --now`, `launchctl bootout` and `launchctl
 disable`, or `schtasks /Change /Disable`); deleting what you wrote is left to
-you. The move then goes ahead, and [The native
-client](configuration.md#the-native-client) says how to go back. These are
-looked for:
+you. The move then goes ahead ([The native
+client](configuration.md#the-native-client)). These are looked for:
 
 - every `*.service` in `~/.config/systemd/user`, with `%h` expanded, and in
   `/etc/systemd/system` (as root, the product's own units there too),

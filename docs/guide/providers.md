@@ -139,11 +139,9 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 `--client claude-desktop` writes the stdio-shim entry into
 `claude_desktop_config.json` — Desktop has no `mcp add`. The native client does the merge
-as `pseudolife-mcp installer claude-desktop`, which the installers run by
-default; with the Python client they call `ops/register_claude_desktop.py`
-(standard library only) instead. Either runs by hand with
-`--command <absolute shim path>` (`--dry-run` prints the resolved path and
-entry). What Desktop does differently, and what the entry carries because
+as `pseudolife-mcp installer claude-desktop`, which the installers run. It
+also runs by hand with `--command <absolute shim path>` (`--dry-run` prints
+the resolved path and entry). What Desktop does differently, and what the entry carries because
 of it:
 
 - **Its own name.** The entry is `pseudolife-desktop`. Desktop's Code tab
@@ -376,8 +374,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step; retry with
-`python ops/setup-codex-coordination.py --runtime-defaults`.
+fails, setup reports the remaining step: rerun the installer with
+`--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
+then retry the Codex task.
 
 | Setting | Docker installer | Standalone helper |
 |---|---|---|

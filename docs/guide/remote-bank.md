@@ -1027,8 +1027,11 @@ selects another target artifact root when a custom bind mount overlaps the
 default location. Per-attempt restore safety pairs are kept under its `safety`
 directory. `--target-checkout` and `--target-work-dir` must be absolute target
 paths or begin with `~/`. A checkout target must advertise stopped handover support from its
-own `ops/update.py`; update that checkout and its CLI dependencies if preflight
-names this requirement. For a source authenticated only by stored principals,
+own `ops/update.py`, which checkouts no longer carry since the Python updater
+was retired: on such a checkout preflight refuses, saying the target checkout
+updater lacks stopped handover support, and updating the checkout does not
+help. Move to an installed release on the target instead (no
+`--target-checkout`), or use the native client's `move`. For a source authenticated only by stored principals,
 set `PSEUDOLIFE_MCP_TOKEN_FILE` to an existing private source token file. Move
 checks the candidate against active source principals before changing anything,
 sends it through ssh stdin to a private temporary target file for the updater's
@@ -1127,7 +1130,7 @@ The order:
    again.
 9. **Start the target once.** The deployment schema and checkout HEAD are
    checked again before `/data/move.json` is lifted. The owning checkout's
-   `ops/update.py` stopped handover, or an installed same-version
+   `ops/update.py` stopped handover (a checkout that still carries it), or an installed same-version
    `update --reinstall --daemon-only`, recreates the daemon with carried
    identities. Under `--no-keep-tokens`, a clone-free target uses `docker start`
    with its existing configuration. Its `/health` `bank` fingerprint

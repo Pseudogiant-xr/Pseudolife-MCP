@@ -1,9 +1,10 @@
 # Native client runtimes
 
 The native runtime installer installs a new Rust CLI beside existing runtimes and
-selects it for the next session. The installers select it by default since
-0.26.0; it does not change the daemon engine default or remove the Python
-oracle or existing Python installs.
+selects it for the next session. The installers selected it by default from
+0.26.0 and now install nothing else (the Python client is retired); it does
+not change the daemon engine default, and it leaves existing Python runtimes
+on disk.
 
 [Finish the move to Rust](python-retirement.md) maps the work after the 0.24
 cut: the open installer stack, remaining client workflows, package-deletion
@@ -11,35 +12,27 @@ dependencies and installed acceptance checks.
 
 ## Checkout update wrappers
 
-`ops/update.sh --native`, `ops/update.ps1 -Native`, or
-`PSEUDOLIFE_NATIVE_UPDATE=1` explicitly selects the native updater. This path
-does not probe Python or fall back after a native failure. The wrappers preserve
-the selected updater's exit status and map the same checkout update flags.
-`ops/update.py` also honors the environment opt-in for callers already using
-Python.
-
-Without explicit selection, the wrappers first probe for Python 3.10 or newer
-as before. A usable Python installation remains selected even when the native
-launcher is installed. If Python is unavailable or too old, the wrappers use a
-native CLI only after its read-only `runtime --help` command succeeds and emits
-the exact native runtime installer usage line. They then print one line to
-stderr explaining the automatic selection. A legacy Python launcher, unrelated
-executable, missing binary or failed probe does not qualify. This capability
-check distinguishes compatible installed launchers; it is not an executable
-signature or a new trust boundary for user-supplied paths.
+`ops/update.sh` and `ops/update.ps1` always run the installed native client's
+`pseudolife-mcp update --checkout <repo>` and map the checkout update flags
+onto it, preserving its exit status. `ops/update.py`, the Python updater, is
+deleted; `--native` / `-Native` are accepted and change nothing, and
+`PSEUDOLIFE_NATIVE_UPDATE` is not read.
 
 Native path resolution uses `PSEUDOLIFE_NATIVE_CLI`, then
 `PSEUDOLIFE_SHIM_LAUNCHER`, then the platform's stable launcher path below.
-An invalid configured path refuses rather than trying a lower-priority path.
-When neither runtime is usable, the refusal names both remedies: install the
-native runtime, or install Python 3.10 or newer and the Python package. Wrapper
-argument and runtime refusals leave `ops/.env` unchanged; Bash normalizes its
-line endings only after selecting a usable updater.
+The wrapper runs that client only after it answers `update
+--native-capability` with exactly `pseudolife-mcp native-update-v1`. A
+missing client, or one that does not answer so (a legacy Python launcher
+or an unrelated executable), is refused with exit 1,
+naming `ops/install.sh` (`ops\install.ps1`) or `PSEUDOLIFE_NATIVE_CLI`. This
+capability check distinguishes compatible installed launchers; it is not an
+executable signature or a new trust boundary for user-supplied paths.
+Wrapper argument and runtime refusals leave `ops/.env` unchanged; Bash
+normalizes its line endings only after the client answered.
 
-Choosing the Python updater does not replace an active native client launcher.
-Set `PSEUDOLIFE_SHIM_ENGINE=python` explicitly to activate Python clients; the
-separate `--engine` option selects the Docker daemon. The Python helper prints
-one stderr notice when it keeps or explicitly replaces a native launcher.
+`pseudolife-mcp update --python-runtime`, which asked for the Python updater,
+is refused (exit 2) before anything runs. The separate `--engine` option
+selects the Docker daemon.
 
 ## Layout and completion
 
@@ -134,22 +127,18 @@ Python's compatibility updater retains native and unreadable runtime directories
 and allocates subsequent venv sequences beside them; it never selects native
 markers as Python environments.
 
-Python `ensure_launcher`, runtime installation and `client_updates.update_shim`
-preserve an active native launcher by default, including unattended calls. A
-compatibility update can install a newer Python venv without activating it.
-To select the Python client runtime explicitly, set
-`PSEUDOLIFE_SHIM_ENGINE=python` for that install or update invocation, for example:
-
-```sh
-PSEUDOLIFE_SHIM_ENGINE=python python ops/shim_runtime.py install --source <checkout>
-```
-
-This variable selects the client launcher; the update command's existing
-`--engine` option selects the Docker daemon. `ensure_launcher` returns `kept`
+The frozen Python client's `ensure_launcher`, runtime installation and
+`client_updates.update_shim` preserve an active native launcher by default,
+including unattended calls. A compatibility update can install a newer Python
+venv without activating it. Only that Python code selects the Python runtime,
+with `PSEUDOLIFE_SHIM_ENGINE=python`: the Python client's own `update`, or
+`ops/update_clients.py` from a checkout. The installers refuse the variable,
+and `ops/shim_runtime.py`, which also took it, is deleted. The
+update command's `--engine` option selects the Docker daemon. `ensure_launcher` returns `kept`
 when preserving the launcher, alongside its existing `written`, `replaced` and
 `current` results. It emits one stderr notice when keeping or explicitly
-replacing a native or unverified launcher. Its `current_runtime` helper and
-`current` subcommand report the newest complete Python candidate, which can
+replacing a native or unverified launcher. Its `current_runtime` helper reports the
+newest complete Python candidate, which can
 remain inactive while the stable launcher is native.
 
 Detection reads executable bytes without starting either runtime. POSIX ELF
@@ -261,39 +250,31 @@ old client left on disk. A rerun that changes nothing prints one line.
 
 ## Installers
 
-`ops/install.sh` and `ops/install.ps1` install the native client by default
-and with `PSEUDOLIFE_SHIM_ENGINE=native`. `PSEUDOLIFE_SHIM_ENGINE=python`
-installs the Python client, which also brings a native machine back, and
-records the choice as `python` in `~/.pseudolife-mcp/client-engine` once
-the install has run to its end (on Windows under `USERPROFILE`, where
-Python's `Path.home()` looks too). A later run without the variable honours
-that file when its text, trimmed at both ends, is exactly `python`, and a
-native install removes it. Any other value of the variable is refused
-before anything changes.
+`ops/install.sh` and `ops/install.ps1` install only the native client: unset
+or with `PSEUDOLIFE_SHIM_ENGINE=native`. The Python client is retired, so
+`PSEUDOLIFE_SHIM_ENGINE=python` is refused with exit 2, and any other value
+too. A Python choice an earlier install recorded in
+`~/.pseudolife-mcp/client-engine` (on Windows under `USERPROFILE`, where
+Python's `Path.home()` looks too; it counts when its text, trimmed at both
+ends, is exactly `python`) is refused with exit 1 unless
+`PSEUDOLIFE_SHIM_ENGINE=native` is set; that run moves the machine and the
+native installer removes the record. Each refusal comes before anything
+changes.
 
-A defaulted run tells the native installer so: bash runs it with
-`PSEUDOLIFE_INSTALLER_DEFAULTED=1` (exactly that value; an explicit
-`=native` clears it), PowerShell sets the global `PseudolifeClientDefaulted`
-and reads the global `PseudolifeClientFallback` back (both cleared after the
-run). When the native client cannot serve the machine, is not installed
-there already, and nothing on the host has changed, the native installer
-hands back. In bash it runs `ops/install.sh` again (`exec`, the same
-process) with `PSEUDOLIFE_SHIM_ENGINE=python`, its original arguments and its
-one-line reason in `PSEUDOLIFE_INSTALLER_FALLBACK`, which the wrapper prints
-and records nothing for. In PowerShell it sets the global and returns, and
-the wrapper carries on with the Python client. These causes qualify: no
-target for the platform, a release whose canonical `SHA256SUMS` is not
-published (404 with no `PSEUDOLIFE_NATIVE_ARCHIVE_URL`) or has no line
-naming its archive (a line naming it in no standard checksum form refuses),
-a client that does not run there, a release older than the
-installer's protocol, and the tunnel check's exit 3. Each refuses as before
-under an explicit `=native`, on a machine already on the native client, or
-after the first host change; a defaulted run's refusals also name
-`PSEUDOLIFE_SHIM_ENGINE=python`.
+Every case the native client cannot serve is a refusal that keeps its cause
+and fix: no target for the platform, a release whose `SHA256SUMS` is not
+published or names no archive for the target, a client that does not run
+there (including the missing Visual C++ runtime on Windows), a release older
+than the installer's protocol, and the tunnel check's exit 3. Before the
+host changes, the refusal says nothing changed (or names the download it
+keeps); after the first host change, `native_refuse` (`Stop-NativeInstall`)
+says the install stopped part way and that a rerun finishes once the cause
+is fixed. There is no hand-back to the Python client.
 
 For the native client, the wrappers hand their arguments to
 `ops/install-native.sh` / `ops/install-native.ps1`, which install the client
-from the release their checkout names (`pyproject.toml`'s version) in their
+from the release their checkout names (the `[package]` version in
+`rust/shim/Cargo.toml`) in their
 native-client block, before anything on the host changes: they download that version's
 `SHA256SUMS` and the archive for the host target into
 `~/.pseudolife-mcp/downloads/<version>/` (kept for a rerun), refuse unless
@@ -306,12 +287,9 @@ client that hangs is refused rather than stalling an unattended run. It must ans
 installer-protocol <N>` with N at least the installer's level
 (`NATIVE_INSTALLER_PROTOCOL`, the binary's `INSTALLER_PROTOCOL`), because the
 installer runs that release's `installer` steps. A release older than the
-installer (0.24.0 answers with a usage error) hands a defaulted run back to the
-Python client, and under an explicit `=native` is refused, naming the route that
-works today: install the Python client (the installer with
-`PSEUDOLIFE_SHIM_ENGINE=python`), then move the machine with
-`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`; the
-native installer itself works from a checkout of a release that carries it. An
+installer (0.24.0 answers with a usage error; a clone of master ahead of the
+newest release is the usual case) is refused, naming the command that checks
+out the newest release tag. An
 interactive first install stages, verifies and probes the release before its
 first question, so a refusal costs no answers; an unattended one stages after
 the flag checks. Any failure refuses with its cause and fix; a refusal after
@@ -343,7 +321,7 @@ carries yet serves it archives built from that checkout: build the client
 per archive: the lowercase hex digest, two spaces or a space and an asterisk,
 then the name, with LF line endings), and run the installer with
 `PSEUDOLIFE_SHIM_ENGINE=native PSEUDOLIFE_NATIVE_ARCHIVE_URL=<dir>`. The
-version in the archive's name is the checkout's `pyproject.toml` version.
+version in the archive's name is the checkout's `rust/shim/Cargo.toml` version.
 
 - **Linux, and Git Bash on Windows:** `(cd <dir> && sha256sum
   pseudolife-mcp-*.tar.gz pseudolife-mcp-*.zip 2>/dev/null > SHA256SUMS)`.
