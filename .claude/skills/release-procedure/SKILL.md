@@ -151,12 +151,14 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    image jobs succeed. A failed native build or attachment stops the release
    before the approval is asked for. The `release` environment must exist
    with required reviewers, and deployments limited to release tags, before
-   any run names it: GitHub creates a missing environment unprotected, and
-   the images would then publish unapproved.
+   any run names it: GitHub creates a missing environment unprotected. The
+   `approve` job's first step then fails it (it refuses an environment with
+   no required reviewer), so nothing after it publishes; add the reviewer and
+   re-run the failed jobs.
 4. **MCP registry — frozen.** The listing stays at 0.27.0, the last PyPI
-   package it points at, marked deprecated with a pointer to the native
-   install. No release job publishes to the registry; do not run
-   `mcp-publisher` for a release.
+   package it points at; marking it deprecated with a pointer to the native
+   install is separate work. No release job publishes to the registry; do
+   not run `mcp-publisher` for a release.
 5. **GHCR images — automated.** The `images` job in `release.yml`
    (downstream of the human-approved `approve` gate) builds and pushes
    `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}` with the
@@ -217,8 +219,8 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    archives plus `SHA256SUMS`, and verify every checksum and the archive-root
    layout in [the asset contract](../../../docs/dev/release-assets.md).
    The Rust GHCR package needs public visibility after its first approved
-   push. On a release, `guards` checks native crate versions before either
-   build starts.
+   push. On a release, `guards` checks native crate versions before the
+   native build starts.
    If native asset attachment stops after a partial upload, rerun the
    asset publication job with the same complete artifact. It requires the
    exact file set and checksums, downloads and verifies already published

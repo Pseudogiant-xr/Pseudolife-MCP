@@ -97,31 +97,28 @@ def test_a_lone_moved_field_is_named_even_when_only_two_agree(tmp_path):
         rv.check(tmp_path)
 
 
-# Frozen at the last wheel's version (0.27.0) and read by no release job: a
-# check of either would refuse every later tag.
-FROZEN_PYTHON_FIELDS = {
-    "pyproject.toml": _sub("pyproject.toml", r'\[project\][^\[]*?^version = "([^"]+)"'),
-    "server.json version": _json("server.json", "version"),
-    "server.json packages[0].version": _json("server.json", "packages", 0, "version"),
-}
+# The Python package's metadata: no release job reads it since 0.27.0, the
+# last wheel, so a check of either file would refuse every later tag.
+FROZEN_PYTHON_FILES = ("pyproject.toml", "server.json")
 
 
 def test_the_frozen_python_metadata_is_not_a_version_field():
-    assert not {"pyproject.toml", "server.json"} & {row[1] for row in rv.FIELDS}
+    assert not set(FROZEN_PYTHON_FILES) & {row[1] for row in rv.FIELDS}
 
 
 def test_a_tag_passes_with_the_python_metadata_left_at_the_last_wheel(tmp_path):
-    """A release after 0.27.0 leaves pyproject.toml and server.json behind,
-    or a checkout lacks them: the tag still passes the guard."""
+    """pyproject.toml and server.json left at another version, or absent (as
+    after the package's deletion): the tag still passes the guard. The files
+    are written here, not copied, so the test outlives them."""
     value = copy_fields(tmp_path)
-    for path in ("pyproject.toml", "server.json"):
-        (tmp_path / path).write_bytes((ROOT / path).read_bytes())
     frozen = "0.0.0"  # any version but the release's
     assert frozen != value
-    for mutate in FROZEN_PYTHON_FIELDS.values():
-        mutate(tmp_path, frozen)
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "pseudolife-mcp"\nversion = "{frozen}"\n', encoding="utf-8")
+    (tmp_path / "server.json").write_text(
+        json.dumps({"version": frozen, "packages": [{"version": frozen}]}), encoding="utf-8")
     assert rv.check(tmp_path, f"v{value}") == value
-    for path in ("pyproject.toml", "server.json"):
+    for path in FROZEN_PYTHON_FILES:
         (tmp_path / path).unlink()
     assert rv.check(tmp_path, f"v{value}") == value
 

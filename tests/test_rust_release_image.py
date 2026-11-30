@@ -6,7 +6,12 @@ human approval: it comes after the native archives are attached and before any
 image or the readiness marker publishes."""
 from fnmatch import fnmatchcase
 from graphlib import TopologicalSorter
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -230,13 +235,64 @@ def test_publishers_wait_for_the_human_approval_gate(jobs):
 
 
 def test_the_approval_job_publishes_nothing_itself(jobs):
-    # It only holds the approval: no permission, no token, no action.
+    # It only holds the approval: a read-only token for its environment
+    # check, no secret, no action.
     approve = jobs["approve"]
-    assert approve["permissions"] == {}
+    assert approve["permissions"] == {"actions": "read"}
     assert approve["steps"], "a job needs at least one step"
     for step in approve["steps"]:
         assert "uses" not in step, step
-        assert "secrets." not in str(step) and "github.token" not in str(step), step
+        assert "secrets." not in str(step), step
+
+
+GATE_CHECK = "Refuse an environment without required reviewers"
+
+
+def _gate_check(jobs):
+    step = jobs["approve"]["steps"][0]
+    assert step["name"] == GATE_CHECK, "the environment check must run before anything else"
+    return step
+
+
+def test_the_approval_job_first_refuses_an_environment_without_reviewers(jobs):
+    # GitHub creates a missing environment unprotected the first time a run
+    # names it; the job would then run with no approval at all.
+    step = _gate_check(jobs)
+    assert step["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert 'gh api "repos/${GITHUB_REPOSITORY}/environments/release"' in step["run"]
+    assert "required_reviewers" in step["run"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("jq") or not shutil.which("bash"),
+                    reason="runs the step's own bash with a stub gh and the real jq")
+@pytest.mark.parametrize("rules, status, ok", [
+    ([{"type": "required_reviewers", "reviewers": [{"type": "User"}]}, {"type": "branch_policy"}], 0, True),
+    ([{"type": "required_reviewers", "reviewers": []}], 0, False),
+    ([{"type": "branch_policy"}], 0, False),
+    ([], 0, False),
+    (None, 0, False),
+    ([{"type": "required_reviewers", "reviewers": [{"type": "User"}]}], 1, False),
+], ids=["reviewer", "empty-reviewers", "branch-policy-only", "no-rules", "auto-created", "api-error"])
+def test_the_environment_check_fails_closed(jobs, tmp_path, rules, status, ok):
+    environment = {"name": "release"} if rules is None else {"name": "release", "protection_rules": rules}
+    (tmp_path / "environment.json").write_text(json.dumps(environment), encoding="utf-8")
+    stub = tmp_path / "bin" / "gh"
+    stub.parent.mkdir()
+    # gh api <path> --jq <expr>: print the filtered fixture, as gh does, or fail.
+    stub.write_text(f"""#!/usr/bin/env bash
+[ "$1 $2" = "api repos/owner/repo/environments/release" ] && [ "$3" = "--jq" ] || exit 64
+[ {status} = 0 ] || {{ echo "gh: HTTP 403" >&2; exit 1; }}
+exec jq -r "$4" "{tmp_path / 'environment.json'}"
+""", encoding="utf-8")
+    stub.chmod(0o755)
+    env = {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
+           "GITHUB_REPOSITORY": "owner/repo", "GH_TOKEN": "unused"}
+    # The runner's default shell for `run:` steps.
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
+                             _gate_check(jobs)["run"]], env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) is ok, result
+    if not ok and status == 0:
+        assert "has no required reviewer" in result.stderr
 
 
 def test_native_archives_reach_the_release_before_approval(jobs):

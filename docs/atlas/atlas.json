@@ -1378,7 +1378,7 @@
    "d": [
     "io.github.Pseudogiant-xr/pseudolife-mcp (namespace is case-sensitive)",
     "Resolves to the PyPI package, stdio transport",
-    "Listing frozen at 0.27.0 and deprecated: no release publishes it, and no release check reads its version"
+    "Listing frozen at 0.27.0: no release publishes it, and no release check reads its version"
    ]
   },
   {

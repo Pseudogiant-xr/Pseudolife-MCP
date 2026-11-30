@@ -171,7 +171,7 @@ report its last accepted release from a previous check.
 | Daemon with the original GitHub rule | Accepts a complete archive and checksum set. | Can offer a release once the original asset set is complete. |
 | Daemon with the readiness rule | Accepts the full asset set and can advertise a newer version. | Offers no notice for that release. |
 
-The first cut with this rule must publish the traditional asset set, wheel,
+The first cut with this rule had to publish the traditional asset set, wheel,
 all three images and `RELEASE-READY.json` from the same tagged commit.
 
 ## Image and publication gates
@@ -191,8 +191,9 @@ field the cut writes and both native crate versions (`pyproject.toml` and
 `server.json` stay at 0.27.0 and are not checked). Then `rust-assets`,
 `rust-assets-bundle` and `rust-assets-publish` build, verify and attach the
 native assets. `approve` requires that attachment to succeed before the
-protected `release` environment asks the maintainer for approval. The image
-jobs wait for `approve`. The `release-ready` job requires successful
+protected `release` environment asks the maintainer for approval; the job
+fails if that environment has no required reviewer, because GitHub creates a
+missing environment unprotected. The image jobs wait for `approve`. The `release-ready` job requires successful
 `rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.
 
