@@ -98,9 +98,8 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    `python rust/ci/release_version.py check --tag v<version>`, which names
    any version field the cut missed. `pyproject.toml` and `server.json` are
    not among them, because no release job reads them since 0.27.0; the cut
-   still writes them only because `tests/test_plugin_packaging.py`,
-   `tests/test_external_stack_compose.py` and
-   `rust/shim/tests/cli_version_contract.rs` pin them to the release version
+   still writes them only because `tests/test_plugin_packaging.py` and
+   `tests/test_external_stack_compose.py` pin them to the release version
    until the package deletion removes them.
 
    **The same PR also bumps the native crates** (#751 did it for 0.18.1): the

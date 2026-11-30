@@ -187,8 +187,8 @@ does not imply a daemon image for every target. The runtime installs
 Every published release runs the image job; no repository variable gates it,
 because a skipped image job would leave the marker absent without failing
 the run. On a published release, `guards` checks the tag, every version
-field the cut writes and both native crate versions (`pyproject.toml` and
-`server.json` stay at 0.27.0 and are not checked). Then `rust-assets`,
+field the cut writes and both native crate versions (the cut still writes
+`pyproject.toml` and `server.json`, but they are not checked). Then `rust-assets`,
 `rust-assets-bundle` and `rust-assets-publish` build, verify and attach the
 native assets. `approve` requires that attachment to succeed before the
 protected `release` environment asks the maintainer for approval; the job
