@@ -1,7 +1,7 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_board_token_ps.py
-that the native client path changed, run against the native installer.
+"""The agent board's bearer token in the native installer (ops/install-native.ps1):
+the PowerShell twin of tests/test_installer_board_token_native.py.
 
-test_installer_board_token_ps.py keeps the default (Python client) installer's tests.
+Blocks run extracted from ops/install-native.ps1 by pwsh in a disposable home.
 """
 from __future__ import annotations
 
@@ -139,6 +139,14 @@ def test_open_loopback_installs_mint_nothing(tmp_path, no_token, transport, stat
     assert proc.returncode == 0, _output(proc)
     assert f"TOKEN_STATE={state}" in proc.stdout
     assert _minted(env_file) == []
+
+
+def test_no_token_switch_is_a_documented_parameter():
+    text = (ROOT / INSTALL).read_text(encoding="utf-8")
+    params = text.split("param(", 1)[1].split("\n)\n", 1)[0]
+    assert "[switch]$NoToken" in params
+    header = text.split("param(", 1)[0]
+    assert re.search(r"(?m)^#\s+.*-NoToken\s", header)
 
 
 def test_a_failed_mint_step_leaves_the_board_off_and_says_so(tmp_path):
@@ -401,15 +409,16 @@ def test_existing_custom_claude_code_registration_gets_the_manual_fix(tmp_path):
 
 
 def test_existing_gemini_registration_gets_the_manual_fix(tmp_path):
-    # `gemini mcp list` hides env values, so the installer cannot tell whether
-    # the registration carries a token: it leaves settings.json alone and
-    # says how to add one.
+    # `gemini mcp list` hides env values, and settings.json here names no
+    # entry the credentials gemini-guard step can read a credential from, so
+    # the installer cannot tell whether the registration carries a token: it
+    # leaves settings.json alone and says how to add one. (An entry the step
+    # reads as having no credential fails the client instead:
+    # test_installer_existing_upgrade_native.py, credential "missing".)
     ps = _PowerShell(tmp_path)
     settings = ps.home / ".gemini" / "settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"mcpServers": {"pseudolife-memory": {
-        "command": "pseudolife-mcp", "env": {"PSEUDOLIFE_MCP_NO_SPAWN": "1"}}}}),
-        encoding="utf-8")
+    settings.write_text('{"mcpServers": {}}', encoding="utf-8")
     before = settings.read_text(encoding="utf-8")
     proc, calls = _wire(ps, "gemini", token_file=r"C:\fixture\claude-code.token",
                         existing="pseudolife-memory: pseudolife-mcp (stdio) - Connected")

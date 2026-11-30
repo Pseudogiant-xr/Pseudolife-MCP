@@ -1,7 +1,13 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_client_only.py
-that the native client path changed, run against the native installer.
+"""Executable contracts for ops/install-native.sh's client-only mode.
 
-test_installer_client_only.py keeps the default (Python client) installer's tests.
+A machine with no daemon of its own is wired to a daemon running elsewhere
+(typically over a tailnet): ``--client-only --daemon-url <url> --token-file
+<path>``, a ``--pairing-code``, or a ``--daemon-url`` whose host is not
+loopback. Such an install never touches Docker, volumes, ops/.env or a bearer
+token of its own; it checks the remote daemon's /health, and registers every
+client with the remote URL, the operator's token file and the no-spawn guard.
+Blocks run extracted from ops/install-native.sh with stub CLIs in a
+disposable home, and whole-script runs use a fake native release.
 """
 from __future__ import annotations
 
@@ -23,7 +29,9 @@ from tests import installer_sandbox
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token, write_token_file
-from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between
+from tests.installer_fragments import (
+    _bash_fixture_path, _bash_variants, _between, _heredoc_payload, _marker_block,
+)
 from tests.user_path_guard import user_path_unchanged
 from tests.test_installer_existing_upgrade_native import _fixture_env
 
@@ -37,7 +45,17 @@ BASH = pytest.mark.parametrize("bash", _bash_variants(), ids=lambda p: Path(p).p
 REMOTE = "http://100.64.0.2:8765"
 
 
-HELPER = ROOT / "ops" / "client_credentials.py"
+# The fake shim's `pair` writes the paired token file owner-only, as the real
+# one does, with the package-free writer the fixtures use (argv: the checkout,
+# the token file; the token on stdin).
+WRITE_TOKEN_PY = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
+                  "from rust.cli_harness.credential_files import write_token_file; "
+                  "write_token_file(pathlib.Path(sys.argv[2]), sys.stdin.read().strip())")
+
+
+# Why a client machine should pair: the installers' closing hint and the guide
+# say it in the same words.
+SHARED_TOKEN_REASON = "rotating it breaks both and neither can be revoked alone"
 
 
 FIXTURE_TOKEN = "fixture-remote-token-0123456789"
@@ -473,6 +491,22 @@ def test_a_symlinked_token_file_is_refused(bash, tmp_path, target):
 
 
 @BASH
+def test_a_token_file_with_a_byte_order_mark_is_refused(bash, tmp_path):
+    """U+FEFF is neither whitespace nor a control character, so the client
+    would send it as part of the bearer and every call would be refused."""
+    shell = _Shell(bash, tmp_path)
+    token = _token(shell)
+    # Rewritten in place: still the owner-only file, now with a leading mark.
+    token.write_bytes(b"\xef\xbb\xbf" + FIXTURE_TOKEN.encode("utf-8") + b"\n")
+    proc = _preflight(shell, token_file=shell.path(token))
+    assert proc.returncode == 1
+    assert "the shim cannot use the token file" in proc.stderr
+    assert "byte-order mark" in proc.stderr
+    assert FIXTURE_TOKEN not in proc.stdout + proc.stderr
+    assert not any(call.startswith("curl|") for call in shell.logged())
+
+
+@BASH
 def test_the_banner_says_when_the_environment_implied_client_only(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
     token = _token(shell)
@@ -682,7 +716,7 @@ PAIR_SHIM = (
     "      if [ -n \"${FAKE_PAIR_PLAIN:-}\" ]; then\n"
     "        printf '%s\\n' \"$FAKE_PAIR_TOKEN\" >\"$pair_file\"; chmod 644 \"$pair_file\"\n"
     "      else printf '%s\\n' \"$FAKE_PAIR_TOKEN\" |\n"
-    "        \"$FIXTURE_PYTHON\" \"$FIXTURE_HELPER\" write-token-file --path \"$pair_file\" >/dev/null; fi ;;\n"
+    "        \"$FIXTURE_PYTHON\" -c \"$FIXTURE_WRITE_TOKEN\" \"$FIXTURE_ROOT\" \"$pair_file\" >/dev/null; fi ;;\n"
     "    esac\n"
     "    printf '%s\\n' \"$FAKE_PAIR_REPORT\"; exit \"${FAKE_PAIR_EXIT:-0}\" ;;\n"
     "  connect)\n"
@@ -700,7 +734,8 @@ def _pair_env(shell: _Shell, *, pair_exit: int = 0, report: str | None = None,
             "FAKE_PAIR_PLAIN": "1" if plain else "",
             "FAKE_PAIR_REPORT": report if report is not None else _pair_report("paired", pair_exit),
             "FIXTURE_PYTHON": _bash_fixture_path(shell.bash, Path(sys.executable), shell.env),
-            "FIXTURE_HELPER": _bash_fixture_path(shell.bash, HELPER, shell.env)}
+            "FIXTURE_WRITE_TOKEN": WRITE_TOKEN_PY,
+            "FIXTURE_ROOT": _bash_fixture_path(shell.bash, ROOT, shell.env)}
 
 
 def _pairing_step(shell: _Shell, *, shim_ok: bool = True, connect: bool = True) -> str:
@@ -1357,8 +1392,7 @@ def _copy_repo(tmp_path: Path) -> Path:
     """The files a client-only run reads, in a scratch checkout: a bug that
     wrote ops/.env or the compose override must not touch the real tree."""
     repo = tmp_path / "repo"
-    for rel in ("ops/install-native.sh", "ops/install-hook-native.sh", "ops/client_credentials.py",
-                "ops/.env.example", "examples/CLAUDE.memory.md",
+    for rel in ("ops/install-native.sh", "ops/install-hook-native.sh", "ops/.env.example", "examples/CLAUDE.memory.md",
                 "rust/shim/Cargo.toml"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, repo / rel)
@@ -1663,3 +1697,152 @@ def test_a_deferred_memory_message_approval_follows_the_registration(bash, tmp_p
              if call.startswith("runtime-defaults|") or (call.startswith("codex|mcp add") and "--help" not in call)]
     expected = "runtime-defaults|codex-runtime-defaults" + (" --approve-memory-message" if switch else "")
     assert calls == [adds[0], expected]
+
+
+# -- the flags, their help, and parity with install-native.ps1 -----------------
+
+def test_the_new_flags_are_parsed_and_documented():
+    sh = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
+    assert '--daemon-url) DAEMON_URL="$2"; shift 2 ;;' in sh
+    assert '--token-file) TOKEN_FILE="$2"; shift 2 ;;' in sh
+    assert "--client-only) CLIENT_ONLY=1; shift ;;" in sh
+    assert "--read-token) READ_TOKEN=1; shift ;;" in sh
+    assert '--pairing-code) PAIRING_CODE="$2"; shift 2 ;;' in sh
+    usage = sh.split("# >>> usage >>>", 1)[1].split("# <<< usage <<<", 1)[0]
+    for flag in ("--daemon-url", "--token-file", "--client-only", "--read-token",
+                 "--pairing-code"):
+        assert re.search(rf"(?m)^#\s+.*{flag}\b", usage), flag
+    # One token file is one principal: the examples wire one client per run.
+    assert "one principal" in usage
+    lines = usage.splitlines()
+    examples = [lines[i] + lines[i + 1] for i, line in enumerate(lines[:-1])
+                if "--daemon-url http" in line]
+    assert examples
+    for example in examples:
+        assert re.search(r"--client [a-z-]+(\s|$)", example), example
+        assert not re.search(r"--client \S*,", example), example
+
+
+def test_the_pairing_code_help_says_the_prompt_keeps_it_off_the_command_line():
+    """Security review, 2026-10-02: a code passed as a flag sits in shell
+    history and the process list; the help says the prompt avoids that."""
+    sh = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    usage = sh.split("# >>> usage >>>", 1)[1].split("# <<< usage <<<", 1)[0]
+    sh_help = usage.split("--pairing-code <code>", 1)[1].split("# One token file", 1)[0]
+    ps_help = ps.split("# -PairingCode <code>:", 1)[1].split("\n#\n", 1)[0]
+    for text in (sh_help, ps_help):
+        flat = " ".join(line.lstrip("# ").strip() for line in text.splitlines())
+        assert "off the command line" in flat, flat
+
+
+def _ps_block(name: str) -> str:
+    text = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    assert f"# >>> {name} >>>\n" in text, f"install-native.ps1 has no '{name}' marker block"
+    return text.split(f"# >>> {name} >>>\n", 1)[1].split(f"# <<< {name} <<<", 1)[0]
+
+
+def test_the_installers_and_the_guide_give_the_same_reason_to_pair():
+    guide = (ROOT / "docs" / "guide" / "remote-bank.md").read_text(encoding="utf-8")
+    for text in (_block("update line"), _ps_block("update line"), " ".join(guide.split())):
+        assert SHARED_TOKEN_REASON in text
+    # The old wording told a paired machine its token was shared.
+    for text in (_block("client-only preflight"), _block("update line"), _ps_block("update line")):
+        assert "it is shared" not in text
+
+
+def test_the_refusals_lead_with_pairing():
+    """With no token file, or an empty one, the refusal names the pairing
+    code first and the token as the fallback, as the help text does."""
+    messages = re.findall(
+        r"client-only install: [^\n]*(?:never mints|missing or empty)[^\n]*",
+        _block("client-only preflight"))
+    assert len(messages) == 2, messages
+    for message in messages:
+        assert "--pairing-code" in message, message
+        assert message.index("--pairing-code") < message.index("--read-token"), message
+
+
+def test_the_paste_prompt_names_the_pairing_code():
+    prompt = "Paste the daemon's bearer token, or a pairing code from pseudolife-mcp invite (not shown)"
+    assert prompt in _block("client-only preflight")
+    assert prompt in _ps_block("client-only preflight")
+
+
+def test_client_only_notes_are_synced_across_installers():
+    """The client-only notes printed at the end are duplicated across
+    install-native.sh and install-native.ps1 and must stay byte-identical."""
+    sh = _heredoc_payload(_marker_block(
+        (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8"), "client-only notes"))
+    ps = _heredoc_payload(_marker_block(
+        (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8"), "client-only notes"))
+    assert sh == ps
+    joined = "\n".join(sh)
+    assert "token file" in joined
+    assert "~/.codex/pseudolife/token" in joined
+    # A paired machine whose token is revoked or replaced pairs again; only
+    # an environment-token client writes a new token by hand.
+    flat = " ".join(joined.split())
+    assert "invite <name> --replace" in flat
+    assert "connect <url> --read-code" in flat
+    assert "A new token there: write it" not in flat
+    for line in sh:
+        assert len(line) <= 78, f"notes line over 78 cols: {line!r}"
+        assert all(0x20 <= ord(c) <= 0x7E for c in line), f"non-ASCII: {line!r}"
+
+
+def _messages(text: str) -> set[str]:
+    """The operator-facing refusal and warning sentences of a block, with
+    each script's flag spellings normalized to one form."""
+    found = set(re.findall(r"client-only install: [^\"$]{12,}", text))
+    found |= set(re.findall(r"the link itself is unencrypted[^\"$]*", text))
+    found |= set(re.findall(r"An unauthenticated bank must never[^\"$]*", text))
+    spellings = {"--daemon-url": "-DaemonUrl", "--token-file": "-TokenFile",
+                 "--client-only": "-ClientOnly", "--read-token": "-ReadToken",
+                 "--pairing-code": "-PairingCode",
+                 "--client,": "-Client,"}
+    normalized = set()
+    for message in found:
+        for sh_flag, ps_flag in spellings.items():
+            message = message.replace(ps_flag, sh_flag)
+        normalized.add(message.rstrip(" .'`"))
+    return normalized
+
+
+def test_client_only_messages_match_across_installers():
+    sh = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    for name in ("client-only mode", "client-only preflight", "client-only pair"):
+        sh_block = "\n".join(_marker_block(sh, name))
+        ps_block = "\n".join(_marker_block(ps, name))
+        assert _messages(sh_block), name
+        assert _messages(sh_block) == _messages(ps_block), name
+
+
+# The native connect step reports a failed client as a per-client warning
+# (not a "client-only install:" refusal), each script with its own variable
+# spellings; these fixed parts of its messages are the same in both.
+CONNECT_MESSAGE_PARTS = [
+    "not checked against",
+    "the pseudolife-mcp shim is unavailable (see above). One that names another daemon stays as it is.",
+    "pseudolife-mcp connect found entries it does not rewrite; change them by hand:",
+    "pseudolife-mcp connect could not check the existing registration (exit ",
+    "Fix the reported problem and rerun the installer.",
+    "Nothing to write.",
+    "Codex's registration already names its own copy of the token in ",
+    "Existing registrations: pseudolife-mcp connect points them at ",
+    "pseudolife-mcp connect exited ",
+    "a write failed, and every file it wrote was rolled back",
+    "verification failed, and nothing was written (see its reason above)",
+    "the plan was applied, but the check after it failed; restore the backups it listed, or re-run connect",
+    "Checking existing registrations individually after the grouped connection failed.",
+]
+
+
+def test_client_only_connect_messages_match_across_installers():
+    sh = "\n".join(_marker_block((ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8"),
+                                 "client-only connect"))
+    ps = "\n".join(_marker_block((ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8"),
+                                 "client-only connect"))
+    for part in CONNECT_MESSAGE_PARTS:
+        assert part in sh and part in ps, part
