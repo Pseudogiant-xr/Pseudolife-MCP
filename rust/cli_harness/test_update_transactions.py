@@ -1369,7 +1369,9 @@ def test_release_refuses_engine_python_before_any_change(tmp_path, native, engin
                          ["--engine", "python", "--tag", "0.21.1", "--daemon-only", "--json"])
         assert result.returncode == 2, result.stdout + result.stderr
         assert "--engine python is retired for release updates" in result.stdout + result.stderr
-        assert "--checkout <repo>" in result.stdout + result.stderr
+        # No checkout detour: a current checkout cannot build Python either.
+        assert "Drop --engine python. Nothing was changed" in result.stdout + result.stderr
+        assert "--checkout <repo>" not in result.stdout + result.stderr
         assert json.loads(state_path.read_text())["calls"] == []
         assert not (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine/engine-choice.json").exists()
 
