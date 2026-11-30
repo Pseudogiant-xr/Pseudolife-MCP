@@ -147,24 +147,12 @@
 # <<< usage <<<
 set -euo pipefail
 # >>> client engine >>>
-# Which client this installer installs, decided before anything changes (the
-# variable pseudolife-mcp update reads too):
-# - PSEUDOLIFE_SHIM_ENGINE=native: the native client, which
-#   ops/install-native.sh installs; a machine it cannot serve is refused.
-# - PSEUDOLIFE_SHIM_ENGINE=python: the Python client (the rest of this
-#   script), and the choice is recorded in ~/.pseudolife-mcp/client-engine,
-#   which later reruns and updates honour until an explicit native choice.
-# - Unset: the Python client when that record says so, else the native
-#   client by default (PSEUDOLIFE_INSTALLER_DEFAULTED=1 tells the native
-#   installer so). When the native client cannot serve this machine (no
-#   client for the platform or its release, or one that does not run here)
-#   and it is not installed already, the native installer, before anything
-#   on the host changed, runs this script again with
-#   PSEUDOLIFE_SHIM_ENGINE=python and its one line in
-#   PSEUDOLIFE_INSTALLER_FALLBACK, which is printed and records nothing. A
-#   checkout whose release predates this installer or is unpublished, and a
-#   tunnel the Python client registered to start by itself, are refused
-#   instead (maintainer ruling, 30 November 2026).
+# This installer installs the native client: ops/install-native.sh, with the
+# same flags. The Python client is retired (maintainer ruling, 1 December
+# 2026), so PSEUDOLIFE_SHIM_ENGINE=python is refused, and so is a Python
+# choice an earlier install recorded in ~/.pseudolife-mcp/client-engine
+# unless PSEUDOLIFE_SHIM_ENGINE=native moves the machine (the native
+# installer then removes the record). Each refusal changes nothing.
 # The record lives in the home Python's Path.home() names too (on Windows
 # USERPROFILE, which Git Bash's HOME need not be), and says python when its
 # text, white space trimmed at both ends, is exactly that (as Python's
@@ -174,48 +162,32 @@ if [ -n "${USERPROFILE:-}" ] && command -v cygpath >/dev/null 2>&1; then
     client_engine_home="$(cygpath -u "$USERPROFILE" 2>/dev/null || printf '%s' "$HOME")"
 fi
 CLIENT_ENGINE_RECORD="$client_engine_home/.pseudolife-mcp/client-engine"
-RECORD_PYTHON_CHOICE=""
 recorded_client_engine() {  # the record's text trimmed at both ends, or nothing
     [ -f "$CLIENT_ENGINE_RECORD" ] || return 0
     # Leading blank lines go, each line loses its outer blanks (a CR too),
     # and the command substitution drops the trailing newlines.
     sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$CLIENT_ENGINE_RECORD" 2>/dev/null | sed -e '/./,$!d' || true
 }
-record_client_engine() {  # an explicit PSEUDOLIFE_SHIM_ENGINE=python install is remembered at its end
-    [ -n "$RECORD_PYTHON_CHOICE" ] || return 0
-    [ "$(recorded_client_engine)" != python ] || return 0
-    if mkdir -p "$(dirname "$CLIENT_ENGINE_RECORD")" 2>/dev/null && printf 'python\n' >"$CLIENT_ENGINE_RECORD" 2>/dev/null; then
-        echo "Python client chosen: recorded in $CLIENT_ENGINE_RECORD, so later installer runs and pseudolife-mcp update keep the Python client until you set PSEUDOLIFE_SHIM_ENGINE=native."
-    else
-        echo "WARNING: the Python client choice could not be recorded in $CLIENT_ENGINE_RECORD, so a later installer run or update without PSEUDOLIFE_SHIM_ENGINE=python moves this machine to the native client." >&2
-    fi
-}
-client_engine="${PSEUDOLIFE_SHIM_ENGINE:-}"
-if [ -z "$client_engine" ] && [ "$(recorded_client_engine)" = python ]; then
-    echo "Python client install: $CLIENT_ENGINE_RECORD records an earlier PSEUDOLIFE_SHIM_ENGINE=python install; set PSEUDOLIFE_SHIM_ENGINE=native to move this machine to the native client."
-    client_engine=python
-elif [ "$client_engine" = python ] && [ -z "${PSEUDOLIFE_INSTALLER_FALLBACK:-}" ]; then
-    RECORD_PYTHON_CHOICE=1
-fi
-case "$client_engine" in
-    python)
-        # The native installer's hand-back: its line, and nothing recorded.
-        [ -z "${PSEUDOLIFE_INSTALLER_FALLBACK:-}" ] || echo "==> $PSEUDOLIFE_INSTALLER_FALLBACK"
-        unset PSEUDOLIFE_INSTALLER_FALLBACK ;;
-    ""|native)
-        native_installer="$(cd "$(dirname "$0")" && pwd)/install-native.sh"
-        if [ ! -f "$native_installer" ]; then
-            echo "This checkout has no $native_installer, which installs the native client (it predates the native installer): update the checkout (git pull), or set PSEUDOLIFE_SHIM_ENGINE=python for the Python client. Nothing was changed." >&2
+case "${PSEUDOLIFE_SHIM_ENGINE:-}" in
+    native) ;;
+    "")
+        if [ "$(recorded_client_engine)" = python ]; then
+            echo "This machine recorded a Python client choice in $CLIENT_ENGINE_RECORD; the Python client is retired. To move this machine to the native client, rerun with PSEUDOLIFE_SHIM_ENGINE=native (the record is removed then). Nothing was changed." >&2
             exit 1
-        fi
-        if [ "$client_engine" = native ]; then
-            PSEUDOLIFE_INSTALLER_DEFAULTED="" exec bash "$native_installer" "$@"
-        fi
-        PSEUDOLIFE_INSTALLER_DEFAULTED=1 exec bash "$native_installer" "$@" ;;
+        fi ;;
+    python)
+        echo "PSEUDOLIFE_SHIM_ENGINE=python is retired: the Python client gets no more releases, so this installer installs only the native client. Unset PSEUDOLIFE_SHIM_ENGINE (or set it to native) and rerun. Nothing was changed." >&2
+        exit 2 ;;
     *)
-        echo "PSEUDOLIFE_SHIM_ENGINE=${PSEUDOLIFE_SHIM_ENGINE} is not a client this installer installs: use native (the native client, the default) or python (the Python client), or unset it. Nothing was changed." >&2
+        echo "PSEUDOLIFE_SHIM_ENGINE=${PSEUDOLIFE_SHIM_ENGINE} is not a client this installer installs: use native (the native client), or unset it. Nothing was changed." >&2
         exit 2 ;;
 esac
+native_installer="$(cd "$(dirname "$0")" && pwd)/install-native.sh"
+if [ ! -f "$native_installer" ]; then
+    echo "This checkout has no $native_installer, which installs the native client (it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed." >&2
+    exit 1
+fi
+exec bash "$native_installer" "$@"
 # <<< client engine <<<
 
 EXTRACTOR=""

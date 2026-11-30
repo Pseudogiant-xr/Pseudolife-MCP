@@ -162,84 +162,44 @@ param(
     [string]$Engine = ""
 )
 # >>> client engine >>>
-# Which client this installer installs, decided before anything changes (the
-# variable pseudolife-mcp update reads too; case-sensitive, as update reads it):
-# - PSEUDOLIFE_SHIM_ENGINE=native: the native client, which
-#   ops\install-native.ps1 installs with these same parameters; a machine it
-#   cannot serve is refused.
-# - PSEUDOLIFE_SHIM_ENGINE=python: the Python client (the rest of this
-#   script), and the choice is recorded in ~\.pseudolife-mcp\client-engine,
-#   which later reruns and updates honour until an explicit native choice.
-# - Unset: the Python client when that record says so, else the native client
-#   by default. The native installer then falls back to the Python client,
-#   with one line saying why, when the native client cannot serve this machine
-#   (no client for the platform, or one that does not run here; a checkout
-#   whose release predates this installer or is unpublished, and a tunnel the
-#   Python client registered to start by itself, are refused instead): before
-#   anything changed it sets
-#   $global:PseudolifeClientFallback to that line and returns, and this script
-#   carries on below with the Python client.
+# This installer installs the native client: ops\install-native.ps1, with
+# these same parameters. The Python client is retired (maintainer ruling,
+# 1 December 2026), so PSEUDOLIFE_SHIM_ENGINE=python is refused, and so is a
+# Python choice an earlier install recorded in ~\.pseudolife-mcp\client-engine
+# unless PSEUDOLIFE_SHIM_ENGINE=native moves the machine (the native
+# installer then removes the record). Each refusal changes nothing. The
+# variable is read case-sensitively, as pseudolife-mcp update reads it.
 # The record lives in the home Python's Path.home() names too (USERPROFILE on
 # Windows), and says python when its text, trimmed, is exactly that.
 $clientEngineHome = if ($IsWindows -and $env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $clientEngineRecord = Join-Path (Join-Path $clientEngineHome ".pseudolife-mcp") "client-engine"
-$script:recordPythonChoice = $false
-function Save-ClientEngineChoice {
-    # An explicit PSEUDOLIFE_SHIM_ENGINE=python install is remembered at its end.
-    if (-not $script:recordPythonChoice) { return }
-    try { if (([System.IO.File]::ReadAllText($clientEngineRecord)).Trim() -ceq "python") { return } } catch { }
-    try {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $clientEngineRecord) | Out-Null
-        [System.IO.File]::WriteAllText($clientEngineRecord, "python`n")
-        Write-Host "Python client chosen: recorded in $clientEngineRecord, so later installer runs and pseudolife-mcp update keep the Python client until you set `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'."
-    } catch {
-        [Console]::Error.WriteLine("WARNING: the Python client choice could not be recorded in $clientEngineRecord ($($_.Exception.Message)), so a later installer run or update without PSEUDOLIFE_SHIM_ENGINE=python moves this machine to the native client.")
-    }
-}
 $clientEngine = "$env:PSEUDOLIFE_SHIM_ENGINE"
-$recorded = $null
 if ($clientEngine -ceq "") {
+    $recorded = $null
     try { $recorded = ([System.IO.File]::ReadAllText($clientEngineRecord)).Trim() } catch { $recorded = $null }
-}
-if (($clientEngine -ceq "") -and ($recorded -ceq "python")) {
-    Write-Host "Python client install: $clientEngineRecord records an earlier PSEUDOLIFE_SHIM_ENGINE=python install; set `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' to move this machine to the native client."
-    $clientEngine = "python"
-} elseif ($clientEngine -ceq "python") {
-    $script:recordPythonChoice = $true
-}
-if (($clientEngine -ceq "native") -or ($clientEngine -ceq "")) {
-    # Exit as the native installer would run by itself: 0 when it ends
-    # normally (its last native command's code is not its result), its own
-    # code when it exits with one, 1 when it stops on an error.
-    $nativeInstaller = Join-Path $PSScriptRoot "install-native.ps1"
-    if (-not (Test-Path -LiteralPath $nativeInstaller -PathType Leaf)) {
-        [Console]::Error.WriteLine("This checkout has no $nativeInstaller, which installs the native client (it predates the native installer): update the checkout (git pull), or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client. Nothing was changed.")
+    if ($recorded -ceq "python") {
+        [Console]::Error.WriteLine("This machine recorded a Python client choice in $clientEngineRecord; the Python client is retired. To move this machine to the native client, rerun with `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' (the record is removed then). Nothing was changed.")
         exit 1
     }
-    # The native installer runs in its own script scope, so the two values it
-    # shares with this one are globals, cleared again however it ends: an
-    # open pwsh session keeps neither for a later run.
-    $global:PseudolifeClientDefaulted = ($clientEngine -ceq "")
-    $global:PseudolifeClientFallback = $null
-    $global:LASTEXITCODE = 0
-    try {
-        & $nativeInstaller @PSBoundParameters
-        $nativeOk = $?
-        $fallback = $global:PseudolifeClientFallback
-    } finally {
-        Remove-Variable -Name PseudolifeClientDefaulted, PseudolifeClientFallback -Scope Global -ErrorAction SilentlyContinue
-    }
-    if (-not $fallback) {
-        if ($nativeOk) { exit 0 }
-        exit $(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })
-    }
-    Write-Host "==> $fallback"
-    $clientEngine = "python"
-}
-if ($clientEngine -cne "python") {
-    [Console]::Error.WriteLine("PSEUDOLIFE_SHIM_ENGINE=$clientEngine is not a client this installer installs: use native (the native client, the default) or python (the Python client), or unset it. Nothing was changed.")
+} elseif ($clientEngine -ceq "python") {
+    [Console]::Error.WriteLine("PSEUDOLIFE_SHIM_ENGINE=python is retired: the Python client gets no more releases, so this installer installs only the native client. Remove it (Remove-Item Env:PSEUDOLIFE_SHIM_ENGINE, or set it to native) and rerun. Nothing was changed.")
+    exit 2
+} elseif ($clientEngine -cne "native") {
+    [Console]::Error.WriteLine("PSEUDOLIFE_SHIM_ENGINE=$clientEngine is not a client this installer installs: use native (the native client), or unset it. Nothing was changed.")
     exit 2
 }
+# Exit as the native installer would run by itself: 0 when it ends normally
+# (its last native command's code is not its result), its own code when it
+# exits with one, 1 when it stops on an error.
+$nativeInstaller = Join-Path $PSScriptRoot "install-native.ps1"
+if (-not (Test-Path -LiteralPath $nativeInstaller -PathType Leaf)) {
+    [Console]::Error.WriteLine("This checkout has no $nativeInstaller, which installs the native client (it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed.")
+    exit 1
+}
+$global:LASTEXITCODE = 0
+& $nativeInstaller @PSBoundParameters
+if ($?) { exit 0 }
+exit $(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })
 # <<< client engine <<<
 $ErrorActionPreference = "Stop"
 
