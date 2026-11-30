@@ -26,7 +26,6 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
 from tests import suite_lock
@@ -798,13 +797,6 @@ def test_the_lease_name_comes_from_the_env_then_the_file_then_full_suite(tmp_pat
             suite_lock.lease_name({}, tmp_path)
 
 
-def test_the_board_mirror_takes_the_lease_name_it_is_given(tmp_path):
-    pytest.importorskip("pseudolife_memory.lease_cli")
-    assert suite_lock.board_mirror(tmp_path, tmp_path / "wt", {}).name == "full-suite"
-    named = suite_lock.board_mirror(tmp_path, tmp_path / "wt", {}, name="full-suite@box")
-    assert named.name == "full-suite@box"
-
-
 # --- native Windows full runs, refused where configured -----------------------
 
 def test_the_windows_policy_comes_from_the_env_then_the_file_then_allow(tmp_path):
@@ -1045,18 +1037,6 @@ def test_a_listing_pytest_run_over_the_tree_is_not_locked(held, procs, listing):
                 _pytest_env(held.dir, "fail"))
     assert run.drain() != pytest.ExitCode.USAGE_ERROR, run.seen
     assert not any("full-suite lock held by" in line for line in run.seen), run.seen
-
-
-def test_a_full_pytest_run_mirrors_under_the_machines_lease_name(tmp_path, procs):
-    # No bearer in this environment, so the mirror says once that it skipped
-    # the board, naming the lease it would have held: the lock directory's.
-    (tmp_path / suite_lock.LEASE_FILE).write_text("full-suite@box\n", encoding="utf-8")
-    env = _pytest_env(tmp_path, "fail")
-    for name in suite_lock.BOARD_ENVIRONMENT:
-        env.pop(name, None)
-    run = procs(_full_run_collecting_nothing(), env)
-    assert run.drain() == pytest.ExitCode.NO_TESTS_COLLECTED, run.seen
-    assert any("'full-suite@box'" in line for line in run.seen), run.seen
 
 
 def test_a_full_pytest_run_on_windows_is_refused_before_it_queues(tmp_path, procs):
@@ -1434,60 +1414,13 @@ def test_the_scan_finds_the_modules_conftest_imports_at_load():
     assert expected <= sources
 
 
-# --- the board mirror -----------------------------------------------------------
+# --- the board mirror's inputs ---------------------------------------------------
 #
-# 2026-09-27, overnight: two full suites and three GPU cells ran while the
-# board's lease list stayed empty, and SUITE-START/END were status overwrites
-# nobody was sent. A full run now mirrors its OS lock on the board as the
-# lease ``full-suite`` (holder, queue, expected end) and tells the peers the
-# lease concerns. The OS lock stays the truth: a board that is down, refuses,
-# or shows someone else holding never stops the run.
-
-from tests.fake_board import (  # noqa: E402
-    AGENT, AGENTS, HELD, QUEUED, TOKEN, FakeDaemon, holder_record, peer, released_last,
-)
-
-BOARD_ENV = {"PSEUDOLIFE_MCP_TOKEN": TOKEN, "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:1"}
-
-
-@pytest.fixture
-def quick_board(monkeypatch):
-    from pseudolife_memory import lease_cli
-    monkeypatch.setattr(lease_cli, "BOARD_POLL", 0.0)
-    monkeypatch.setattr(lease_cli, "_renew_interval", lambda ttl: 0.05)
-    return lease_cli
-
-
-def _mirror(directory, daemon, environ=BOARD_ENV, worktree=ROOT):
-    # Lease lock files the mirror probes live under the test's directory,
-    # never this machine's real ~/.pseudolife-mcp/locks.
-    environ = {"PSEUDOLIFE_LEASE_LOCK_DIR": str(directory / "leases"), **environ}
-    return suite_lock.board_mirror(directory, worktree, environ, transport=daemon.transport)
-
-
-def _acquired_on_board(monkeypatch, mirror):
-    """Observe the mirror finishing its acquire call and peer notices."""
-    acquired = threading.Event()
-    announce = mirror._announce
-
-    def record(event, deadline):
-        announce(event, deadline)
-        if event == "acquired":
-            acquired.set()
-
-    monkeypatch.setattr(mirror, "_announce", record)
-    return acquired
-
-
-def _stderr_until(capsys, text, timeout=START_TIMEOUT):
-    """The stderr seen until ``text`` appears in it: the mirror talks to the
-    board on its own thread, so its lines arrive after the lock is taken."""
-    seen = ""
-    deadline = time.monotonic() + timeout
-    while text not in seen and time.monotonic() < deadline:
-        seen += capsys.readouterr().err
-        time.sleep(0.02)
-    return seen
+# A full run mirrors its OS lock on the board as the lease ``full-suite``
+# (holder, queue, expected end) through the frozen package's board client
+# (``suite_lock.board_mirror``); the mirror's own behaviour went with that
+# package's tests. What the suite lock hands it (the environment snapshot,
+# the expected run time from recorded durations) is tested here.
 
 
 def test_board_environment_keeps_only_what_the_mirror_needs():
@@ -1561,432 +1494,12 @@ def test_the_duration_record_names_when_the_run_queued_and_started(tmp_path):
     assert suite_lock.expected_seconds(tmp_path) >= 1
 
 
-def test_a_full_run_mirrors_its_lock_on_the_board_and_tells_the_peers(
-        tmp_path, quick_board, capsys):
-    for seconds in (600, 700, 800):
-        suite_lock.record_duration(tmp_path, seconds, worktree="earlier")
-    peers = [peer("a" * 32, "queued-run", "suite=queued behind pid 4"),
-             peer("b" * 32, "gpu-brief", "gpu=idle; waiting for a quiet host"),
-             peer("c" * 32, "parked", "parked", park_reason="needs_resource",
-                  park_clear_by="full-suite"),
-             peer("d" * 32, "unrelated", "writing docs"),
-             peer(AGENT, "lease-hold", "lease:full-suite held")]
-    daemon = FakeDaemon(lease=[HELD("full-suite")], agents=[AGENTS(*peers)])
-    environ = {"PSEUDOLIFE_SUITE_LOCK_DIR": str(tmp_path)}
-
-    held_lock = suite_lock.take_for_session(_config(["tests"]), environ, TESTS,
-                                            mirror=_mirror(tmp_path, daemon))
-    try:
-        assert held_lock is not None
-        # The board hears on the mirror's thread, after the lock is taken.
-        assert _wait_for(lambda: sum("acquired" in b["text"]
-                                     for b in daemon.bodies("send")) == 3)
-        assert daemon.actions()[:2] == ["register", "lease"]
-        from pseudolife_memory import lease_cli
-        assert daemon.bodies("register")[0]["label"] == (
-            f"lease-hold@{lease_cli.instance_id(tmp_path)}")  # the suite lock's directory
-        body = daemon.bodies("lease")[0]
-        assert body["name"] == "full-suite" and body["expect"] == 700
-        assert ROOT.name in body["purpose"] and "pytest" in body["purpose"]
-        # A worktree's name only: its path names the OS user, and board rows
-        # reach audit exports (orchestrator review, 2026-09-28).
-        assert str(ROOT) not in body["purpose"]
-        assert str(ROOT) not in daemon.bodies("register")[0]["status"]
-        acquired = [b for b in daemon.bodies("send") if "acquired" in b["text"]]
-        assert sorted(b["to"] for b in acquired) == sorted(p * 32 for p in "abc")
-        text = acquired[0]["text"]
-        assert text.startswith("LEASE full-suite acquired")
-        assert f"pid {os.getpid()}" in text and ROOT.name in text and "expected end" in text
-        assert str(ROOT) not in text
-    finally:
-        suite_lock.release(held_lock)
-    assert released_last(daemon)
-    released = [b for b in daemon.bodies("send") if "released" in b["text"]]
-    assert sorted(b["to"] for b in released) == sorted(p * 32 for p in "abc")
-    assert suite_lock.read_holder(tmp_path) is None
-    assert "board skipped" not in capsys.readouterr().err
-
-
-def test_a_queued_run_is_a_board_waiter_until_it_takes_the_lock(held, quick_board,
-                                                              monkeypatch):
-    daemon = FakeDaemon(lease=[QUEUED(position=1, queued=1, name="full-suite",
-                                      holder=holder_record(label="holder-run")),
-                               HELD("full-suite")])
-    result: dict = {}
-    mirror = _mirror(held.dir, daemon)
-    acquired = _acquired_on_board(monkeypatch, mirror)
-    released = False
-
-    def run():
-        result["held"] = suite_lock.acquire(held.dir, "wait", worktree="w", poll=0.05,
-                                            notice_every=0.2, out=io.StringIO(),
-                                            mirror=mirror)
-
-    thread = threading.Thread(target=run)
-    thread.start()
-    try:
-        # Queued on the board while it waits for the OS lock: the holder sees
-        # a waiter, and the queue tickets are no longer invisible.
-        deadline = time.monotonic() + START_TIMEOUT
-        while "lease" not in daemon.actions() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert daemon.bodies("lease")[0]["name"] == "full-suite"
-        assert "held" not in result
-        held.holder.send_release()
-        released = True
-        held.holder.expect("RELEASED")
-        thread.join(START_TIMEOUT)
-        assert "held" in result
-        assert acquired.wait(START_TIMEOUT), "the mirror never took the board lease"
-    finally:
-        if not released:
-            held.holder.send_release()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-    # Once it holds the OS lock it asks again, and the board grants it.
-    assert daemon.actions().count("lease") >= 2
-    assert released_last(daemon)
-
-
-def test_an_unreachable_board_never_stops_the_run(tmp_path, quick_board, capsys):
-    daemon = FakeDaemon(register=[httpx.ConnectError("refused")])
-    environ = {"PSEUDOLIFE_SUITE_LOCK_DIR": str(tmp_path)}
-    held_lock = suite_lock.take_for_session(_config(["tests"]), environ, TESTS,
-                                            mirror=_mirror(tmp_path, daemon))
-    try:
-        assert held_lock is not None
-        err = _stderr_until(capsys, "board skipped")
-        assert err.count("board skipped") == 1 and "unreachable" in err
-    finally:
-        suite_lock.release(held_lock)
-    assert daemon.actions() == ["register"]  # nothing to release, nothing retried
-
-
 # 2026-11-03: twice in one night a Windows-side `lease run full-suite` holder
 # (a CPU-heavy native build) and a WSL full suite ran at once on the same
 # machine. The WSL run's OS lock cannot see the Windows lock, so the board
 # lease is the only record of that holder; the run printed "carries on" and
 # started pytest anyway. A full run now waits for a live board holder of its
 # lease once it holds the OS lock, the way it waits for the lock.
-
-def _queued_behind(*, label="lease-run", purpose="cargo build --release", expires_in=100.0):
-    """The board's reply to a run queued behind another live holder."""
-    holder = holder_record(label=label, purpose=purpose)
-    holder["expires_at"] = time.time() + expires_in
-    return QUEUED(position=1, queued=1, name="full-suite", holder=holder)
-
-
-def _held_once(freed):
-    """A lease script: queued behind a live ``lease run`` holder until
-    ``freed`` is set, then held."""
-    def reply(request):
-        return HELD("full-suite") if freed.is_set() else _queued_behind()
-    return reply
-
-
-@pytest.fixture
-def paced_board(quick_board, monkeypatch):
-    # A gated run re-asks every BOARD_POLL; 0 would spin on the fake board.
-    monkeypatch.setattr(quick_board, "BOARD_POLL", 0.02)
-    return quick_board
-
-
-def test_a_full_run_waits_for_another_board_holder_of_its_lease(tmp_path, paced_board,
-                                                                 monkeypatch):
-    freed = threading.Event()
-    daemon = FakeDaemon(lease=[_held_once(freed)])
-    mirror = _mirror(tmp_path, daemon)
-    acquired = _acquired_on_board(monkeypatch, mirror)
-    out = io.StringIO()
-    result: dict = {}
-
-    def run():
-        result["held"] = suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02,
-                                            notice_every=60, out=out, mirror=mirror)
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 3)
-        assert _wait_for(lambda: "cargo build" in out.getvalue())
-        # The board holder stands: no pytest yet, no "acquired" notice, and
-        # the run keeps the OS lock, so later runs here queue behind it.
-        assert "held" not in result
-        assert not acquired.is_set()
-        assert not suite_lock_is_free(tmp_path)
-        text = out.getvalue()
-        assert "lease-run" in text and "cargo build --release" in text  # holder, purpose
-        assert "PSEUDOLIFE_SUITE_LOCK=fail" in text
-        freed.set()
-        thread.join(START_TIMEOUT)
-        assert "held" in result, "the run never started once the board holder freed"
-        assert acquired.wait(START_TIMEOUT), "the mirror never announced the hold"
-    finally:
-        freed.set()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-    assert released_last(daemon)
-
-
-def test_a_full_run_starts_only_once_the_board_has_answered(tmp_path, paced_board):
-    answered = []
-
-    def held_slowly(request):
-        time.sleep(0.3)
-        answered.append(time.monotonic())
-        return HELD("full-suite")
-
-    daemon = FakeDaemon(lease=[held_slowly])
-    held_lock = suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02,
-                                   out=io.StringIO(), mirror=_mirror(tmp_path, daemon))
-    try:
-        assert answered, "the run started before the board said its lease was free"
-    finally:
-        suite_lock.release(held_lock)
-    assert released_last(daemon)
-
-
-def test_fail_mode_exits_instead_of_waiting_for_a_board_holder(tmp_path, paced_board):
-    daemon = FakeDaemon(lease=[_queued_behind()])
-    with pytest.raises(suite_lock.SuiteLockBusy) as refused:
-        suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                           out=io.StringIO(), mirror=_mirror(tmp_path, daemon))
-    message = str(refused.value)
-    assert "lease-run" in message and "cargo build --release" in message
-    assert "PSEUDOLIFE_SUITE_LOCK=fail" in message
-    assert suite_lock_is_free(tmp_path)  # the lock went back with the refusal
-    assert suite_lock.read_holder(tmp_path) is None
-    assert _wait_for(lambda: "release" in daemon.actions())  # out of the board queue
-
-
-def test_a_suite_record_of_this_lock_directory_does_not_stop_the_run(tmp_path, paced_board,
-                                                                     capsys):
-    # This lock directory's own mirror label, with no `lease hold` of the
-    # lease running here: the OS lock this run holds admits that record, a
-    # sibling slot or a killed run's leftover (as `lease check` reads it).
-    from pseudolife_memory import lease_cli
-    daemon = FakeDaemon(lease=[_queued_behind(label=lease_cli.hold_label(tmp_path))])
-    held_lock = suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                                   out=io.StringIO(), mirror=_mirror(tmp_path, daemon))
-    try:
-        err = _stderr_until(capsys, "carries on")
-        assert "OS lock" in err and "full-suite" in err
-    finally:
-        suite_lock.release(held_lock)
-    assert released_last(daemon)  # leaves the board queue too
-
-
-def test_a_lease_hold_on_this_machine_is_waited_for_despite_sharing_the_label(
-        tmp_path, paced_board):
-    # Opus review of #1174: `lease hold full-suite --while-pid <pid>` labels
-    # its board hold with the same lock directory's instance id, so the label
-    # alone waved a documented reservation through. Its lease lock file is
-    # held while it runs, which a suite's own record never has.
-    from pseudolife_memory import lease_cli, os_lock
-    leases = tmp_path / "leases"
-    leases.mkdir()
-    reservation = os_lock.OsLock(leases / os_lock.lock_file_name("full-suite"))
-    assert reservation.acquire()
-    daemon = FakeDaemon(lease=[_queued_behind(label=lease_cli.hold_label(tmp_path))])
-    try:
-        with pytest.raises(suite_lock.SuiteLockBusy):
-            suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                               out=io.StringIO(), mirror=_mirror(tmp_path, daemon))
-    finally:
-        reservation.release()
-
-
-def test_the_board_not_the_local_clock_decides_a_hold_has_lapsed(tmp_path, paced_board):
-    # Opus review of #1174: a fast local clock (WSL drifts) read a live hold
-    # as expired and started beside it. The board settles lapsed holds on
-    # every lease call, so a holder it still names is live.
-    freed = threading.Event()
-
-    def reply(request):
-        if freed.is_set():  # the board has settled the lapsed hold away
-            return HELD("full-suite")
-        return _queued_behind(expires_in=-5.0)  # past, by this clock
-
-    daemon = FakeDaemon(lease=[reply])
-    result: dict = {}
-
-    def run():
-        result["held"] = suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02,
-                                            out=io.StringIO(),
-                                            mirror=_mirror(tmp_path, daemon))
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 3)
-        assert "held" not in result
-        freed.set()
-        thread.join(START_TIMEOUT)
-        assert "held" in result
-    finally:
-        freed.set()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-
-
-@pytest.fixture
-def quick_retry(paced_board, monkeypatch):
-    # Production: TRANSIENT_RETRY 5 s, the pause before a failed call's retry.
-    monkeypatch.setattr(paced_board, "TRANSIENT_RETRY", 0.02)
-    return paced_board
-
-
-def _never_closes(monkeypatch, mirror):
-    """Keep fail mode's answer window open: what ends the wait here is the
-    board's answer or the retry's failure, never how fast the machine runs.
-    Production bounds it at two timed-out calls and the retry pause."""
-    monkeypatch.setattr(mirror, "answer_window", lambda: float("inf"))
-    return mirror
-
-
-def _after(gate, outcome):
-    """A board call held until the test sets ``gate``, as a daemon slowed by
-    a suite is; then it raises ``outcome`` or returns it."""
-    def reply(request):
-        assert gate.wait(START_TIMEOUT), "the test never released the board call"
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
-    return reply
-
-
-def _acquire_in_thread(tmp_path, mirror, out):
-    """Run a fail-mode acquire on its own thread; the result dict gets
-    ``held`` or ``refused``."""
-    result: dict = {}
-
-    def run():
-        try:
-            result["held"] = suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                                                out=out, mirror=mirror)
-        except suite_lock.SuiteLockBusy as exc:
-            result["refused"] = exc
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    return thread, result
-
-
-def test_fail_mode_does_not_wait_for_a_board_that_does_not_answer(tmp_path, quick_retry,
-                                                                  monkeypatch):
-    # Opus review of #1174: fail mode sat out BOARD_GIVE_UP (120 s) when the
-    # board stopped answering. Once its retry has failed too, it says so and
-    # the local lock admits the run, without sitting out the answer window.
-    retry = threading.Event()
-    daemon = FakeDaemon(lease=[httpx.ReadTimeout("timed out"),
-                               _after(retry, httpx.ReadTimeout("timed out"))])
-    mirror = _never_closes(monkeypatch, _mirror(tmp_path, daemon))
-    out = io.StringIO()
-    thread, result = _acquire_in_thread(tmp_path, mirror, out)
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 2)
-        assert not result  # one failed call does not start the run
-        retry.set()
-        thread.join(START_TIMEOUT)
-        assert "held" in result, result
-        assert "not answering" in out.getvalue() and "local lock" in out.getvalue()
-    finally:
-        retry.set()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-
-
-def test_fail_mode_waits_for_the_retrys_answer_before_starting_alone(tmp_path, quick_retry,
-                                                                     monkeypatch):
-    # Opus review of #1174, rounds 2 and 3: a daemon slowed by the very
-    # suite that holds the lease is the likeliest case, and its retry answers
-    # late. That answer shows the holder, so fail mode refuses. The retry is
-    # held on an event rather than a sleep: a loaded macOS runner overslept
-    # a 0.8 s window and started alone (batch #1190, run 41521120255).
-    answered = threading.Event()
-    daemon = FakeDaemon(lease=[httpx.ReadTimeout("timed out"),
-                               _after(answered, _queued_behind())])
-    mirror = _never_closes(monkeypatch, _mirror(tmp_path, daemon))
-    thread, result = _acquire_in_thread(tmp_path, mirror, io.StringIO())
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 2)
-        assert not result  # the retry is still out: no verdict yet
-        answered.set()
-        thread.join(START_TIMEOUT)
-        assert "refused" in result, result
-        assert "cargo build" in str(result["refused"])
-        assert suite_lock_is_free(tmp_path)
-    finally:
-        answered.set()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-
-
-def test_a_board_that_stops_answering_mid_wait_is_named_then_dropped(
-        tmp_path, paced_board, monkeypatch, capsys):
-    monkeypatch.setattr(paced_board, "TRANSIENT_RETRY", 0.05)
-    monkeypatch.setattr(paced_board, "BOARD_GIVE_UP", 0.5)
-    daemon = FakeDaemon(lease=[_queued_behind(), httpx.ConnectError("refused")])
-    out = io.StringIO()
-    held_lock = suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02,
-                                   notice_every=0.0, out=out,
-                                   mirror=_mirror(tmp_path, daemon))
-    try:
-        text = out.getvalue()
-        assert "cargo build" in text  # the holder it saw first
-        assert "not answering" in text  # then the board went quiet
-        err = _stderr_until(capsys, "board skipped")
-        assert "kept failing" in err  # dropped: the local lock alone rules
-    finally:
-        suite_lock.release(held_lock)
-
-
-def test_ctrl_c_during_the_board_wait_frees_the_lock_within_the_abort_budget(
-        tmp_path, paced_board):
-    daemon = FakeDaemon(lease=[_queued_behind()])
-    mirror = _mirror(tmp_path, daemon)
-    budgets = []
-    release = mirror.release
-
-    def record(budget=None):
-        budgets.append(budget)
-        return release() if budget is None else release(budget)
-
-    mirror.release = record
-
-    def interrupt():
-        if mirror.blocked_by() is not None:
-            raise KeyboardInterrupt
-
-    with pytest.raises(KeyboardInterrupt):
-        suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02, out=io.StringIO(),
-                           check=interrupt, mirror=mirror)
-    assert budgets == [suite_lock.ABORT_BUDGET]
-    assert suite_lock_is_free(tmp_path)
-    assert suite_lock.read_holder(tmp_path) is None
-    assert "release" in daemon.actions()  # out of the board queue
-
-
-def test_the_recorded_run_time_starts_once_the_board_admits_the_run(tmp_path, paced_board):
-    answered = []
-
-    def held_slowly(request):
-        time.sleep(0.5)
-        answered.append(time.monotonic())
-        return HELD("full-suite")
-
-    daemon = FakeDaemon(lease=[held_slowly])
-    held_lock = suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02,
-                                   out=io.StringIO(), mirror=_mirror(tmp_path, daemon))
-    try:
-        assert held_lock.taken_at >= answered[0]
-    finally:
-        suite_lock.release(held_lock)
 
 
 # Each case: the marker's lease names, whose pid the marker records for
@@ -2024,71 +1537,6 @@ ENCLOSING_CASES = {
 }
 
 
-@pytest.mark.parametrize("case", list(ENCLOSING_CASES))
-def test_a_run_inside_lease_run_of_its_lease_does_not_wait_for_its_parent(
-        tmp_path, paced_board, capsys, case):
-    # Review of #1174: `lease run full-suite -- python -m pytest tests/`
-    # deadlocked: the parent renews the board lease until pytest exits, and
-    # pytest's mirror waited for that parent. PSEUDOLIFE_LEASES_HELD names
-    # the enclosing run's leases; PSEUDOLIFE_LEASES_HELD_PIDS records which
-    # process holds each, which must be a live ancestor of this one.
-    from pseudolife_memory import lease_cli, os_lock
-    names, pid, lock, wslenv, enclosed = ENCLOSING_CASES[case]
-    leases = tmp_path / "leases"
-    leases.mkdir()
-    environ = {**BOARD_ENV, os_lock.LOCK_DIR_ENV: str(leases), lease_cli.HELD_ENV: names}
-    other = parent = None
-    if pid == "ancestor":
-        environ[lease_cli.HELD_PIDS_ENV] = json.dumps({"full-suite": os.getppid()})
-    elif pid == "other":
-        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        environ[lease_cli.HELD_PIDS_ENV] = json.dumps({"full-suite": other.pid})
-    if wslenv is not None:
-        environ["WSLENV"] = wslenv
-    path = leases / os_lock.lock_file_name("full-suite")
-    if lock == "held":
-        parent = os_lock.OsLock(path)
-        assert parent.acquire()
-    elif lock == "free":
-        path.touch()  # a marker left behind by a run that ended
-    daemon = FakeDaemon(lease=[_queued_behind()])  # the parent's board hold
-    mirror = suite_lock.board_mirror(tmp_path, ROOT, environ, transport=daemon.transport)
-    try:
-        if enclosed:
-            held_lock = suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                                           out=io.StringIO(), mirror=mirror)
-            suite_lock.release(held_lock)
-            err = _stderr_until(capsys, "enclosing")
-            assert err.count("enclosing") == 1 and "full-suite" in err
-            assert daemon.calls == []  # the board lease is the parent's
-        else:
-            with pytest.raises(suite_lock.SuiteLockBusy):
-                suite_lock.acquire(tmp_path, "fail", worktree="w", poll=0.02,
-                                   out=io.StringIO(), mirror=mirror)
-    finally:
-        if parent is not None:
-            parent.release()
-        if other is not None:
-            other.kill()
-            other.wait()
-
-
-def test_lease_run_records_its_pid_beside_the_lease_names(monkeypatch):
-    from pseudolife_memory import lease_cli
-    monkeypatch.setenv(lease_cli.HELD_ENV, "gpu")
-    monkeypatch.setenv(lease_cli.HELD_PIDS_ENV, json.dumps({"gpu": 4321}))
-    seen = {}
-    monkeypatch.setattr(lease_cli, "_spawn",
-                        lambda command, env: seen.update(env) or SimpleNamespace())
-    lease_cli._start(["true"], "full-suite")
-    assert seen[lease_cli.HELD_ENV] == "gpu,full-suite"
-    assert json.loads(seen[lease_cli.HELD_PIDS_ENV]) == {"gpu": 4321,
-                                                          "full-suite": os.getpid()}
-    seen.clear()
-    lease_cli._start(["true"], None)  # a gated check holds nothing
-    assert json.loads(seen[lease_cli.HELD_PIDS_ENV]) == {"gpu": 4321}
-
-
 def _ps_quote(text) -> str:
     return "'" + str(text).replace("'", "''") + "'"
 
@@ -2116,15 +1564,18 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
     # marker never reached WSL. A stand-in for wsl.exe records the
     # environment the script hands to WSL. The caller's own WSLENV names the
     # marker too, which must not let it cross unchecked (round 3).
-    from pseudolife_memory import os_lock
     lock, pid, forwarded = WSL_FORWARD_CASES[case]
     leases = tmp_path / "leases"
     leases.mkdir()
-    held = os_lock.OsLock(leases / os_lock.lock_file_name("full-suite"))
+    # The lease CLI's lock file for "full-suite" (lease-<name>.lock), locked
+    # on its first byte as the CLI and this suite's own lock do.
+    lock_file = leases / "lease-full-suite.lock"
+    held = None
     if lock == "held":
-        assert held.acquire()
+        held = open(lock_file, "a+b")  # noqa: SIM115 - held until the finally below
+        assert suite_lock._try_lock(held)
     elif lock == "free":
-        (leases / os_lock.lock_file_name("full-suite")).touch()
+        lock_file.touch()
     other = None
     pids = {}
     if pid == "ancestor":
@@ -2156,7 +1607,9 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
         done = subprocess.run(["pwsh", "-NoProfile", "-File", str(driver)], env=env,
                               capture_output=True, text=True, timeout=120)
     finally:
-        held.release()
+        if held is not None:
+            suite_lock._unlock(held)
+            held.close()
         if other is not None:
             other.kill()
             other.wait()
@@ -2169,60 +1622,6 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
         assert marker == "full-suite"  # gpu's lock is not held here: dropped
     else:
         assert "PSEUDOLIFE_LEASES_HELD" not in entries
-
-
-@pytest.mark.parametrize("when", ["while-pending", "as-admitted"])
-def test_the_tree_is_checked_while_the_board_answers_and_before_the_run_starts(
-        tmp_path, paced_board, when):
-    # Review of #1174: a source changed while the board's answer was pending
-    # was never seen: admission returned without running the check again.
-    # "as-admitted" changes it only once the board has admitted the run, so
-    # only the last check, just before the run starts, can see it.
-    def held_slowly(request):
-        time.sleep(0.3)
-        return HELD("full-suite")
-
-    daemon = FakeDaemon(lease=[held_slowly])
-    mirror = _mirror(tmp_path, daemon)
-
-    def changed():
-        if (mirror.admitted(0) if when == "as-admitted" else "lease" in daemon.actions()):
-            raise suite_lock.TreeChanged("changed while the board answered")
-
-    with pytest.raises(suite_lock.TreeChanged):
-        suite_lock.acquire(tmp_path, "wait", worktree="w", poll=0.02, out=io.StringIO(),
-                           check=changed, mirror=mirror)
-    assert suite_lock_is_free(tmp_path)
-    assert suite_lock.read_holder(tmp_path) is None
-
-
-@pytest.mark.parametrize("mode", ["wait", "fail"])
-def test_without_a_bearer_the_lock_alone_admits_the_run(tmp_path, paced_board, capsys,
-                                                        mode):
-    daemon = FakeDaemon(lease=[_queued_behind()])
-    held_lock = suite_lock.acquire(tmp_path, mode, worktree="w", poll=0.02,
-                                   out=io.StringIO(),
-                                   mirror=_mirror(tmp_path, daemon, environ={}))
-    try:
-        err = _stderr_until(capsys, "board skipped")
-        assert err.count("board skipped") == 1 and "local lock alone" in err
-    finally:
-        suite_lock.release(held_lock)
-    assert daemon.calls == []
-
-
-def test_without_a_token_the_mirror_is_skipped_in_one_line(tmp_path, quick_board, capsys):
-    daemon = FakeDaemon()
-    environ = {"PSEUDOLIFE_SUITE_LOCK_DIR": str(tmp_path)}
-    held_lock = suite_lock.take_for_session(_config(["tests"]), environ, TESTS,
-                                            mirror=_mirror(tmp_path, daemon, environ={}))
-    try:
-        assert held_lock is not None
-        err = _stderr_until(capsys, "board skipped")
-        assert err.count("board skipped") == 1 and "PSEUDOLIFE_MCP_TOKEN" in err
-    finally:
-        suite_lock.release(held_lock)
-    assert daemon.calls == []
 
 
 def test_the_mirror_is_optional_and_off_by_default(tmp_path):
@@ -2240,85 +1639,6 @@ def test_the_mirror_is_optional_and_off_by_default(tmp_path):
 # its own thread, and the OS lock is released before the board is told.
 
 
-class _GatedDaemon(FakeDaemon):
-    """Every board call in ``gated`` (all of them by default) waits until
-    the test opens ``gate``."""
-
-    def __init__(self, gated=None, **kwargs):
-        super().__init__(**kwargs)
-        self.gate = threading.Event()
-        self.gated = gated
-
-    def handler(self, request):
-        if self.gated is None or request.url.path.rsplit("/", 1)[-1] in self.gated:
-            self.gate.wait(2 * START_TIMEOUT)  # outlasts the test's own wait
-        return super().handler(request)
-
-
-def _wait_for(predicate, timeout=START_TIMEOUT):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.02)
-    return predicate()
-
-
-def test_a_slow_board_delays_neither_taking_nor_freeing_the_lock(tmp_path, quick_board):
-    peers = [peer(p * 32, f"runner-{p}", "suite=queued") for p in "abcd"]
-    # The run waits for the board's answer to its lease (a holder elsewhere
-    # must be waited for, 2026-11-03), but not for the peer notices or the
-    # release: those stay blocked while the lock is taken.
-    daemon = _GatedDaemon(gated=("agents", "send", "release"), lease=[HELD("full-suite")],
-                          agents=[AGENTS(*peers)])
-    # The lock is taken while those board calls are still blocked, so it
-    # waited on none. A 0.9 s bound against a 1.0 s board call measured the
-    # runner instead: a hosted Windows run took 1.2 s with no board call on
-    # the way in (run 38716346974, 2026-10-15).
-    taken = {}
-
-    def take():
-        try:
-            taken["lock"] = suite_lock.acquire(tmp_path, "fail", worktree="w",
-                                               mirror=_mirror(tmp_path, daemon))
-        except BaseException as exc:  # re-raised below, not blamed on the board
-            taken["error"] = exc
-
-    taker = threading.Thread(target=take, daemon=True)
-    freed = {}
-
-    class _Watch:
-        """Wraps the mirror's release to see whether the OS lock is still held."""
-
-        def __init__(self, inner):
-            self.inner = inner
-
-        def __getattr__(self, name):
-            return getattr(self.inner, name)
-
-        def release(self, *args, **kwargs):
-            freed.setdefault("at_release", suite_lock_is_free(tmp_path))  # the first call
-            return self.inner.release(*args, **kwargs)
-
-    taker.start()
-    try:
-        taker.join(START_TIMEOUT)
-        taken_with_board_blocked = "lock" in taken
-        daemon.gate.set()
-        taker.join(START_TIMEOUT)
-        if "error" in taken:
-            raise taken["error"]
-        assert taken_with_board_blocked  # no notice or release on the way in
-        held_lock = taken["lock"]
-        held_lock.mirror = _Watch(held_lock.mirror)
-    finally:
-        daemon.gate.set()
-        taker.join(START_TIMEOUT)
-        if "lock" in taken:
-            suite_lock.release(taken["lock"])
-    assert freed["at_release"] is True  # the lock went first, then the board
-
-
 def suite_lock_is_free(directory):
     """Whether the suite lock file in ``directory`` exists and nobody holds
     it, probed with the lock's own primitives (the frozen package's os_lock
@@ -2333,32 +1653,6 @@ def suite_lock_is_free(directory):
             return False
         suite_lock._unlock(handle)
         return True
-
-
-@pytest.mark.parametrize("abort", [suite_lock.TreeChanged("changed"), KeyboardInterrupt()],
-                         ids=["tree-changed", "ctrl-c"])
-def test_a_run_that_leaves_the_queue_frees_its_board_place(held, quick_board, abort):
-    # A queued run that leaves the queue (TreeChanged, Ctrl-C, fail mode)
-    # must not leave its board waiter behind for peers to see. The board
-    # answers queued, not held: a grant would be handed back on its own, and
-    # the release it sends would pass this test without the abort path
-    # (orchestrator re-review, 2026-09-28).
-    daemon = FakeDaemon(lease=[QUEUED(position=1, queued=1, name="full-suite",
-                                      holder=holder_record(label="holder-run"))])
-    mirror = _mirror(held.dir, daemon)
-    fired = {}
-
-    def refuse():
-        if daemon.actions().count("lease") >= 1:
-            fired["at"] = len(daemon.calls)
-            raise abort
-
-    with pytest.raises(type(abort)):
-        suite_lock.acquire(held.dir, "wait", worktree="w", poll=0.02, notice_every=60,
-                           out=io.StringIO(), check=refuse, mirror=mirror)
-    assert "release" not in daemon.actions()[:fired["at"]]
-    assert _wait_for(lambda: "release" in daemon.actions())
-    assert released_last(daemon)
 
 
 def test_a_corrupt_durations_file_falls_back_to_the_default(tmp_path):
@@ -2402,124 +1696,3 @@ def test_the_board_environment_never_shows_its_token():
     assert "tok-SECRET" not in repr(env) and "tok-SECRET" not in str(env)
 
 
-def test_a_waiter_hands_back_a_board_grant_it_has_no_lock_for(held, quick_board,
-                                                            monkeypatch):
-    """A waiter hands back an early grant, stays quiet, then holds with the lock.
-
-    The old sleep assumed several queue polls ran in 0.3 s, and the final
-    exact count assumed the observer ran between the hold and its first
-    renewal. A slow runner can miss either interleaving. Observe the
-    mirror's idle wait and actual queue polls, then its completed acquire;
-    later renewals do not undo that acquire.
-    """
-    daemon = FakeDaemon(lease=[HELD("full-suite")])
-    err = io.StringIO()
-    mirror = _mirror(held.dir, daemon)
-    acquired = _acquired_on_board(monkeypatch, mirror)
-    idle = threading.Event()
-    wake = mirror._wake
-
-    class ObservedWake:
-        def __getattr__(self, name):
-            return getattr(wake, name)
-
-        def wait(self, timeout=None):
-            if timeout is None:
-                idle.set()  # the hand-back finished: no more timed board polls
-            return wake.wait(timeout)
-
-    monkeypatch.setattr(mirror, "_wake", ObservedWake())
-    clock = _GatedClock()
-    monkeypatch.setattr(suite_lock, "time", clock)
-    result = {}
-    released = False
-
-    def run():
-        result["held"] = suite_lock.acquire(held.dir, "wait", worktree="w", poll=0.02,
-                                            notice_every=60, out=err, mirror=mirror)
-
-    thread = threading.Thread(target=run, name="waiter")
-    thread.start()
-    try:
-        assert idle.wait(START_TIMEOUT), "the mirror never finished handing back the grant"
-        polls = clock.sleeps["waiter"]
-        clock.wait_for(lambda: clock.sleeps["waiter"] >= polls + 3,
-                       "three queue polls after the hand-back")
-        assert daemon.actions() == ["register", "lease", "release"]
-        assert "held" not in result
-        held.holder.send_release()
-        released = True
-        held.holder.expect("RELEASED")
-        thread.join(START_TIMEOUT)
-        assert not thread.is_alive() and "held" in result
-        assert acquired.wait(START_TIMEOUT), "the mirror never took the board lease"
-        assert daemon.actions().count("lease") >= 2  # hold, possibly followed by renewals
-    finally:
-        if not released:
-            held.holder.send_release()
-        thread.join(START_TIMEOUT)
-        if "held" in result:
-            suite_lock.release(result["held"])
-
-
-def test_a_waiter_whose_board_address_expired_registers_again_at_hold(held, quick_board,
-                                                                       capsys):
-    # Seen live 2026-09-28 06:17: a run queued 135 min after handing back an
-    # early grant made no board calls meanwhile, the daemon retired its
-    # ephemeral address (one hour idle), and hold() got instance_not_found
-    # and skipped the board. It registers once more and holds.
-    renewed = {"agent_id": "9" * 32, "credential": "cred-SECRET-second", "label": "lease-hold"}
-    daemon = FakeDaemon(
-        register=[(200, {"agent_id": AGENT, "credential": "cred-SECRET-first",
-                         "label": "lease-hold"}), (200, renewed)],
-        lease=[HELD("full-suite"), (404, {"error": "instance_not_found"}), HELD("full-suite")])
-    result = {}
-
-    def run():
-        result["held"] = suite_lock.acquire(held.dir, "wait", worktree="w", poll=0.02,
-                                            notice_every=60, out=io.StringIO(),
-                                            mirror=_mirror(held.dir, daemon))
-
-    thread = threading.Thread(target=run)
-    thread.start()
-    try:
-        assert _wait_for(lambda: "release" in daemon.actions())  # the hand-back
-    finally:
-        held.holder.send_release()
-        thread.join(START_TIMEOUT)
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 3)
-        assert daemon.actions().count("register") == 2
-        err = _stderr_until(capsys, "never-printed", timeout=0.5)
-        assert "board skipped" not in err
-        held_calls = [call for call in daemon.calls if call[0] == "lease"]
-        assert held_calls[-1][1]["x-pl-agent"] == "9" * 32  # the new address
-    finally:
-        suite_lock.release(result["held"])
-    assert released_last(daemon)
-
-
-def test_a_hand_back_that_keeps_failing_is_retried_at_the_poll_pace(held, quick_board,
-                                                                     monkeypatch):
-    # A board that grants but will not take the grant back must not turn the
-    # waiter into a lease/release loop with no pause (orchestrator re-check).
-    monkeypatch.setattr(quick_board, "BOARD_POLL", 0.2)
-    daemon = FakeDaemon(lease=[HELD("full-suite")],
-                        release=[(503, {"error": "coordination_unavailable"})])
-    mirror = _mirror(held.dir, daemon)
-    attempts = []
-    lease = mirror._lease
-
-    def record():
-        attempts.append(time.monotonic())
-        return lease()
-
-    monkeypatch.setattr(mirror, "_lease", record)
-    mirror.waiting()
-    try:
-        assert _wait_for(lambda: daemon.actions().count("lease") >= 3)
-        # Scheduling may add delay, but a retry must never skip the poll pause.
-        assert all(later - earlier >= quick_board.BOARD_POLL
-                   for earlier, later in zip(attempts, attempts[1:]))
-    finally:
-        mirror.release(0.5)

@@ -20,7 +20,11 @@ shim = importlib.util.module_from_spec(spec)
 sys.modules["claude_shim"] = shim
 spec.loader.exec_module(shim)
 
-from pseudolife_memory.memory.dream import _SYSTEM_PROMPT  # noqa: E402
+# What the daemon sends as the claims prompt (rust/daemon/src/dream/prompts.rs):
+# the shim's override applies only when a request starts with it.
+from tests.rust_consts import str_const  # noqa: E402
+
+_SYSTEM_PROMPT = str_const("SYSTEM_PROMPT", REPO / "rust" / "daemon" / "src" / "dream" / "prompts.rs")
 
 
 def _cli(monkeypatch, chat_ok: bool):
@@ -275,7 +279,8 @@ def test_chat_completions_thread_reasoning_effort(monkeypatch):
 # ── --system-prompt-file misses are audible (2026-09-05 merge review) ─────
 #
 # The override applies only when the incoming system prompt starts with
-# `dream._SYSTEM_PROMPT`. On a miss it silently vanishes and the shipped
+# the daemon's claims prompt (`SYSTEM_PROMPT` in
+# rust/daemon/src/dream/prompts.rs). On a miss it silently vanishes and the shipped
 # text goes to the model — which is exactly the shape of the bug that made
 # `sonnet_extractor_v4.md` necessary in the first place, seen from the other
 # side. A miss is NORMAL for the relations and lessons prompts (the override

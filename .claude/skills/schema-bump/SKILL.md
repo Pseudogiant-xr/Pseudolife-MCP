@@ -25,7 +25,7 @@ A schema bump changes the native schema inputs and the release and transfer surf
 6. **The atlas.** `docs/atlas/atlas.json` `meta.schema`, pinned by
    `tests/test_atlas_currency.py`. Re-verify the affected storage cards;
    don't just renumber.
-7. **The frozen migration pins.** The v25 legacy migration uses the frozen package and keeps that package's version in `tests/test_migrate_embeddings.py`.
+7. **The legacy migration.** A bank below v25 is re-embedded with the v0.23.1 release (`docs/runbooks/embedding-v25-migration.md`); nothing in this tree pins it.
 8. **The generated docs.** `python ops/gen_llms_txt.py` after any doc edit
    (`tests/test_llms_txt.py` pins the generated `llms-full.txt`).
 

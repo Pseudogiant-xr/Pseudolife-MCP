@@ -258,15 +258,21 @@ def test_the_stem_test_still_keeps_real_content_words():
 
 
 def test_number_words_cover_the_full_dream_table():
-    """The probe mirrors dream.py's _SPELLED_NUMBERS rather than importing
-    it (importing pseudolife_memory.memory.dream pulls torch through the
-    package __init__, and the probe must stay CPU-only). Re-typed, it
-    stopped at twenty while dream.py reaches ninety plus hundred/thousand
-    — so "thirty minutes" scored unanswerable against a context saying
-    "30 minutes" (2026-09-01 post-merge review of PR #236). This is the
-    sync guard the mirror needs."""
-    from pseudolife_memory.memory.dream import _SPELLED_NUMBERS
-    assert ap._NUMBER_WORDS == _SPELLED_NUMBERS
+    """The probe mirrors the daemon's spelled-number table (SPELLED_NUMBERS
+    in rust/daemon/src/dream/gates.rs) rather than importing it: the probe
+    is CPU-only Python. Re-typed, it stopped at twenty while the daemon's
+    table reaches ninety plus hundred/thousand, so "thirty minutes" scored
+    unanswerable against a context saying "30 minutes" (2026-09-01
+    post-merge review of PR #236). This is the sync guard the mirror needs."""
+    import re
+    gates = (Path(__file__).resolve().parents[1] / "rust" / "daemon" / "src"
+             / "dream" / "gates.rs").read_text(encoding="utf-8")
+    table = re.search(r"const SPELLED_NUMBERS: \[\(&str, &str\); \d+\] = \[(.*?)\];",
+                      gates, re.S)
+    assert table, "SPELLED_NUMBERS moved out of rust/daemon/src/dream/gates.rs"
+    daemon = dict(re.findall(r'\("(\w+)", "(\d+)"\)', table.group(1)))
+    assert len(daemon) >= 30
+    assert ap._NUMBER_WORDS == daemon
 
 
 def test_answerable_in_normalizes_number_words_above_twenty():

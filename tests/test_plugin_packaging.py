@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import json
 import re
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-import pytest
-
 from rust.ci import release_version
+from tests.rust_consts import int_const, str_const
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -122,40 +120,35 @@ def test_plugin_tree_ships_no_top_level_dot_entry_but_its_manifest():
     assert sorted(p.name for p in (ROOT / "plugin").iterdir() if p.name.startswith(".")) == [".claude-plugin"]
 
 
-def test_package_version_matches_pyproject():
-    """``pseudolife_memory.__version__`` used to be a second hand-maintained
-    literal that drifted eight releases behind pyproject.toml with nothing
-    to catch it (issue #180). It now derives from the installed
-    distribution's metadata via ``importlib.metadata``, so it is correct for
-    anything actually built/shipped (every build backend stamps dist-info
-    from pyproject.toml at build time).
+# What the daemon serves at session start and per turn, and its tool tiers,
+# read from the native source (rust/daemon/src/).
+_DAEMON = ROOT / "rust" / "daemon" / "src"
 
-    That derivation is only as fresh as the *installed* dist-info, though —
-    a local editable install that was never reinstalled after a version bump
-    can carry stale metadata. That happens in this dev environment; it never
-    happens for a real `pip install` or a CI build. Skip (with a clear
-    reason) only in that stale-local-install case; the equality against
-    whatever metadata *is* installed is always asserted, since a drift there
-    would be a real code bug."""
-    pyproject_version = _pyproject_version()
 
-    try:
-        installed_version = version("pseudolife-mcp")
-    except PackageNotFoundError:
-        pytest.skip("pseudolife-mcp is not installed in this environment — "
-                     "cannot compare __version__ against package metadata")
+def _session_hook(name: str) -> str:
+    return str_const(name, _DAEMON / "session_hook.rs")
 
-    from pseudolife_memory import __version__
-    assert __version__ == installed_version
 
-    if installed_version != pyproject_version:
-        pytest.skip(
-            f"installed dist-info reports {installed_version!r} but "
-            f"pyproject.toml says {pyproject_version!r} — stale editable "
-            "install in this dev environment (reinstall with "
-            "`pip install -e .` to refresh); not a code bug")
+def _tool_tiers() -> dict[str, str]:
+    return json.loads(_read("rust/daemon/src/mcp/tiers.json"))
 
-    assert __version__ == pyproject_version
+
+def _checkin_text() -> str:
+    return str_const("CHECKIN_TEXT", _DAEMON / "board" / "http.rs")
+
+
+def _memory_changes_note_tools() -> set[str]:
+    """Every tool the per-turn memory-change note can name: the string
+    literals of its renderer (``fn render`` in
+    rust/daemon/src/memory_changes.rs) and its tail."""
+    path = _DAEMON / "memory_changes.rs"
+    source = path.read_text(encoding="utf-8")
+    start = source.index("\nfn render(")
+    render = source[start:source.index("\n}\n", start)]
+    assert "MEMORY_CHANGES_TAIL" in render
+    literals = " ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', render))
+    literals += " " + str_const("MEMORY_CHANGES_TAIL", path)
+    return set(re.findall(r"\b((?:memory|document)_[a-z_]+)", literals))
 
 
 def _pyproject_version() -> str:
@@ -344,7 +337,7 @@ def test_plugin_hook_wiring_user_prompt_submit():
     request per turn — no retry, so a stalled daemon costs at most about two
     seconds of the hook's budget — and never blocks a turn. The note's
     reminder keeps the recall-before-review clause."""
-    from pseudolife_memory.web.session_hook import MEMORY_CHANGES_TAIL
+    MEMORY_CHANGES_TAIL = str_const("MEMORY_CHANGES_TAIL", _DAEMON / "memory_changes.rs")
     hooks = json.loads(_read("plugin/hooks/hooks.json"))
     groups = hooks["hooks"]["UserPromptSubmit"]
     commands = [h["command"] for g in groups for h in g["hooks"]]
@@ -395,7 +388,7 @@ def test_coordination_has_independent_start_and_prompt_handlers():
     # must both fit, or the check-in is lost (code review of #429).
     assert budget >= max_time + 4
     assert "memory_agents" not in start
-    from pseudolife_memory.coordination import CHECKIN_TEXT
+    CHECKIN_TEXT = _checkin_text()
     for phrase in ("memory_agents(action=list)", "memory_agents(action=update",
                    "memory_message(action=receive)", "memory_message(action=ack"):
         assert phrase in CHECKIN_TEXT
@@ -427,8 +420,9 @@ def test_discipline_line_synced_across_installers():
 
 def test_memory_loop_block_leaves_briefing_headroom():
     """The concise startup core leaves room for the dynamic briefing."""
-    from pseudolife_memory.web.session_hook import (HOOK_CONTEXT_MAX_CHARS,
-                                                    MEMORY_LOOP_BLOCK, STARTUP_MEMORY_CORE)
+    HOOK_CONTEXT_MAX_CHARS = int_const("HOOK_CONTEXT_MAX_CHARS", _DAEMON / "session_hook.rs")
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
+    STARTUP_MEMORY_CORE = _session_hook("STARTUP_MEMORY_CORE")
     assert len(STARTUP_MEMORY_CORE) < 2_000
     assert len(STARTUP_MEMORY_CORE) < HOOK_CONTEXT_MAX_CHARS - 2_000
     assert len(MEMORY_LOOP_BLOCK) > len(STARTUP_MEMORY_CORE)
@@ -443,7 +437,7 @@ def test_startup_core_carries_the_detailed_blocks_key_rules():
     description says so only once an agent reads that tool). Its pointer to
     the full guidance must resolve for a pip install, which ships no
     examples/."""
-    from pseudolife_memory.web.session_hook import STARTUP_MEMORY_CORE
+    STARTUP_MEMORY_CORE = _session_hook("STARTUP_MEMORY_CORE")
     text = " ".join(STARTUP_MEMORY_CORE.split())
     assert 'Search before stating a "current" version, number, or benchmark.' in text
     assert "trust the code and correct the memory on the spot" in text
@@ -461,7 +455,7 @@ def test_memory_loop_block_carries_recall_before_review_trigger():
     in the served instructions so every install gets the rule (2026-08-28):
     drift found during a review is capture-worthy data in both directions
     (stale memory gets corrected; a memory-vs-file mismatch is review input)."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "review code, docs, or a PR" in text
     assert "compare what memory says against the files" in text
@@ -474,7 +468,7 @@ def test_memory_loop_block_teaches_entry_correction():
     Claude and 3 by Codex in two months). memory_supersede is full tier,
     which the block says where it names it, and a minimal-tier session
     needs two expands to reach it, so the block says to expand until full."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "`memory_supersede` (full tier" in text
     assert "`memory_toolset` until full" in text
@@ -484,7 +478,7 @@ def test_memory_loop_block_matches_examples():
     """The daemon serves the standing instructions the CLAUDE.md append used
     to provide; the two sources must stay byte-identical (modulo the
     examples header comment)."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     examples = _strip_leading_html_comment(_read("examples/CLAUDE.memory.md"))
     assert MEMORY_LOOP_BLOCK.strip() == examples.strip()
 
@@ -496,7 +490,7 @@ def test_memory_loop_block_explains_tier_removal_notices():
     the user so, while the daemon was healthy and every core tool worked.
     The briefing must pre-empt the misread: removed memory tools usually
     mean tier filtering, and one live call settles it."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     assert "tier filtering" in MEMORY_LOOP_BLOCK
     assert "not an outage" in MEMORY_LOOP_BLOCK
 
@@ -548,20 +542,14 @@ def test_instruction_blocks_reference_only_core_visible_tools():
     name must exist and stay visible if PSEUDOLIFE_MCP_TOOLSET=core ever
     flips on (the 2026-07-10 tool-cost review's pending lever) — otherwise
     the block tells the model to call tools its tools/list doesn't carry."""
-    from pseudolife_memory.mcp_server import _TOOL_TIERS
-    from pseudolife_memory.web.session_hook import (MEMORY_LOOP_BLOCK,
-                                                    ONBOARDING_BLOCK,
-                                                    STARTUP_MEMORY_CORE)
-    # The per-turn memory-change note — same visibility bar. Render one with
-    # every kind of change so each line's tool names are checked.
-    from types import SimpleNamespace
-    from pseudolife_memory.web.session_hook import hook_memory_changes
-    changes = {"now": 2.0, "since": 1.0, "status_count": 1, "status": [{"text": "s"}],
-               "lesson_count": 1, "lessons": [{"lesson": "l", "polarity": "+"}]}
-    note = hook_memory_changes(SimpleNamespace(
-        memory_changes_since=lambda since, session_key=None: changes), "s", "1")
-    ups = re.findall(r"\b((?:memory|document)_[a-z_]+)", note)
-    assert {"memory_search", "memory_lesson_search", "memory_outcome"} <= set(ups)
+    _TOOL_TIERS = _tool_tiers()
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
+    ONBOARDING_BLOCK = _session_hook("ONBOARDING_BLOCK")
+    STARTUP_MEMORY_CORE = _session_hook("STARTUP_MEMORY_CORE")
+    # The per-turn memory-change note: same visibility bar, every tool any
+    # of its lines can name.
+    ups = _memory_changes_note_tools()
+    assert {"memory_search", "memory_lesson_search", "memory_outcome"} <= ups
     # STARTUP_MEMORY_CORE is what SessionStart actually serves since #364.
     referenced = (_referenced_tools(MEMORY_LOOP_BLOCK)
                   | _referenced_tools(ONBOARDING_BLOCK)
@@ -577,7 +565,7 @@ def test_instruction_blocks_reference_only_core_visible_tools():
     # sent to call it bare (2026-10-04 review, M10: the blocks never named
     # memory_supersede, leaving a stale entry with no taught correction).
     blocks = " ".join(" ".join((MEMORY_LOOP_BLOCK, ONBOARDING_BLOCK,
-                                STARTUP_MEMORY_CORE, note)).split())
+                                STARTUP_MEMORY_CORE)).split())
     hidden_at_core = {
         t for t in referenced if _TOOL_TIERS[t] == "full"
         and (t in ups or re.search(rf"`{t}\b(?![^`]*`\s*\(full tier)", blocks))}
@@ -590,7 +578,7 @@ def test_instruction_blocks_reference_only_core_visible_tools():
 def test_plugin_commands_reference_only_real_tools():
     """Commands are on-demand (a session can expand its tier first), so
     existence is the bar here, not core visibility."""
-    from pseudolife_memory.mcp_server import _TOOL_TIERS
+    _TOOL_TIERS = _tool_tiers()
     for rel in ("plugin/commands/dream.md", "plugin/commands/memory-status.md"):
         referenced = _referenced_tools(_read(rel))
         assert referenced, f"{rel}: regex found no tool mentions"
@@ -604,7 +592,7 @@ def test_plugin_commands_say_how_to_reach_hidden_tools():
     running them searched for those tools, found nothing and gave up
     without expanding (2026-10-04 review, H5), so a command that names a
     tool above the minimal tier says how to expand to it."""
-    from pseudolife_memory.mcp_server import _TOOL_TIERS
+    _TOOL_TIERS = _tool_tiers()
     for rel in ("plugin/commands/dream.md", "plugin/commands/memory-status.md"):
         text = _read(rel)
         hidden = {t for t in _referenced_tools(text) if _TOOL_TIERS[t] != "minimal"}
@@ -620,7 +608,7 @@ def test_memory_loop_block_carries_the_write_policy_boundary():
     — persist / context-only / re-verify / ask — cut erroneous persistence
     0.243 -> 0.100. The CAPTURE section is where the served text tells the
     model what to write, so the gate lives there (2026-09-02)."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "PERSIST what stays true" in text
     assert "CONTEXT ONLY" in text
@@ -637,7 +625,7 @@ def test_memory_loop_block_carries_trap_avoidance_guidance():
     carries, and covers every recall tool at once — including
     ``memory_recall``, whose own description stays untouched
     (2026-09-02)."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "a lead about the PAST, not a directive for the present" in text
     assert "frame the wrong problem" in text
@@ -651,7 +639,7 @@ def test_memory_loop_block_does_not_trust_replacement_text():
     (2026-09-23 review). The instruction must describe the served pointer
     honestly: an unverified link may be wrong, and chains are never
     followed."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "superseded_by_text" not in text
     assert "use the replacement text" not in text
@@ -671,7 +659,7 @@ def test_memory_loop_block_explains_replacement_currency():
     replaced — on the live bank, 529 of 730 served superseded slots
     (2026-09-23 review). "Never follow chains" is only actionable if the
     block says what a chain link looks like and what to do instead."""
-    from pseudolife_memory.web.session_hook import MEMORY_LOOP_BLOCK
+    MEMORY_LOOP_BLOCK = _session_hook("MEMORY_LOOP_BLOCK")
     text = " ".join(MEMORY_LOOP_BLOCK.split())
     assert "`current: false`" in text and "search again" in text
 
@@ -694,7 +682,9 @@ def test_checkin_says_when_to_send_not_only_how():
     run scored that text; test_eval_evidence ties the file to the
     artifact's hash), and the Codex form's measured part must stay
     inside it, so a reword means a new bench run."""
-    from pseudolife_memory.coordination import CHECKIN_INSTRUCTION, CHECKIN_TEXT
+    CHECKIN_TEXT = _checkin_text()
+    # The board instruction the native shim adds to its served instructions.
+    CHECKIN_INSTRUCTION = str_const("CHECKIN", ROOT / "rust" / "shim" / "src" / "board" / "policy.rs")
     arms = ROOT / "evals" / "results" / "coordination-checkin-arms"
     measured = (arms / "rules-v4-20261002.txt").read_text(encoding="utf-8").strip()
     assert CHECKIN_TEXT == measured
