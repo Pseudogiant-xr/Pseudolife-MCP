@@ -2,11 +2,12 @@
 
 The native CLI archives publish with every release
 (`.github/workflows/release.yml`), because the installers download them,
-and they are on the GitHub release before PyPI publishes. Older updaters
-learn that a release exists from PyPI and then download its archives.
-Native discovery waits for `RELEASE-READY.json`, which the workflow attaches
-after protected publication and both image jobs succeed. Releases need
-the Rust image for discovery because it is the default Docker engine.
+and they are on the GitHub release before the maintainer's approval is
+asked for. Native discovery waits for `RELEASE-READY.json`, which the
+workflow attaches after the approval and both image jobs succeed. Releases
+need the Rust image for discovery because it is the default Docker engine.
+Since 0.27.0, the last wheel, no release publishes to PyPI or the MCP
+registry; both stay at 0.27.0.
 
 ## Names and targets
 
@@ -165,7 +166,7 @@ report its last accepted release from a previous check.
 
 | Consumer | Marked release | Unmarked release |
 |---|---|---|
-| Released 0.24.0 clients | Discover through PyPI and use the selected release's assets. | Still follow PyPI and can update when the wheel is visible. |
+| Released 0.24.0 clients | Discover through PyPI, which stops at 0.27.0, the last wheel. | Discover through PyPI, which stops at 0.27.0, the last wheel. |
 | Client with the readiness rule | Accepts the target once the archives, checksum manifest and marker are uploaded. | Unpinned discovery reports nothing newer. |
 | Daemon with the original GitHub rule | Accepts a complete archive and checksum set. | Can offer a release once the original asset set is complete. |
 | Daemon with the readiness rule | Accepts the full asset set and can advertise a newer version. | Offers no notice for that release. |
@@ -185,21 +186,20 @@ does not imply a daemon image for every target. The runtime installs
 
 Every published release runs the image job; no repository variable gates it,
 because a skipped image job would leave the marker absent without failing
-the run. On a published release, `guards` checks the tag, Python package metadata,
-both `server.json` version fields and both native crate versions. Then
-`build` builds and checks the wheel and sdist while `rust-assets`,
+the run. On a published release, `guards` checks the tag, every version
+field the cut writes and both native crate versions (`pyproject.toml` and
+`server.json` stay at 0.27.0 and are not checked). Then `rust-assets`,
 `rust-assets-bundle` and `rust-assets-publish` build, verify and attach the
-native assets independently. `publish` requires both the wheel build and the
-native attachment to succeed before the `pypi` environment asks for approval.
-The image jobs and registry wait for `publish`. The `release-ready` job
-requires successful `publish`, `images` and `rust-image` jobs. A skipped,
+native assets. `approve` requires that attachment to succeed before the
+protected `release` environment asks the maintainer for approval. The image
+jobs wait for `approve`. The `release-ready` job requires successful
+`rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.
 
-A failed wheel build can leave the complete native asset set on the public
-GitHub release before approval. Explicit tags can reach those assets, and a
-daemon with the original GitHub discovery rule can announce the release.
-The approval job and both image jobs are skipped while the wheel build
-has failed, so PyPI-based clients and native consumers with the readiness
+The complete native asset set is on the public GitHub release before
+approval. Explicit tags can reach those assets, and a daemon with the
+original GitHub discovery rule can announce the release. Until the approval
+both image jobs and the marker wait, so native consumers with the readiness
 rule do not discover the new version.
 Build-only CI proofs skip the marker job, asset attachment and image
 publication. Installers and pinned updates still treat an asset as
@@ -228,33 +228,34 @@ provisions them there before its backup.
 
 To prove the matrix without publication, dispatch `release.yml` on the
 candidate branch. The native build and bundle jobs upload an Actions
-artifact named `native-release-complete`. The version-guard job, wheel build
-and publishers are skipped. The
+artifact named `native-release-complete`. The version-guard job, the
+approval and the publishers are skipped. The
 matrix still checks native crate versions. A release event builds the same
 archives after `guards` succeeds, then verifies the downloaded
 `SHA256SUMS` immediately before attaching the complete set to the
-already published GitHub release; PyPI, the images and the registry wait
-for that attachment. The archive attachment job requires exactly the six listed
+already published GitHub release; the approval, the images and the marker
+wait for that attachment. The archive attachment job requires exactly the six listed
 archives plus the checksum manifest. On a retry, it downloads and verifies every already
 published asset, including `SHA256SUMS`, before uploading only missing assets;
 any differing published bytes fail the job without replacement. Rerun the
 publication job with the same complete artifact after a partial upload.
 Re-running the failed jobs of a release run reruns only what failed and
 what waits for it: a failed target build rebuilds that target, then the
-bundle, the attachment (only missing assets) and PyPI's approval; a
+bundle, the attachment (only missing assets) and the approval; a
 failure after the attachment leaves the assets in place. When the marker
 job is retried, it uses the successful jobs' image digests and verifies any
 existing marker byte for byte. It uploads the marker only if absent.
 A differing existing marker requires a maintainer decision before removal.
 Use "Re-run failed jobs" to reuse successful build outputs. Never use
 "Re-run all jobs": rebuilt archives need not be byte-identical, so the
-attachment refuses the new `SHA256SUMS` and PyPI cannot follow until the
-attached assets are deleted. If a rerun
+attachment refuses the new `SHA256SUMS` and the approval, images and
+marker cannot follow until the attached assets are deleted. If a rerun
 cannot clear a marker failure, the tagged commit's script still runs on
 each attempt. The maintainer chooses between checking the two published
 images and attaching a hand-built `RELEASE-READY.json` with
 `gh release upload`, or cutting a patch release. If approval is declined,
-the marker stays absent and native GitHub discovery withholds the release.
+no image publishes, the marker stays absent and native GitHub discovery
+withholds the release.
 To abandon a version after declining approval, delete the GitHub release
 or its assets: its archives are already attached, so a version-pinned
 native client install still downloads them and daemons with the original

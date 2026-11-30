@@ -1,16 +1,18 @@
 ---
 name: release-procedure
-description: Use when cutting a release or publishing anything to a public surface — GitHub release, PyPI, the MCP registry, the GHCR container images, or the Claude Code plugin marketplace. Covers the docs currency pass, the eight-file version cut, build/inspect, the Trusted Publishing + registry + image automation, and verification.
+description: Use when cutting a release or publishing anything to a public surface — GitHub release, the GHCR container images, or the Claude Code plugin marketplace (PyPI and the MCP registry are frozen at 0.27.0, the last wheel). Covers the docs currency pass, the eight-file version cut, the release workflow and its one approval, and verification.
 ---
 
-# Release / publish procedure (five public surfaces)
+# Release / publish procedure (three live public surfaces)
 
-GitHub releases, PyPI, the MCP registry, the GHCR container images, and the
-Claude Code plugin marketplace (`.claude-plugin/marketplace.json` +
-`plugin/` — served straight from master, no publish step; users pull via
-`/plugin marketplace update`) all serve from this repo; a release touches
-them in this order (first done 2026-07-16, v0.8.0; GHCR images added
-2026-08-14).
+GitHub releases (the native archives and the readiness marker), the GHCR
+container images, and the Claude Code plugin marketplace
+(`.claude-plugin/marketplace.json` + `plugin/` — served straight from
+master, no publish step; users pull via `/plugin marketplace update`) all
+serve from this repo; a release touches them in this order (first done
+2026-07-16, v0.8.0; GHCR images added 2026-08-14). PyPI and the MCP
+registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
+30 November 2026): no release publishes to either.
 
 0. **Docs currency pass before the cut** — three checks, and (a) is the one
    that gets skipped because nothing fails when you miss it.
@@ -49,8 +51,8 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    same drift-prone claims the README used to),
    CONTRIBUTING, SECURITY, evals/README, examples/ (CLAUDE.memory.md is
    injected into user CLAUDE.md / AGENTS.md files — its tool surface must match exactly),
-   docs/runbooks, ops/.env.example comments. The README is the PyPI
-   description, so its fixes only reach PyPI at the next version.
+   docs/runbooks, ops/.env.example comments. The README was the PyPI
+   description; PyPI stays at 0.27.0, so README fixes no longer reach it.
 
    **(c) Setup — does any change since the last tag leave the user a manual
    step?** For each behavior change, ask what a user must do by hand after
@@ -94,8 +96,12 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    The release version's home is `[package] version` in
    `rust/shim/Cargo.toml`; before tagging, run
    `python rust/ci/release_version.py check --tag v<version>`, which names
-   any version field the cut missed (`pyproject.toml` is one of them while
-   the wheel is published).
+   any version field the cut missed. `pyproject.toml` and `server.json` are
+   not among them, because no release job reads them since 0.27.0; the cut
+   still writes them only because `tests/test_plugin_packaging.py`,
+   `tests/test_external_stack_compose.py` and
+   `rust/shim/tests/cli_version_contract.rs` pin them to the release version
+   until the package deletion removes them.
 
    **The same PR also bumps the native crates** (#751 did it for 0.18.1): the
    `version` in `rust/shim/Cargo.toml` and in `rust/daemon/Cargo.toml`
@@ -124,59 +130,35 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    only that file: `build` refuses a cut that changes any other package
    path, label or no label, naming the path.
    Tag `vN.N.N` at the exact commit the artifacts build from.
-2. **Build + inspect before upload**: `python -m build`, `twine check dist/*`,
-   then open the wheel. Every file returned by `git ls-files frontend/dist/`
-   must appear byte for byte under `pseudolife_memory/web/static/` at its
-   relative path within `frontend/dist/`. That wheel directory must contain
-   no other files. The only wheel roots are `pseudolife_memory/` and the
-   distribution's `.dist-info/` directory. Check the `mcp-name` marker in METADATA,
-   no identifiers (grep the METADATA for the guard list).
-3. **PyPI**: publishing the GitHub release triggers
-   `.github/workflows/release.yml` (Trusted Publishing — OIDC, no token).
-   The `guards` job checks the tag against the pyproject version and both
-   `server.json` version fields, and checks that both native crate versions
-   match. These checks run before either build or any upload (issue #185).
-   Afterward, the `build` job builds and twine-checks the sdist and wheel
-   while the native jobs build, verify and attach the five native CLI
-   archives, Compose bundle and `SHA256SUMS`. The `publish` job asks for
-   approval in the `pypi` environment after both paths succeed, so a failed
-   native build or attachment still stops the release before PyPI. Existing
-   PyPI-based updaters can obtain the archives once the wheel becomes
-   visible. Native GitHub discovery waits for `RELEASE-READY.json`, which
-   the workflow attaches only after the approved `publish` job and both
-   image jobs succeed, so the PostgreSQL and Rust daemon images are both
-   published. A manual wheel upload does not create the readiness
-   marker.
-   If the wheel build fails, the native assets can still attach to the
-   public release before approval. Explicit tags and daemons with the
-   original GitHub discovery rule can see the assets. PyPI upload, image
-   and registry publication, and the readiness marker wait for a
-   successful wheel build and the approval it enables. If the wheel build
-   cannot be made to pass by re-running the failed job, abandon the version
-   as step 5 describes, because its native assets are already public.
-   Manual `twine upload
-   dist/*` remains the fallback. PyPI never accepts a same-version
-   re-upload — metadata-only fixes are a `.postN`.
-4. **MCP registry — automated.** The `registry` job in `release.yml` runs
-   after the PyPI job and authenticates with `mcp-publisher login
-   github-oidc` (same trust model as Trusted Publishing: a short-lived token
-   minted per run, nothing stored, nothing to expire between cuts). It waits
-   for PyPI to actually serve the new version, checks the marker survived
-   into the published description, publishes, then confirms the registry
-   serves it as latest — the `server.json` version check itself already
-   happened in `guards`, above. Publishing the GitHub release is now the
-   single action that lands all four surfaces.
-   *Manual fallback* (`mcp-publisher login github` then `publish`, from the
-   repo root) if the job is ever broken — note the binary is often not on
-   `PATH`; resolve it with `Get-Command mcp-publisher` rather than assuming.
-   Either way: the README marker must read exactly
-   `mcp-name: io.github.Pseudogiant-xr/pseudolife-mcp` — the namespace is
-   matched **case-sensitively** against the GitHub username (capital P), and
-   validation reads the **latest** PyPI release's description. The registry
-   `description` field caps at 100 chars. Verify:
-   `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=pseudolife"`.
-5. **GHCR images — automated.** The `images` job in `release.yml` (also
-   downstream of the human-approved `publish` gate) builds and pushes
+2. **No wheel since 0.27.0.** No release builds, inspects or uploads a
+   wheel or sdist, and PyPI stays at 0.27.0. A 0.27.1 bridge wheel, if one is
+   ever needed, is the maintainer's decision and needs its own workflow
+   change: the `pypi` environment and PyPI's Trusted Publisher are kept for
+   it, but no workflow names that environment.
+3. **The release workflow and its one approval**: publishing the GitHub
+   release triggers `.github/workflows/release.yml`. The `guards` job checks
+   the tag against the release version and every version field
+   (`release_version.py check --tag`), and checks that both native crate
+   versions match, before anything builds (issue #185). The native jobs then
+   build, verify and attach the five native CLI archives, the Compose bundle
+   and `SHA256SUMS` to the release. Only after that attachment succeeds does
+   the `approve` job ask for approval in the protected `release`
+   environment: the maintainer approves a release whose archives are already
+   public, and nothing after it publishes without that click. The approval
+   releases the PostgreSQL and Rust daemon images (`images`, `rust-image`),
+   and `release-ready` attaches `RELEASE-READY.json`, which native GitHub
+   discovery waits for, only after the attachment, the approval and both
+   image jobs succeed. A failed native build or attachment stops the release
+   before the approval is asked for. The `release` environment must exist
+   with required reviewers, and deployments limited to release tags, before
+   any run names it: GitHub creates a missing environment unprotected, and
+   the images would then publish unapproved.
+4. **MCP registry — frozen.** The listing stays at 0.27.0, the last PyPI
+   package it points at, marked deprecated with a pointer to the native
+   install. No release job publishes to the registry; do not run
+   `mcp-publisher` for a release.
+5. **GHCR images — automated.** The `images` job in `release.yml`
+   (downstream of the human-approved `approve` gate) builds and pushes
    `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}` with the
    repo-scoped `GITHUB_TOKEN` — no stored secret. Since 0.26.0 no release
    publishes the retired Python daemon image
@@ -189,22 +171,22 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
 
    **Rust artifacts.** Every release publishes the separate
    `pseudolife-daemon-rust:<version>` image, downstream of the human-approved
-   `publish` job (the native archives come before it); no repository
+   `approve` job (the native archives come before it); no repository
    variable gates it. Since 0.23.0 the Rust daemon is the default Docker
    engine: with the image published, install and
    release-mode `pseudolife-mcp update` select it and move a host still on
    the retired Python daemon to it (release mode refuses `--engine python`).
    If the image job fails, no readiness marker is attached,
    so the native client's unpinned update and check report nothing newer and
-   a daemon with the readiness rule gives no notice; clients that discover
-   through PyPI, and `--tag <version>`, still reach the release, where the
+   a daemon with the readiness rule gives no notice; `--tag <version>`
+   still reaches the release, where the
    update of a Python host refuses before anything changes and `--engine rust` stops at its
    `docker pull` with nothing changed. The Rust image gets only the explicit version
    tag; the workflow pushes no `latest` for it.
    The five native CLI archives, `SHA256SUMS` and
    `pseudolife-compose-<version>.tar.gz` attach to the release after
-   `guards` passes, independently of the wheel build and ahead of
-   `publish`. The installers download the archive for their host.
+   `guards` passes, ahead of the approval. The installers download the
+   archive for their host.
 
    After the run, use `gh release view v<version> --json assets` to check that
    the five native CLI archives, Compose bundle, `SHA256SUMS` and
@@ -226,8 +208,8 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    first. The native build and bundle jobs must compile and execute the
    version command for each unpacked target binary and verify the complete
    Compose and checksum artifact. The native matrix checks the crate
-   versions. Dispatch skips `guards`, the wheel build, PyPI, GHCR, the
-   registry, GitHub asset attachment and the readiness marker. The
+   versions. Dispatch skips `guards`, the approval, GHCR, GitHub asset
+   attachment and the readiness marker. The
    build-only dispatch does not run `guards`, so the tag check
    (`release_version.py check --tag`) first runs on hosted CI at the real
    release. After an
@@ -244,17 +226,17 @@ them in this order (first done 2026-07-16, v0.8.0; GHCR images added
    replaces existing bytes; investigate a mismatch before publication.
    Use "Re-run failed jobs" to reuse the successful build outputs. Never use
    "Re-run all jobs": rebuilt archives need not be byte-identical, so the
-   attachment refuses the new `SHA256SUMS` and PyPI cannot follow until the
-   attached assets are deleted. Asset and
+   attachment refuses the new `SHA256SUMS` and the approval, images and
+   marker cannot follow until the attached assets are deleted. Asset and
    marker publication verifies any existing intended bytes and uploads only
    missing assets. A differing existing marker requires a maintainer decision
    before any removal. If the marker job fails in a way a re-run cannot clear
    (it runs the tagged commit's own script, so a fault in it repeats), the
    maintainer chooses between attaching a hand-built `RELEASE-READY.json` with
    `gh release upload` after checking the two images by hand, and cutting a
-   patch release. If approval is declined, the marker stays absent and native
-   GitHub discovery withholds the release. Older consumers and explicit tags
-   still use their existing routes. To abandon a version after declining approval,
+   patch release. If approval is declined, no image publishes, the marker
+   stays absent and native GitHub discovery withholds the release; explicit
+   tags still reach the attached archives. To abandon a version after declining approval,
    delete the GitHub release or its assets: its archives are already attached,
    so a version-pinned native client install still downloads them and daemons
    with the original GitHub rule still announce it, and while it stays GitHub's

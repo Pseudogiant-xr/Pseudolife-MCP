@@ -49,13 +49,10 @@ def _json(path: str, *keys):
 # One mutation per field, each written independently of the reader's own
 # patterns, so a reader that stopped reading a field cannot agree with it.
 MUTATE = {
-    "pyproject.toml [project] version": _sub("pyproject.toml", r'\[project\][^\[]*?^version = "([^"]+)"'),
     "rust/daemon/Cargo.toml [package] version": _sub("rust/daemon/Cargo.toml", r'^version = "([^"]+)"'),
     "rust/Cargo.lock pseudolife-stdio": _sub("rust/Cargo.lock", r'^name = "pseudolife-stdio"\r?\nversion = "([^"]+)"'),
     "rust/Cargo.lock pseudolife-daemon": _sub("rust/Cargo.lock", r'^name = "pseudolife-daemon"\r?\nversion = "([^"]+)"'),
     "rust/shim/src/lifecycle.rs PACKAGE_VERSION": _sub("rust/shim/src/lifecycle.rs", r'PACKAGE_VERSION: &str = "([^"]+)"'),
-    "server.json version": _json("server.json", "version"),
-    "server.json packages[0].version": _json("server.json", "packages", 0, "version"),
     "plugin/release.json version": _json("plugin/release.json", "version"),
     "ops/docker-compose.yml daemon image tag": _sub("ops/docker-compose.yml", r"image:\s*pseudolife-daemon:(\S+)$"),
     "docs/atlas/atlas.json meta.version": _json("docs/atlas/atlas.json", "meta", "version"),
@@ -100,13 +97,33 @@ def test_a_lone_moved_field_is_named_even_when_only_two_agree(tmp_path):
         rv.check(tmp_path)
 
 
-def test_pyproject_is_required_while_the_wheel_is_published(tmp_path):
-    """The release workflow still builds and publishes the wheel, so a tag
-    whose checkout lost pyproject.toml must stop before either build."""
+# Frozen at the last wheel's version (0.27.0) and read by no release job: a
+# check of either would refuse every later tag.
+FROZEN_PYTHON_FIELDS = {
+    "pyproject.toml": _sub("pyproject.toml", r'\[project\][^\[]*?^version = "([^"]+)"'),
+    "server.json version": _json("server.json", "version"),
+    "server.json packages[0].version": _json("server.json", "packages", 0, "version"),
+}
+
+
+def test_the_frozen_python_metadata_is_not_a_version_field():
+    assert not {"pyproject.toml", "server.json"} & {row[1] for row in rv.FIELDS}
+
+
+def test_a_tag_passes_with_the_python_metadata_left_at_the_last_wheel(tmp_path):
+    """A release after 0.27.0 leaves pyproject.toml and server.json behind,
+    or a checkout lacks them: the tag still passes the guard."""
     value = copy_fields(tmp_path)
-    (tmp_path / "pyproject.toml").unlink()
-    with pytest.raises(rv.VersionError, match=re.escape(f"{LABELS[0]} is unreadable or missing")):
-        rv.check(tmp_path, f"v{value}")
+    for path in ("pyproject.toml", "server.json"):
+        (tmp_path / path).write_bytes((ROOT / path).read_bytes())
+    frozen = "0.0.0"  # any version but the release's
+    assert frozen != value
+    for mutate in FROZEN_PYTHON_FIELDS.values():
+        mutate(tmp_path, frozen)
+    assert rv.check(tmp_path, f"v{value}") == value
+    for path in ("pyproject.toml", "server.json"):
+        (tmp_path / path).unlink()
+    assert rv.check(tmp_path, f"v{value}") == value
 
 
 @pytest.mark.parametrize("path", sorted({row[1] for row in rv.FIELDS if row[3]}))

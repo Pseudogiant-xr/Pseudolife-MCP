@@ -219,16 +219,10 @@ class = "active dependency"
 reason = "Prechecks and oracle tools still reference package sources or metadata."
 
 [[rules]]
-globs = ["rust/ci/release_version.py"]
-kinds = ["metadata"]
-class = "active dependency"
-reason = "The release version reader keeps pyproject.toml's version equal to the native one while the wheel is published; that field leaves with the package."
-
-[[rules]]
-globs = [".github/workflows/ci.yml", ".github/workflows/rust.yml", ".github/workflows/release.yml"]
+globs = [".github/workflows/ci.yml", ".github/workflows/rust.yml"]
 kinds = ["metadata", "workflow-install"]
 class = "active dependency"
-reason = "Hosted workflows install the checkout, build the wheel or depend on its metadata."
+reason = "Hosted workflows install the checkout or depend on its metadata."
 
 [[rules]]
 globs = ["ops/Dockerfile.daemon", "ops/Dockerfile.daemon-*"]

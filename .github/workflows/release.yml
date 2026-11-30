@@ -1,35 +1,24 @@
-# PyPI release via Trusted Publishing (OIDC — no stored token).
+# Release publication: native archives, GHCR images and the readiness marker.
 #
 # Trigger: publishing a GitHub release (a deliberate act, not a raw tag
-# push). The `guards` job checks the release tag, pyproject.toml, both
-# server.json version fields and both native crate versions. Afterward, the
-# `build` job builds and twine-checks the sdist and wheel in parallel with
-# building, verifying and attaching the native assets. A failed wheel build
-# can leave native assets on the public release before approval.
-# `publish` requires both the wheel build and native attachment to succeed.
-# The `pypi` environment pauses that job for human approval (Settings →
-# Environments → Required reviewers). PyPI announces the release to older
-# clients. Native discovery waits for release-ready after protected publication
-# and the image jobs succeed.
+# push). The `guards` job checks the release tag against the release version
+# (rust/shim/Cargo.toml) and every field the version cut writes, then the
+# native jobs build, verify and attach the five native CLI archives, the
+# Compose bundle and SHA256SUMS to the release.
 #
-# PyPI side (one-time): project pseudolife-mcp → Settings → Publishing →
-# add Trusted Publisher: owner Pseudogiant-xr, repo Pseudolife-MCP,
-# workflow release.yml, environment pypi. Then retire the API token.
+# The `approve` job is the one human approval. It waits for that attachment,
+# then the protected `release` environment (Settings → Environments →
+# Required reviewers, deployments limited to release tags) pauses it for the
+# maintainer. The image jobs wait for `approve`, and `release-ready` attaches
+# RELEASE-READY.json, the marker native discovery reads, only after the
+# archives, the approval and both images have succeeded.
 #
-# PyPI never accepts a same-version re-upload — a failed run after upload
-# or a version mistake means cutting a .postN, so all version guards live
-# in the `guards` job and fail fast BEFORE anything is built or uploaded
-# (moved server.json's guard here from the `registry` job, issue #185 — it
-# used to run after the irreversible publish, so a mismatch burned a
-# release number instead of failing before anything shipped).
-#
-# The `registry` job then publishes to the MCP registry, authenticated by
-# GitHub Actions OIDC (`mcp-publisher login github-oidc`) — same trust model
-# as Trusted Publishing: a short-lived token minted per run, nothing stored,
-# nothing to expire between releases. It runs AFTER PyPI because registry
-# validation reads the *latest* PyPI release's description looking for the
-# `mcp-name:` marker.
-name: Release to PyPI
+# 0.27.0 was the last wheel: no job builds or uploads one, and the PyPI and
+# MCP Registry listings stay frozen at 0.27.0. pyproject.toml and server.json
+# are therefore no version fields here. The `pypi` environment and PyPI's
+# Trusted Publisher stay in the repository settings, unused, so a bridge
+# wheel remains possible; no job names that environment.
+name: Release
 
 on:
   release:
@@ -56,88 +45,39 @@ jobs:
 
       - name: Guard — release tag must match the release version
         # The release version is the shim crate's (rust/shim/Cargo.toml);
-        # `check` also requires every version field the cut writes outside
-        # the frozen package, the pyproject.toml version among them, to
-        # equal it, naming the one to fix (rust/ci/release_version.py).
+        # `check` also requires every version field the cut writes to equal
+        # it, naming the one to fix (rust/ci/release_version.py).
         run: python rust/ci/release_version.py check --tag "$GITHUB_REF_NAME"
-
-      - name: Guard — server.json versions must match the release tag
-        # Moved here from the `registry` job (issue #185): that job runs
-        # AFTER the irreversible PyPI publish, so a server.json mismatch used
-        # to fail only once the version number was already burned. server.json
-        # carries the version in two places that drift independently — check
-        # both, before anything downstream builds or uploads.
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          SERVER_V="$(python3 -c "import json;print(json.load(open('server.json'))['version'])")"
-          PKG_V="$(python3 -c "import json;print(json.load(open('server.json'))['packages'][0]['version'])")"
-          echo "tag=$TAG server.json=$SERVER_V package=$PKG_V"
-          if [ "$TAG" != "$SERVER_V" ] || [ "$TAG" != "$PKG_V" ]; then
-            echo "::error::server.json versions ($SERVER_V / $PKG_V) do not both match release tag v$TAG" >&2
-            exit 1
-          fi
 
       - name: Guard — native crate versions must match the release
         run: python rust/ci/release_assets.py version
 
-  build:
+  approve:
     if: github.event_name == 'release'
-    needs: guards
+    # The maintainer's one approval click. It comes after the archives and
+    # SHA256SUMS are attached, and every later publisher (both images, then
+    # the readiness marker) waits for it. The environment must exist with
+    # required reviewers before any run names it: GitHub creates a missing
+    # environment unprotected.
+    needs: rust-assets-publish
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Build sdist + wheel
-        run: |
-          python -m pip install -U pip build twine
-          python -m build
-          python -m twine check dist/*
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
-
-  publish:
-    if: github.event_name == 'release'
-    # Older clients learn of the release through PyPI. Keep the archives
-    # and SHA256SUMS available before the irreversible wheel upload.
-    needs: [build, rust-assets-publish]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # This is the shared approval gate for PyPI, GHCR, readiness and the
-    # registry. The environment also binds PyPI's Trusted Publisher.
+    timeout-minutes: 5
     environment:
-      name: pypi
-      url: https://pypi.org/project/pseudolife-mcp/
-    permissions:
-      id-token: write
+      name: release
+      url: ${{ github.event.release.html_url }}
+    permissions: {}
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
-      - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Record the approval
+        run: echo "Approved ${GITHUB_REF_NAME}; the GHCR images and the readiness marker may publish."
 
   images:
     if: github.event_name == 'release'
-    needs: publish
+    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Downstream of the human-approved `publish` gate, like `registry`:
-    # publishing the GitHub release remains the single action that lands
-    # every public surface. Pushes the prebuilt pg image so the Docker tier
-    # can pull instead of building locally. The Python daemon is retired:
+    # Downstream of the human-approved `approve` gate. Pushes the prebuilt
+    # pg image so the Docker tier can pull instead of building locally. The
+    # Python daemon is retired:
     # from 0.26.0 no release builds or pushes `pseudolife-daemon`; earlier
     # tags stay in GHCR, and the archived 0.23.1 image that legacy bank
     # imports run is pinned by digest in the updater.
@@ -192,7 +132,7 @@ jobs:
   # would skip the job, and with it the marker, without failing the run.
   rust-image:
     if: ${{ github.event_name == 'release' }}
-    needs: publish
+    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -317,8 +257,9 @@ jobs:
           if-no-files-found: error
 
   rust-assets-publish:
-    # Attach archives ahead of PyPI for older updaters. The release-ready
-    # job announces this version to native discovery after the image jobs.
+    # Attach the archives before the approval, so the maintainer approves a
+    # release that already carries them. The release-ready job announces this
+    # version to native discovery after the approval and the image jobs.
     needs: [guards, rust-assets-bundle]
     if: ${{ !cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success' }}
     runs-on: ubuntu-latest
@@ -344,12 +285,13 @@ jobs:
         run: python rust/ci/release_assets.py publish
 
   release-ready:
-    needs: [publish, images, rust-image]
-    # Existing Rust Docker hosts need the Rust image before discovery offers this tag.
+    needs: [rust-assets-publish, approve, images, rust-image]
+    # Existing Rust Docker hosts need the Rust image before discovery offers
+    # this tag, and installers need the archives the marker vouches for.
     if: >-
       ${{ !cancelled() && github.event_name == 'release'
-      && needs.publish.result == 'success' && needs.images.result == 'success'
-      && needs.rust-image.result == 'success' }}
+      && needs.rust-assets-publish.result == 'success' && needs.approve.result == 'success'
+      && needs.images.result == 'success' && needs.rust-image.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -365,109 +307,3 @@ jobs:
           PG_IMAGE_DIGEST: ${{ needs.images.outputs.pg-digest }}
           RUST_IMAGE_DIGEST: ${{ needs.rust-image.outputs.digest }}
         run: python rust/ci/release_assets.py publish-ready
-
-  registry:
-    if: github.event_name == 'release'
-    needs: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # No environment gate of its own: this job is downstream of the
-    # human-approved `publish`, and it only points registry metadata at a
-    # package that is already public.
-    permissions:
-      id-token: write   # OIDC credential for `mcp-publisher login github-oidc`
-      contents: read
-    env:
-      # Pinned deliberately: an unpinned "latest" would change the publish
-      # tool under us between releases. Bump with intent, and bump the hash
-      # with the version: it is the mcp-publisher_linux_amd64.tar.gz line of
-      # the release's registry_<version>_checksums.txt.
-      PUBLISHER_VERSION: "1.8.0"
-      PUBLISHER_SHA256: "1370446bbe74d562608e8005a6ccce02d146a661fbd78674e11cc70b9618d6cf"
-    steps:
-      - uses: actions/checkout@v4
-
-      # The server.json version guard runs in the `guards` job, before the
-      # PyPI publish (issue #185) — it used to run here, downstream of the
-      # irreversible upload, so a mismatch burned a release number instead of
-      # failing fast.
-
-      - name: Wait for PyPI to serve this version
-        # Registry validation fetches the LATEST PyPI release and looks for the
-        # mcp-name marker in its description. PyPI's JSON API lags the upload by
-        # seconds-to-minutes, so publishing immediately can validate against the
-        # PREVIOUS release and fail confusingly.
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          for i in $(seq 1 30); do
-            LATEST="$(curl -fsS --max-time 20 https://pypi.org/pypi/pseudolife-mcp/json | python3 -c "import json,sys;print(json.load(sys.stdin)['info']['version'])" || echo "")"
-            if [ "$LATEST" = "$TAG" ]; then
-              echo "PyPI is serving $TAG after ~$((i * 10))s"
-              exit 0
-            fi
-            echo "PyPI latest=$LATEST, want $TAG — retrying ($i/30)"
-            sleep 10
-          done
-          echo "::error::PyPI did not serve $TAG within 5 minutes" >&2
-          exit 1
-
-      - name: Verify the mcp-name marker reached PyPI
-        # The marker lives in README.md, which becomes the PyPI description.
-        # If a README edit ever drops it, the registry rejects the publish with
-        # an opaque auth-ish error — check it here where the message is clear.
-        run: |
-          curl -fsS --max-time 20 https://pypi.org/pypi/pseudolife-mcp/json \
-            | python3 -c "
-          import json, sys
-          desc = json.load(sys.stdin)['info']['description'] or ''
-          marker = 'mcp-name: io.github.Pseudogiant-xr/pseudolife-mcp'
-          if marker not in desc:
-              sys.exit('::error::PyPI description is missing the exact marker: ' + marker)
-          print('marker present in the published description')
-          "
-
-      - name: Install mcp-publisher
-        run: |
-          curl -fsSL --max-time 60 \
-            "https://github.com/modelcontextprotocol/registry/releases/download/v${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" \
-            -o publisher.tar.gz
-          echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum -c -
-          tar -xzf publisher.tar.gz mcp-publisher
-          chmod +x mcp-publisher
-          ./mcp-publisher --version
-
-      - name: Authenticate (GitHub Actions OIDC)
-        run: ./mcp-publisher login github-oidc
-
-      - name: Publish to the MCP registry
-        run: ./mcp-publisher publish
-
-      - name: Verify the registry serves this version as latest
-        # Publish has already succeeded by this point, so an unreachable
-        # registry is a flaky read, NOT a failed release — failing here would
-        # report a phantom problem and tempt a re-publish. Only a WRONG
-        # version is a real failure.
-        run: |
-          # export, not just a shell var: the python below reads it from the
-          # environment, and GITHUB_REF_NAME still carries the leading "v".
-          export TAG="${GITHUB_REF_NAME#v}"
-          sleep 5
-          if ! curl -fsS --max-time 30 --retry 5 --retry-delay 5 --retry-all-errors \
-                 "https://registry.modelcontextprotocol.io/v0.1/servers?search=pseudolife" \
-                 -o registry.json; then
-            echo "::warning::could not read the registry to confirm (publish already reported success) — check manually"
-            exit 0
-          fi
-          python3 -c "
-          import json, os, sys
-          want = os.environ['TAG']
-          rows = json.load(open('registry.json', encoding='utf-8')).get('servers', [])
-          latest = [r for r in rows
-                    if r.get('_meta', {})
-                         .get('io.modelcontextprotocol.registry/official', {})
-                         .get('isLatest')]
-          got = latest[0]['server']['version'] if latest else None
-          if got != want:
-              sys.exit(f'::error::registry latest is {got!r}, expected {want!r}')
-          print(f'registry latest = {got}')
-          "

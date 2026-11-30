@@ -1,6 +1,9 @@
-"""Release gates for version checks, native assets and protected publication."""
-import copy
-import re
+"""Release gates for version checks, native assets and protected publication.
+
+Since 0.27.0, the last wheel, a release publishes no wheel and no MCP Registry
+entry. The `approve` job, on the protected `release` environment, is the one
+human approval: it comes after the native archives are attached and before any
+image or the readiness marker publishes."""
 from fnmatch import fnmatchcase
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -13,20 +16,22 @@ from rust.ci.ci_budget import can_start, needs_of
 
 NATIVE_BUILD_JOBS = {"rust-assets", "rust-assets-bundle"}
 NATIVE_ASSET_JOBS = NATIVE_BUILD_JOBS | {"rust-assets-publish"}
-PROTECTED_PUBLISHERS = {"publish", "images", "rust-image", "registry", "release-ready"}
+PROTECTED_PUBLISHERS = {"approve", "images", "rust-image", "release-ready"}
+# The jobs the Python package needed; none may come back.
+RETIRED_JOBS = {"build", "publish", "registry"}
 
 EXPECTED_GATES = {
     **{
         name: "github.event_name == 'release'"
-        for name in ("guards", "build", "publish", "images", "rust-image", "registry")
+        for name in ("guards", "approve", "images", "rust-image")
     },
     "rust-assets": "!cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && needs.guards.result == 'success'))",
     "rust-assets-bundle": "!cancelled() && needs.rust-assets.result == 'success'",
     "rust-assets-publish": "!cancelled() && github.event_name == 'release' && needs.guards.result == 'success' && needs.rust-assets-bundle.result == 'success'",
     "release-ready": (
         "!cancelled() && github.event_name == 'release' "
-        "&& needs.publish.result == 'success' && needs.images.result == 'success' "
-        "&& needs.rust-image.result == 'success'"
+        "&& needs.rust-assets-publish.result == 'success' && needs.approve.result == 'success' "
+        "&& needs.images.result == 'success' && needs.rust-image.result == 'success'"
     ),
 }
 
@@ -58,7 +63,7 @@ def test_release_gate_rejects_added_dispatch_bypass(name):
 
 def test_rust_release_image_builds_the_rust_daemon(jobs):
     job = jobs["rust-image"]
-    assert job["needs"] == "publish"
+    assert job["needs"] == "approve"
     assert job["permissions"] == {"contents": "read", "packages": "write"}
     build = next(s for s in job["steps"] if s.get("uses", "").startswith("docker/build-push-action@"))
     assert build["with"]["file"] == "ops/Dockerfile.daemon-rust"
@@ -117,20 +122,19 @@ def test_bundle_rerun_downloads_only_target_archives(jobs):
     assert not fnmatchcase(complete, pattern), "reruns must not ingest the previous complete bundle"
 
 
-def test_version_guards_gate_both_builds(jobs):
+def test_version_guards_gate_the_native_build(jobs):
     guards = jobs["guards"]
     assert guards["permissions"] == {"contents": "read"}
+    # No server.json or pyproject.toml check: both stay at the last wheel's
+    # version, and either check would refuse every later tag.
     assert [step["name"] for step in guards["steps"] if "run" in step] == [
         "Guard — release tag must match the release version",
-        "Guard — server.json versions must match the release tag",
         "Guard — native crate versions must match the release",
     ]
-    assert guards["steps"][-3]["run"] == 'python rust/ci/release_version.py check --tag "$GITHUB_REF_NAME"'
+    assert guards["steps"][-2]["run"] == 'python rust/ci/release_version.py check --tag "$GITHUB_REF_NAME"'
     assert guards["steps"][-1]["run"] == "python rust/ci/release_assets.py version"
     assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in guards["steps"])
-    assert needs_of(jobs["build"]) == ["guards"]
-    assert any("python -m build" in step.get("run", "") for step in jobs["build"]["steps"])
-    for name in NATIVE_ASSET_JOBS:
+    for name in NATIVE_ASSET_JOBS | PROTECTED_PUBLISHERS:
         assert "guards" in _upstream(jobs, name), name
     assert _reachable_jobs(jobs, "release", {"guards"}) == set()
 
@@ -159,10 +163,11 @@ def _upstream(jobs, name) -> set[str]:
 
 
 def assert_ready_job_dependencies(jobs):
-    assert sorted(needs_of(jobs["release-ready"])) == ["images", "publish", "rust-image"]
+    assert sorted(needs_of(jobs["release-ready"])) == [
+        "approve", "images", "rust-assets-publish", "rust-image"]
 
 
-def test_release_ready_depends_on_the_protected_publish_and_image_jobs(jobs):
+def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs):
     assert_ready_job_dependencies(jobs)
     ready = jobs["release-ready"]
     assert ready["permissions"] == {"contents": "write"}
@@ -198,8 +203,9 @@ def test_releases_publish_no_python_daemon_image(jobs):
 
 
 def test_release_ready_dependency_guard_rejects_early_publication():
-    with pytest.raises(AssertionError):
-        assert_ready_job_dependencies({"release-ready": {"needs": ["images", "rust-image"]}})
+    for needs in (["images", "rust-image"], ["approve", "images", "rust-image"]):
+        with pytest.raises(AssertionError):
+            assert_ready_job_dependencies({"release-ready": {"needs": needs}})
 
 
 def test_release_ready_does_not_run_when_the_rust_image_is_skipped(jobs):
@@ -207,81 +213,66 @@ def test_release_ready_does_not_run_when_the_rust_image_is_skipped(jobs):
     assert reachable == jobs.keys() - {"rust-image", "release-ready"}
 
 
+def _environment_name(job):
+    environment = job.get("environment")
+    return environment.get("name") if isinstance(environment, dict) else environment
+
+
 def test_publishers_wait_for_the_human_approval_gate(jobs):
-    assert {name for name, job in jobs.items() if "environment" in job} == {"publish"}
-    assert jobs["publish"]["environment"]["name"] == "pypi"
-    for name in PROTECTED_PUBLISHERS - {"publish"}:
-        assert "publish" in _upstream(jobs, name), name
-    assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {"publish"})
+    # The protected `release` environment (required reviewers) holds the one
+    # approval. The `pypi` environment stays in the repository settings for a
+    # possible bridge wheel, but no job names it.
+    assert {name for name, job in jobs.items() if "environment" in job} == {"approve"}
+    assert _environment_name(jobs["approve"]) == "release"
+    for name in PROTECTED_PUBLISHERS - {"approve"}:
+        assert "approve" in needs_of(jobs[name]), name
+    assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {"approve"})
 
 
-def test_native_archives_can_attach_when_the_wheel_fails(jobs):
-    reachable = _reachable_jobs(jobs, "release", {"build"})
-    assert reachable == {"guards"} | NATIVE_ASSET_JOBS
+def test_the_approval_job_publishes_nothing_itself(jobs):
+    # It only holds the approval: no permission, no token, no action.
+    approve = jobs["approve"]
+    assert approve["permissions"] == {}
+    assert approve["steps"], "a job needs at least one step"
+    for step in approve["steps"]:
+        assert "uses" not in step, step
+        assert "secrets." not in str(step) and "github.token" not in str(step), step
 
 
-def test_native_jobs_do_not_depend_on_the_wheel(jobs):
-    for name in NATIVE_ASSET_JOBS:
-        assert "build" not in _upstream(jobs, name), name
-
-
-def test_native_archives_reach_the_release_before_pypi(jobs):
-    # Older updaters learn that a release exists from PyPI, so keep the
-    # archives and SHA256SUMS available before the irreversible wheel upload.
-    assert set(needs_of(jobs["publish"])) == {"build", "rust-assets-publish"}
+def test_native_archives_reach_the_release_before_approval(jobs):
+    # The maintainer approves a release whose archives and SHA256SUMS are
+    # already attached, so the marker never announces a release without them.
+    assert needs_of(jobs["approve"]) == ["rust-assets-publish"]
     for name in NATIVE_ASSET_JOBS:
         assert not PROTECTED_PUBLISHERS & _upstream(jobs, name), name
-    assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {"rust-assets-publish"})
+        assert not PROTECTED_PUBLISHERS & _reachable_jobs(jobs, "release", {name}), name
     # A job or step that masks failure could let incomplete builds publish.
-    for name in NATIVE_ASSET_JOBS | {"guards", "build"}:
+    for name in NATIVE_ASSET_JOBS | {"guards", "approve"}:
         assert "continue-on-error" not in jobs[name], name
         assert not any("continue-on-error" in step for step in jobs[name]["steps"]), name
+
+
+def test_releases_publish_no_wheel_and_no_registry_entry(jobs):
+    # 0.27.0 was the last wheel; the PyPI and MCP Registry listings stay frozen.
+    assert not RETIRED_JOBS & jobs.keys()
+    for name, job in jobs.items():
+        text = str(job)
+        for retired in ("pypa/gh-action-pypi-publish", "mcp-publisher", "python -m build",
+                        "twine", "server.json", "pyproject.toml"):
+            assert retired not in text, (name, retired)
+
+
+def test_no_workflow_names_the_pypi_environment():
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted((root / ".github/workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for name, job in (workflow.get("jobs") or {}).items():
+            assert _environment_name(job) != "pypi", (path.name, name)
 
 
 def test_no_release_job_is_gated_by_a_repository_variable(jobs):
     # An unset repository variable skips its job without failing the run, and a
     # skipped rust-image leaves RELEASE-READY.json absent: native clients would
-    # then never learn of a release that PyPI and GHCR already serve.
+    # then never learn of a release that GHCR already serves.
     for name, job in jobs.items():
         assert "vars." not in str(job.get("if", "")), name
-
-
-PUBLISHER_URL = (
-    "https://github.com/modelcontextprotocol/registry/releases/download/"
-    "v${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
-)
-
-
-def assert_publisher_is_hash_pinned(job):
-    env = job["env"]
-    assert re.fullmatch(r"\d+\.\d+\.\d+", env["PUBLISHER_VERSION"]), "PUBLISHER_VERSION"
-    assert re.fullmatch(r"[0-9a-f]{64}", env["PUBLISHER_SHA256"]), "PUBLISHER_SHA256"
-    step = next(s for s in job["steps"] if s.get("name") == "Install mcp-publisher")
-    lines = [line.strip() for line in step["run"].splitlines()]
-    check = 'echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum -c -'
-    assert check in lines, "sha256sum check"
-    # The tarball is checked before anything unpacks or runs it.
-    unpack = next(i for i, line in enumerate(lines) if line.startswith("tar "))
-    assert lines.index(check) < unpack, "check before unpack"
-    assert PUBLISHER_URL in step["run"], "download URL"
-
-
-def test_mcp_publisher_download_is_hash_pinned(jobs):
-    # The registry job holds an OIDC token, so the tool it runs is verified.
-    assert_publisher_is_hash_pinned(jobs["registry"])
-
-
-@pytest.mark.parametrize("mutation", ["drop-check", "check-after-unpack", "short-hash"])
-def test_publisher_pin_guard_rejects_unverified_installs(jobs, mutation):
-    job = copy.deepcopy(jobs["registry"])
-    step = next(s for s in job["steps"] if s.get("name") == "Install mcp-publisher")
-    check = 'echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum -c -'
-    lines = [line for line in step["run"].splitlines() if check not in line]
-    if mutation == "drop-check":
-        step["run"] = "\n".join(lines)
-    elif mutation == "check-after-unpack":
-        step["run"] = "\n".join(lines + [check])
-    else:
-        job["env"]["PUBLISHER_SHA256"] = job["env"]["PUBLISHER_SHA256"][:40]
-    with pytest.raises(AssertionError):
-        assert_publisher_is_hash_pinned(job)
