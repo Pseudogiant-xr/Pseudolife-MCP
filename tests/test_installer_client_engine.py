@@ -377,7 +377,7 @@ def test_the_native_installer_names_no_python_client_route(native, line):
                  "PSEUDOLIFE_INSTALLER_DEFAULTED", "PSEUDOLIFE_INSTALLER_FALLBACK", "PseudolifeClientDefaulted",
                  "PseudolifeClientFallback", "native_fallback", "Stop-NativeOrFallBack", "keeps the Python client"):
         # The header may say what the wrapper refuses.
-        lines = [row for row in text.splitlines() if gone in row and not row.startswith("#")]
+        lines = [row for row in text.splitlines() if gone in row and not row.lstrip().startswith("#")]
         assert not lines, (gone, lines)
 
 

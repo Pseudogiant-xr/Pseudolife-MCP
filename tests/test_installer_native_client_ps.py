@@ -766,7 +766,8 @@ def test_a_machine_the_native_client_cannot_serve_is_refused_naming_no_python_ro
     assert line.startswith(f"The native pseudolife-mcp client cannot be installed: {cause}"), line
     assert fix in line, line
     assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "Python client instead" not in line, line
-    assert "Nothing else was changed: the download in" in line or line.endswith("Nothing was changed."), line
+    assert re.search(r"Nothing else was changed: (the download|SHA256SUMS) in ", line) or line.endswith(
+        "Nothing was changed."), line
     assert not (tmp_path / "home" / "runtimes").exists()
 
 
