@@ -3935,7 +3935,7 @@ The daemon owns its bank alone. It holds a Postgres advisory-lock *writer
 lease* for as long as it runs. A second daemon, a stdio-embedded server, or
 a maintenance script or eval that opens the same bank through the service
 refuses to start, and names the process that holds it. Stop the daemon for
-offline maintenance such as `ops/dedup_cortex.py`. If the daemon loses its
+any offline maintenance that opens the bank. If the daemon loses its
 database session and another lease-holding writer used the bank
 meanwhile, the daemon re-reads the bank before it serves or saves
 anything. If loading the bank fails
@@ -5459,10 +5459,9 @@ The current Postgres meta version is **v59**; migrations are additive
 banks auto-migrate into Postgres. The one exception is v25 itself: a
 vector *dimension* change on an existing column is not additive, so
 `ensure_schema` refuses to start against a bank still dimensioned at
-v24 or earlier instead of attempting an in-place ALTER — run the
-human-gated `ops/migrate_embeddings.py` first. Full step-by-step operator
-procedure (backup, stop, dry-run, apply, deploy, verify, rollback):
-[the v25 migration runbook](../runbooks/embedding-v25-migration.md).
+v24 or earlier instead of attempting an in-place ALTER — re-embed it
+first with the v0.23.1 release's human-gated `ops/migrate_embeddings.py`, as
+[the v25 migration runbook](../runbooks/embedding-v25-migration.md) says.
 A daemon also refuses to start against a bank stamped by a newer build
 (or with a stamp that is not a positive integer) and leaves the stamp as
 it is, so rolling back to an older release after an upgrade that moved

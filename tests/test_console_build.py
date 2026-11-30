@@ -1,7 +1,7 @@
 """Guards over the committed build of the Cortex Console.
 
 The Vite/Svelte source lives in ``frontend/`` and the build is committed
-under ``frontend/dist/`` for the daemon images and Python wheel. The daemon
+under ``frontend/dist/`` for the daemon images. The daemon
 serves those files at ``/ui/``. These tests pin the parts of the
 output the daemon relies on, so a missing or mis-based build fails here
 rather than as a blank page. They do not compare the build with
@@ -11,34 +11,12 @@ rather than as a blank page. They do not compare the build with
 from __future__ import annotations
 
 import re
-import runpy
-import sys
-import tomllib
-from glob import glob
 from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 STATIC = FRONTEND / "dist"
-
-
-def test_python_wheel_maps_every_console_file(monkeypatch):
-    package = "pseudolife_memory.web.static"
-    setup_options = {}
-    setuptools = SimpleNamespace(find_namespace_packages=lambda **kwargs: [], setup=setup_options.update)
-    monkeypatch.setitem(sys.modules, "setuptools", setuptools)
-    runpy.run_path(str(ROOT / "setup.py"))
-
-    assert package in setup_options["packages"]
-    assert setup_options["package_dir"][package] == "frontend/dist"
-    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    patterns = config["tool"]["setuptools"]["package-data"][package]
-    packaged = {name for pattern in patterns for name in glob(pattern, root_dir=STATIC, recursive=True)
-                if (STATIC / name).is_file()}
-    expected = {str(path.relative_to(STATIC)) for path in STATIC.rglob("*") if path.is_file()}
-    assert expected and packaged == expected
 
 
 def test_console_build_is_committed():
@@ -154,12 +132,15 @@ def test_console_shows_passkey_ids_with_the_hosts_prefix_length():
     the host printed (2026-10-05: the host printed 12 characters, the
     Console 8, and the check read as a mismatch). One constant per side,
     pinned equal; every credential id in the Console goes through it."""
-    from pseudolife_memory.storage.maintainer import KEY_PREFIX_LEN, key_prefix
+    display = (ROOT / "rust" / "shim" / "src" / "cli" / "maintainer" / "display.rs").read_text(
+        encoding="utf-8")
+    host_len = re.search(r"fn key_prefix\(credential_id: &str\) -> String \{\s*"
+                         r"credential_id\.chars\(\)\.take\((\d+)\)\.collect\(\)", display)
+    assert host_len, "the host's key_prefix (rust/shim/src/cli/maintainer/display.rs) moved"
     fmt = (FRONTEND / "src" / "lib" / "format.ts").read_text(encoding="utf-8")
     match = re.search(r"^export const KEY_PREFIX_LEN = (\d+);", fmt, re.M)
     assert match, "frontend/src/lib/format.ts must export KEY_PREFIX_LEN"
-    assert int(match.group(1)) == KEY_PREFIX_LEN
-    assert key_prefix("x" * 40) == "x" * KEY_PREFIX_LEN
+    assert int(match.group(1)) == int(host_len.group(1))
     passkey_id = re.compile(r"shortId\([^)]*(?:credential|enrolled_by|\bc\.by\b)[^)]*\)")
     shortened = []
     for src in (FRONTEND / "src").rglob("*"):
@@ -167,8 +148,8 @@ def test_console_shows_passkey_ids_with_the_hosts_prefix_length():
             text = src.read_text(encoding="utf-8")
             shortened += [f"{src.name}: {m.group(0)}" for m in passkey_id.finditer(text)]
     assert not shortened, f"use keyPrefix() for passkey ids: {shortened}"
-    host = [f"{p.name}" for p in (ROOT / "pseudolife_memory").rglob("*.py")
-            if re.search(r"""(?:credential_id|enrolled_by)['"]\]\[:\d+\]""",
+    host = [f"{p.name}" for p in (ROOT / "rust").rglob("*.rs")
+            if re.search(r"(?:credential_id|enrolled_by)\s*\[\s*\.\.\s*\d+\s*\]",
                          p.read_text(encoding="utf-8"))]
     assert not host, f"use key_prefix() for passkey ids: {host}"
 

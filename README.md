@@ -509,7 +509,7 @@ so a crash can't wipe the bank. The single writer is enforced: the daemon
 holds a Postgres advisory-lock *writer lease* on its bank. A second daemon,
 or a script or eval that opens the live bank through the service, refuses
 to start and names the process that holds it. Stop the daemon before
-offline maintenance such as `ops/dedup_cortex.py`. If the bank fails to
+any offline maintenance that opens the bank. If the bank fails to
 load at startup, the daemon serves nothing rather than a partly loaded
 bank, and `/health` reports `degraded` with the reason until a retry
 succeeds. On top of the associative store sit the
@@ -836,8 +836,7 @@ ahead of its instructions; and `pseudolife-mcp doctor` reports
 >
 > - **A bank older than 0.11.0 (schema v25)**: every embedding column moved
 >   from `vector(384)` to `vector(1024)`, so the daemon refuses to start
->   rather than half-migrate. Re-embed offline with
->   `ops/migrate_embeddings.py` —
+>   rather than half-migrate. Re-embed it offline with the v0.23.1 release —
 >   [the v25 migration runbook](docs/runbooks/embedding-v25-migration.md).
 > - **A Docker-tier bank created before 2026-08-14 (PostgreSQL 16 → 18)**:
 >   a Postgres major bump cannot reuse the old data volume. Run

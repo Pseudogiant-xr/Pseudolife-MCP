@@ -1176,7 +1176,7 @@ def test_a_dispatched_run_refuses_the_live_bank_on_the_default_address():
 
 def test_a_dispatched_run_refuses_the_bank_the_daemon_dsn_named(monkeypatch):
     # conftest records the exported daemon DSN's database as a production bank.
-    from pseudolife_memory.storage.schema import PRODUCTION_DATABASE_ENV
+    from rust.harness_support.database_guard import PRODUCTION_DATABASE_ENV
 
     monkeypatch.setenv(PRODUCTION_DATABASE_ENV, "renamed_bank")
     server = _CatalogServer({"10.0.0.7:5432": ["postgres", "renamed_bank"]})

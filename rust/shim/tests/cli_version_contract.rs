@@ -98,21 +98,6 @@ fn assert_output(output: Output, expected: &str) {
 }
 
 #[test]
-fn crate_version_matches_the_pinned_python_package() {
-    let root = std::env::var_os("PSEUDOLIFE_PORT_ORACLE_ROOT")
-        .expect("set PSEUDOLIFE_PORT_ORACLE_ROOT to a checkout holding pyproject.toml");
-    let metadata = fs::read_to_string(Path::new(&root).join("pyproject.toml")).unwrap();
-    let version = metadata
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("version = \"")
-                .and_then(|value| value.strip_suffix('"'))
-        })
-        .unwrap();
-    assert_eq!(env!("CARGO_PKG_VERSION"), version);
-}
-
-#[test]
 fn bare_version_aliases_ignore_trailing_arguments_without_an_interpreter() {
     let home = DisposableHome::new();
     for arguments in [
@@ -342,7 +327,7 @@ fn a_binary_at_the_runtime_root_does_not_claim_installed_identity() {
 
 #[cfg(unix)]
 #[test]
-fn multiple_runtime_aliases_match_live_python_selection() {
+fn multiple_runtime_aliases_name_the_lowest_sequence() {
     let home = DisposableHome::new();
     let runtime = home.path("installed");
     let executable = installed_executable(&runtime);
@@ -352,17 +337,17 @@ fn multiple_runtime_aliases_match_live_python_selection() {
     for name in ["000009", "０００００２", "000002", "manual"] {
         std::os::unix::fs::symlink(&runtime, root.join(name)).unwrap();
     }
-    let python = std::env::var_os("PSEUDOLIFE_MCP_PYTHON").unwrap_or_else(|| "python3".into());
-    let oracle = Command::new(python)
-        .env("PYTHONPATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args(["-c", "import sys; from pathlib import Path; from pseudolife_memory.runtimes import Layout, running_runtime; r = running_runtime(Layout(Path(sys.argv[1]), Path('launcher')), sys.argv[2]); print('runtime ' + str(r.path) + ' (source fixture)')"])
-        .arg(&root)
-        .arg(&runtime)
-        .output()
+    // Among the aliases of one runtime, the identity names the one with the
+    // lowest sequence (Unicode decimal digits count, as in "０００００２";
+    // "manual" is no sequence), and a tie keeps directory order.
+    let lowest = ["000002", "０００００２"];
+    let first = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .find(|name| lowest.iter().any(|alias| name.as_os_str() == *alias))
         .unwrap();
-    assert_eq!(oracle.status.code(), Some(0));
-    assert!(oracle.stderr.is_empty());
-    let expected = first_line() + std::str::from_utf8(&oracle.stdout).unwrap();
+    let expected =
+        first_line() + &format!("runtime {} (source fixture)\n", root.join(first).display());
     assert_output(
         command(&executable, &home.0)
             .env("PSEUDOLIFE_SHIM_RUNTIMES", &root)

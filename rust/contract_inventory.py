@@ -216,10 +216,15 @@ def validate(*, phase1: bool = False) -> dict:
         if item["bucket"] == "candidate":
             assert item["candidate_nodes"]
             assert item["remaining_nodes"] == "oracle"
-            existing = literal_node_ids(item["path"])
+            # A candidate file deleted from the tree with the frozen package's
+            # tests (tests/test_cli_dispatch.py, tests/test_shim.py) is checked
+            # against its pin only: the inventory records what was ported.
+            live = (ROOT / item["path"]).is_file()
+            existing = literal_node_ids(item["path"]) if live else None
             pinned_nodes = literal_node_ids(item["path"], pinned=True, oracle=oracle)
             for node in item["candidate_nodes"]:
-                assert node in existing, f"candidate node does not exist: {node}"
+                if live:
+                    assert node in existing, f"candidate node does not exist: {node}"
                 assert node in pinned_nodes, f"candidate node does not exist at oracle pin: {node}"
                 assert node in mapped, f"external plugin cannot route: {node}"
                 selected.append(node)

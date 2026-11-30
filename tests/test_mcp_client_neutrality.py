@@ -1,6 +1,6 @@
 """Public MCP client-neutrality guards."""
 
-import inspect
+import json
 from pathlib import Path
 
 
@@ -12,9 +12,10 @@ def _read(rel: str) -> str:
 
 
 def test_mcp_initialization_advertises_memory_workflow() -> None:
-    from pseudolife_memory import mcp_server
+    # The daemon's initialize instructions (rust/daemon/src/mcp/mod.rs).
+    from tests.rust_consts import str_const
 
-    instructions = mcp_server.mcp._lowlevel_server.instructions
+    instructions = str_const("INSTRUCTIONS", ROOT / "rust" / "daemon" / "src" / "mcp" / "mod.rs")
     assert instructions
     # Codex requires the first 512 characters to stand alone while deciding
     # whether and how to use the server. Keeping the whole workflow inside that
@@ -26,7 +27,7 @@ def test_mcp_initialization_advertises_memory_workflow() -> None:
     assert "Claude" not in instructions
     # The daemon cannot tell whether a client injects the instance
     # credentials mail needs; the shim appends the board check-in only when
-    # its adapter is up (pseudolife_memory.shim._with_board_checkin).
+    # its adapter is up.
     assert "memory_agents" not in instructions
     assert "memory_message" not in instructions
     # The caution itself stays for every client, board or not; maintainer
@@ -35,9 +36,11 @@ def test_mcp_initialization_advertises_memory_workflow() -> None:
 
 
 def test_mcp_store_default_source_is_client_neutral() -> None:
-    from pseudolife_memory import mcp_server
-
-    assert inspect.signature(mcp_server.memory_store).parameters["source"].default == "agent"
+    # The tool catalogue the daemon serves (rust/daemon/src/mcp/tools.jsonl).
+    tools = [json.loads(line) for line in
+             _read("rust/daemon/src/mcp/tools.jsonl").splitlines() if line]
+    store = next(t for t in tools if t["name"] == "memory_store")
+    assert store["inputSchema"]["properties"]["source"]["default"] == "agent"
 
 
 def test_public_package_metadata_is_client_neutral() -> None:

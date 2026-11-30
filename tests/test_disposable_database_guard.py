@@ -14,10 +14,9 @@ while the guard was absent, the same test pointed at a real server would have
 reaped the daemon and truncated the live bank.
 
 This file runs without the frozen package: it drives the suite's own reset
-site (tests/pg_fixtures.py) and the package-free guard it uses. The reset
-sites in the Python evals and in tests/test_transfer_cli.py, and the eval
-harnesses' DSN guards, are pinned in tests/test_eval_reset_guards.py, which
-retires with them.
+site (tests/pg_fixtures.py) and the package-free guard it uses. The frozen
+package's own guard and the reset sites that used it were retired with
+their tests.
 """
 from __future__ import annotations
 
@@ -734,3 +733,42 @@ def test_the_exit_time_bench_drop_drops_only_the_pinned_name(monkeypatch):
     conftest._drop_run_bench_db()
     assert executed == [
         f'DROP DATABASE IF EXISTS "{conftest._bench_pin}" WITH (FORCE)']
+
+
+# ── every bulk reap is filtered (moved from the test-login command's tests) ──
+
+def test_every_bulk_reap_spares_the_servers_own_workers():
+    """The per-test reset reaps every other backend on its database. As the
+    owner (a superuser) that also killed autovacuum workers; as the test
+    login PostgreSQL 18 refuses ("Only roles with privileges of the
+    pg_signal_autovacuum_worker role may terminate autovacuum workers"),
+    which ERRORed a test whenever autovacuum was on the database (scratch
+    server, 2026-10-04). The reaps are for leaked client connections."""
+    reap = re.compile(r'"SELECT pg_terminate_backend\(pid\) FROM pg_stat_activity "'
+                      r'(?:\s*"[^"]*")*')
+    found = []
+    for folder in ("tests", "evals"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            for match in reap.finditer(path.read_text(encoding="utf-8")):
+                found.append((path.relative_to(ROOT).as_posix(), match.group(0)))
+    assert found
+    unfiltered = [name for name, statement in found
+                  if "backend_type = 'client backend'" not in statement]
+    assert not unfiltered, unfiltered
+
+
+def test_every_bulk_reap_spares_other_roles_sessions():
+    """A non-superuser may terminate only its own role's backends: another
+    role's client session on the database (an admin's psql, a monitor)
+    made the reap raise under the test login (review, 2026-10-05)."""
+    reap = re.compile(r'"SELECT pg_terminate_backend\(pid\) FROM pg_stat_activity "'
+                      r'(?:\s*"[^"]*")*')
+    found = []
+    for folder in ("tests", "evals"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            for match in reap.finditer(path.read_text(encoding="utf-8")):
+                found.append((path.relative_to(ROOT).as_posix(), match.group(0)))
+    assert found
+    unfiltered = [name for name, statement in found
+                  if "usename = current_user" not in statement]
+    assert not unfiltered, unfiltered

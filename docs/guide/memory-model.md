@@ -27,10 +27,10 @@ slots](#set-valued-slots)), retrievable out of the context window.
   port / version / host / branch / default timeout / … — plus
   `my <attr> is <value>`, `<Entity>'s <attr> is <value>`,
   `the <attr> of <entity> is <value>`, and single-line
-  `<entity> <attr>: <value>`.) A one-time `ops/dedup_cortex.py`
-  (dry-run-first, reversible; run it with the daemon stopped, since it
-  opens the bank as its writer) collapses sibling slots left by past
-  auto-promotes.
+  `<entity> <attr>: <value>`.) A one-time
+  [`ops/dedup_cortex.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/dedup_cortex.py) (in the v0.23.1 release;
+  dry-run-first, reversible, run with the daemon stopped) collapsed sibling
+  slots left by past auto-promotes.
 - **Documented vs enacted.** A fact stated by a *document* you shared (a
   spec, policy, protocol, runbook) is captured under that document's
   subject, distinct from a fact about what was actually done — the rule and
@@ -958,8 +958,9 @@ freshness flags, which is what a caller acts on. The REST/Console reads
 > `pseudolife` schema that shadowed the real `public` bank. AGE has since
 > been removed entirely — edges live in the relational `edges` table (the
 > source of truth), so the collision can no longer recur.
-> `ops/migrate_drop_age.py` drops the AGE graph + extension from an
-> existing bank (back up first), and every connection still pins
+> [`ops/migrate_drop_age.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/migrate_drop_age.py) (in the v0.23.1
+> release) drops the AGE graph + extension from an existing bank (back up
+> first), and every connection still pins
 > `search_path` to `public` (asserted on startup).
 > `ops/retire_by_writer.py` supersedes a rogue writer's rows in one shot.
 
