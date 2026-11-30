@@ -1,10 +1,9 @@
 """An arm64 Linux host cannot run the daemon, so the installers refuse it (#1872).
 
-The daemon and PostgreSQL images are published for linux/amd64 only. Every
-installer (the native ones, and the Python-client path of ops/install.sh and
-ops/install.ps1, which brings up the same daemon) checks the host in its
-"daemon architecture" block, after
-every client-only inference and before anything on the host changes; a
+The daemon and PostgreSQL images are published for linux/amd64 only. The
+native installers (which ops/install.sh and ops/install.ps1 run) check the
+host in their "daemon architecture" block, after every client-only
+inference and before anything on the host changes; a
 client-only install on that host (the native client runs on arm64) and every
 other platform pass the same block untouched. Each case runs the block alone
 with ``uname`` (bash) or ``Get-DaemonHostPlatform`` (PowerShell) stubbed, so no
@@ -44,8 +43,8 @@ def _bash() -> str | None:
 
 BASH = _bash()
 PWSH = shutil.which("pwsh")
-SH_SCRIPTS = ["install-native.sh", "install.sh"]
-PS_SCRIPTS = ["install-native.ps1", "install.ps1"]
+SH_SCRIPTS = ["install-native.sh"]
+PS_SCRIPTS = ["install-native.ps1"]
 
 
 @pytest.fixture(params=SH_SCRIPTS)
@@ -190,10 +189,10 @@ def test_the_check_follows_every_client_only_inference_and_precedes_the_install(
         assert block < source.index(later), (script, later)
 
 
-@pytest.mark.parametrize("pair", [SH_SCRIPTS, PS_SCRIPTS], ids=["sh", "ps1"])
-def test_each_shell_carries_one_block(pair):
-    # The native installer and the Python-client path bring up the same daemon.
-    assert _block(pair[0]) == _block(pair[1])
+@pytest.mark.parametrize("script", ["install.sh", "install.ps1"])
+def test_the_wrappers_carry_no_copy_of_the_block(script):
+    # The wrappers only run the native installer, which carries the check.
+    assert START not in (ROOT / "ops" / script).read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
