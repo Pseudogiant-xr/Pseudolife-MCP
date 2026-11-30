@@ -1660,3 +1660,13 @@ def test_a_replay_selection_holds_at_most_one_jobs_worth_of_items():
     http = [name for name, profile in stress.GOLDEN_SCENARIOS.items() if profile == "http"]
     with pytest.raises(ValueError, match="split the dispatch"):
         stress.parse(" ".join(f"golden-scenario:{name}" for name in http))
+
+
+def test_plan_refuses_a_case_when_the_rows_golden_cannot_be_read(tmp_path, monkeypatch, capsys):
+    rows = tmp_path / "rows"
+    rows.mkdir()
+    (rows / "console.windows.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(stress, "ROW_GOLDENS", rows)
+    code, lines = plan_lines(tmp_path, "golden-row:console/help")
+    assert code == 2 and lines is None
+    assert "cannot read row console's windows golden" in capsys.readouterr().err
