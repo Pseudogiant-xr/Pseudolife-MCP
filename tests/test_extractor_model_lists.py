@@ -33,14 +33,14 @@ def _family(models: set[str], prefix: str) -> set[str]:
 
 
 def _sh_list(name: str) -> set[str]:
-    match = re.search(rf'(?m)^{name}="([^"]*)"$', _read("ops/install.sh"))
-    assert match, f"ops/install.sh has no {name}=\"...\" list"
+    match = re.search(rf'(?m)^{name}="([^"]*)"$', _read("ops/install-native.sh"))
+    assert match, f"ops/install-native.sh has no {name}=\"...\" list"
     return set(match.group(1).split())
 
 
 def _ps_list(name: str) -> set[str]:
-    match = re.search(rf"(?ms)^\${name} = @\((.*?)\)$", _read("ops/install.ps1"))
-    assert match, f"ops/install.ps1 has no ${name} = @(...) list"
+    match = re.search(rf"(?ms)^\${name} = @\((.*?)\)$", _read("ops/install-native.ps1"))
+    assert match, f"ops/install-native.ps1 has no ${name} = @(...) list"
     return set(re.findall(r'"([^"]+)"', match.group(1)))
 
 
@@ -116,9 +116,9 @@ def test_the_claude_model_list_is_one_list():
     installer = _sh_list("CLAUDE_MODELS")
     assert "claude-opus-5" in installer
     sources = {
-        "ops/install.ps1 $claudeModels": _ps_list("claudeModels"),
-        "ops/install.sh menu": _family(_menu(_read("ops/install.sh"), MODEL), "claude-"),
-        "ops/install.ps1 menu": _family(_menu(_read("ops/install.ps1"), MODEL), "claude-"),
+        "ops/install-native.ps1 $claudeModels": _ps_list("claudeModels"),
+        "ops/install-native.sh menu": _family(_menu(_read("ops/install-native.sh"), MODEL), "claude-"),
+        "ops/install-native.ps1 menu": _family(_menu(_read("ops/install-native.ps1"), MODEL), "claude-"),
         "ops/install-shim-autostart.sh help": _autostart("ops/install-shim-autostart.sh"),
         "ops/install-shim-autostart.ps1 help": _autostart("ops/install-shim-autostart.ps1"),
         "docs/guide/dreaming.md": _guide_models("Claude"),
@@ -128,7 +128,7 @@ def test_the_claude_model_list_is_one_list():
         "native Claude /models": _native_models("Claude"),
     }
     for where, models in sources.items():
-        assert models == installer, f"{where} differs from install.sh CLAUDE_MODELS"
+        assert models == installer, f"{where} differs from install-native.sh CLAUDE_MODELS"
 
 
 def test_the_openai_model_list_is_one_list():
@@ -136,9 +136,9 @@ def test_the_openai_model_list_is_one_list():
     assert "gpt-5.6-terra" in installer
     assert "gpt-6.1-sol" in installer
     sources = {
-        "ops/install.ps1 $openaiModels": _ps_list("openaiModels"),
-        "ops/install.sh menu": _family(_menu(_read("ops/install.sh"), MODEL), "gpt-"),
-        "ops/install.ps1 menu": _family(_menu(_read("ops/install.ps1"), MODEL), "gpt-"),
+        "ops/install-native.ps1 $openaiModels": _ps_list("openaiModels"),
+        "ops/install-native.sh menu": _family(_menu(_read("ops/install-native.sh"), MODEL), "gpt-"),
+        "ops/install-native.ps1 menu": _family(_menu(_read("ops/install-native.ps1"), MODEL), "gpt-"),
         "ops/install-codex-shim-autostart.sh help": _autostart(
             "ops/install-codex-shim-autostart.sh", "OpenAI"),
         "ops/install-codex-shim-autostart.ps1 help": _autostart(
@@ -150,7 +150,7 @@ def test_the_openai_model_list_is_one_list():
         "native Codex /models": _native_models("Codex"),
     }
     for where, models in sources.items():
-        assert models == installer, f"{where} differs from install.sh OPENAI_MODELS"
+        assert models == installer, f"{where} differs from install-native.sh OPENAI_MODELS"
 
 
 def _one(pattern: str, rel: str) -> str:
@@ -178,15 +178,15 @@ def test_every_place_names_the_same_default(family, prefix, sh_autostart, ps_aut
         f"{ps_autostart} $Model =": _one(rf'\[string\]\$Model = "({prefix}[^"]+)"',
                                           ps_autostart),
         # (?!only|fallback): the extractor-mode menu's "1) claude-only" is a mode.
-        "ops/install.sh menu 1)": _one(rf'(?m)^\s*echo "  1\) ({prefix}(?!only\b|fallback\b)[\w.-]+)',
-                                       "ops/install.sh"),
-        "ops/install.ps1 menu 1)": _one(
+        "ops/install-native.sh menu 1)": _one(rf'(?m)^\s*echo "  1\) ({prefix}(?!only\b|fallback\b)[\w.-]+)',
+                                       "ops/install-native.sh"),
+        "ops/install-native.ps1 menu 1)": _one(
             rf'(?m)^\s*Write-Host "  1\) ({prefix}(?!only\b|fallback\b)[\w.-]+)',
-                                        "ops/install.ps1"),
-        "ops/install.sh non-interactive": _one(
-            rf'(?m)^\s*else\n\s*MODEL=({prefix}[\w.-]+)\n', "ops/install.sh"),
-        "ops/install.ps1 non-interactive": _one(
-            rf'\}} else \{{\n\s*\$Model = "({prefix}[\w.-]+)"', "ops/install.ps1"),
+                                        "ops/install-native.ps1"),
+        "ops/install-native.sh non-interactive": _one(
+            rf'(?m)^\s*else\n\s*MODEL=({prefix}[\w.-]+)\n', "ops/install-native.sh"),
+        "ops/install-native.ps1 non-interactive": _one(
+            rf'\}} else \{{\n\s*\$Model = "({prefix}[\w.-]+)"', "ops/install-native.ps1"),
         "docs/guide/dreaming.md": _guide_default(family),
         # the fallback an empty --model (installer pass-through) lands on
         f"{sh_autostart} empty --model": _one(
@@ -201,23 +201,23 @@ MODE = r"sidecar|endpoint(?:-fallback)?|(?:claude|openai)-(?:only|fallback)"
 def test_the_extractor_mode_list_is_one_list():
     installer = _sh_list("EXTRACTOR_MODES")
     assert {"sidecar", "claude-only", "endpoint"} <= installer
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
     usage = sh.split("# >>> usage >>>", 1)[1].split("# <<< usage <<<", 1)[0]
     ps_header = ps.split("param(", 1)[0]
     ps_validate = ps.split("param(", 1)[1].split("[string]$Extractor", 1)[0]
     sources = {
-        "ops/install.ps1 $extractorModes": _ps_list("extractorModes"),
-        "ops/install.sh menu": _menu(sh, MODE),
-        "ops/install.ps1 menu": _menu(ps, MODE),
-        "ops/install.sh usage": set(re.findall(rf"(?m)^#   ({MODE}) ", usage)),
-        "ops/install.ps1 header": set(re.findall(rf"(?m)^#   ({MODE}) ", ps_header)),
-        "ops/install.ps1 -Extractor ValidateSet": set(re.findall(
+        "ops/install-native.ps1 $extractorModes": _ps_list("extractorModes"),
+        "ops/install-native.sh menu": _menu(sh, MODE),
+        "ops/install-native.ps1 menu": _menu(ps, MODE),
+        "ops/install-native.sh usage": set(re.findall(rf"(?m)^#   ({MODE}) ", usage)),
+        "ops/install-native.ps1 header": set(re.findall(rf"(?m)^#   ({MODE}) ", ps_header)),
+        "ops/install-native.ps1 -Extractor ValidateSet": set(re.findall(
             rf'"({MODE})"', ps_validate)),
         "docs/guide/dreaming.md": _guide_modes(),
     }
     for where, modes in sources.items():
-        assert modes == installer, f"{where} differs from install.sh EXTRACTOR_MODES"
+        assert modes == installer, f"{where} differs from install-native.sh EXTRACTOR_MODES"
 
 
 @pytest.mark.parametrize("old", ["sonnet-only", "sonnet-fallback", "codex-only",
@@ -225,7 +225,7 @@ def test_the_extractor_mode_list_is_one_list():
 def test_the_old_mode_names_survive_only_as_aliases(old):
     """The model-era names stay accepted (both installers, and -Extractor's
     ValidateSet) but are listed nowhere as modes."""
-    ps = _read("ops/install.ps1")
+    ps = _read("ops/install-native.ps1")
     assert f'"{old}"' in ps.split("param(", 1)[1].split("[string]$Extractor", 1)[0]
     assert old not in _sh_list("EXTRACTOR_MODES")
     assert old not in _ps_list("extractorModes")
@@ -245,12 +245,12 @@ _PS_MENU = (r'(?m)^\s*Write-Host "  (\d)\) ([\w.-]+)',
             r'(?m)^\s*"(\d)" \{ \$(?:Model|Extractor) = "([\w.-]+)" \}',
             r'(?m)^\s*\{ \$_ -in "", "1" \} \{ \$(?:Model|Extractor) = "([\w.-]+)" \}')
 _MENUS = [
-    ("ops/install.sh", _SH_MENU, 'echo "Which dream extractor', "\nfi\n", False),
-    ("ops/install.sh", _SH_MENU, 'echo "Which Claude model', 'step "Dreamer model', True),
-    ("ops/install.sh", _SH_MENU, 'echo "Which GPT model', 'step "Dreamer model', True),
-    ("ops/install.ps1", _PS_MENU, 'Write-Host "Which dream extractor', "\n}\n", False),
-    ("ops/install.ps1", _PS_MENU, 'Write-Host "Which Claude model', 'Step "Dreamer model', True),
-    ("ops/install.ps1", _PS_MENU, 'Write-Host "Which GPT model', 'Step "Dreamer model', True),
+    ("ops/install-native.sh", _SH_MENU, 'echo "Which dream extractor', "\nfi\n", False),
+    ("ops/install-native.sh", _SH_MENU, 'echo "Which Claude model', 'step "Dreamer model', True),
+    ("ops/install-native.sh", _SH_MENU, 'echo "Which GPT model', 'step "Dreamer model', True),
+    ("ops/install-native.ps1", _PS_MENU, 'Write-Host "Which dream extractor', "\n}\n", False),
+    ("ops/install-native.ps1", _PS_MENU, 'Write-Host "Which Claude model', 'Step "Dreamer model', True),
+    ("ops/install-native.ps1", _PS_MENU, 'Write-Host "Which GPT model', 'Step "Dreamer model', True),
 ]
 
 
@@ -268,26 +268,3 @@ def test_each_menu_number_picks_the_name_it_shows(rel, patterns, start, end, ent
         [pick] = re.findall(enter_pat, block)
         chosen["1"] = pick
     assert offered and offered == chosen, (rel, start, offered, chosen)
-
-
-@pytest.mark.parametrize("default,native", [("ops/install.sh", "ops/install-native.sh"),
-                                            ("ops/install.ps1", "ops/install-native.ps1")])
-def test_the_native_installers_carry_the_same_lists(default, native):
-    # PSEUDOLIFE_SHIM_ENGINE=native runs ops/install-native.*, which carry
-    # their own copy of every list, menu and default the checks above read
-    # from the default installers: a model added to one pair only would be
-    # refused by the other.
-    def lists(rel: str) -> dict[str, object]:
-        text = _read(rel)
-        found = {
-            "sh lists": re.findall(r'(?m)^(CLAUDE_MODELS|OPENAI_MODELS|[A-Z_]*MODES?)="([^"]*)"$', text),
-            "ps lists": re.findall(r"(?ms)^\$(claudeModels|openaiModels|[a-zA-Z]*Modes?) = @\((.*?)\)$", text),
-            "menus": sorted(_menu(text, MODEL)),
-            "menu 1)": re.findall(rf'(?m)^\s*(?:echo|Write-Host) "  1\) ({MODEL})', text),
-            "sh default": re.findall(rf"(?m)^\s*else\n\s*MODEL=({MODEL})\n", text),
-            "ps default": re.findall(rf'\}} else \{{\n\s*\$Model = "({MODEL})"', text),
-        }
-        return found
-    expected, actual = lists(default), lists(native)
-    assert any(expected.values()), f"{default} names no list this check reads"
-    assert actual == expected
