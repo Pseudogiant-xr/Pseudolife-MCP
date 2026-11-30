@@ -55,8 +55,23 @@ def test_the_retired_row_and_scenario_selections_name_their_replacements(selecti
     with pytest.raises(ValueError, match="retired with it") as refused:
         stress.parse(selection)
     retired = next(token for token in selection.split() if token.split(":")[0] in ("row", "scenario"))
-    assert repr("golden-" + retired) in str(refused.value)
-    assert stress.GOLDEN_ROW_FORM in str(refused.value) and stress.CARGO_FORM in str(refused.value)
+    message = str(refused.value)
+    assert repr("golden-" + retired) in message and stress.CARGO_FORM in message
+    # The suggestion is checked first: one that would be refused too says so.
+    try:
+        stress.parse("golden-" + retired)
+    except ValueError:
+        assert "has no golden replay either" in message
+    else:
+        assert "replay its committed golden with" in message and stress.GOLDEN_ROW_FORM in message
+
+
+@pytest.mark.parametrize("selection, why", [("row:audit", "not a row a parity shard replays"),
+                                            ("scenario:trust-bind", "not a scenario a parity step replays")])
+def test_a_retired_item_with_no_golden_replay_is_told_so_at_once(selection, why):
+    with pytest.raises(ValueError, match="has no golden replay either") as refused:
+        stress.parse(selection)
+    assert why in str(refused.value) and "replay its committed golden" not in str(refused.value)
 
 
 @pytest.mark.parametrize("selection", [
@@ -1035,8 +1050,10 @@ def test_plan_says_whether_a_cargo_selection_needs_postgres(tmp_path, capsys, na
     output = tmp_path / "out"
     assert stress.main(["plan", "--os", "windows-latest", "--selection", cargo_selection(names), "--iterations", "20",
                         "--github-output", str(output)]) == 0
+    # A database profile's PostgreSQL is prepared with the stdio candidate.
+    builds = "candidate=true\ncandidate_harness=false\n" if profile == "true" else PLAN_NONE
     assert output.read_text(encoding="utf-8") == (
-        f"iterations={json.dumps(list(range(1, 21)))}\nkind=cargo\npostgres={profile}\n{PLAN_NONE}")
+        f"iterations={json.dumps(list(range(1, 21)))}\nkind=cargo\npostgres={profile}\n{builds}")
     if profile == "true":
         assert "shadow-refresh" in capsys.readouterr().out
 
@@ -1169,7 +1186,9 @@ def database_run(tmp_path, monkeypatch, events, nextest, fail=None, fixture=None
     monkeypatch.setattr(stress.subprocess, "run", run)
     out = tmp_path / "stress" / "stress-row-1.json"
     code = stress.main(["run", "--selection", cargo_selection(SHADOW_SERVICE), "--iteration", "1",
-                        "--candidates", "rust/target/release", "--archive-file", str(built_here(tmp_path)),
+                        # lease_ci.py's stdio candidate, which its PostgreSQL needs.
+                        "--candidates", candidates(tmp_path / "bin", ("pseudolife-stdio",)),
+                        "--archive-file", str(built_here(tmp_path)),
                         "--out", str(out)])
     return code, json.loads(out.read_text(encoding="utf-8")), calls
 
@@ -1361,7 +1380,11 @@ def plan_lines(tmp_path, selection, os_name="windows-latest"):
      "false", "false"),
     ("golden-row:console", "true", "false"),
     ("golden-scenario:security-open", "true", "false"),
-    ("golden-scenario:sweep-pruning", "false", "true"),
+    # Its harness daemon, plus the stdio candidate lease_ci.py prepares
+    # PostgreSQL with (hosted run 46346998978 failed that step without it).
+    ("golden-scenario:sweep-pruning", "true", "true"),
+    # A database profile's PostgreSQL needs the stdio candidate too.
+    ("cargo:" + " cargo:".join(SHADOW_SERVICE), "true", "false"),
     # A pytest selection may read any parity binary environment() exports.
     ("rust/daemon/harness/test_static.py", "true", "true"),
 ])
@@ -1588,3 +1611,52 @@ def test_an_iteration_whose_binaries_are_missing_refuses_naming_the_build(tmp_pa
 
 def test_a_cargo_iteration_needs_no_candidate_binary(tmp_path):
     assert stress.missing_binaries("cargo", ["pseudolife-stdio/board"], tmp_path / "empty") == ""
+
+
+@pytest.mark.parametrize("kind, names", [("cargo", SHADOW_SERVICE), ("golden-scenario", ["sweep-pruning"]),
+                                         ("golden-scenario", ["static-build"]), ("golden-row", ["mail"]),
+                                         ("pytest", ["tests/test_a.py"])])
+def test_every_selection_that_prepares_postgres_has_the_stdio_candidate(kind, names):
+    # rust.yml's "Prepare disposable PostgreSQL" runs lease_ci.py, which
+    # creates the test login with rust/target/release/pseudolife-stdio.
+    loop = raw_workflow()["jobs"]["stress"]
+    assert "python rust/cli_harness/lease_ci.py" in step_named(loop, "Prepare disposable PostgreSQL")["run"]
+    lease_ci = (ROOT / "rust/cli_harness/lease_ci.py").read_text(encoding="utf-8")
+    assert "pseudolife-stdio" in lease_ci
+    assert stress.prepares_postgres(kind, names)
+    assert "pseudolife-stdio" in stress.needed_binaries(kind, names)
+    assert "candidate" in stress.needed_builds(kind, names)
+
+
+def test_a_case_id_with_a_space_is_typed_as_it_is(tmp_path):
+    # invite's and maintainer's goldens hold "container-<no value>".
+    assert stress.parse("golden-row:invite/container-<no value>") == ("golden-row", ["invite/container-<no value>"])
+    assert stress.parse("golden-row:invite/help golden-row:invite/container-<no value>") == (
+        "golden-row", ["invite/help", "invite/container-<no value>"])
+    for os_name in stress.OS_PLATFORMS:
+        assert plan_lines(tmp_path, "golden-row:invite/container-<no value>", os_name)[0] == 0, os_name
+    argv = stress.command("golden-row", ["invite/container-<no value>"], Path(candidates(tmp_path / "bin")), tmp_path)
+    assert argv[argv.index("--case") + 1] == "container-<no value>"
+    # A pytest node or another kind after a case still counts as itself.
+    for selection in ("golden-row:invite/help tests/test_a.py", "golden-row:invite/help cargo:pseudolife-stdio/board",
+                      "golden-row:mail value"):
+        with pytest.raises(ValueError, match="a selection holds one kind"):
+            stress.parse(selection)
+
+
+def test_a_space_after_the_colon_is_named(tmp_path):
+    for selection, form in (("golden-row: mail", stress.GOLDEN_ROW_FORM),
+                            ("golden-scenario: static-build", stress.GOLDEN_SCENARIO_FORM)):
+        with pytest.raises(ValueError, match="names nothing") as refused:
+            stress.parse(selection)
+        assert form in str(refused.value) and "no space after the colon" in str(refused.value)
+
+
+def test_a_replay_selection_holds_at_most_one_jobs_worth_of_items():
+    rows = stress.replay_rows()
+    assert stress.parse(" ".join(f"golden-row:{row}" for row in rows[:stress.MAX_REPLAY_ITEMS]))[0] == "golden-row"
+    with pytest.raises(ValueError, match=f"names {stress.MAX_REPLAY_ITEMS + 1} items"):
+        stress.parse(" ".join(f"golden-row:{row}" for row in rows[:stress.MAX_REPLAY_ITEMS + 1]))
+    http = [name for name, profile in stress.GOLDEN_SCENARIOS.items() if profile == "http"]
+    with pytest.raises(ValueError, match="split the dispatch"):
+        stress.parse(" ".join(f"golden-scenario:{name}" for name in http))

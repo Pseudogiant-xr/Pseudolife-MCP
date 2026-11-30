@@ -381,5 +381,7 @@ python rust/cli_harness --row audit --candidate "$CARGO_TARGET_DIR/debug/pseudol
 
 The CI golden roster now selects `stats-invalid-window` and `no-bank` for the
 formerly deferred paths. New deterministic transport cases are golden-eligible;
-clock-qualified reports remain live-only. Windows stress selection: `row:audit`
-(20 hosted runs), including subprocess/file handling and local CRT time conversion.
+clock-qualified reports remain live-only. Windows stress selection: none since
+the freeze. No parity shard replays this row (`parity_scope.UNREPLAYED_ROWS`), so
+`golden-row:audit` is refused; its Rust tests, which cover subprocess/file
+handling and local CRT time conversion, take `cargo:` selections.

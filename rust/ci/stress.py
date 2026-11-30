@@ -45,13 +45,16 @@ A selection is one of:
                          replays it. The row must be one a shard replays
                          (parity_scope.ROW_SUITES) with a golden for the
                          loop's OS; /<case> narrows it to cases of that
-                         golden, and a selection naming cases names one row.
+                         golden (a case id holding a space, such as
+                         container-<no value>, is typed as it is), and a
+                         selection naming cases names one row.
   golden-scenario:<scenario> [golden-scenario:...]
                          a daemon harness scenario's committed golden replay
                          (``run.py golden --only <scenario>``) on the binary,
                          slice and flags its parity step uses
                          (GOLDEN_SCENARIOS); one selection holds scenarios of
                          one profile, since they share one harness process.
+                         A replay selection holds at most MAX_REPLAY_ITEMS.
 
 Every iteration of a pytest, golden-row or golden-scenario selection gets
 the checkout install and a disposable PostgreSQL; a cargo one gets them only
@@ -62,10 +65,12 @@ Each kind builds only the candidates it opens (``needed_builds``), on the
 loop's OS only: a cargo selection none (its archive holds its tests), a
 golden-row selection the stdio candidate, a golden-scenario selection its
 profile's build, and a pytest selection both, since the parity shards'
-binaries it exports may be read by any test. ``plan`` writes them as the
-candidate and candidate_harness outputs, rust.yml's stress candidate jobs
-build only those, and ``run`` refuses an iteration whose binaries are
-missing with the cause and the fix.
+binaries it exports may be read by any test. Preparing PostgreSQL adds the
+stdio candidate (lease_ci.py creates the test login with it), so a cargo
+selection with a database profile builds that, and the pruning scenario
+both. ``plan`` writes them as the candidate and candidate_harness outputs,
+rust.yml's stress candidate jobs build only those, and ``run`` refuses an
+iteration whose binaries are missing with the cause and the fix.
 
 An iteration passes only with evidence: a pytest or cargo run where every
 selected test ran and passed (a runtime skip is not evidence; nextest's
@@ -173,6 +178,11 @@ BUILDS = {
 BUILD_JOBS = {"candidate": "Stress / candidate", "candidate-harness": "Stress / candidate harness"}
 BUILD_ARTIFACTS = {"candidate": "rust-shim-<OS>", "candidate-harness": "rust-shim-harness-<OS>"}
 OS_PLATFORMS = {"windows-latest": "windows", "ubuntu-latest": "linux"}
+# The items of one replay selection run one after another in one harness
+# process inside one stress job (timeout-minutes 45): the retired row: and
+# scenario: kinds' cap, since one W1-C shard's rows already take 20-36
+# minutes of replay (parity_scope.py's w1c_timeout).
+MAX_REPLAY_ITEMS = 6
 GOLDEN_ROW_FORM = "golden-row:<row>[/<case>]"
 GOLDEN_SCENARIO_FORM = "golden-scenario:<scenario>"
 REPLAY_KINDS = ("golden-row", "golden-scenario")
@@ -195,10 +205,33 @@ def replay_rows() -> list[str]:
     return sorted(ROW_SUITES)
 
 
+def join_case_words(tokens: list[str]) -> list[str]:
+    """A golden-row case id may hold a space (invite's and maintainer's
+    ``container-<no value>``), so a bare word after a golden-row case item
+    that is no selection item itself (no kind prefix, not a pytest node)
+    continues that case."""
+    joined = []
+    for token in tokens:
+        if (joined and token_kind(joined[-1]) == "golden-row" and "/" in joined[-1]
+                and token_kind(token) == "pytest" and not NODE.fullmatch(token)):
+            joined[-1] += " " + token
+        else:
+            joined.append(token)
+    return joined
+
+
 def parse_replay(kind: str, selection: str, tokens: list[str]) -> list[str]:
     """A golden-row or golden-scenario selection's items, or ValueError
     naming the fix. One selection is one harness process, so it holds one
-    kind, each item once, one profile's scenarios, and cases of one row."""
+    kind, each item once, one profile's scenarios, cases of one row, and at
+    most MAX_REPLAY_ITEMS items."""
+    if kind == "golden-row":
+        tokens = join_case_words(tokens)
+    bare = next((token for token in tokens if token in ("golden-row:", "golden-scenario:")), None)
+    if bare is not None:
+        form = GOLDEN_ROW_FORM if bare == "golden-row:" else GOLDEN_SCENARIO_FORM
+        raise ValueError(f"{kind} selection {selection!r}: {bare!r} names nothing; expected {form}, with no "
+                         "space after the colon")
     stray = next((token for token in tokens if token_kind(token) != kind), None)
     if stray is not None:
         raise ValueError(f"{kind} selection {selection!r}: item {stray!r} is a {token_kind(stray)} item; "
@@ -207,6 +240,10 @@ def parse_replay(kind: str, selection: str, tokens: list[str]) -> list[str]:
     duplicate = next((item for index, item in enumerate(items) if item in items[:index]), None)
     if duplicate is not None:
         raise ValueError(f"{kind} selection {selection!r}: {kind}:{duplicate} is named twice; name each once")
+    if len(items) > MAX_REPLAY_ITEMS:
+        raise ValueError(f"{kind} selection {selection!r} names {len(items)} items; an iteration replays at "
+                         f"most {MAX_REPLAY_ITEMS}, one after another inside one 45-minute job, so split the "
+                         "dispatch into several of at most that many")
     if kind == "golden-row":
         valid = replay_rows()
         for item in items:
@@ -269,28 +306,36 @@ def replay_problem(kind: str, names: list[str], platform: str) -> str:
             "rust/daemon/harness/goldens/" if missing else "")
 
 
-def needed_builds(kind: str, names: list[str]) -> tuple[str, ...]:
-    """The candidate builds (BUILDS keys) a selection's iterations open."""
-    if kind == "cargo":
-        return ()
-    if kind == "golden-row":
-        return ("candidate",)
-    if kind == "golden-scenario":
-        binary_name = GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]["binary"]
-        return tuple(build for build, binaries in BUILDS.items() if binary_name in binaries)
-    return tuple(BUILDS)
+def prepares_postgres(kind: str, names: list[str]) -> bool:
+    """Whether an iteration runs rust.yml's "Prepare disposable PostgreSQL"
+    step: every kind but cargo, and a cargo selection with a database profile."""
+    return kind != "cargo" or database_profile(names) is not None
 
 
 def needed_binaries(kind: str, names: list[str]) -> tuple[str, ...]:
-    """The candidate binaries an iteration of the selection runs or exports."""
-    if kind == "golden-row":
-        return ("pseudolife-stdio",)
+    """The candidate binaries an iteration of the selection runs or exports.
+    Preparing PostgreSQL needs the stdio candidate too: lease_ci.py creates
+    the test login with this checkout's release client (hosted run
+    46346998978: a golden-scenario:sweep-pruning loop without it failed that
+    step on every iteration)."""
     if kind == "golden-scenario":
-        return (GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]["binary"],)
-    if kind == "pytest":
+        needed = (GOLDEN_SCENARIO_PROFILES[GOLDEN_SCENARIOS[names[0]]]["binary"],)
+    elif kind == "pytest":
         # Every binary environment() exports to a pytest selection.
-        return ("pseudolife-stdio", "pseudolife-daemon-static", "pseudolife-daemon", "dream-contract")
-    return ()
+        needed = ("pseudolife-stdio", "pseudolife-daemon-static", "pseudolife-daemon", "dream-contract")
+    else:
+        needed = ()
+    if prepares_postgres(kind, names):
+        needed = tuple(dict.fromkeys(("pseudolife-stdio", *needed)))
+    return needed
+
+
+def needed_builds(kind: str, names: list[str]) -> tuple[str, ...]:
+    """The candidate builds (BUILDS keys) that make needed_binaries: none
+    for a cargo selection without a database profile, whose archive holds
+    its tests."""
+    binaries = needed_binaries(kind, names)
+    return tuple(build for build, made in BUILDS.items() if set(made) & set(binaries))
 
 
 def missing_binaries(kind: str, names: list[str], candidates: Path) -> str:
@@ -314,11 +359,18 @@ def parse(selection: str) -> tuple[str, list[str]]:
     if retired is not None:
         old = token_kind(retired)
         replacement = RETIRED_KINDS[old] + retired[len(old):]
+        try:
+            parse_replay(RETIRED_KINDS[old], replacement, [replacement])
+        except ValueError as error:
+            # Say so now rather than send the dispatcher to a second refusal.
+            instead = (f"{replacement!r} has no golden replay either ({error}), so stress its Rust tests "
+                       f"with {CARGO_FORM}")
+        else:
+            instead = (f"replay its committed golden with {replacement!r} instead ({GOLDEN_ROW_FORM} or "
+                       f"{GOLDEN_SCENARIO_FORM}), or stress the Rust tests with {CARGO_FORM}")
         raise ValueError(f"selection {selection!r}: {retired!r} is a {old} item, and the row: and scenario: "
                          "selections ran live comparisons against the frozen Python oracle, which were "
-                         f"retired with it; replay its committed golden with {replacement!r} instead "
-                         f"({GOLDEN_ROW_FORM} or {GOLDEN_SCENARIO_FORM}), or stress the Rust tests with "
-                         f"{CARGO_FORM}")
+                         f"retired with it; {instead}")
     if tokens and token_kind(tokens[0]) in REPLAY_KINDS:
         kind = token_kind(tokens[0])
         return kind, parse_replay(kind, selection, tokens)
@@ -696,8 +748,10 @@ def plan(options) -> int:
                 "tests run one at a time") if profile else ""
     print(f"stress: {count} iterations of {options.selection.strip()} on {options.os}{database}")
     built = ", ".join(f"{BUILD_JOBS[build]} {options.os}" for build in builds)
-    print(f"stress: candidate builds: {built or 'none'}"
-          + (" (the stress-build archive holds the tests)" if kind == "cargo" else ""))
+    why = ("the stress-build archive holds the tests" if kind == "cargo" and not builds
+           else "with the stdio candidate lease_ci.py prepares PostgreSQL with" if prepares_postgres(kind, names)
+           else "")
+    print(f"stress: candidate builds: {built or 'none'}" + (f" ({why})" if why else ""))
     if kind == "cargo":
         for name in whole_binary_database_targets(names):
             print(f"stress: warning: {name!r} selects a whole binary that holds database tests; they get no "

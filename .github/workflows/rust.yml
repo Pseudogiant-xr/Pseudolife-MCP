@@ -1693,8 +1693,10 @@ jobs:
   # and report every iteration (rust/ci/stress.py). No kind starts a Python
   # oracle: the golden-row and golden-scenario kinds replay committed goldens.
   # The plan names the candidate builds the selection opens, and only those
-  # run, on the loop's OS (a cargo loop builds none: its archive holds its
-  # tests). Inputs reach the scripts only through env,
+  # run, on the loop's OS (a cargo loop builds none, since its archive holds
+  # its tests, unless its database profile needs PostgreSQL, which
+  # lease_ci.py prepares with the stdio candidate). Inputs reach the scripts
+  # only through env,
   # never inlined into a script.
   stress-plan:
     name: Stress / plan
