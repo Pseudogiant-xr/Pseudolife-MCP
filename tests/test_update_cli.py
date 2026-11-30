@@ -593,7 +593,9 @@ def test_the_bundled_compose_files_are_used_when_the_projects_are_gone(world, cl
     bundled = tmp_path / "data" / "compose"
     assert f"-f {bundled / 'docker-compose.yml'} -f {bundled / 'docker-compose.ghcr.yml'}" in compose
     assert f"--env-file {env_file}" in compose
-    assert (bundled / "docker-compose.yml").read_bytes() == (ROOT / "ops" / "docker-compose.yml").read_bytes()
+    # The frozen package's copy (test_bundled_compose_files_match_the_checkouts
+    # compares it with ops/).
+    assert (bundled / "docker-compose.yml").read_bytes() == (up.BUNDLED_COMPOSE / "docker-compose.yml").read_bytes()
     assert "bundled" in capsys.readouterr().out
 
 
