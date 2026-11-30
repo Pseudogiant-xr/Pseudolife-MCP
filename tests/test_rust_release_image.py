@@ -245,54 +245,61 @@ def test_the_approval_job_publishes_nothing_itself(jobs):
         assert "secrets." not in str(step), step
 
 
-GATE_CHECK = "Refuse an environment without required reviewers"
+GATE_CHECK = "Refuse a run nobody approved"
 
 
 def _gate_check(jobs):
     step = jobs["approve"]["steps"][0]
-    assert step["name"] == GATE_CHECK, "the environment check must run before anything else"
+    assert step["name"] == GATE_CHECK, "the approval check must run before anything else"
     return step
 
 
-def test_the_approval_job_first_refuses_an_environment_without_reviewers(jobs):
+def test_the_approval_job_first_refuses_a_run_nobody_approved(jobs):
     # GitHub creates a missing environment unprotected the first time a run
-    # names it; the job would then run with no approval at all.
+    # names it; the job would then run with no approval at all. The signal is
+    # this run's review history, not the environment's current settings.
     step = _gate_check(jobs)
     assert step["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert 'gh api "repos/${GITHUB_REPOSITORY}/environments/release"' in step["run"]
-    assert "required_reviewers" in step["run"]
+    assert 'gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals"' in step["run"]
+    assert "environments/release" not in step["run"], "configured reviewers alone approve nothing"
+
+
+def _approval(state, *environments):
+    return {"state": state, "environments": [{"name": name} for name in environments],
+            "user": {"login": "reviewer"}, "comment": ""}
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("jq") or not shutil.which("bash"),
                     reason="runs the step's own bash with a stub gh and the real jq")
-@pytest.mark.parametrize("rules, status, ok", [
-    ([{"type": "required_reviewers", "reviewers": [{"type": "User"}]}, {"type": "branch_policy"}], 0, True),
-    ([{"type": "required_reviewers", "reviewers": []}], 0, False),
-    ([{"type": "branch_policy"}], 0, False),
+@pytest.mark.parametrize("approvals, status, ok", [
+    ([_approval("approved", "release")], 0, True),
+    ([_approval("rejected", "release"), _approval("approved", "release")], 0, True),
     ([], 0, False),
-    (None, 0, False),
-    ([{"type": "required_reviewers", "reviewers": [{"type": "User"}]}], 1, False),
-], ids=["reviewer", "empty-reviewers", "branch-policy-only", "no-rules", "auto-created", "api-error"])
-def test_the_environment_check_fails_closed(jobs, tmp_path, rules, status, ok):
-    environment = {"name": "release"} if rules is None else {"name": "release", "protection_rules": rules}
-    (tmp_path / "environment.json").write_text(json.dumps(environment), encoding="utf-8")
+    ([_approval("rejected", "release")], 0, False),
+    ([_approval("approved", "pypi")], 0, False),
+    ([_approval("approved")], 0, False),
+    ([_approval("approved", "release")], 1, False),
+], ids=["approved", "approved-after-a-rejection", "no-approval-reviewers-alone", "rejected",
+        "other-environment", "no-environment", "api-error"])
+def test_the_approval_check_fails_closed(jobs, tmp_path, approvals, status, ok):
+    (tmp_path / "approvals.json").write_text(json.dumps(approvals), encoding="utf-8")
     stub = tmp_path / "bin" / "gh"
     stub.parent.mkdir()
     # gh api <path> --jq <expr>: print the filtered fixture, as gh does, or fail.
     stub.write_text(f"""#!/usr/bin/env bash
-[ "$1 $2" = "api repos/owner/repo/environments/release" ] && [ "$3" = "--jq" ] || exit 64
+[ "$1 $2" = "api repos/owner/repo/actions/runs/42/approvals" ] && [ "$3" = "--jq" ] || exit 64
 [ {status} = 0 ] || {{ echo "gh: HTTP 403" >&2; exit 1; }}
-exec jq -r "$4" "{tmp_path / 'environment.json'}"
+exec jq -r "$4" "{tmp_path / 'approvals.json'}"
 """, encoding="utf-8")
     stub.chmod(0o755)
     env = {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
-           "GITHUB_REPOSITORY": "owner/repo", "GH_TOKEN": "unused"}
+           "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "42", "GH_TOKEN": "unused"}
     # The runner's default shell for `run:` steps.
     result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
                              _gate_check(jobs)["run"]], env=env, capture_output=True, text=True)
     assert (result.returncode == 0) is ok, result
     if not ok and status == 0:
-        assert "has no required reviewer" in result.stderr
+        assert "nobody approved the release environment for this run" in result.stderr
 
 
 def test_native_archives_reach_the_release_before_approval(jobs):

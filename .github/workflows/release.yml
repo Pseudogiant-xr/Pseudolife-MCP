@@ -68,19 +68,22 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: Refuse an environment without required reviewers
-        # Without a required reviewer this job runs unapproved, so fail
-        # closed: then neither image nor the readiness marker publishes.
+      - name: Refuse a run nobody approved
+        # An environment without a required reviewer admits this job with no
+        # approval. The signal is this run's own review history, not the
+        # environment's current settings: fail closed unless someone approved
+        # the `release` environment for this run, so neither image nor the
+        # readiness marker publishes unapproved.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers | length] | add // 0')"
-          if [ "${reviewers}" -lt 1 ]; then
-            echo "::error::the release environment has no required reviewer, so nothing approved this release; add one (Settings → Environments → release), then re-run the failed jobs" >&2
+          approved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '[.[] | select(.state == "approved") | select(any(.environments[]?; .name == "release"))] | length')"
+          if [ "${approved}" -lt 1 ]; then
+            echo "::error::nobody approved the release environment for this run; if it has no required reviewer (GitHub creates a missing environment unprotected), add one (Settings → Environments → release), then re-run the failed jobs and approve them" >&2
             exit 1
           fi
-          echo "release environment: ${reviewers} required reviewer(s)"
+          echo "release environment approved for this run (${approved} approval(s))"
 
       - name: Record the approval
         run: echo "Approved ${GITHUB_REF_NAME}; the GHCR images and the readiness marker may publish."

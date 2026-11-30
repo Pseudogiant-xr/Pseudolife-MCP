@@ -152,9 +152,10 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    before the approval is asked for. The `release` environment must exist
    with required reviewers, and deployments limited to release tags, before
    any run names it: GitHub creates a missing environment unprotected. The
-   `approve` job's first step then fails it (it refuses an environment with
-   no required reviewer), so nothing after it publishes; add the reviewer and
-   re-run the failed jobs.
+   `approve` job's first step then fails it, because it refuses a run whose
+   review history holds no approval of the `release` environment, so
+   nothing after it publishes; add the reviewer, re-run the failed jobs and
+   approve them.
 4. **MCP registry — frozen.** The listing stays at 0.27.0, the last PyPI
    package it points at; marking it deprecated with a pointer to the native
    install is separate work. No release job publishes to the registry; do

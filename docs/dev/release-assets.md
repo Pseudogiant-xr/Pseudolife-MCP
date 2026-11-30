@@ -192,8 +192,9 @@ field the cut writes and both native crate versions (`pyproject.toml` and
 `rust-assets-bundle` and `rust-assets-publish` build, verify and attach the
 native assets. `approve` requires that attachment to succeed before the
 protected `release` environment asks the maintainer for approval; the job
-fails if that environment has no required reviewer, because GitHub creates a
-missing environment unprotected. The image jobs wait for `approve`. The `release-ready` job requires successful
+fails unless the run's review history holds an approval of that
+environment, because GitHub creates a missing environment unprotected and
+would admit the job unapproved. The image jobs wait for `approve`. The `release-ready` job requires successful
 `rust-assets-publish`, `approve`, `images` and `rust-image` jobs. A skipped,
 failed or cancelled image job leaves the marker absent.
 
