@@ -1,16 +1,15 @@
-"""The installers' Python helpers and their native replacements answer alike.
+"""The recorded answers of the installer steps, and the sliced tests' stand-in.
 
-The installers run ``pseudolife-mcp installer state|credentials ...`` (native)
-where they ran ``ops/installer_state.py`` and ``ops/client_credentials.py``.
-``tests/fixtures/installer_native_goldens.json`` records what the Python
-helpers print, exit with and leave on disk for each case; this test holds the
-Python helpers to it, and ``rust/shim/tests/cli_installer_goldens.rs`` holds
-the native steps to the same record, so a difference on either side fails.
-
-Re-record after a deliberate change to a Python helper with
-``PSEUDOLIFE_RECORD_INSTALLER_GOLDENS=1 python -m pytest
-tests/test_installer_native_goldens.py``; the Rust test then shows whether the
-native step still matches.
+``tests/fixtures/installer_native_goldens.json`` records what each
+``pseudolife-mcp installer <step>`` case prints, exits with and leaves on disk
+(recorded from the Python helpers those steps replaced, which are gone).
+``rust/shim/tests/cli_installer_goldens.rs`` replays every case against the
+native steps. The sliced installer tests run ``tests/native_helper_standin.py``
+in place of the native client: it sends the native steps (``NATIVE_STEPS``) to
+a built native client and answers the rest itself, so this test holds its own
+answers to the same record. A change that moves an answer on purpose updates
+the record in the same change (committed goldens are Rust regression
+snapshots).
 """
 from __future__ import annotations
 
@@ -25,16 +24,21 @@ from pathlib import Path
 
 import pytest
 
+from tests.native_helper_standin import NATIVE_STEPS
+
 ROOT = Path(__file__).resolve().parents[1]
 GOLDENS = ROOT / "tests" / "fixtures" / "installer_native_goldens.json"
-# Every step is answered as the sliced installer tests answer it: the ops
-# helper it replaced, or the installer's old inline reader.
 STANDIN = ROOT / "tests" / "native_helper_standin.py"
-RECORD = os.environ.get("PSEUDOLIFE_RECORD_INSTALLER_GOLDENS") == "1"
 
 
 def _cases():
     return json.loads(GOLDENS.read_text(encoding="utf-8"))["cases"]
+
+
+def _standin_cases():
+    """The cases whose every step the stand-in answers itself; the native
+    steps' cases are cli_installer_goldens.rs's alone."""
+    return [case for case in _cases() if not any(step["argv"][0] in NATIVE_STEPS for step in case["steps"])]
 
 
 def _home_forms(home: str) -> list[str]:
@@ -75,25 +79,8 @@ def _environment(home: Path, extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def docker_outside_path() -> Path | None:
-    """A ``docker.exe`` the recorded Python helpers would start with ``PATH``
-    pointed at an empty folder. They start ``docker`` by bare name, and on
-    Windows ``CreateProcess`` also searches the Python interpreter's own
-    folder and the system and Windows directories, where the hosted
-    ``windows-latest`` image keeps ``docker.exe``. The native steps search
-    absolute ``PATH`` directories only, so ``cli_installer_goldens.rs`` runs
-    every case on every host."""
-    if os.name != "nt":
-        return None
-    root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-    for folder in (Path(sys.executable).parent, root / "System32", root / "System", root):
-        if (folder / "docker.exe").is_file():
-            return folder / "docker.exe"
-    return None
-
-
 def run_case(case: dict) -> dict:
-    """The case run against the Python helpers: each step's exit, stdout and
+    """The case run against the stand-in: each step's exit, stdout and
     stderr, and the files it names afterwards, placeholdered."""
     # Resolved, because mkdtemp() is not: the helpers make a relative path
     # absolute against getcwd(), which reports the physical path, and refuse
@@ -143,24 +130,22 @@ def run_case(case: dict) -> dict:
         shutil.rmtree(home, ignore_errors=True)
 
 
-@pytest.mark.parametrize("case", _cases(), ids=lambda case: case["name"])
-def test_python_helper_matches_the_recorded_answer(case):
-    if case.get("needs") == "no-docker" and (docker := docker_outside_path()):
-        pytest.skip(f"the Python helpers would start {docker} even with an empty PATH, so they cannot "
-                    "replay a case without Docker here; the native steps still run it")
+@pytest.mark.parametrize("case", _standin_cases(), ids=lambda case: case["name"])
+def test_the_stand_in_matches_the_recorded_answer(case):
     observed = run_case(case)
-    if RECORD:
-        recorded = json.loads(GOLDENS.read_text(encoding="utf-8"))
-        for entry in recorded["cases"]:
-            if entry["name"] == case["name"]:
-                entry["steps"] = observed["steps"]
-                if "files_after" in entry:
-                    entry["files_after"] = observed["files_after"]
-        GOLDENS.write_text(json.dumps(recorded, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-        return
     assert observed["steps"] == case["steps"]
     if "files_after" in case:
         assert observed["files_after"] == case["files_after"]
+
+
+def test_the_stand_in_answers_some_cases_and_the_native_client_the_rest():
+    # A case the stand-in cannot answer belongs to the native steps (each
+    # step of it, so a mixed case is never replayed half here).
+    standin = _standin_cases()
+    assert standin and len(standin) < len(_cases())
+    for case in _cases():
+        native = [step["argv"][0] in NATIVE_STEPS for step in case["steps"]]
+        assert all(native) or not any(native), case["name"]
 
 
 def test_every_case_is_recorded():

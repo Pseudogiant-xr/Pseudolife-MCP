@@ -4,31 +4,77 @@
 
 The installers run their helpers as steps of the native client
 (``native_helper`` in ``ops/install-native.sh``, ``Invoke-NativeHelper`` in
-``ops/install-native.ps1``). A test that slices installer code has no native binary,
-so ``native_client_stub.HELPER_SH`` / ``HELPER_PS`` define those functions to
-run this file, which answers each step with the Python helper the native step
-replaced (``<repo>/ops/...``, so a test's fixture repository still supplies
-its own fakes). ``tests/test_installer_native_goldens.py`` and
-``rust/shim/tests/cli_installer_goldens.rs`` hold the native steps to the same
-answers.
+``ops/install-native.ps1``). A test that slices installer code has no staged
+native client, so ``native_client_stub.HELPER_SH`` / ``HELPER_PS`` define those
+functions to run this file, which answers each step:
+
+- ``NATIVE_STEPS`` (the installer state, the bearer credentials, the daemon
+  engine, Codex coordination, the Claude Desktop registration, the plugin
+  marketplace, the Docker preflight and the volume names) with the real
+  native client built from this checkout (``native_binary``). Their Python
+  helpers are gone; without a build the step refuses, naming the build.
+- ``codex-hooks`` with ``ops/setup-codex-hooks.py``, which still ships.
+- the rest (JSON field reads, the connect report, the loopback and pairing
+  code rules, the hook settings) inline, as the installers' old inline
+  readers answered them.
+
+``rust/shim/tests/cli_installer_goldens.rs`` holds the native ``state``,
+``credentials``, ``engine`` and ``volume-names`` steps to
+``tests/fixtures/installer_native_goldens.json``.
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
+# The steps the native client answers here: each replaced an ops/ Python
+# helper that no longer exists.
+NATIVE_STEPS = frozenset({
+    "state", "credentials", "engine", "codex-credentials", "codex-runtime-defaults",
+    "claude-desktop", "plugin-marketplace", "preflight-check", "volume-names",
+})
+# Steps whose ops/ helper still ships.
 SCRIPTS = {
-    "state": ("ops/installer_state.py",),
-    "credentials": ("ops/client_credentials.py",),
-    "engine": ("ops/installer_engine.py",),
-    "codex-credentials": ("ops/setup-codex-coordination.py", "--credentials"),
-    "codex-runtime-defaults": ("ops/setup-codex-coordination.py", "--runtime-defaults"),
     "codex-hooks": ("ops/setup-codex-hooks.py",),
-    "claude-desktop": ("ops/register_claude_desktop.py",),
-    "plugin-marketplace": ("ops/plugin_marketplace.py",),
 }
+# What a native step without a build exits with: neither a refusal (1) nor a
+# usage error (2), which the installers read as answers.
+NO_BINARY = 127
+
+
+def native_binary() -> Path | None:
+    """The native client the native steps run: ``PSEUDOLIFE_NATIVE_TEST_BINARY``
+    when it names a file (as ``native_client_stub.real_binary`` reads it), else
+    this checkout's debug build ``rust/target/debug/pseudolife-stdio[.exe]``,
+    which is where CI builds the one it names. The sliced installers run this
+    file under a fixture environment that does not carry the variable, so the
+    build path is what reaches them."""
+    value = os.environ.get("PSEUDOLIFE_NATIVE_TEST_BINARY", "")
+    if value and Path(value).is_file():
+        return Path(value)
+    built = ROOT / "rust" / "target" / "debug" / ("pseudolife-stdio.exe" if os.name == "nt" else "pseudolife-stdio")
+    return built if built.is_file() else None
+
+
+def require_native_binary() -> Path:
+    """The native client for a test that runs a native step, or a skip. With
+    ``PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1`` (the CI lanes that build one)
+    a missing build fails instead."""
+    import pytest
+
+    binary = native_binary()
+    if binary is not None:
+        return binary
+    reason = ("the native client is not built: build pseudolife-stdio (cargo build -p pseudolife-stdio in rust/) "
+              "or set PSEUDOLIFE_NATIVE_TEST_BINARY to it")
+    if os.environ.get("PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED") == "1":
+        pytest.fail(reason + " (PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1, so this is not skipped)")
+    pytest.skip(reason)
 
 
 def _report():
@@ -95,6 +141,15 @@ def _codex_fields(kind: str) -> int:
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     repo, step, args = Path(argv[0]), argv[1], argv[2:]
+    if step in NATIVE_STEPS:
+        binary = native_binary()
+        if binary is None:
+            print(f"native helper stand-in: the installer step {step} runs the native client, which is not built: "
+                  "build pseudolife-stdio (cargo build -p pseudolife-stdio in rust/) or set "
+                  "PSEUDOLIFE_NATIVE_TEST_BINARY to it", file=sys.stderr)
+            return NO_BINARY
+        sys.stdout.flush()
+        return subprocess.call([str(binary), "installer", step, *args])
     if step in SCRIPTS:
         script, *fixed = SCRIPTS[step]
         if step == "codex-hooks" and args[:1] == ["--checkout"]:
@@ -104,15 +159,6 @@ def main(argv: list[str]) -> int:
         # The script's former heredocs, kept verbatim as the reference.
         reference = Path(__file__).resolve().parent / "install_hook_reference.py"
         return subprocess.call([sys.executable, str(reference), *args])
-    if step == "preflight-check":
-        options = dict(zip(args[::2], args[1::2]))
-        return subprocess.call([sys.executable, str(repo / "ops/preflight.py"), "--env-file", options["--env-file"]])
-    if step == "volume-names":
-        options = dict(zip(args[::2], args[1::2]))
-        # The checkout's own helper, as every other step runs (in the
-        # installers, --repo is that same checkout).
-        return subprocess.call([sys.executable, str(repo / "ops/preflight.py"),
-                                "--env-file", options["--env-file"], "--volume-names"])
     if step == "json-field":
         report = _report()
         value = report.get(args[0]) if isinstance(report, dict) else None
@@ -130,7 +176,7 @@ def main(argv: list[str]) -> int:
         return _codex_fields(args[0])
     # The frozen client's two rules, as copied in tests/client_credentials_fixture.py
     # (its checkout first on the path, ahead of a fixture repository's files).
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(ROOT))
     if step == "is-loopback":
         from tests.client_credentials_fixture import _is_loopback_url
         return 10 if _is_loopback_url(args[0]) else 11

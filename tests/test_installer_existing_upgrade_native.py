@@ -1,7 +1,7 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_existing_upgrade.py
-that the native client path changed, run against the native installer.
-
-test_installer_existing_upgrade.py keeps the default (Python client) installer's tests.
+"""The native installers (ops/install-native.*) on a host with existing client
+registrations: a managed registration moved to the native client, a custom
+or shadowed one preserved and warned about, and the no-spawn guard; plus the
+fixture environment and user PATH guard every installer harness uses.
 """
 
 from __future__ import annotations
@@ -1106,3 +1106,14 @@ def test_a_deletion_among_duplicates_is_not_reported_as_a_move():
     # Codex review of 7519cc866: the new entries are a subsequence of the old.
     message = _path_difference(("B;C;D;A;B;X;C;Y;D;E", 2), ("A;B;C;D;E", 2))
     assert "different order" not in message, message
+
+
+def test_the_client_only_whole_installer_harnesses_use_the_fixture_environment():
+    # The two tests that run a whole native installer build their environment
+    # from _fixture_env and guard the user PATH around the run.
+    for name in ("test_installer_client_only_native.py", "test_installer_client_only_ps_native.py"):
+        source = (ROOT / "tests" / name).read_text(encoding="utf-8")
+        assert "self.env = _fixture_env(" in source, name
+        start = source.index("def _whole_client_only_run(")
+        body = source[start:source.find("\ndef ", start + 1)]
+        assert "with user_path_unchanged(" in body, name
