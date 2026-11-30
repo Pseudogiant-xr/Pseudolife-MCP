@@ -218,6 +218,68 @@ fn github_discovery_release_does_not_deploy_an_incomplete_release() {
     assert!(!update.release_started);
 }
 
+/// A release update that reaches the daemon step on `platform`: release
+/// discovery answers 0.25.0, the daemon reports nothing, and every docker
+/// call fails, so the first step after the architecture check stops it.
+fn daemon_step_on(platform: (&'static str, &'static str)) -> (Result<()>, Update) {
+    let mut update = Update::new(Options::parse(vec![]).unwrap());
+    update.release_lookup = Some(Box::new(|| Ok(Some("0.25.0".into()))));
+    update.health_probe = Some(|| None);
+    update.command_probe = Some(|_| (1, String::new()));
+    update.platform_probe = Some(platform);
+    let result = update.deploy_release(None, None, None);
+    (result, update)
+}
+
+#[test]
+fn an_arm64_linux_daemon_host_is_refused_before_anything_changes() {
+    let (result, update) = daemon_step_on(("linux", "aarch64"));
+    let error = result.expect_err("an arm64 Linux daemon host is refused");
+    assert_eq!(error.exit_code, 1);
+    assert!(
+        error.message.starts_with(
+            "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux aarch64."
+        ),
+        "{}",
+        error.message
+    );
+    assert!(
+        error
+            .message
+            .contains("pseudolife-mcp update --clients-only still updates this machine's client")
+            && error.message.ends_with("Nothing was changed")
+            && !error.message.contains("Python"),
+        "{}",
+        error.message
+    );
+    assert!(!update.release_started, "nothing was pulled or deployed");
+    assert!(update.report.clients.is_none());
+}
+
+#[test]
+fn every_other_daemon_host_passes_the_architecture_check() {
+    for platform in [
+        ("linux", "x86_64"),
+        ("macos", "aarch64"),
+        ("windows", "x86_64"),
+    ] {
+        let (result, _) = daemon_step_on(platform);
+        // The update goes on past the check (and stops later on the failing
+        // docker calls of this fixture), never on the architecture.
+        if let Err(error) = result {
+            assert!(
+                !error.message.contains("cannot run the daemon"),
+                "{platform:?}: {}",
+                error.message
+            );
+        }
+    }
+    assert_eq!(release::unsupported_daemon_host("linux", "x86_64"), None);
+    assert_eq!(release::unsupported_daemon_host("macos", "aarch64"), None);
+    assert_eq!(release::unsupported_daemon_host("windows", "aarch64"), None);
+    assert!(release::unsupported_daemon_host("linux", "aarch64").is_some());
+}
+
 #[tokio::test]
 async fn github_discovery_requests_fixed_unauthenticated_endpoint() {
     let result = fetch_latest_with(&reqwest::Client::new(), |request| async move {

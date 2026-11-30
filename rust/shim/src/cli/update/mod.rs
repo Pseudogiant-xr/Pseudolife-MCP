@@ -347,6 +347,10 @@ pub(crate) struct Update {
     /// The documents folder's owner, in place of the filesystem's.
     #[cfg(test)]
     owner_probe: Option<fn(&Path) -> Option<u32>>,
+    /// The (OS, architecture) the daemon architecture check reads, in place
+    /// of this build's own.
+    #[cfg(test)]
+    platform_probe: Option<(&'static str, &'static str)>,
 }
 
 /// The checkout as the deploy later names it to the shim step.
@@ -570,6 +574,8 @@ impl Update {
             command_probe: None,
             #[cfg(test)]
             owner_probe: None,
+            #[cfg(test)]
+            platform_probe: None,
         }
     }
     /// Refuses, before anything is changed, a run whose client steps would

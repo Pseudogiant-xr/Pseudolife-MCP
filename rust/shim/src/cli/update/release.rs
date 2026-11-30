@@ -1186,6 +1186,7 @@ impl Update {
             self.clients(None, &format!("pseudolife-mcp=={target}"), before.as_ref());
             return Ok(());
         }
+        self.refuse_unsupported_daemon_host()?;
         let labels = engine::host_labels(self, DAEMON_CONTAINER);
         let selected = if labels[engine::ENGINE_LABEL].as_str() == Some("rust") {
             "rust"
@@ -1266,6 +1267,20 @@ impl Update {
             self.bearer_handover_hint(&target);
         }
         result
+    }
+    /// Refuses, before anything is pulled or changed, a release update of the
+    /// daemon on a host its published images cannot run (issue #1872).
+    fn refuse_unsupported_daemon_host(&self) -> Result<()> {
+        #[cfg(test)]
+        let (os, arch) = self
+            .platform_probe
+            .unwrap_or((std::env::consts::OS, std::env::consts::ARCH));
+        #[cfg(not(test))]
+        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        match unsupported_daemon_host(os, arch) {
+            Some(refusal) => Err(UpdateError::new(refusal)),
+            None => Ok(()),
+        }
     }
     /// The way out for a Python daemon that runs without a bearer: adding
     /// one changes its bearer settings, which only the explicit handover
@@ -2592,6 +2607,17 @@ fn config_check_args(config: &Value, volume_exists: impl Fn(&str) -> bool) -> Ve
 /// The engine a Docker host that never chose one gets (G2). A host chose when
 /// it runs Rust or recorded an accepted selection (`--engine python` leaves one).
 pub(super) const DEFAULT_ENGINE: &str = "rust";
+/// The daemon and PostgreSQL images are published for linux/amd64 only, so
+/// an arm64 Linux host cannot run the daemon (issue #1872; the maintainer
+/// left arm64 daemon hosts unsupported on 23 November 2026). The refusal for
+/// such a host, or nothing for any other. Updating this machine's client
+/// alone (`--clients-only`) never reaches this check.
+pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
+    (os == "linux" && arch == "aarch64").then(|| {
+        "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux aarch64. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed".to_owned()
+    })
+}
+
 /// Why a scheduled run holds on a Python host.
 pub(super) const PYTHON_RETIRED_HOLD: &str = "The Python daemon is retired, and moving this host to the Rust daemon needs an attended update: run pseudolife-mcp update in a terminal.";
 
