@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-windows",
+  "before": "82f06d5508203d4b",
+  "fingerprint": "f2a5a7104f953158",
+  "reason": "Shares the Parity gate's verdict steps (YAML anchor), which also accept a skipped candidate on a push whose scope said parity_any=false and builds=false; one more comparison in the same step, so its cost holds."
+}

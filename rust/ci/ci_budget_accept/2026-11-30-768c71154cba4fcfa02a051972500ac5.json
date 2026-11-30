@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate-harness",
+  "before": "a529abf5282ce028",
+  "fingerprint": "10010eb37de862fc",
+  "reason": "Gains one if clause: skipped on a master push whose merged batch passed every parity pair and all six builds on the same tree (scope builds=false). Its steps are unchanged, so a run that builds costs what it did; the skip saves its 3.70 + 7.38 minutes on such a push (push run 46223145954)."
+}

@@ -13,7 +13,9 @@ A master push leaves out each (os, suite) pair its merged batch already
 passed on the same tree (ops/ci_batch_passed.py names them). Since the Python
 freeze (14 November 2026) no suite compares against a live Python oracle, so
 none is bound to its event, and a push whose batch passed every pair runs
-none (the scope job's ``parity_any`` output says so).
+none (the scope job's ``parity_any`` output says so). When that batch also
+passed all six artifact builds, the push builds none of them either (the
+``builds`` output), since only the parity jobs read them.
 
 Before 2026-10-20 every pull request push queued 24 parity jobs behind the
 account's 20-job cap (32 Rust jobs in all), and cancel-on-push threw away most
@@ -470,6 +472,30 @@ def pruned(suites: list[str], passed: list[str], event: str) -> dict:
     return matrix(kept, exclude)
 
 
+# The artifact builds whose only consumers on a master push are the parity
+# jobs (parity-pool, parity-checks); rust.yml names them `<name> / <os>`.
+BUILD_JOBS = ("Candidate", "Candidate harness", "Fixtures")
+
+
+def build_names() -> list[str]:
+    """The job names GitHub reports for the six artifact builds."""
+    return [f"{name} / {os_name}" for name in BUILD_JOBS for os_name in SYSTEMS]
+
+
+def builds_needed(event: str, passed: list[str], values: dict) -> bool:
+    """Whether this run builds the candidate, harness candidate and fixtures.
+
+    Only a master push whose merged batch passed every parity pair (no suite
+    left in ``values``) and all six builds, on the same tree
+    (ops/ci_batch_passed.py names them), skips them, since no parity job runs
+    to read them. A partial pass, a failed or missing build, any other event,
+    and an empty or unreadable list build as before.
+    """
+    if event != "push" or values["suite"]:
+        return True
+    return not set(build_names()) <= set(passed)
+
+
 def left_out(suites: list[str], values: dict) -> list[str]:
     """The os/suite pairs ``values`` leaves out of these suites' full matrix."""
     static = {(pair["os"], pair["suite"]) for pair in STATIC_EXCLUDE}
@@ -527,12 +553,19 @@ def main(argv: list[str] | None = None) -> int:
         print("parity: the merged batch passed these on the same tree, so they are left out: "
               + ", ".join(left_out(suites, values)))
     print(f"parity: running {len(values['suite'])} of {len(SUITES)} suites: {', '.join(values['suite'])}")
+    needed = builds_needed(options.event, passed, values)
+    if not needed:
+        print("parity: the merged batch passed every pair and every build on the same tree, "
+              "so this push builds nothing: " + ", ".join(build_names()))
     with open(options.github_output, "a", encoding="utf-8") as output:
         output.write(f"parity={json.dumps(values, separators=(',', ':'))}\n")
         output.write(f"selfhosted={json.dumps(selfhosted(values), separators=(',', ':'))}\n")
         # A matrix with an empty suite list fails the run; the workflow skips
         # parity-checks instead, and the Parity gate accepts that skip.
         output.write(f"parity_any={str(bool(values['suite'])).lower()}\n")
+        # false only when nothing on this push reads the builds: rust.yml
+        # skips them then, and anything else (empty included) builds.
+        output.write(f"builds={str(needed).lower()}\n")
     return 0
 
 

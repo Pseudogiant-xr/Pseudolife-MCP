@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "93aee60e28fd57d2",
+  "fingerprint": "8cfca871e98fcb9d",
+  "reason": "Its steps now skip on a master push whose merged batch passed guards on the same tree, behind a one-line marker step; the job keeps its condition so the nightly still reads its success. A run that does the work costs what it did; the skip saves about 15 of its 15.5 minutes (job 140900654027) on a Rust-only batch push."
+}

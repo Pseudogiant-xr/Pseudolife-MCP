@@ -1026,6 +1026,62 @@ def test_only_a_push_with_no_parity_pairs_left_skips_the_parity_checks(event, pa
     assert run_verdict(needs, event).returncode == 1
 
 
+BUILD_JOBS = ("candidate", "candidate-harness", "fixtures")
+
+
+def test_the_artifact_builds_skip_only_on_scopes_builds_false():
+    # The one clause each build job gains; scope's `builds` comes from
+    # parity_scope.builds_needed, so an empty or failed scope still builds.
+    jobs = workflow()["jobs"]
+    for job_id in BUILD_JOBS:
+        assert jobs[job_id]["if"].endswith(" && needs.scope.outputs.builds != 'false' }}"), job_id
+        assert jobs[job_id]["if"].count("needs.scope.outputs.builds") == 1, job_id
+    # The parity jobs, the pool and the stress loop read the builds' results,
+    # so they skip with them; nothing else on a push needs them.
+    readers = {job_id for job_id, job in jobs.items()
+               if set(BUILD_JOBS) & set([job.get("needs")] if isinstance(job.get("needs"), str)
+                                        else job.get("needs", []))}
+    assert readers == {"parity-pool", "parity-checks", "parity-selfhosted", "parity", "parity-windows", "stress"}
+    for value, builds in (("false", False), ("true", True), ("", True)):
+        clause = github_expression("needs.scope.outputs.builds != 'false'",
+                                   {"needs.scope.outputs.builds": value})
+        assert clause == str(builds).lower(), value
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request", "merge_group", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("parity_any", ["false", "true", "", None])
+@pytest.mark.parametrize("builds", ["false", "true", "", None])
+def test_only_a_push_with_no_pairs_and_no_builds_left_skips_the_candidate(event, parity_any, builds):
+    # A master push whose merged batch passed every pair and all six builds
+    # (parity_scope's builds=false, which needs parity_any=false) skips the
+    # candidate with parity-checks; the gate reports success, not a missing
+    # candidate.
+    needs = {name: {"result": "success"} for name in GATE_NEEDS}
+    needs["scope"]["outputs"] = {"parity_any": parity_any, "builds": builds}
+    needs["candidate"]["result"] = "skipped"
+    needs["parity-checks"]["result"] = "skipped"
+    accepted = event == "push" and parity_any == "false" and builds == "false"
+    executed = run_verdict(needs, event)
+    assert executed.returncode == (0 if accepted else 1), executed.stderr
+    # It never excuses a failed candidate or a skipped Rust job, and a
+    # passing parity-checks does not change the candidate's verdict.
+    needs["candidate"]["result"] = "failure"
+    assert run_verdict(needs, event).returncode == 1
+    needs["candidate"]["result"] = "skipped"
+    needs["rust"]["result"] = "skipped"
+    assert run_verdict(needs, event).returncode == 1
+    needs["rust"]["result"] = "success"
+    needs["parity-checks"]["result"] = "success"
+    assert run_verdict(needs, event).returncode == (0 if accepted else 1)
+
+
+def test_a_failed_scope_never_excuses_a_skipped_candidate():
+    needs = {name: {"result": "skipped"} for name in GATE_NEEDS}
+    needs["rust"]["result"] = "success"
+    needs["scope"] = {"result": "failure", "outputs": {"parity_any": "false", "builds": "false"}}
+    assert run_verdict(needs, "push").returncode == 1
+
+
 DOCS_ONLY_SKIP = {"scope": {"result": "success", "outputs": {"rust": "false"}},
                   "rust": {"result": "skipped"}, "candidate": {"result": "skipped"},
                   "parity-checks": {"result": "skipped"}}
@@ -1531,6 +1587,9 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
                                 "batch_passed": "${{ steps.batch.outputs.passed }}",
                                 "push_passed": "${{ steps.push.outputs.passed }}",
                                 "parity_any": "${{ steps.parity.outputs.parity_any }}",
+                                # parity_scope.builds_needed: false only on a push whose
+                                # batch passed every pair and all six builds.
+                                "builds": "${{ steps.parity.outputs.builds }}",
                                 # The Linux pool's exact-case batch ref (test_linux_pool_workflow.py).
                                 "integrate": "${{ steps.trusted.outputs.integrate }}"}
     checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")
@@ -1546,7 +1605,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
                              ("candidate", "(inputs.mode == 'ci' || inputs.mode == 'stress')",
-                              " && needs.scope.outputs.full != 'false'"),
+                              " && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false'"),
                              ("daemon-image", "inputs.mode == 'ci'",
                               " && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), "
                               "'Rust daemon / disposable image')")):
@@ -1569,7 +1628,8 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     assert jobs["fixtures"]["needs"] == "scope"
     assert jobs["candidate-harness"]["needs"] == "scope"
     assert jobs["candidate-harness"]["if"] == jobs["candidate"]["if"]
-    assert jobs["fixtures"]["if"] == gated % ("inputs.mode == 'ci'", " && needs.scope.outputs.full != 'false'")
+    assert jobs["fixtures"]["if"] == gated % ("inputs.mode == 'ci'", " && needs.scope.outputs.full != 'false'"
+                                                                    " && needs.scope.outputs.builds != 'false'")
     assert "rust" in jobs["parity"]["needs"]
     assert jobs["parity"]["needs"][0] == "scope"
 

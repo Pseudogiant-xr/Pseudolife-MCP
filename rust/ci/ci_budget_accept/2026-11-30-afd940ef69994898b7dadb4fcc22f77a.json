@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "7a88019e7049c8ed",
+  "fingerprint": "e06fd02440a2a43c",
+  "reason": "parity_scope.py gains builds_needed and a builds output line; the parity matrix it writes is unchanged for every event and batch list (rust/ci/test_parity_scope.py), so no shard's steps or count change."
+}

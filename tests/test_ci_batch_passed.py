@@ -465,9 +465,130 @@ def test_rust_skips_only_the_image_check_and_parity_pairs():
     assert consulted == {"daemon-image"}
     assert f"!contains({PASSED}, 'Rust daemon / disposable image')" in jobs["daemon-image"]["if"]
     assert jobs["daemon-image"]["name"] == "Rust daemon / disposable image"
-    # The Rust job, the candidate build and the gate never read it: the
-    # Rust job and the candidate builds also keep master's Rust caches
-    # current, and parity-checks takes the passed pairs through scope's
-    # parity matrix instead (parity_scope.pruned).
-    for job_id in ("rust", "candidate", "parity", "parity-checks"):
+    # The Rust job, the builds and the gate never read it directly: the
+    # Rust job always runs, parity-checks takes the passed pairs through
+    # scope's parity matrix (parity_scope.pruned) and the three builds
+    # through scope's `builds` output (parity_scope.builds_needed).
+    for job_id in ("rust", "candidate", "candidate-harness", "fixtures", "parity", "parity-checks"):
         assert "batch_passed" not in json.dumps(jobs[job_id].get("if", "")), job_id
+
+
+# A master push skips the same-tree builds and guards only in the exact case:
+# a merged integrate/* batch whose head has the pushed tree and whose own run
+# passed those jobs. These tests chain the decision above into what each
+# workflow does with it (parity_scope's `builds` output, the guards steps),
+# so dropping a check in decide() turns them red, not only the unit cases.
+
+def rust_batch_jobs(failed=()):
+    from rust.ci import parity_scope
+    static = {(pair["os"], pair["suite"]) for pair in parity_scope.STATIC_EXCLUDE}
+    names = (["Scope", "Rust / ubuntu-latest", "Rust / windows-latest", "Rust daemon / disposable image",
+              "Parity / ubuntu-latest", "Parity / windows-latest"] + parity_scope.build_names()
+             + [parity_scope.check_name(os_name, suite) for suite in parity_scope.SUITES
+                for os_name in parity_scope.SYSTEMS if (os_name, suite) not in static])
+    return [(name, "failure" if name in failed else "success") for name in names]
+
+
+def builds_output(tmp_path, passed):
+    from rust.ci import parity_scope
+    output = tmp_path / "github_output"
+    assert parity_scope.main(["--event", "push", "--batch-passed", json.dumps(passed),
+                              "--github-output", str(output)]) == 0
+    lines = output.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines[2:])
+
+
+def guards_steps_that_run(passed, outputs=None):
+    """The names of the guards steps GitHub runs for these scope outputs,
+    evaluating each step's `if` for the exact shapes ci.yml uses."""
+    import re
+    context = {"batch_passed": json.dumps(passed), "python": "false", "docs": "", "rust_only": "true",
+               **(outputs or {})}
+    batch_list = json.loads(context["batch_passed"] or "[]")
+    ran = []
+    for step in load("ci.yml")["jobs"]["guards"]["steps"]:
+        condition = step.get("if", "${{ True }}")
+        condition = condition.removeprefix("${{ ").removesuffix(" }}")
+        condition = condition.replace(f"contains({PASSED}, 'guards')", str("guards" in batch_list))
+        condition = re.sub(r"needs\.scope\.outputs\.(\w+) (==|!=) '([^']*)'",
+                           lambda m: str((context[m[1]] == m[3]) == (m[2] == "==")), condition)
+        condition = condition.replace("&&", " and ").replace("!", " not ")
+        assert re.fullmatch(r"[\s()a-zTFrueals]*", condition), condition
+        if eval(condition):  # noqa: S307 - only True/False/and/not left, checked above
+            ran.append(step.get("name") or step.get("uses"))
+    return ran
+
+
+GUARDS_WORK = ["actions/checkout@v4", "actions/setup-python@v5",
+               "Install (CPU torch first; tests.helpers imports torch)", "Tree-wide guards",
+               "Live tests that read rust/ files"]
+GUARDS_MARKER = "The merged batch passed guards on this tree"
+
+
+def test_the_exact_case_skips_the_builds_and_the_guards_steps(tmp_path):
+    ci, _ = decide(FakeGitHub(routes()))
+    assert "guards" in ci
+    assert guards_steps_that_run(ci) == [GUARDS_MARKER]
+    rust, reason = decide(FakeGitHub(routes(rust_batch_jobs(), workflow=RUST)), workflow=RUST)
+    assert builds_output(tmp_path, rust) == {"parity_any": "false", "builds": "false"}, reason
+
+
+NEAR_MISSES = {
+    "tree mismatch": dict(head_tree="f" * 40),
+    "not an integrate/ merge": dict(pulls=[pull(head={"ref": "ci/some-feature"})]),
+    "direct push": dict(pulls=[]),
+    "another commit's merge": dict(pulls=[pull(merge_commit_sha="3" * 40)]),
+    "batch run unfinished": dict(runs=[run(status="in_progress")]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(NEAR_MISSES))
+def test_a_near_miss_runs_the_builds_and_guards(tmp_path, case):
+    ci, reason = decide(FakeGitHub(routes(**NEAR_MISSES[case])))
+    assert ci == [], reason
+    assert guards_steps_that_run(ci) == GUARDS_WORK
+    rust_routes = routes(rust_batch_jobs(), workflow=RUST, **NEAR_MISSES[case])
+    if case == "batch run unfinished":
+        rust_routes[runs_path(RUST)]["workflow_runs"] = [run(workflow=RUST, status="in_progress")]
+    rust, reason = decide(FakeGitHub(rust_routes), workflow=RUST)
+    assert rust == [], reason
+    assert builds_output(tmp_path, rust) == {"parity_any": "true", "builds": "true"}
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "skipped"])
+def test_a_guards_job_the_batch_did_not_pass_runs_on_the_push(conclusion):
+    jobs = [(name, conclusion if name == "guards" else result) for name, result in CI_JOBS]
+    ci, _ = decide(FakeGitHub(routes(jobs)))
+    assert "guards" not in ci and "lock-resolve" in ci
+    assert guards_steps_that_run(ci) == GUARDS_WORK
+
+
+@pytest.mark.parametrize("failed", ["Candidate / windows-latest", "Fixtures / ubuntu-latest",
+                                    "Candidate harness / ubuntu-latest",
+                                    "Parity checks / windows-latest / cli"])
+def test_a_build_or_pair_the_batch_did_not_pass_builds_all_six(tmp_path, failed):
+    rust, _ = decide(FakeGitHub(routes(rust_batch_jobs(failed=(failed,)), workflow=RUST)), workflow=RUST)
+    assert failed not in rust and "Rust / ubuntu-latest" in rust
+    assert builds_output(tmp_path, rust)["builds"] == "true"
+
+
+def test_the_guards_job_still_runs_and_succeeds_when_its_steps_skip():
+    # The nightly reads guards' success on a push as "scope skipped the
+    # Python lanes" (ops/ci_push_passed.py --not-if-job-passed guards), so
+    # the batch check sits on the steps, never on the job.
+    workflow = load("ci.yml")
+    guards = workflow["jobs"]["guards"]
+    assert guards["if"] == "needs.scope.outputs.python == 'false'"
+    assert "batch_passed" not in guards["if"]
+    steps = guards["steps"]
+    assert steps[0]["name"] == GUARDS_MARKER
+    assert steps[0]["if"] == f"${{{{ contains({PASSED}, 'guards') }}}}"
+    for step in steps[1:]:
+        assert step["if"].endswith(f"!contains({PASSED}, 'guards') }}}}"), step
+    nightly = next(s for s in workflow["jobs"]["scope"]["steps"] if s.get("id") == "push")
+    assert nightly["run"].split()[-2:] == ["--not-if-job-passed", "guards"]
+
+
+def test_a_failed_or_empty_scope_runs_every_guards_step():
+    for outputs in ({"batch_passed": ""}, {"batch_passed": "[]"}):
+        assert guards_steps_that_run([], outputs) == GUARDS_WORK

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "scope",
+  "before": "f90255a5ebc73bc1",
+  "fingerprint": "422e5cdc78a680ee",
+  "reason": "Scope gains one output, builds, written by parity_scope.py in the step that already runs; no new step or API call, so its measured minutes hold."
+}
