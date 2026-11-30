@@ -38,8 +38,12 @@ def test_only_the_documentation_step_runs_for_a_docs_verdict():
     steps = workflow("ci.yml")["jobs"]["guards"]["steps"]
     guarded = {step["name"]: step["if"] for step in steps
                if step.get("name") in ("Tree-wide guards", "Documentation guards and readers")}
-    assert guarded == {"Tree-wide guards": "needs.scope.outputs.docs != 'docs'",
-                       "Documentation guards and readers": "needs.scope.outputs.docs == 'docs'"}
+    # Each also skips on a master push whose merged batch passed guards on
+    # the same tree (tests/test_ci_batch_passed.py).
+    skip = "!contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards')"
+    assert guarded == {"Tree-wide guards": "${{ needs.scope.outputs.docs != 'docs' && " + skip + " }}",
+                       "Documentation guards and readers": "${{ needs.scope.outputs.docs == 'docs' && "
+                                                           + skip + " }}"}
 
 
 class ScopeOutputs(Evaluator):

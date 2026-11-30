@@ -99,11 +99,15 @@ jobs:
     # request's latest run of this workflow on that head
     # (ops/ci_batch_passed.py; any failed check or API error lists none).
     # A push then skips the image check and each parity pair (os, suite) on
-    # that list, and runs everything else: the Rust job, the candidate,
-    # harness candidate and fixtures builds (which also keep master's Rust
-    # caches current for every pull request) and every pair the batch did
-    # not pass. Since the Python freeze (14 November 2026) no pair compares
-    # against a live Python oracle, so none is bound to its event.
+    # that list, and runs everything else: the Rust job and every pair the
+    # batch did not pass. The candidate, harness candidate and fixtures
+    # builds feed only the parity jobs, so a push whose batch passed every
+    # pair and all six builds skips them too (parity_scope.py's `builds`
+    # output); any pair left to run, or any build the batch did not pass,
+    # builds all six. The nightly's builds keep master's shim-release and
+    # shim-harness caches current. Since the Python freeze (14 November
+    # 2026) no pair compares against a live Python oracle, so none is bound
+    # to its event.
     if: github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')
     name: Scope
     runs-on: ubuntu-latest
@@ -121,6 +125,7 @@ jobs:
       batch_passed: ${{ steps.batch.outputs.passed }}
       push_passed: ${{ steps.push.outputs.passed }}
       parity_any: ${{ steps.parity.outputs.parity_any }}
+      builds: ${{ steps.parity.outputs.builds }}
       integrate: ${{ steps.trusted.outputs.integrate }}
     steps:
       - uses: actions/checkout@v4
@@ -616,7 +621,7 @@ jobs:
     # loopback bind fixture (the mutants dev build) too until 16 November
     # 2026, when the live security checks that bound with it left CI.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Fixtures / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -699,8 +704,10 @@ jobs:
   candidate:
     needs: scope
     # The parity jobs need its release builds, so skipping it on an ordinary
-    # pull request (scope's `full`) skips the parity matrix as well.
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    # pull request (scope's `full`) skips the parity matrix as well. A master
+    # push whose merged batch passed every parity pair and all six builds on
+    # the same tree skips it and the other two builds (scope's `builds`).
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Candidate / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -793,7 +800,7 @@ jobs:
     # its own; the cli-daemon parity cache this workflow stopped using frees
     # about as much.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Candidate harness / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -1641,8 +1648,9 @@ jobs:
     # push, skips the Rust, candidate and
     # parity jobs, a PR scope marked not full (any branch but integrate/*)
     # skips the candidate and parity jobs, and a master push whose merged
-    # batch passed every parity pair (parity_any false) skips parity-checks;
-    # any other skip still fails.
+    # batch passed every parity pair (parity_any false) skips parity-checks,
+    # and the candidate too when that batch also passed all six builds
+    # (builds false); any other skip still fails.
     # Static job names let GitHub report both required contexts even when
     # the docs decision skips these jobs before runner allocation.
     if: &parity_condition always() && (needs.scope.result != 'success' || needs.scope.outputs.docs != 'true') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')
@@ -1669,8 +1677,9 @@ jobs:
           $fastPr = $env:GATE_EVENT -ceq 'pull_request' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.full -ceq 'false'
           $pushPassed = $env:GATE_EVENT -ceq 'schedule' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.push_passed -ceq 'true'
           $noPairs = $env:GATE_EVENT -ceq 'push' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.parity_any -ceq 'false'
+          $noBuilds = $noPairs -and $results['scope'].outputs.builds -ceq 'false'
           foreach ($job in @('rust', 'candidate', 'parity-checks')) {
-            $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks')
+            $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
             if ($results[$job].result -cne 'success' -and -not ($skipChosen -and $results[$job].result -ceq 'skipped')) {
               Write-Error "$job did not succeed"
               exit 1

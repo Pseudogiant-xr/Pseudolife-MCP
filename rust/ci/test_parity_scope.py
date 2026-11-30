@@ -486,8 +486,8 @@ def test_the_output_is_one_line_of_json(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(parity_scope, "changed_files", lambda: ["rust/cli_harness/rows/doctor.py"])
     assert parity_scope.main(["--event", "pull_request", "--github-output", str(output)]) == 0
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 3 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
-    assert lines[2] == "parity_any=true"
+    assert len(lines) == 4 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
+    assert lines[2] == "parity_any=true" and lines[3] == "builds=true"
     values = json.loads(lines[0].removeprefix("parity="))
     assert values["suite"] == ["eval", "cli", "cli-store", "cli-startup", "w1c-doctor"]
     printed = capsys.readouterr().out
@@ -669,14 +669,15 @@ def test_a_pull_request_selection_is_never_pruned():
     assert parity_scope.pruned(suites, checks(("ubuntu-latest", "cli")), "pull_request") == matrix(suites)
 
 
-def run_main(tmp_path, *arguments):
+def run_main(tmp_path, *arguments, builds="true"):
     output = tmp_path / "github_output"
     assert parity_scope.main([*arguments, "--github-output", str(output)]) == 0
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 3 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
+    assert len(lines) == 4 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
     values = json.loads(lines[0].removeprefix("parity="))
     assert json.loads(lines[1].removeprefix("selfhosted=")) == parity_scope.selfhosted(values)
     assert lines[2] == f"parity_any={str(bool(values['suite'])).lower()}"
+    assert lines[3] == f"builds={builds}"
     return values
 
 
@@ -698,3 +699,66 @@ def test_main_runs_the_full_matrix_on_an_empty_or_malformed_list(tmp_path, raw):
 
 def test_main_without_the_batch_list_is_unchanged(tmp_path):
     assert run_main(tmp_path, "--event", "push") == matrix(SUITES)
+
+
+# The artifact builds (candidate, harness candidate, fixtures) feed only the
+# parity jobs, so a master push builds none of them exactly when its merged
+# batch passed every pair and all six builds on the same tree.
+BUILDS = ["Candidate / ubuntu-latest", "Candidate / windows-latest",
+          "Candidate harness / ubuntu-latest", "Candidate harness / windows-latest",
+          "Fixtures / ubuntu-latest", "Fixtures / windows-latest"]
+
+
+def test_the_build_names_are_the_workflows_expanded_job_names():
+    jobs = raw_workflow()["jobs"]
+    expanded = [jobs[job_id]["name"].replace("${{ matrix.os }}", os_name)
+                for job_id in ("candidate", "candidate-harness", "fixtures")
+                for os_name in jobs[job_id]["strategy"]["matrix"]["os"]]
+    assert sorted(parity_scope.build_names()) == sorted(expanded) == sorted(BUILDS)
+
+
+def test_a_push_whose_batch_passed_every_pair_and_build_builds_nothing(tmp_path, capsys):
+    passed = json.dumps(checks(*FULL_PAIRS) + BUILDS)
+    values = run_main(tmp_path, "--event", "push", "--batch-passed", passed, builds="false")
+    assert values["suite"] == []
+    assert ("parity: the merged batch passed every pair and every build on the same tree, so this "
+            "push builds nothing: " + ", ".join(parity_scope.build_names())) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("missing", BUILDS)
+def test_a_build_the_batch_did_not_pass_builds_all_six(tmp_path, missing):
+    passed = checks(*FULL_PAIRS) + [name for name in BUILDS if name != missing]
+    run_main(tmp_path, "--event", "push", "--batch-passed", json.dumps(passed), builds="true")
+
+
+@pytest.mark.parametrize("left", sorted(FULL_PAIRS))
+def test_one_pair_left_to_run_builds_all_six(tmp_path, left):
+    passed = checks(*(FULL_PAIRS - {left})) + BUILDS
+    values = run_main(tmp_path, "--event", "push", "--batch-passed", json.dumps(passed), builds="true")
+    assert left in pairs_of(expand(values))
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group", "schedule", "workflow_dispatch"])
+def test_only_a_push_skips_the_builds(tmp_path, monkeypatch, event):
+    monkeypatch.setattr(parity_scope, "changed_files", lambda: None)
+    passed = checks(*FULL_PAIRS) + BUILDS
+    run_main(tmp_path, "--event", event, "--batch-passed", json.dumps(passed), builds="true")
+    # Another event never gets an empty suite list from pruned(), so ask
+    # builds_needed directly: it still builds.
+    assert parity_scope.builds_needed(event, passed, parity_scope.matrix([])) is True
+
+
+@pytest.mark.parametrize("raw", ["", "[]", "not json", '{"a": 1}', "[1, 2]"])
+def test_an_empty_or_malformed_batch_list_builds(tmp_path, raw):
+    run_main(tmp_path, "--event", "push", "--batch-passed", raw, builds="true")
+
+
+@pytest.mark.parametrize("name", [
+    # Near misses: a similar name never stands for a build.
+    "Candidate / ${{ matrix.os }}", "candidate / ubuntu-latest", "Candidate / ubuntu-latest ",
+    "Candidate harness", "Candidate / macos-latest", "Fixtures / ubuntu", "Candidate harness / ubuntu-latest / x",
+])
+def test_only_the_exact_build_names_count(name):
+    values = parity_scope.pruned(SUITES, checks(*FULL_PAIRS), "push")
+    passed = checks(*FULL_PAIRS) + [b for b in BUILDS if b != "Candidate / ubuntu-latest"] + [name]
+    assert parity_scope.builds_needed("push", passed, values) is True

@@ -157,7 +157,10 @@ def test_every_live_test_of_rust_files_runs_in_guards():
     # They run on a Rust-only batch, push or merge group (scope's rust_only),
     # not on every ordinary pull request.
     step = next(s for s in jobs["guards"]["steps"] if s.get("name") == "Live tests that read rust/ files")
-    assert step["if"] == "needs.scope.outputs.rust_only == 'true'"
+    # (and skip on a master push whose merged batch passed guards on the same
+    # tree, tests/test_ci_batch_passed.py).
+    assert step["if"] == ("${{ needs.scope.outputs.rust_only == 'true' && "
+                          "!contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}")
     # (Those already in the tree-wide step run on every guards run.)
     # They need the guards job's PostgreSQL, and fail rather than skip without it.
     assert jobs["guards"]["env"]["PSEUDOLIFE_REQUIRE_TEST_POSTGRES"] == "1"

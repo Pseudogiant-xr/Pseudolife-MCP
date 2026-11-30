@@ -33,7 +33,9 @@
 # the Python freeze (14 November 2026) the master push that merges such a
 # batch skips them too, and the next nightly runs them on master's tip
 # (ops/ci_push_passed.py --not-if-job-passed guards); `guards` runs the
-# tests that read rust/ files on that push.
+# tests that read rust/ files on the batch, and on that push unless the
+# batch passed `guards` on the same tree, when the job succeeds without
+# running its steps (so the nightly still sees it and runs the lanes).
 #
 # The test files that exercised only the frozen package were deleted on
 # 29 November 2026, so a run collects every tests/test_*.py file it names. The lite tier is dropped, and with it
@@ -60,6 +62,7 @@
 # its docstring lists every check, and any failed check or API error skips
 # nothing). A lane the batch skipped runs, except that a Rust-only batch's
 # push skips the Python lanes too since the Python freeze (scope, below).
+# `guards` passed on the batch keeps its job but skips its steps (guards).
 # The nightly stays the full backstop; no required check reads a push run.
 # A direct documentation-only push also runs only the fast lanes and guards.
 #
@@ -139,7 +142,12 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 ops/ci_batch_passed.py --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT"
+        # guards counts only when the batch ran the two steps a batch merge's
+        # push runs: a docs-only batch passes it through its documentation
+        # step alone, and docs_scope never takes a batch merge's push as docs.
+        run: >-
+          python3 ops/ci_batch_passed.py --workflow .github/workflows/ci.yml --github-output "$GITHUB_OUTPUT"
+          --require-step "guards=Tree-wide guards" --require-step "guards=Live tests that read rust/ files"
 
       # A successful push on this exact SHA already covered the ordinary
       # lanes. Keep nightly-only evidence and its build prerequisites.
@@ -258,23 +266,39 @@ jobs:
     env:
       PSEUDOLIFE_TEST_DATABASE_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory_test
       PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
+    # A master push whose merged batch passed this job on the same tree
+    # (ops/ci_batch_passed.py, which counts it only when its "Tree-wide
+    # guards" and "Live tests that read rust/ files" steps passed too, the
+    # two a batch merge's push runs) runs none of its steps but still succeeds:
+    # the nightly reads this job's success as "the push skipped the Python
+    # lanes" (ops/ci_push_passed.py --not-if-job-passed guards), so a
+    # job-level skip would let the nightly reuse a push that ran no lane.
+    # Each step below carries the same batch check; a failed or empty scope
+    # output runs them.
     steps:
+      - name: The merged batch passed guards on this tree
+        if: ${{ contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
+        run: echo "batch passed guards on the same tree; skipping its steps"
+
       - uses: actions/checkout@v4
+        if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
 
       - uses: actions/setup-python@v5
+        if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: pyproject.toml
 
       - name: Install (CPU torch first; tests.helpers imports torch)
+        if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: |
           python -m pip install -U pip
           pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
           pip install -e .[dev]
 
       - name: Tree-wide guards
-        if: needs.scope.outputs.docs != 'docs'
+        if: ${{ needs.scope.outputs.docs != 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         # Every test file that reads CHANGELOG.md, plus the tracked-tree
         # scans (the wall-clock budget guard covers rust/ tests, so Rust-only
         # PRs, which skip the test job, still run it). The disposable-database guard scans every tracked .py file,
@@ -303,7 +327,7 @@ jobs:
           tests/test_integrate_script.py::test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips
 
       - name: Documentation guards and readers
-        if: needs.scope.outputs.docs == 'docs'
+        if: ${{ needs.scope.outputs.docs == 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         env:
           DOC_TESTS: ${{ needs.scope.outputs.docs_tests }}
         run: python -m rust.ci.docs_scope tests
@@ -317,7 +341,7 @@ jobs:
         # tests/test_suite_classes.py keeps this list complete. An ordinary
         # pull request skips the step; its batch runs these in the test job.
         # Two workers, whole files each, as the test job.
-        if: needs.scope.outputs.rust_only == 'true'
+        if: ${{ needs.scope.outputs.rust_only == 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: >-
           python -m pytest -q -n 2 --dist loadfile
           tests/test_batch_timeline.py tests/test_board_status.py tests/test_ci_merge_queue.py
