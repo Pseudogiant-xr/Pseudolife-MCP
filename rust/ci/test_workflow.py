@@ -176,6 +176,7 @@ PARITY_CHECKS = {
     "Offline embedding golden and mutant row": "eval",
     "Offline W2-D search harness regressions": "eval",
     "CLI differential harness": "cli",
+    "CLI updater transaction harness part 2": "cli-store",
     "Prepare disposable PostgreSQL for CLI lease row": "cli*",
     "CLI lease golden harness": "cli",
     "CLI lease operator golden harness": "cli",
@@ -461,6 +462,23 @@ def check_executable_coverage(jobs):
     backup_proofs = parity["CLI differential harness"]["run"]
     assert '$env:PSEUDOLIFE_RUST_BINARY = $candidate' in backup_proofs
     assert "$env:PSEUDOLIFE_BACKUP_NATIVE_REQUIRED = '1'" in backup_proofs
+    # The updater transaction tests are split by test function into two
+    # files of about equal hosted Windows time, one per shard; each half
+    # runs in exactly one parity step, with the lane candidate, before the
+    # PostgreSQL step writes GITHUB_ENV (as the first half does in cli).
+    part2 = parity["CLI updater transaction harness part 2"]
+    require_command(commands(part2["run"]), ("python", "-m", "pytest"),
+                    ("rust/cli_harness/test_update_transactions_part2.py",), PYTEST_FILTERS)
+    assert "$env:PSEUDOLIFE_RUST_BINARY = $candidate" in part2["run"]
+    assert "rust/target/release" in part2["run"]
+    for half in ("rust/cli_harness/test_update_transactions.py",
+                 "rust/cli_harness/test_update_transactions_part2.py"):
+        holders = [name for name, step in parity.items()
+                   if any(half in words for words in commands(step.get("run", "")))]
+        assert len(holders) == 1, (half, holders)
+    names = [step.get("name") for step in jobs["parity-checks"]["steps"]]
+    assert (names.index("CLI updater transaction harness part 2")
+            < names.index("Prepare disposable PostgreSQL for CLI lease row"))
     require_command(commands(parity["Prepare disposable PostgreSQL for CLI lease row"]["run"]),
                     ("python", "rust/cli_harness/lease_ci.py"))
     background = commands(parity["Daemon background pruning golden"]["run"])
@@ -1694,6 +1712,14 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("CLI differential harness", "--row hook", ""),
     ("CLI differential harness", "rust/cli_harness/test_backup.py", ""),
     ("CLI differential harness", "rust/cli_harness/test_update_transactions.py", ""),
+    ("CLI differential harness", "rust/cli_harness/test_update_transactions.py",
+     "rust/cli_harness/test_update_transactions.py rust/cli_harness/test_update_transactions_part2.py"),
+    ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py", ""),
+    ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py",
+     "rust/cli_harness/test_update_transactions_part2.py rust/cli_harness/test_update_transactions.py"),
+    ("CLI updater transaction harness part 2", "$env:PSEUDOLIFE_RUST_BINARY = $candidate",
+     "$env:PSEUDOLIFE_RUST_BINARY = 'debug-only'"),
+    ("CLI updater transaction harness part 2", "rust/target/release", "rust/target/debug"),
     ("CLI differential harness", "rust/cli_harness/test_update_wrappers_native.py", ""),
     ("CLI differential harness", "--row update", ""),
     ("CLI differential harness", "$env:PSEUDOLIFE_RUST_BINARY = $candidate", "$env:PSEUDOLIFE_RUST_BINARY = 'debug-only'"),
@@ -1750,6 +1776,22 @@ def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new)
     step = next(s for s in changed["jobs"][job]["steps"] if s.get("name") == name)
     assert old in step["run"]
     step["run"] = step["run"].replace(old, new)
+    monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
+    with pytest.raises(AssertionError):
+        test_original_checks_remain_gated_on_the_expected_shards()
+
+
+@pytest.mark.parametrize("mutation", ["cli-shard", "after-postgres"])
+def test_updater_transaction_part_2_stays_in_cli_store_before_postgres(monkeypatch, mutation):
+    changed = copy.deepcopy(workflow())
+    steps = changed["jobs"]["parity-checks"]["steps"]
+    index = next(i for i, s in enumerate(steps) if s.get("name") == "CLI updater transaction harness part 2")
+    if mutation == "cli-shard":
+        steps[index]["if"] = "matrix.suite == 'cli'"
+    else:
+        step = steps.pop(index)
+        after = next(i for i, s in enumerate(steps) if s.get("name") == "Prepare disposable PostgreSQL for CLI lease row")
+        steps.insert(after + 1, step)
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
     with pytest.raises(AssertionError):
         test_original_checks_remain_gated_on_the_expected_shards()

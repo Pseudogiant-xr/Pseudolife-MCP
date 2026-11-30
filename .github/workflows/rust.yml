@@ -1160,9 +1160,12 @@ jobs:
         # against hosted's 2.5 s; the rest, the wrapper tests and the four
         # golden rows (1.9 min hosted) put it near 32 min. Hosted Windows
         # took 15.8 min that night, so it keeps 22 inside its 35-minute job.
-        # test_update_transactions.py is 12.9 of pytest's 13.9 hosted
-        # minutes (306 of 660 cases): next, split this step rather than
-        # raise it again.
+        # test_update_transactions.py was 12.9 of pytest's 13.9 hosted
+        # minutes (306 of 660 cases), and the step took 16.3 min on batch
+        # run 46272789572 (#2080), so the file was split by test function:
+        # the second half runs in cli-store ("CLI updater transaction
+        # harness part 2"). The limits stay until a batch measures the
+        # shorter step.
         timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 22 }}
         shell: pwsh
         run: |
@@ -1173,6 +1176,25 @@ jobs:
           python -m pytest -q -p no:cacheprovider rust/cli_harness/test_cli_harness.py rust/cli_harness/test_lease.py rust/cli_harness/test_bank.py rust/cli_harness/test_backup.py rust/cli_harness/test_update_transactions.py rust/cli_harness/test_update_wrappers_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-differential-harness.xml')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/cli_harness --row mail --row hook --row episode --row update --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-golden.json')
+          exit $LASTEXITCODE
+      # The second half of the updater transaction tests by test function,
+      # with the same candidate, serial run and runner as in cli (the shared
+      # fixture is rust/cli_harness/update_transactions_support.py). From the
+      # junit of batch runs 46272789572 and 46313166477: 6.8 and 8.8 min on
+      # windows-latest, 4.7 and 4.4 on ubuntu-latest (the first half: 6.5
+      # and 8.8, 4.4 and 4.1). 15 is about 1.7 times the slower; self-hosted
+      # Windows ran these cases at about 5.4 s against hosted's 2.5 s (job
+      # 131853441705), so 165 cases near 15 min there, and 25. It runs
+      # before the PostgreSQL step, which writes GITHUB_ENV, as in cli.
+      - name: CLI updater transaction harness part 2
+        if: matrix.suite == 'cli-store'
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        shell: pwsh
+        run: |
+          $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
+          $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
+          $env:PSEUDOLIFE_RUST_BINARY = $candidate
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_update_transactions_part2.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-update-transactions-part2.xml')
           exit $LASTEXITCODE
       - name: Prepare disposable PostgreSQL for CLI lease row
         # Every cli shard's daemon harnesses take their banks from it.

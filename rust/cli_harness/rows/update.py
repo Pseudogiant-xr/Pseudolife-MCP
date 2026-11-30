@@ -1,8 +1,9 @@
 """Native update's read-only and no-op leaves, with isolated Docker and HTTP.
 
-Transaction fault acceptance is in test_update_transactions.py: since the
-Python freeze its cases run the native CLI and assert the ordered mutation
-trace and recovery state the frozen Python updater's arm agreed with.
+Transaction fault acceptance is in test_update_transactions.py and
+test_update_transactions_part2.py: since the Python freeze their cases run
+the native CLI and assert the ordered mutation trace and recovery state the
+frozen Python updater's arm agreed with.
 The release-archive/schema probes extend the oracle's release preparation;
 they do not weaken its backup, rollback, health or client gates.
 """
@@ -57,7 +58,7 @@ def listener():
 
 
 def setup(arm):
-    from ..test_update_transactions import _program
+    from ..update_transactions_support import _program
     path = arm.home / "bin/docker"
     path.parent.mkdir()
     _program(path, 'import sys\nprint("{}" if any("Labels" in a for a in sys.argv) else "fixture-daemon")\n')

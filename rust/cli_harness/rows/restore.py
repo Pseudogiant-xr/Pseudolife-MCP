@@ -289,7 +289,7 @@ sys.exit(entry["exit"])
 
 
 def _install_docker(arm) -> None:
-    from ..test_update_transactions import _program  # noqa: PLC0415
+    from ..update_transactions_support import _program  # noqa: PLC0415
     path = arm.home / "bin" / "docker"
     path.parent.mkdir()
     _program(path, DOCKER_SCRIPT)
