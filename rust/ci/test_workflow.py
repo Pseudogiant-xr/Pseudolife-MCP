@@ -176,6 +176,7 @@ PARITY_CHECKS = {
     "Offline embedding golden and mutant row": "eval",
     "Offline W2-D search harness regressions": "eval",
     "CLI differential harness": "cli",
+    "CLI updater transaction harness part 2": "cli-store",
     "Prepare disposable PostgreSQL for CLI lease row": "cli*",
     "CLI lease golden harness": "cli",
     "CLI lease operator golden harness": "cli",
@@ -461,6 +462,33 @@ def check_executable_coverage(jobs):
     backup_proofs = parity["CLI differential harness"]["run"]
     assert '$env:PSEUDOLIFE_RUST_BINARY = $candidate' in backup_proofs
     assert "$env:PSEUDOLIFE_BACKUP_NATIVE_REQUIRED = '1'" in backup_proofs
+    # The updater transaction tests are split by test function into two
+    # files of about equal hosted Windows time, one per shard: every such
+    # file runs in exactly one parity step, part 2 with the lane candidate
+    # and after every other cli-store step, so neither half hides the
+    # other's failures.
+    part2 = parity["CLI updater transaction harness part 2"]
+    require_command(commands(part2["run"]), ("python", "-m", "pytest"),
+                    ("rust/cli_harness/test_update_transactions_part2.py",), PYTEST_FILTERS)
+    assert "$env:PSEUDOLIFE_RUST_BINARY = $candidate" in part2["run"]
+    assert "rust/target/release" in part2["run"]
+    halves = sorted(path.relative_to(ROOT).as_posix()
+                    for path in (ROOT / "rust/cli_harness").glob("test_update_transactions*.py"))
+    assert halves == ["rust/cli_harness/test_update_transactions.py",
+                      "rust/cli_harness/test_update_transactions_part2.py"]
+    for half in halves:
+        holders = [name for name, step in parity.items()
+                   if any(half in words for words in commands(step.get("run", "")))]
+        assert len(holders) == 1, (half, holders)
+    steps = jobs["parity-checks"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == "CLI updater transaction harness part 2")
+    assert not [step.get("name") for step in steps[at + 1:] if "cli-store" in str(step.get("if", ""))]
+    assert at < next(i for i, step in enumerate(steps) if step.get("name") == "Retain parity pytest reports")
+    # Its condition reads the shard's last shared setup step: one every
+    # shard runs after the self-hosted yield and disk checks, unconditionally.
+    setup = [i for i, step in enumerate(steps) if step.get("id") == "shard_setup"]
+    assert len(setup) == 1 and setup[0] < at
+    assert steps[setup[0]].get("name") == "Download harness candidate" and "if" not in steps[setup[0]]
     require_command(commands(parity["Prepare disposable PostgreSQL for CLI lease row"]["run"]),
                     ("python", "rust/cli_harness/lease_ci.py"))
     background = commands(parity["Daemon background pruning golden"]["run"])
@@ -795,6 +823,8 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                         f"matrix.suite == '{suite}'" if suite else None)
             if name in ("Daemon resident startup parity", "Daemon resident startup parity part 2"):
                 expected = "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
+            if name == "CLI updater transaction harness part 2":
+                expected = "${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
             if job == "rust":
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
@@ -1027,6 +1057,78 @@ def test_only_a_push_with_no_parity_pairs_left_skips_the_parity_checks(event, pa
     needs["parity-checks"]["result"] = "skipped"
     needs["rust"]["result"] = "skipped"
     assert run_verdict(needs, event).returncode == 1
+
+
+BUILD_JOBS = ("candidate", "candidate-harness", "fixtures")
+
+
+def test_the_artifact_builds_skip_only_on_scopes_builds_false():
+    # The one clause each build job gains; scope's `builds` comes from
+    # parity_scope.builds_needed, so an empty or failed scope still builds.
+    jobs = workflow()["jobs"]
+    for job_id in BUILD_JOBS:
+        assert jobs[job_id]["if"].endswith(" && needs.scope.outputs.builds != 'false' }}"), job_id
+        assert jobs[job_id]["if"].count("needs.scope.outputs.builds") == 1, job_id
+    # The parity jobs and the pool read the builds' results, so they skip
+    # with them; nothing else on a push needs them (a stress loop builds its
+    # own candidates in its stress-candidate jobs).
+    readers = {job_id for job_id, job in jobs.items()
+               if set(BUILD_JOBS) & set([job.get("needs")] if isinstance(job.get("needs"), str)
+                                        else job.get("needs", []))}
+    assert readers == {"parity-pool", "parity-checks", "parity-selfhosted", "parity", "parity-windows"}
+    for value, builds in (("false", False), ("true", True), ("", True)):
+        clause = github_expression("needs.scope.outputs.builds != 'false'",
+                                   {"needs.scope.outputs.builds": value})
+        assert clause == str(builds).lower(), value
+
+
+# Each case starts one pwsh: every value pair on a push, and the accepting
+# pair on every other event (the eval shard runs all of rust/ci).
+NO_BUILDS_CASES = ([("push", parity_any, builds) for parity_any in ("false", "true", "", None)
+                    for builds in ("false", "true", "", None)]
+                   + [(event, "false", "false") for event in ("pull_request", "merge_group", "schedule",
+                                                              "workflow_dispatch")])
+
+
+@pytest.mark.parametrize("event, parity_any, builds", NO_BUILDS_CASES)
+def test_only_a_push_with_no_pairs_and_no_builds_left_skips_the_candidate(event, parity_any, builds):
+    # A master push whose merged batch passed every pair and all six builds
+    # (parity_scope's builds=false, which needs parity_any=false) skips the
+    # candidate with parity-checks; the gate reports success, not a missing
+    # candidate.
+    needs = {name: {"result": "success"} for name in GATE_NEEDS}
+    needs["scope"]["outputs"] = {"parity_any": parity_any, "builds": builds}
+    needs["candidate"]["result"] = "skipped"
+    needs["parity-checks"]["result"] = "skipped"
+    accepted = event == "push" and parity_any == "false" and builds == "false"
+    executed = run_verdict(needs, event)
+    assert executed.returncode == (0 if accepted else 1), executed.stderr
+
+
+@pytest.mark.parametrize("change", ["candidate failure", "candidate cancelled", "rust skipped",
+                                    "parity-checks failure", "parity_any true"])
+def test_the_no_builds_skip_never_excuses_anything_else(change):
+    # The accepting push outputs, with one thing not as the skip leaves it.
+    needs = {name: {"result": "success"} for name in GATE_NEEDS}
+    needs["scope"]["outputs"] = {"parity_any": "false", "builds": "false"}
+    needs["candidate"]["result"] = "skipped"
+    needs["parity-checks"]["result"] = "skipped"
+    name, value = change.split()
+    if name == "parity_any":
+        # builds=false with pairs left (parity_scope never writes it, but the
+        # gate must not rely on that): parity-checks ran, the candidate did not.
+        needs["scope"]["outputs"]["parity_any"] = value
+        needs["parity-checks"]["result"] = "success"
+    else:
+        needs[name]["result"] = value
+    assert run_gate(needs, "push").returncode == 1
+
+
+def test_a_failed_scope_never_excuses_a_skipped_candidate():
+    needs = {name: {"result": "skipped"} for name in GATE_NEEDS}
+    needs["rust"]["result"] = "success"
+    needs["scope"] = {"result": "failure", "outputs": {"parity_any": "false", "builds": "false"}}
+    assert run_verdict(needs, "push").returncode == 1
 
 
 DOCS_ONLY_SKIP = {"scope": {"result": "success", "outputs": {"rust": "false"}},
@@ -1534,6 +1636,9 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
                                 "batch_passed": "${{ steps.batch.outputs.passed }}",
                                 "push_passed": "${{ steps.push.outputs.passed }}",
                                 "parity_any": "${{ steps.parity.outputs.parity_any }}",
+                                # parity_scope.builds_needed: false only on a push whose
+                                # batch passed every pair and all six builds.
+                                "builds": "${{ steps.parity.outputs.builds }}",
                                 # The Linux pool's exact-case batch ref (test_linux_pool_workflow.py).
                                 "integrate": "${{ steps.trusted.outputs.integrate }}"}
     checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")
@@ -1549,7 +1654,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     # on the same tree (ops/ci_batch_passed.py); a failed scope runs it.
     for name, mode, full in (("rust", "inputs.mode == 'ci'", ""),
                              ("candidate", "inputs.mode == 'ci'",
-                              " && needs.scope.outputs.full != 'false'"),
+                              " && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false'"),
                              ("daemon-image", "inputs.mode == 'ci'",
                               " && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), "
                               "'Rust daemon / disposable image')")):
@@ -1572,7 +1677,8 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
     assert jobs["fixtures"]["needs"] == "scope"
     assert jobs["candidate-harness"]["needs"] == "scope"
     assert jobs["candidate-harness"]["if"] == jobs["candidate"]["if"]
-    assert jobs["fixtures"]["if"] == gated % ("inputs.mode == 'ci'", " && needs.scope.outputs.full != 'false'")
+    assert jobs["fixtures"]["if"] == gated % ("inputs.mode == 'ci'", " && needs.scope.outputs.full != 'false'"
+                                                                    " && needs.scope.outputs.builds != 'false'")
     assert "rust" in jobs["parity"]["needs"]
     assert jobs["parity"]["needs"][0] == "scope"
 
@@ -1697,6 +1803,14 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("CLI differential harness", "--row hook", ""),
     ("CLI differential harness", "rust/cli_harness/test_backup.py", ""),
     ("CLI differential harness", "rust/cli_harness/test_update_transactions.py", ""),
+    ("CLI differential harness", "rust/cli_harness/test_update_transactions.py",
+     "rust/cli_harness/test_update_transactions.py rust/cli_harness/test_update_transactions_part2.py"),
+    ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py", ""),
+    ("CLI updater transaction harness part 2", "rust/cli_harness/test_update_transactions_part2.py",
+     "rust/cli_harness/test_update_transactions_part2.py rust/cli_harness/test_update_transactions.py"),
+    ("CLI updater transaction harness part 2", "$env:PSEUDOLIFE_RUST_BINARY = $candidate",
+     "$env:PSEUDOLIFE_RUST_BINARY = 'debug-only'"),
+    ("CLI updater transaction harness part 2", "rust/target/release", "rust/target/debug"),
     ("CLI differential harness", "rust/cli_harness/test_update_wrappers_native.py", ""),
     ("CLI differential harness", "--row update", ""),
     ("CLI differential harness", "$env:PSEUDOLIFE_RUST_BINARY = $candidate", "$env:PSEUDOLIFE_RUST_BINARY = 'debug-only'"),
@@ -1753,6 +1867,32 @@ def test_coverage_contract_rejects_reduced_commands(monkeypatch, name, old, new)
     step = next(s for s in changed["jobs"][job]["steps"] if s.get("name") == name)
     assert old in step["run"]
     step["run"] = step["run"].replace(old, new)
+    monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
+    with pytest.raises(AssertionError):
+        test_original_checks_remain_gated_on_the_expected_shards()
+
+
+@pytest.mark.parametrize("mutation", ["cli-shard", "skipped-after-a-failure", "runs-after-failed-setup",
+                                      "setup-id-moved", "before-store-steps", "after-junit-upload"])
+def test_updater_transaction_part_2_runs_last_in_cli_store(monkeypatch, mutation):
+    changed = copy.deepcopy(workflow())
+    steps = changed["jobs"]["parity-checks"]["steps"]
+    index = next(i for i, s in enumerate(steps) if s.get("name") == "CLI updater transaction harness part 2")
+    if mutation == "cli-shard":
+        steps[index]["if"] = steps[index]["if"].replace("'cli-store'", "'cli'")
+    elif mutation == "skipped-after-a-failure":
+        steps[index]["if"] = "${{ matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}"
+    elif mutation == "runs-after-failed-setup":
+        steps[index]["if"] = "${{ !cancelled() && matrix.suite == 'cli-store' }}"
+    elif mutation == "setup-id-moved":
+        setup = next(s for s in steps if s.get("id") == "shard_setup")
+        del setup["id"]
+        next(s for s in steps if s.get("name") == "Prepare disposable PostgreSQL for CLI lease row")["id"] = "shard_setup"
+    else:
+        step = steps.pop(index)
+        anchor = "Dream cursor golden harness" if mutation == "before-store-steps" else "Retain parity pytest reports"
+        at = next(i for i, s in enumerate(steps) if s.get("name") == anchor)
+        steps.insert(at if mutation == "before-store-steps" else at + 1, step)
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
     with pytest.raises(AssertionError):
         test_original_checks_remain_gated_on_the_expected_shards()

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "scope",
+  "before": "558063bc3a6d0bd7",
+  "fingerprint": "690678d14e188358",
+  "reason": "The batch step passes two --require-step arguments to ops/ci_batch_passed.py, which then also checks guards' step conclusions in the jobs listing it already reads; no new API call or step, so its measured minutes hold."
+}

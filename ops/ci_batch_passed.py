@@ -21,7 +21,13 @@ none, so the push runs everything as before:
 - the job, in that run's latest attempt, is listed once, completed with
   conclusion ``success``, on that head. ``skipped`` is not ``success``: a
   Rust-only batch skips ci.yml's Python lanes, and its master push still runs
-  them.
+  them;
+- a job named by ``--require-step JOB=STEP`` also ran each such step, listed
+  once in that job, with conclusion ``success``. ci.yml's ``guards`` passes on
+  a docs-only batch through its documentation step alone, while the master
+  push that merges it runs the tree-wide and Rust-reader steps instead
+  (rust/ci/docs_scope.py never takes a batch merge's push as docs-only), so
+  only a batch whose ``guards`` ran those steps stands in for them.
 
 Any API error, unexpected response or failed check names no job and prints one
 line saying why. The workflows decide what a name means (a job, or a parity
@@ -156,8 +162,27 @@ def _jobs(get: Get, repo: str, run: dict) -> list[dict]:
         page += 1
 
 
-def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str) -> tuple[list[str], str]:
-    """The job names that passed on the merged batch, sorted, and why."""
+def _ran_steps(job: dict, steps: tuple[str, ...]) -> bool:
+    """Whether each of ``steps`` is listed once in the job and succeeded (no
+    steps required: always)."""
+    if not steps:
+        return True
+    listed = job.get("steps")
+    if not isinstance(listed, list):
+        return False
+    listed = [step for step in listed if isinstance(step, dict)]
+    for name in steps:
+        matches = [step for step in listed if step.get("name") == name]
+        if len(matches) != 1 or matches[0].get("conclusion") != "success":
+            return False
+    return True
+
+
+def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str,
+           required_steps: dict[str, tuple[str, ...]] | None = None) -> tuple[list[str], str]:
+    """The job names that passed on the merged batch, sorted, and why.
+    ``required_steps`` maps a job name to steps it must also have passed."""
+    required_steps = required_steps or {}
     if event != "push" or ref != MASTER:
         return [], f"not a master push ({event} on {ref})"
     try:
@@ -175,7 +200,8 @@ def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str
     passed = sorted({job["name"] for job in jobs
                      if isinstance(job.get("name"), str) and counts[job["name"]] == 1
                      and job.get("status") == "completed" and job.get("conclusion") == "success"
-                     and job.get("head_sha") == head_sha})
+                     and job.get("head_sha") == head_sha
+                     and _ran_steps(job, required_steps.get(job["name"], ()))})
     where = (f"{pull['head']['ref']}, head {head_sha[:12]}, run {run['id']} attempt {run['run_attempt']}, "
              f"the tree of {sha[:12]}")
     if not passed:
@@ -187,9 +213,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workflow", required=True, help="this workflow's file, .github/workflows/<name>.yml")
     parser.add_argument("--github-output", required=True)
+    parser.add_argument("--require-step", action="append", default=[], metavar="JOB=STEP",
+                        help="count JOB as passed only if its step STEP succeeded too (repeatable)")
     options = parser.parse_args(argv)
     passed: list[str] = []
     try:
+        required: dict[str, tuple[str, ...]] = {}
+        for item in options.require_step:
+            job_name, separator, step_name = item.partition("=")
+            if not separator or not job_name or not step_name:
+                raise ValueError(f"--require-step {item!r} is not JOB=STEP")
+            required[job_name] = (*required.get(job_name, ()), step_name)
         env = os.environ
         token = env.get("GITHUB_TOKEN", "")
         if not token:
@@ -198,7 +232,8 @@ def main(argv: list[str] | None = None) -> int:
             get = github_get(token, env.get("GITHUB_API_URL") or "https://api.github.com")
             passed, reason = decide(get, repo=env.get("GITHUB_REPOSITORY", ""),
                                     event=env.get("GITHUB_EVENT_NAME", ""), ref=env.get("GITHUB_REF", ""),
-                                    sha=env.get("GITHUB_SHA", ""), workflow=options.workflow)
+                                    sha=env.get("GITHUB_SHA", ""), workflow=options.workflow,
+                                    required_steps=required)
     except Exception as error:  # noqa: BLE001 - any failure must run everything, never fail scope
         passed, reason = [], f"the check itself failed ({type(error).__name__}: {error})"
     if passed:

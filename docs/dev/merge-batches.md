@@ -116,7 +116,11 @@ Each change waits for hosted CI once, on its batch:
   skipped the Python lanes); a push whose lanes its batch had passed stays
   reusable. Meanwhile `guards`, which runs exactly on such a push, runs
   every test that reads a `rust/` file, with a throwaway PostgreSQL
-  (`tests/test_suite_classes.py` keeps that list complete). The
+  (`tests/test_suite_classes.py` keeps that list complete); when the batch
+  passed `guards` on the same tree, with its tree-wide and Rust-reader steps
+  run and passed (a docs-only batch runs only its documentation step, and
+  the push that merges it runs those two), the job still runs and succeeds
+  but skips its steps, so the nightly still sees it. The
   `test-lite-linux` lane, the whole suite on embedded PostgreSQL, left with
   the lite tier. The test files that exercised only the frozen package, and
   every run that selected them (`--include-frozen`, the weekly frozen
@@ -125,15 +129,18 @@ Each change waits for hosted CI once, on its batch:
   one line saying why: not exactly one merged `integrate/*` pull request
   into master with this commit as its merge commit, a different tree, the
   newest batch run not completed, or an API error. In `ci.yml` that covers
-  `lock-resolve`, `test`, the lite OS lanes and `frontend`. In `rust.yml` it
-  covers the disposable-image check and each parity pair (OS and suite);
-  when the batch passed every pair the push runs no parity shard (the scope
-  job's `parity_any` is false and the `Parity` gate accepts the skip).
-  The `Rust` job and the candidate, harness candidate and fixtures builds
-  always run, which also keeps master's Rust caches current for every pull
-  request. Until the Python freeze the `eval` and `judges` suites always ran
-  too, because they compared against an event-selected oracle; no suite
-  does now. A merge made
+  `lock-resolve`, `test`, the lite OS lanes, `frontend` and the steps of
+  `guards`. In `rust.yml` it covers the disposable-image check and each
+  parity pair (OS and suite); when the batch passed every pair the push
+  runs no parity shard (the scope job's `parity_any` is false and the
+  `Parity` gate accepts the skip), and when it also passed all six
+  candidate, harness candidate and fixtures builds the push builds none of
+  them (the scope job's `builds` is false and the gate accepts the skipped
+  candidate). The Rust jobs still run on master. Candidate, harness
+  candidate and fixtures builds run when a remaining check needs their
+  artifacts or batch proof is unavailable. Until the Python freeze the
+  `eval` and `judges` suites always ran too, because they compared against
+  an event-selected oracle; no suite does now. A merge made
   under the `merge-forward` skill's exceptions skips only what passed on
   the forwarded head itself; with no completed run there, its master push
   runs everything, which is the backstop that skill relies on.

@@ -3,9 +3,9 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "93aee60e28fd57d2",
+      "guards": "8cfca871e98fcb9d",
       "lock-resolve": "9202b1100550c092",
-      "scope": "558063bc3a6d0bd7",
+      "scope": "690678d14e188358",
       "test": "3b84579847f935d8",
       "test-lite-macos": "2bd3e8d8a830efae",
       "test-lite-windows": "7c512ef5420dcd73"
@@ -14,16 +14,16 @@
       "python-freeze": "966b18bec375a6a2"
     },
     "rust.yml": {
-      "candidate": "740f8e476b6a8454",
-      "candidate-harness": "a529abf5282ce028",
+      "candidate": "213619905edea09d",
+      "candidate-harness": "10010eb37de862fc",
       "daemon-image": "b022a9a62c0f4746",
-      "fixtures": "3bd3716aef34c45a",
-      "parity": "de052eb5add188d9",
-      "parity-checks": "7a88019e7049c8ed",
+      "fixtures": "17b3f6468b874a1d",
+      "parity": "c428e1b1e849620d",
+      "parity-checks": "0a08707aff3cc375",
       "parity-pool": "743ed0bdc6621552",
-      "parity-windows": "82f06d5508203d4b",
+      "parity-windows": "f2a5a7104f953158",
       "rust": "76942dd8a8a4d66c",
-      "scope": "f90255a5ebc73bc1"
+      "scope": "422e5cdc78a680ee"
     }
   }
 }
