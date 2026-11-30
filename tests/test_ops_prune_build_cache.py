@@ -42,11 +42,10 @@ PS1_SCRIPT = REPO / "ops" / "prune-build-cache.ps1"
 SH_SCRIPT = REPO / "ops" / "prune-build-cache.sh"
 UPDATE_PS1 = REPO / "ops" / "update.ps1"
 UPDATE_SH = REPO / "ops" / "update.sh"
-# Since pseudolife-mcp update (2026-09-29) the wrappers map their flags to
-# ops/update.py, and the deploy in pseudolife_memory.update_cli calls the
-# retention scripts; tests/test_update_cli.py proves the placement (cache
-# retention after the build, never on the unhealthy path) by execution.
-UPDATE_CLI = REPO / "pseudolife_memory" / "update_cli.py"
+# The wrappers map their flags to `pseudolife-mcp update`, whose checkout
+# deploy (the native updater under rust/shim/src/cli/update/) calls the
+# retention scripts.
+UPDATER = REPO / "rust" / "shim" / "src" / "cli" / "update"
 
 # Forbidden verbs. Any of these reaching the stub fails the run outright.
 #
@@ -558,16 +557,16 @@ def test_update_ps1_wires_cache_retention_in():
     assert "[switch]$NoCachePrune" in text
     assert '"--keep-cache-hours", "$KeepCacheHours"' in text
     assert 'if ($NoCachePrune) { $updateArgs += "--no-cache-prune" }' in text
-    deploy = UPDATE_CLI.read_text(encoding="utf-8")
-    assert "keep_cache_hours: int = 168" in deploy
-    assert '_checkout_script(checkout, "prune-build-cache")' in deploy
+    assert "keep_cache_hours: 168," in (UPDATER / "options.rs").read_text(encoding="utf-8")
+    assert 'checkout_script(repo, "prune-build-cache")' in (UPDATER / "backup.rs").read_text(
+        encoding="utf-8")
 
 
 def test_update_sh_wires_cache_retention_in():
     text = UPDATE_SH.read_text(encoding="utf-8")
     assert '--keep-cache-hours) args+=(--keep-cache-hours "$2")' in text
     assert "--no-cache-prune)   args+=(--no-cache-prune)" in text
-    assert "keep_cache_hours: int = 168" in UPDATE_CLI.read_text(encoding="utf-8")
+    assert "keep_cache_hours: 168," in (UPDATER / "options.rs").read_text(encoding="utf-8")
 
 
 def test_rollback_retention_still_runs_before_the_build():
@@ -580,12 +579,10 @@ def test_rollback_retention_still_runs_before_the_build():
     watches for the primitive's own `docker system df` — see the comment
     block there for why a `.index()` assertion could not prove it.
     """
-    import inspect
-
-    from pseudolife_memory import update_cli
-
-    deploy = inspect.getsource(update_cli.Update.deploy_checkout)
+    release = (UPDATER / "release.rs").read_text(encoding="utf-8")
+    start = release.index("pub fn deploy_checkout(")
+    deploy = release[start:release.index("\n    }\n", start)]
     assert deploy.index("self.prune_rollbacks(") < deploy.index('"--build"'), \
         "rollback retention still belongs before the build"
-    assert deploy.index("self.wait_health()") < deploy.index("self.prune_cache("), \
+    assert deploy.index(".wait_plain_health(") < deploy.index("self.prune_cache("), \
         "cache retention belongs after the daemon is healthy"

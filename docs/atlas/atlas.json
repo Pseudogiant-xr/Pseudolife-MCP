@@ -1363,7 +1363,8 @@
    "p": "pyproject.toml",
    "d": [
     "Console script pseudolife-mcp = pseudolife_memory.cli:main",
-    "Wheel ships the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)"
+    "Wheel ships the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)",
+    "Frozen at 0.27.0, the last wheel: no release publishes to PyPI"
    ]
   },
   {
@@ -1376,7 +1377,8 @@
    "p": "server.json",
    "d": [
     "io.github.Pseudogiant-xr/pseudolife-mcp (namespace is case-sensitive)",
-    "Resolves to the PyPI package, stdio transport; version must match pyproject"
+    "Resolves to the PyPI package, stdio transport",
+    "Listing frozen at 0.27.0: no release publishes it, and no release check reads its version"
    ]
   },
   {
@@ -1411,12 +1413,12 @@
    "x": 1760,
    "y": 440,
    "t": "release.yml",
-   "s": "native archives · PyPI · GHCR · MCP registry",
+   "s": "native archives · approval · GHCR · readiness marker",
    "p": ".github/workflows/release.yml",
    "d": [
-    "The guards match the tag to pyproject, both server.json versions and both native crate versions before build. PyPI uses OIDC and a human-approved environment.",
-    "The native asset build can attach the archives, Compose bundle and SHA256SUMS even if the independent wheel build fails. PyPI publish requires both paths to succeed.",
-    "After PyPI: the PostgreSQL image goes to GHCR (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. Both image jobs must succeed before RELEASE-READY.json is attached. The registry job publishes server.json through OIDC."
+    "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml and server.json stay at 0.27.0 and are not checked).",
+    "The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
+    "After the approval: the PostgreSQL image goes to GHCR (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
    ]
   },
   {
@@ -1429,7 +1431,7 @@
    "p": "rust/ci/release_assets.py",
    "d": [
     "pseudolife-mcp-<ver>-<target>.tar.gz (.zip on Windows) for x86_64 and aarch64 Linux (glibc), x86_64 and aarch64 macOS, x86_64 Windows, each holding the one native binary; pseudolife-compose-<ver>.tar.gz; SHA256SUMS over all six",
-    "The GitHub release carries these before PyPI publishes. The update bridge and native installer verify the downloaded archive with SHA256SUMS. Native discovery requires the full asset set and RELEASE-READY.json."
+    "The GitHub release carries these before the release approval is asked for. The update bridge and native installer verify the downloaded archive with SHA256SUMS. Native discovery requires the full asset set and RELEASE-READY.json."
    ]
   },
   {
@@ -1721,7 +1723,7 @@
   {
    "f": "relN",
    "t": "nativeassets",
-   "l": "attach before PyPI",
+   "l": "attach before approval",
    "k": "deploy"
   },
   {
@@ -2349,12 +2351,6 @@
    "k": "control"
   },
   {
-   "f": "relN",
-   "t": "pypi",
-   "l": "OIDC publish",
-   "k": "deploy"
-  },
-  {
    "f": "shim",
    "t": "adapter",
    "l": "attaches by default when the daemon serves the shim's bearer the board (PSEUDOLIFE_AGENT_COORDINATION=0 opts out) · wake only with PSEUDOLIFE_AGENT_WAKE",
@@ -2395,12 +2391,6 @@
    "t": "pgstorage",
    "l": "coordination_agents / messages / events / leases · _txn()",
    "k": "data"
-  },
-  {
-   "f": "relN",
-   "t": "registry",
-   "l": "publish (OIDC)",
-   "k": "deploy"
   },
   {
    "f": "update",

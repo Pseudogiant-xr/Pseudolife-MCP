@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "0a08707aff3cc375",
+  "fingerprint": "d40612b599e68410",
+  "reason": "W154: rust/ci/parity_scope.py changes one comment only (it named the deleted tests/test_transfer_cli.py); the scope logic, selections and steps are unchanged"
+}

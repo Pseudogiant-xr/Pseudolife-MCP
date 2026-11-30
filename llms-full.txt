@@ -1015,7 +1015,7 @@ so a crash can't wipe the bank. The single writer is enforced: the daemon
 holds a Postgres advisory-lock *writer lease* on its bank. A second daemon,
 or a script or eval that opens the live bank through the service, refuses
 to start and names the process that holds it. Stop the daemon before
-offline maintenance such as `ops/dedup_cortex.py`. If the bank fails to
+any offline maintenance that opens the bank. If the bank fails to
 load at startup, the daemon serves nothing rather than a partly loaded
 bank, and `/health` reports `degraded` with the reason until a retry
 succeeds. On top of the associative store sit the
@@ -1342,8 +1342,7 @@ ahead of its instructions; and `pseudolife-mcp doctor` reports
 >
 > - **A bank older than 0.11.0 (schema v25)**: every embedding column moved
 >   from `vector(384)` to `vector(1024)`, so the daemon refuses to start
->   rather than half-migrate. Re-embed offline with
->   `ops/migrate_embeddings.py` —
+>   rather than half-migrate. Re-embed it offline with the v0.23.1 release —
 >   [the v25 migration runbook](docs/runbooks/embedding-v25-migration.md).
 > - **A Docker-tier bank created before 2026-08-14 (PostgreSQL 16 → 18)**:
 >   a Postgres major bump cannot reuse the old data volume. Run
@@ -2102,10 +2101,10 @@ slots](#set-valued-slots)), retrievable out of the context window.
   port / version / host / branch / default timeout / … — plus
   `my <attr> is <value>`, `<Entity>'s <attr> is <value>`,
   `the <attr> of <entity> is <value>`, and single-line
-  `<entity> <attr>: <value>`.) A one-time `ops/dedup_cortex.py`
-  (dry-run-first, reversible; run it with the daemon stopped, since it
-  opens the bank as its writer) collapses sibling slots left by past
-  auto-promotes.
+  `<entity> <attr>: <value>`.) A one-time
+  [`ops/dedup_cortex.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/dedup_cortex.py) (in the v0.23.1 release;
+  dry-run-first, reversible, run with the daemon stopped) collapsed sibling
+  slots left by past auto-promotes.
 - **Documented vs enacted.** A fact stated by a *document* you shared (a
   spec, policy, protocol, runbook) is captured under that document's
   subject, distinct from a fact about what was actually done — the rule and
@@ -3033,8 +3032,9 @@ freshness flags, which is what a caller acts on. The REST/Console reads
 > `pseudolife` schema that shadowed the real `public` bank. AGE has since
 > been removed entirely — edges live in the relational `edges` table (the
 > source of truth), so the collision can no longer recur.
-> `ops/migrate_drop_age.py` drops the AGE graph + extension from an
-> existing bank (back up first), and every connection still pins
+> [`ops/migrate_drop_age.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/migrate_drop_age.py) (in the v0.23.1
+> release) drops the AGE graph + extension from an existing bank (back up
+> first), and every connection still pins
 > `search_path` to `public` (asserted on startup).
 > `ops/retire_by_writer.py` supersedes a rogue writer's rows in one shot.
 
@@ -9318,7 +9318,7 @@ The daemon owns its bank alone. It holds a Postgres advisory-lock *writer
 lease* for as long as it runs. A second daemon, a stdio-embedded server, or
 a maintenance script or eval that opens the same bank through the service
 refuses to start, and names the process that holds it. Stop the daemon for
-offline maintenance such as `ops/dedup_cortex.py`. If the daemon loses its
+any offline maintenance that opens the bank. If the daemon loses its
 database session and another lease-holding writer used the bank
 meanwhile, the daemon re-reads the bank before it serves or saves
 anything. If loading the bank fails
@@ -10842,10 +10842,9 @@ The current Postgres meta version is **v59**; migrations are additive
 banks auto-migrate into Postgres. The one exception is v25 itself: a
 vector *dimension* change on an existing column is not additive, so
 `ensure_schema` refuses to start against a bank still dimensioned at
-v24 or earlier instead of attempting an in-place ALTER — run the
-human-gated `ops/migrate_embeddings.py` first. Full step-by-step operator
-procedure (backup, stop, dry-run, apply, deploy, verify, rollback):
-[the v25 migration runbook](../runbooks/embedding-v25-migration.md).
+v24 or earlier instead of attempting an in-place ALTER — re-embed it
+first with the v0.23.1 release's human-gated `ops/migrate_embeddings.py`, as
+[the v25 migration runbook](../runbooks/embedding-v25-migration.md) says.
 A daemon also refuses to start against a bank stamped by a newer build
 (or with a stamp that is not a positive integer) and leaves the stamp as
 it is, so rolling back to an older release after an upgrade that moved
@@ -15008,7 +15007,7 @@ Sign in as the agent account (or `runas /user:<agent> pwsh`) and check:
 | `net user <agent>` | local group memberships: `Users` only |
 | `pseudolife-mcp board-audit stats` (or any operator command that opens the bank) | fails: no database URL, and no owner password to make one |
 | `$env:PGPASSWORD = (Select-String '^PSEUDOLIFE_TEST_PG_PASSWORD=(.*)' ~\.pseudolife-mcp\test-pg.env).Matches[0].Groups[1].Value; python -c "import psycopg; psycopg.connect('host=127.0.0.1 port=5433 user=pseudolife_test dbname=pseudolife_memory')"; Remove-Item Env:PGPASSWORD` (the password goes from the file to libpq, never onto a command line) | `permission denied for database "pseudolife_memory"` |
-| `python -m pytest tests/test_trace_invalidations_storage.py -q` in its checkout | passes, with no "as the bank owner" note |
+| `python -m pytest tests/test_pg_conn_reset_files.py -q` in its checkout | passes, with no "as the bank owner" note |
 | `pwsh ops/wsl-suite.ps1` (a full suite, in WSL) | passes |
 | `pseudolife-mcp maintainer list` | fails: no database URL, and no owner password to make one |
 

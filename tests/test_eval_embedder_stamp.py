@@ -65,27 +65,6 @@ def test_describe_is_none_when_describe_raises(capsys):
     assert "boom" in capsys.readouterr().err
 
 
-def test_describe_reads_the_attribute_the_real_service_holds(tmp_path):
-    """The duck-typed ``_embedder`` read is coupled to MemoryService's own
-    attribute name; a rename there would silently stamp every run None."""
-    from pseudolife_memory.service import MemoryService
-
-    svc = MemoryService(data_dir=str(tmp_path))
-    assert embedder_stamp.describe(svc) is None          # lazy, not built
-    svc._embedder = _Pipeline(BF16)                       # noqa: SLF001
-    assert embedder_stamp.describe(svc) == BF16
-
-
-def test_describe_reads_the_real_pipeline_contract():
-    """``EmbeddingPipeline.describe`` is what every stamp copies; pin its
-    keys so a change there is a visible decision, not a silent drift."""
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-
-    pipe = EmbeddingPipeline.__new__(EmbeddingPipeline)
-    pipe.backend, pipe._device, pipe.dtype = "torch", "cpu", "bf16"
-    assert embedder_stamp.describe(pipe) == BF16
-
-
 # ── per-stage row stamps ──────────────────────────────────────────────────
 def test_stamp_row_records_the_stage_and_keeps_earlier_stages():
     row = {"question_id": "q1"}

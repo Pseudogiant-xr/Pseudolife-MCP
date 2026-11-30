@@ -17,7 +17,7 @@ developer's terminal, a CI runner), whose children share that console and
 open no window anyway. Without a console a parent can send no console
 control event to its children, so nothing a test did there is lost.
 Elsewhere it does nothing. ``tests/conftest.py`` and ``rust/conftest.py``
-call it; ``tests/helpers.py`` already started its daemons this way.
+call it.
 """
 
 from __future__ import annotations

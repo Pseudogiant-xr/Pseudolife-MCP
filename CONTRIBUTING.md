@@ -324,8 +324,9 @@ ships two things instead:
 
 - a **startup refusal** that detects the mismatch before startup writes, as the dimension guard in `rust/daemon/src/storage/schema.rs` does for a bank created before the v25 embedding-dimension change
 - a **human-gated script under `ops/`** that does the real migration offline —
-  backup first, daemon stopped (`ops/migrate_embeddings.py` re-embeds every
-  row before moving the columns).
+  backup first, daemon stopped (the v25 change's
+  [`ops/migrate_embeddings.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/migrate_embeddings.py), kept at the
+  v0.23.1 tag, re-embeds every row before moving the columns).
 
 Never a silent half-migration at boot.
 

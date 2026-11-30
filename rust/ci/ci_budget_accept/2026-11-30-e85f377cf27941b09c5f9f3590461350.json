@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "2bd3e8d8a830efae",
+  "fingerprint": "5ddbf983d1686f13",
+  "reason": "W154: removal only; drops the deleted frozen-package test files (conductor_watch, wait_mail_cli, embedded_pg, tunnel_cli, update_bridge, move_cli picks) from the macOS hook and installer step; nothing added"
+}

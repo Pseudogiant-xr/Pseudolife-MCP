@@ -5,8 +5,6 @@ the self-check that runs under PSEUDOLIFE_TEST_EMBEDDER=real, load a model."""
 from __future__ import annotations
 
 import itertools
-import os
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,11 +15,6 @@ from tests.fake_embedder import FakeSentenceTransformer, is_known
 
 QWEN = "Qwen/Qwen3-Embedding-0.6B"
 MINILM = "all-MiniLM-L6-v2"
-# Tests that pin the default (fake) kind cannot hold when the whole run is
-# asked for the real weights (the CI `test` lane).
-default_mode_only = pytest.mark.skipif(
-    os.environ.get(suite.EMBEDDER_ENV) == "real",
-    reason="pins the default fake mode; this run uses the real weights")
 QUERY_PREFIX = (
     "Instruct: Given a web search query, retrieve relevant passages that "
     "answer the query\nQuery:"
@@ -88,13 +81,6 @@ def test_the_stripped_instruction_is_the_rust_daemons_default():
     assert fake_embedder._QUERY_PREFIX == rust_default
 
 
-def test_temporary_frozen_package_query_prefix_comparison():
-    """Migration bridge only: DELETE this test when the package is retired."""
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    assert fake_embedder._QUERY_PREFIX == EmbeddingConfig().query_prefix
-
-
 def test_unnormalised_output_is_not_unit_length():
     raw = FakeSentenceTransformer(QWEN).encode(["a longer sentence here"])
     assert abs(float(np.linalg.norm(raw)) - 1.0) > 1e-3
@@ -124,43 +110,10 @@ def test_an_unknown_embedder_mode_is_refused(value):
         suite.embedder_mode({suite.EMBEDDER_ENV: value})
 
 
-@pytest.mark.skipif(os.environ.get(suite.EMBEDDER_ENV) != "real",
-                    reason="proves the real-weights override; the default runs the fake")
-def test_the_real_override_gives_an_unmarked_test_the_weights():
-    """The all-real CI lane checks itself: an unmarked test must get the
-    real model when PSEUDOLIFE_TEST_EMBEDDER=real."""
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    pipeline = EmbeddingPipeline(EmbeddingConfig(device="cpu"))
-    assert not getattr(pipeline.model, "is_fake", False)
-
-
 def test_a_real_model_test_gets_the_real_weights(monkeypatch):
     monkeypatch.delenv(suite.EMBEDDER_ENV, raising=False)
     monkeypatch.setattr(suite, "_real_model_test", True)
     assert not suite._use_fake_embedder((QWEN,), {"device": "cpu"})
-
-
-@default_mode_only
-def test_an_unmarked_test_embeds_through_the_fake():
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    pipeline = EmbeddingPipeline(EmbeddingConfig(device="cpu"))
-    assert getattr(pipeline.model, "is_fake", False)
-    assert pipeline.embedding_dim == 1024
-
-
-@pytest.mark.real_model
-def test_a_marked_test_embeds_through_the_real_weights():
-    """End to end through conftest's setup hook and shared loader (this one
-    does load the model, once per process, like every real_model test)."""
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    pipeline = EmbeddingPipeline(EmbeddingConfig(device="cpu"))
-    assert not getattr(pipeline.model, "is_fake", False)
 
 
 def test_a_real_model_test_embedding_through_the_fake_fails_loudly(monkeypatch):
@@ -168,82 +121,3 @@ def test_a_real_model_test_embedding_through_the_fake_fails_loudly(monkeypatch):
     monkeypatch.setattr(suite, "_real_model_test", True)
     with pytest.raises(RuntimeError, match="real_model test is embedding"):
         model.encode(["x"])
-
-
-@default_mode_only
-def test_a_cached_fake_vector_cannot_slip_past_the_guard(monkeypatch):
-    """The pipeline's LRU answers repeats without calling the model, so the
-    guard sits on the pipeline, not only on the fake's own encode."""
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    pipeline = EmbeddingPipeline(EmbeddingConfig(device="cpu"))
-    pipeline.encode(["cached text"])
-    monkeypatch.setattr(suite, "_real_model_test", True)
-    with pytest.raises(RuntimeError, match="real_model test is embedding"):
-        pipeline.encode(["cached text"])
-
-
-@pytest.mark.parametrize("holds_fake, test_is_real, rebuilt", [
-    (True, True, True),
-    (False, False, True),
-    (True, False, False),
-    (False, True, False),
-])
-def test_pristine_service_rebuilds_the_pipeline_only_on_a_mode_change(
-        monkeypatch, holds_fake, test_is_real, rebuilt):
-    from pseudolife_memory.memory import embedding
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    built = []
-    monkeypatch.setattr(embedding, "EmbeddingPipeline",
-                        lambda config: built.append(config) or "new pipeline")
-    monkeypatch.delenv(suite.EMBEDDER_ENV, raising=False)
-    monkeypatch.setattr(suite, "_real_model_test", test_is_real)
-    held = SimpleNamespace(model=SimpleNamespace(is_fake=holds_fake))
-    svc = SimpleNamespace(config=SimpleNamespace(embedding=EmbeddingConfig()),
-                          _embedder=held)
-
-    suite._match_embedder_to_test(svc)
-
-    assert (svc._embedder == "new pipeline") is rebuilt
-    assert len(built) == int(rebuilt)
-
-
-def test_pristine_service_leaves_a_real_onnx_pipeline_alone(monkeypatch):
-    """ONNX models are never faked, so a rebuild could not change the kind.
-    The check reads the backend in use: the MCP defaults configure "onnx",
-    and a config whose ONNX load fell back to torch must still be matched."""
-    from pseudolife_memory.memory import embedding
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    built = []
-    monkeypatch.setattr(embedding, "EmbeddingPipeline",
-                        lambda config: built.append(config) or "new pipeline")
-    monkeypatch.delenv(suite.EMBEDDER_ENV, raising=False)
-    monkeypatch.setattr(suite, "_real_model_test", False)
-    config = EmbeddingConfig(backend="onnx")
-    onnx = SimpleNamespace(backend="onnx", model=SimpleNamespace(is_fake=False))
-    fell_back = SimpleNamespace(backend="torch", model=SimpleNamespace(is_fake=False))
-
-    svc = SimpleNamespace(config=SimpleNamespace(embedding=config), _embedder=onnx)
-    suite._match_embedder_to_test(svc)
-    assert svc._embedder is onnx and built == []
-
-    svc = SimpleNamespace(config=SimpleNamespace(embedding=config), _embedder=fell_back)
-    suite._match_embedder_to_test(svc)
-    assert svc._embedder == "new pipeline"
-
-
-# The pair below shares conftest's module-scoped service. Run in file order
-# (the whole module), the first builds it under the fake and the second
-# proves pristine_service swaps it to the real weights; selected alone, the
-# second still passes but no longer exercises the swap.
-@default_mode_only
-def test_pristine_service_starts_on_the_fake(pristine_service):
-    assert getattr(pristine_service._embedder.model, "is_fake", False)  # noqa: SLF001
-
-
-@pytest.mark.real_model
-def test_pristine_service_switches_to_real_weights_for_a_marked_test(pristine_service):
-    assert not getattr(pristine_service._embedder.model, "is_fake", False)  # noqa: SLF001
