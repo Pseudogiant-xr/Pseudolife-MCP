@@ -5,7 +5,7 @@
 # Bash port of ops/update.ps1 for Linux/macOS hosts.
 #
 #   ops/update.sh                  # backup -> tag rollback -> daemon-only rebuild -> health
-#   ops/update.sh --native         # use the installed native updater explicitly
+#   ops/update.sh --native         # accepted, changes nothing (always native)
 #   ops/update.sh --tag pre-x      # name the rollback image tag suffix
 #   ops/update.sh --no-backup      # skip the pg_dump (NOT recommended)
 #   ops/update.sh --keep-rollbacks 5  # rollback tags to retain (default 2)
@@ -26,10 +26,11 @@
 #
 # HEALTH_RETRIES / HEALTH_DELAY_MS (environment) size the health wait.
 #
-# The deploy itself is pseudolife_memory/update_cli.py — the same code
-# `pseudolife-mcp update` runs from an installed package with no checkout.
-# This script only maps its flags and runs that code from THIS checkout
-# (ops/update.py puts the checkout ahead of any installed package). It
+# The deploy itself is the installed native client's
+# `pseudolife-mcp update --checkout <this checkout>` (checkout mode); this
+# script only maps its flags. The Python updater is retired (maintainer
+# ruling, 1 December 2026): without a native client that runs checkout
+# deploys the script refuses, naming ops/install.sh, and changes nothing. It
 # rebuilds + recreates ONLY the daemon container (`--no-deps`), so Postgres
 # and the extractor are never touched; the bank lives in EXTERNAL volumes
 # and nothing here ever runs `down -v`. Run after `git pull`; local edits
@@ -46,11 +47,10 @@ step() {
 }
 
 args=(--checkout "$repo" --health-retries "${HEALTH_RETRIES:-30}" --health-delay-ms "${HEALTH_DELAY_MS:-1500}")
-native_update="${PSEUDOLIFE_NATIVE_UPDATE:-0}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --native)         native_update=1; shift ;;
+        --native)         shift ;;  # the only updater; kept so older commands still run
         --tag)            args+=(--rollback-tag "$2"); shift 2 ;;
         --engine)         args+=(--engine "$2"); shift 2 ;;
         --shadow)         args+=(--shadow); shift ;;
@@ -69,34 +69,19 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Explicit native selection skips Python entirely and never falls back.
+# The installed native client runs the deploy. An installed runtime alone
+# does not prove it implements checkout deploys, so it must answer the
+# capability line first.
 native_cli="${PSEUDOLIFE_NATIVE_CLI:-${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-$HOME/.local/share}/pseudolife-mcp/bin/pseudolife-mcp}}"
-python_cmd=""
-if [ "$native_update" = 1 ]; then
-    if [ ! -f "$native_cli" ] || [ ! -x "$native_cli" ]; then
-        echo "native update CLI is missing; install the native runtime or set PSEUDOLIFE_NATIVE_CLI to its binary; nothing was changed" >&2
-        exit 2
-    fi
-else
-    for candidate in python3 python; do
-        if command -v "$candidate" >/dev/null 2>&1 &&
-            "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-            python_cmd="$candidate"; break
-        fi
-    done
-    if [ -z "$python_cmd" ]; then
-        # Runtime installation alone does not prove that update is implemented.
-        native_help='pseudolife-mcp native-update-v1'
-        if [ -f "$native_cli" ] && [ -x "$native_cli" ] &&
-            help_output="$("$native_cli" update --native-capability 2>/dev/null)" &&
-            [ "${help_output%$'\r'}" = "$native_help" ]; then
-            native_update=1
-            echo "No Python >= 3.10 on PATH; using the verified native update CLI." >&2
-        else
-            echo "No Python >= 3.10 or verified native update CLI is available; install the native runtime or install Python >= 3.10 and the pseudolife-mcp package, then re-run; nothing was changed" >&2
-            exit 1
-        fi
-    fi
+if [ ! -f "$native_cli" ] || [ ! -x "$native_cli" ]; then
+    echo "The native pseudolife-mcp client, which runs checkout deploys, is not installed at $native_cli: run ops/install.sh, or set PSEUDOLIFE_NATIVE_CLI to it. Nothing was changed." >&2
+    exit 1
+fi
+native_help='pseudolife-mcp native-update-v1'
+if ! help_output="$("$native_cli" update --native-capability 2>/dev/null)" ||
+    [ "${help_output%$'\r'}" != "$native_help" ]; then
+    echo "The native pseudolife-mcp client at $native_cli does not run checkout deploys (it does not answer update --native-capability with $native_help): rerun ops/install.sh to update it, or set PSEUDOLIFE_NATIVE_CLI to one that does. Nothing was changed." >&2
+    exit 1
 fi
 
 env_file="$repo/ops/.env"
@@ -121,7 +106,4 @@ normalize_env_line_endings() {  # $1 = env file; says so when it rewrote it
 }
 normalize_env_line_endings "$env_file"
 # <<< env line endings <<<
-if [ "$native_update" = 1 ]; then
-    exec "$native_cli" update "${args[@]}"
-fi
-exec "$python_cmd" "$repo/ops/update.py" "${args[@]}"
+exec "$native_cli" update "${args[@]}"
