@@ -27,7 +27,9 @@ from threading import Thread
 
 import pytest
 
-from tests.test_codex_hooks import ROOT, bash_exe, isolated_env, pwsh_run
+from tests.hook_helpers import (ROOT, bash_exe, isolated_env, pwsh_run,
+                                write_token_file as _write_token_file)
+from tests.rust_consts import int_const, str_const
 
 HOOK = ROOT / "plugin/hooks/stop-wake.sh"
 SESSION = "fixture-session"
@@ -327,7 +329,9 @@ def test_the_watcher_outlasts_any_conductor_lease_granted_after_the_last_turn():
     Code takes the timeout as is (``timeout * 1000`` ms, no ceiling, read in
     the 2.1.286 and 2.1.287 bundles) into a Node timer, which fires at once
     above 2**31 - 1 ms: past that the watcher would be killed on arrival."""
-    from pseudolife_memory.storage.coordination import DELEGATION_MAX
+    # The longest delegation the maintainer can grant (the daemon's
+    # rust/daemon/src/maintainer_ops.rs).
+    DELEGATION_MAX = int_const("DELEGATION_MAX", ROOT / "rust" / "daemon" / "src" / "maintainer_ops.rs")
     hook = _stop_hook()
     assert _constant("MAX_WAIT") >= 2 * DELEGATION_MAX - 60
     assert hook["timeout"] * 1000 <= 2**31 - 1
@@ -974,8 +978,9 @@ GATE_MESSAGE = ("Before ending: update your board status with why you stopped an
 
 
 def test_the_served_park_gate_prompt_names_the_followup_distinction():
-    from pseudolife_memory.coordination import PARK_GATE_MESSAGE
-    assert PARK_GATE_MESSAGE == GATE_MESSAGE
+    # The text the daemon serves for the park gate (rust/daemon/src/board/http.rs).
+    served = str_const("PARK_GATE_MESSAGE", ROOT / "rust" / "daemon" / "src" / "board" / "http.rs")
+    assert served == GATE_MESSAGE
 
 
 def test_the_hooks_own_park_prompt_matches_the_served_one():
@@ -987,19 +992,15 @@ def test_the_hooks_own_park_prompt_matches_the_served_one():
     assert default is not None and default.group(1) == GATE_MESSAGE
 
 
-@pytest.mark.parametrize("surface", ["checkin_sentence", "configuration", "stop_hook_quote"])
+@pytest.mark.parametrize("surface", ["configuration", "stop_hook_quote"])
 def test_the_park_guidance_keeps_done_distinct_from_followup(surface):
-    from pseudolife_memory.coordination import PARK_CHECKIN_SENTENCE
-    if surface == "checkin_sentence":
-        text = PARK_CHECKIN_SENTENCE
+    text = (ROOT / "docs/guide/configuration.md").read_text(encoding="utf-8")
+    if surface == "configuration":
+        text = text.split("### Park records and the wake decision", 1)[1]
+        text = text.split("An omitted field stays", 1)[0]
     else:
-        text = (ROOT / "docs/guide/configuration.md").read_text(encoding="utf-8")
-        if surface == "configuration":
-            text = text.split("### Park records and the wake decision", 1)[1]
-            text = text.split("An omitted field stays", 1)[0]
-        else:
-            text = text.split("### Waking an idle Claude Code session: the Stop hook", 1)[1]
-            text = text.split("park_resume=...)", 1)[1].split('" as the wake text', 1)[0]
+        text = text.split("### Waking an idle Claude Code session: the Stop hook", 1)[1]
+        text = text.split("park_resume=...)", 1)[1].split('" as the wake text', 1)[0]
     guidance = GATE_MESSAGE.split(")", 1)[1].split(" A park records intent;", 1)[0].strip(". ")
     assert guidance in " ".join(text.replace("`", "").split())
 
@@ -1197,7 +1198,6 @@ def test_the_gate_reads_a_private_token_file(tmp_path):
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL contract")
 @pytest.mark.parametrize("private", [True, False])
 def test_windows_gate_validates_the_installer_token_file(tmp_path, private):
-    from pseudolife_memory.credentials import _write_token_file
     token_file = tmp_path / "token ' with spaces"
     if private:
         _write_token_file(token_file, "file-token")
@@ -1222,7 +1222,8 @@ def test_windows_gate_validates_the_installer_token_file(tmp_path, private):
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL contract")
 @pytest.mark.parametrize("guard", ["owner", "protected", "shared", "links", "size", "empty"])
 def test_windows_private_file_guards_are_load_bearing(tmp_path, guard):
-    from pseudolife_memory.credentials import _secure_windows_file, _write_token_file
+    from rust.harness_support._windows_fixture_acl import (
+        secure_windows_file as _secure_windows_file)
     directory = tmp_path / "private"
     directory.mkdir()
     _secure_windows_file(directory)
@@ -1289,7 +1290,6 @@ def test_windows_acl_blocks_are_byte_identical():
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL contract")
 def test_windows_gate_records_a_rejected_junction_token_without_a_request(tmp_path):
-    from pseudolife_memory.credentials import _write_token_file
     directory = tmp_path / "private"
     directory.mkdir()
     _write_token_file(directory / "token", "fixture-token")
@@ -1322,7 +1322,6 @@ def test_windows_gate_records_a_rejected_junction_token_without_a_request(tmp_pa
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL contract")
 @pytest.mark.parametrize("unsafe", ["junction", "missing-validator"])
 def test_windows_private_file_fails_closed(tmp_path, unsafe):
-    from pseudolife_memory.credentials import _write_token_file
     directory = tmp_path / "private"
     directory.mkdir()
     token_file = directory / "token"
@@ -1359,7 +1358,7 @@ def test_windows_private_file_fails_closed(tmp_path, unsafe):
 def test_the_prompt_hook_stamps_the_turn_start(tmp_path):
     """The gate's ``since`` is when the turn began, which only the prompt
     hook knows; it leaves the stamp beside the digest."""
-    from tests.test_codex_hooks import bash_run
+    from tests.hook_helpers import bash_run
     _digest(tmp_path, 3, "", ring=False)
     env = _env(tmp_path)
     before = int(time.time())
@@ -1688,7 +1687,7 @@ def test_the_gate_ledger_counts_the_message_in_utf8_bytes(tmp_path, client):
 
 
 def _managed_connection(tmp_path, url, token_file):
-    from tests.test_codex_hooks import connection_payload
+    from tests.hook_helpers import connection_payload
     connection = tmp_path / "home" / "pseudolife" / "connection.json"
     connection.parent.mkdir(parents=True, exist_ok=True)
     connection.write_text(json.dumps(connection_payload(url, token_file), indent=2) + "\n")
@@ -1758,7 +1757,7 @@ def test_the_codex_bash_gate_uses_the_managed_connection(tmp_path):
     """Setup records the daemon URL and a rotatable bearer file in the Codex
     home's connection file; the gate reads them the way the sibling bash
     hooks do, and an explicit daemon URL that disagrees stops the request."""
-    from tests.test_codex_hooks import connection_payload
+    from tests.hook_helpers import connection_payload
     server, requests = _gate_daemon("allow\n")
     try:
         home = tmp_path / "home"

@@ -254,12 +254,3 @@ def test_article_body_gated_off_with_observations_off():
     # article capture rides the observations path; off by default keeps baseline
     turns = A.trajectory_to_turns(_article_traj(TREE_ARTICLE))
     assert not any(t.startswith("[article] ") for t in turns)
-
-
-def test_extractor_default_system_prompt_is_byte_identical():
-    """Adding the optional system_prompt arg must not change the shipped path."""
-    from pseudolife_memory.memory.dream import OpenAICompatExtractor, _SYSTEM_PROMPT
-    default = OpenAICompatExtractor("http://x/v1", "m")
-    assert default.system_prompt == _SYSTEM_PROMPT
-    custom = OpenAICompatExtractor("http://x/v1", "m", system_prompt="ZZZ")
-    assert custom.system_prompt == "ZZZ"

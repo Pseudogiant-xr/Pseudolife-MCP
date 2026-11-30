@@ -20,8 +20,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from pseudolife_memory.web.fixtures import FixtureService
-
 SRC = Path(__file__).resolve().parent.parent / "frontend" / "src"
 GALAXY_TS = SRC / "lib" / "galaxy.ts"
 
@@ -122,19 +120,27 @@ def test_only_source_link_opens_external_pages():
         )
 
 
-def test_devserver_fixture_bank_carries_markup_shaped_entity_name():
-    """The fixture devserver is how a human eyeballs the galaxy without
-    Postgres. Keep a markup-shaped entity name (the #171 ``<img onerror>``
-    shape) in the demo graph, connected, so hovering it shows inert text."""
-    svc = FixtureService()
-    out = svc.graph_neighborhood(None, scope="all")
-    names = {n["entity"] for n in out["nodes"]}
-    payload = "<img src=x onerror=alert(document.domain)>"
-    assert payload in names, (
-        "the #171 XSS-probe entity is missing from the demo graph fixture: "
-        "restore it in fixtures.py's graph_neighborhood()"
-    )
-    assert any(payload in (e["src"], e["dst"]) for e in out["edges"]), (
-        "the XSS-probe entity has no edge, so it would never come up in a "
-        "normal dev-server check"
-    )
+def test_topbar_banner_keyed_on_fixture_flag():
+    """The Console's topbar must render the demo-data banner from the
+    ``fixtures`` health flag, or the backend flag is decoration."""
+    src = (SRC / "components" / "Topbar.svelte").read_text(encoding="utf-8")
+    assert "health.data?.fixtures" in src, "topbar no longer reads the fixtures health flag"
+    assert ">Demo data<" in src and "not a real bank" in src, "topbar demo-data banner text is gone"
+
+
+def test_the_console_renders_the_re_verify_flag_on_every_fact_view():
+    """Three Console views render canonical facts and all three receive the
+    daemon's ``re_verify`` flag: the search block (raw cortex entries), the
+    Cortex view and Recall. A caution that shows on one fact list and not the
+    next is worse than none, so one shared badge serves all three.
+
+    Asserted on the shared chip component and its CALL SITES, not on the
+    string ``re_verify``: that appears in prose comments too, so a grep for
+    it would stay green with the rendering deleted."""
+    shared = (SRC / "components" / "ReVerifyChip.svelte").read_text(encoding="utf-8")
+    assert "fact.re_verify" in shared and "fact.re_verify_reason" in shared
+    for view in ("Stream", "Cortex", "Recall"):
+        files = [SRC / "views" / f"{view}.svelte",
+                 *(SRC / "components" / view.lower()).glob("*.svelte")]
+        uses = [f for f in files if f.is_file() and "<ReVerifyChip" in f.read_text(encoding="utf-8")]
+        assert uses, f"the {view} view no longer renders ReVerifyChip on its facts"

@@ -169,7 +169,7 @@ def test_wait_for_background_dreams_joins_only_dream_threads():
     other name is not the fixture's business and is left running."""
     import threading
 
-    from pseudolife_memory.service_dream import SESSION_END_DREAM_THREAD_NAME
+    from tests.pg_fixtures import SESSION_END_DREAM_THREAD_NAME
 
     finished = threading.Event()
     release_other = threading.Event()
@@ -221,7 +221,7 @@ def test_wait_for_background_dreams_returns_stragglers_past_the_budget():
     import threading
     import time
 
-    from pseudolife_memory.service_dream import SESSION_END_DREAM_THREAD_NAME
+    from tests.pg_fixtures import SESSION_END_DREAM_THREAD_NAME
 
     release = threading.Event()
     stuck = threading.Thread(target=release.wait, name=SESSION_END_DREAM_THREAD_NAME,
@@ -242,23 +242,6 @@ def test_wait_for_background_dreams_returns_stragglers_past_the_budget():
         release.set()
         stuck.join(5.0)
         pg_fixtures._reported_stragglers.discard(stuck.ident)
-
-
-def test_fire_and_forget_dream_starts_the_thread_the_fixture_waits_for():
-    """The service's fire-and-forget thread carries the pinned name — if it
-    were renamed, the fixture's wait would silently match nothing."""
-    import threading
-    from types import SimpleNamespace
-
-    from pseudolife_memory.service import MemoryService
-    from pseudolife_memory.service_dream import SESSION_END_DREAM_THREAD_NAME
-
-    seen: list[str] = []
-    fake = SimpleNamespace(
-        dream_run_auto=lambda: seen.append(threading.current_thread().name))
-    MemoryService._fire_and_forget_dream(fake)
-    assert pg_fixtures.wait_for_background_dreams(timeout=10.0) == []
-    assert seen == [SESSION_END_DREAM_THREAD_NAME]
 
 
 def test_suite_scrubs_the_extractor_endpoint_from_the_environment():

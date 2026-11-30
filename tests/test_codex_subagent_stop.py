@@ -3,7 +3,7 @@
 A Codex native child thread (``collaboration.spawn_agent``) or fork has its
 own board address: the shim keys its identity by the MCP ``_meta.threadId``
 and writes the child's ``<key>.agent`` record (and digest) under the SHA-256
-of that thread id (``pseudolife_memory/codex_coordination.py``). Codex's
+of that thread id (``rust/shim/src/board/policy.rs``). Codex's
 SubagentStop payload names the child as ``agent_id``, which equalled the
 child's MCP threadId in the 2026-09-29 probe on Codex CLI 0.158.0 and desktop
 0.158.0-alpha.2.1, while ``session_id`` stayed the root thread's. So the
@@ -19,9 +19,7 @@ import subprocess
 
 import pytest
 
-from tests.test_codex_hook_setup_edges import (
-    approving_runtime, options, plugin_hooks, seed_user_files, setup)
-from tests.test_codex_hooks import ROOT, bash_exe, pwsh_run
+from tests.hook_helpers import ROOT, bash_exe, pwsh_run
 from tests.test_stop_wake_hook import (
     GATE_MESSAGE, HOOK, STARTED, _env, _finish, _gate_daemon, _read_seen)
 
@@ -234,49 +232,10 @@ def test_an_unknown_mode_does_nothing(tmp_path, daemon):
 def test_the_text_a_child_is_shown_never_suggests_sending():
     """Child send rights are off (maintainer decision 2026-09-30): the gate
     text a child sees asks it to park and names no send."""
-    from pseudolife_memory.coordination import PARK_GATE_MESSAGE
-    for text in (PARK_GATE_MESSAGE, GATE_MESSAGE):
+    # The daemon serves the park gate text (rust/daemon/src/board/http.rs).
+    from tests.rust_consts import ROOT, str_const
+    served = str_const("PARK_GATE_MESSAGE", ROOT / "rust" / "daemon" / "src" / "board" / "http.rs")
+    for text in (served, GATE_MESSAGE):
         lowered = text.lower()
         assert re.search(r"\bsend\b", lowered) is None
         assert "memory_message" not in lowered and "reply" not in lowered
-
-
-# --- setup ------------------------------------------------------------------
-
-def _park_gate(hook):
-    """The listed SubagentStop handler that is this park gate (Codex lists
-    the commandWindows spelling)."""
-    return hook["eventName"] == "subagentStop" and hook["command"].endswith("-Event SubagentStop")
-
-
-@pytest.mark.parametrize("listed", ["all", "without-subagent-stop"])
-def test_setup_approves_the_child_gate_and_keeps_it_optional(tmp_path, monkeypatch, listed):
-    """Codex 0.158 lists the plugin's SubagentStop entry and setup approves
-    it with the rest; a Codex that does not list it still reaches ready."""
-    seed_user_files(tmp_path)
-    hooks = plugin_hooks(tmp_path)
-    # SubagentStop carries two plugin handlers since v50: this park gate and
-    # Claude Code's subagent liveness entry (a no-op in Codex). This test is
-    # about the gate.
-    assert [h["eventName"] for h in hooks].count("subagentStop") == 2
-    assert len([h for h in hooks if _park_gate(h)]) == 1
-    if listed != "all":
-        hooks = [h for h in hooks if not _park_gate(h)]
-    writes = approving_runtime(monkeypatch, tmp_path, hooks)
-    result = setup.setup(options())
-    assert result["status"] == "ready", result
-    [write] = writes
-    assert sorted(edit["keyPath"] for edit in write["edits"]) == sorted(
-        setup.dotted("hooks", "state", h["key"], "trusted_hash") for h in hooks)
-
-
-def test_a_disabled_subagent_stop_hook_does_not_block_setup(tmp_path, monkeypatch):
-    seed_user_files(tmp_path)
-    hooks = plugin_hooks(tmp_path)
-    [child] = [h for h in hooks if _park_gate(h)]
-    child["enabled"] = False
-    writes = approving_runtime(monkeypatch, tmp_path, hooks)
-    result = setup.setup(options())
-    assert result["status"] == "ready", result
-    assert all(child["key"] not in edit["keyPath"] for edit in writes[0]["edits"])
-    assert len(writes[0]["edits"]) == len(hooks) - 1

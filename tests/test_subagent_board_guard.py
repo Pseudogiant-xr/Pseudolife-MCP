@@ -26,7 +26,7 @@ import re
 
 import pytest
 
-from tests.test_codex_hooks import ROOT, bash_exe, isolated_env, pwsh_run
+from tests.hook_helpers import ROOT, bash_exe, isolated_env, pwsh_run
 
 import subprocess
 

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "7c512ef5420dcd73",
+  "fingerprint": "96d840276bcc04df",
+  "reason": "W154: removal only; drops the deleted frozen-package test files (embedded_pg, doctor_cli, shim and conductor-watch picks, tunnel_cli, update_engine/bridge, unattended_update, shim runtime and autostart refs, repository_claims, move_cli picks) from the Windows product-path step; nothing added"
+}

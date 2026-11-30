@@ -285,8 +285,8 @@ def reached(path: str) -> tuple[str, ...]:
     if top == ".github":
         return ALL if path == ".github/workflows/rust.yml" else ()
     if top == "tests":
-        # A test module the harness imports (rows seed banks with
-        # tests.test_transfer_cli, judges start fake embedders) reaches every
+        # A test module the harness imports (rows read the suite's database
+        # defaults, judges start fake embedders) reaches every
         # suite; any other Python test only the floor's MCP catalogue step.
         if parts[-1] == "__init__.py" or module_of(parts[1:]) in harness_imports("tests"):
             return ALL

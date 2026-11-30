@@ -16,7 +16,7 @@ import subprocess
 
 import pytest
 
-from tests.test_codex_hooks import ROOT, bash_exe
+from tests.hook_helpers import ROOT, bash_exe
 from tests.test_coordination_turn_digest import (
     BODY, _claude_env, _claude_hook, _plant, _sha, _write_digest)
 from tests.test_stop_wake_hook import _digest, _env, _host_record, _key, _payload, _run, _woke

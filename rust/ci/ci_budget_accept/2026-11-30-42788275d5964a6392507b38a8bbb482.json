@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "8cfca871e98fcb9d",
+  "fingerprint": "1d966384daf041e8",
+  "reason": "W154: removes 13 deleted frozen-package test files from the guards pytest steps and adds 12 surviving files that now read rust/ sources to the Rust-only step 'Live tests that read rust/ files'; 9 are in-process source and text reads, and test_stop_wake_hook, test_hooks_digest and test_codex_subagent_stop drive the plugin hook scripts as they already do in the test lane, so a Rust-only run grows by those files while the removed 13 shrink it; no new step, service or setup"
+}
