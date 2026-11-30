@@ -2185,9 +2185,23 @@ impl Update {
         // ops/Dockerfile.daemon) the checkout's Compose files give the daemon
         // no build, and `up --build` would build nothing and report the
         // running image as deployed. The signal is exactly that: a resolved
-        // daemon service without a build. An older checkout still builds.
+        // daemon service without a build, or whose local build names a
+        // Dockerfile that is gone (a stale override). An older checkout
+        // still builds; a remote context or an inline Dockerfile is not
+        // checked here.
         let service = &config["services"][DAEMON_SERVICE];
-        if service.is_object() && service["build"].is_null() {
+        let build = &service["build"];
+        let recipe_gone = build["dockerfile_inline"].is_null()
+            && build["context"]
+                .as_str()
+                .map(Path::new)
+                .is_some_and(|context| {
+                    context.is_dir()
+                        && !context
+                            .join(build["dockerfile"].as_str().unwrap_or("Dockerfile"))
+                            .is_file()
+                });
+        if service.is_object() && (build.is_null() || recipe_gone) {
             return Err(engine::retired_python_build(&repo));
         }
         // A checkout can name a different Compose project. Never read a global

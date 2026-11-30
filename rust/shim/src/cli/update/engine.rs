@@ -1036,7 +1036,7 @@ fn stopped_preflight(
     };
     if choice == "rust" && schema < 57 {
         return Err(UpdateError::usage(
-            "Rust activation requires schema v57 or later and imported counters; use pseudolife-mcp update on the release deployment to import the bank before selecting a Rust checkout; nothing was changed",
+            "Rust activation requires schema v57 or later and imported counters; import the bank on the deployment it came from first (pseudolife-mcp update there, while its daemon runs, imports it through the archived Python 0.23.1 image), then restore that newer backup here and retry; nothing was changed",
         ));
     }
     let old_rust = running["Config"]["Labels"][ENGINE_LABEL] == "rust";
@@ -1461,7 +1461,7 @@ pub(super) fn uses_models_volume(running: &Value) -> bool {
 /// daemon image, raised before anything is backed up, tagged or built.
 pub(super) fn retired_python_build(repo: &Path) -> UpdateError {
     UpdateError::usage(format!(
-        "this checkout cannot build the Python daemon: its image was retired with ops/Dockerfile.daemon. Move this host to the Rust daemon with pseudolife-mcp update --engine rust --checkout {}; nothing was changed",
+        "this checkout cannot build the Python daemon: its image was retired with ops/Dockerfile.daemon. Run the Rust daemon instead: pseudolife-mcp update --engine rust --checkout {}; nothing was changed",
         seams::quote(&repo.to_string_lossy())
     ))
 }

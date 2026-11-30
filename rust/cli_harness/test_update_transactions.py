@@ -702,15 +702,19 @@ def test_missing_checkout_rust_overlay_is_refused_before_any_tag(tmp_path, nativ
 RETIRED_PYTHON = "this checkout cannot build the Python daemon"
 
 
-def test_retired_python_checkout_deploy_is_refused_before_any_change(tmp_path):
+@pytest.mark.parametrize("checkout", ["no-build", "stale-build"])
+def test_retired_python_checkout_deploy_is_refused_before_any_change(tmp_path, checkout):
     """A checkout without the retired Python image's build cannot rebuild a
     Python daemon: `up --build` would build nothing and could report the old
     image as deployed. Refused before the backup, the rollback tag or a
-    build, naming the move to Rust."""
+    build, naming the move to Rust. `stale-build`: the resolved config (say,
+    from an override) still names ops/Dockerfile.daemon, which is gone."""
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY to the built native CLI")
-    with host(tmp_path, "", "checkout", python_build=False) as (repo, env, state_path):
+    with host(tmp_path, "", "checkout", python_build=checkout == "stale-build") as (repo, env, state_path):
+        if checkout == "stale-build":
+            (repo / "ops/Dockerfile.daemon").unlink()
         images = dict(json.loads(state_path.read_text())["images"])
         result = run_arm(repo, env, binary, ["--checkout", str(repo), "--no-test-login", "--no-cache-prune",
                                            "--json", "--health-retries", "1", "--health-delay-ms", "0",
@@ -1351,7 +1355,8 @@ def test_explicit_rust_refuses_an_unsupported_configuration_before_the_backup(tm
 @pytest.mark.parametrize("engine", ["python-host", "rust-host"])
 def test_release_refuses_engine_python_before_any_change(tmp_path, native, engine):
     # Maintainer, 27 November 2026: no release update leaves or puts a host on
-    # the retired Python daemon. A checkout deploy still takes --engine python.
+    # the retired Python daemon. Only a checkout that still has the Python
+    # build takes --engine python (test_switch_to_the_retired_python_engine_*).
     binary = _native_binary()
     if native and not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
