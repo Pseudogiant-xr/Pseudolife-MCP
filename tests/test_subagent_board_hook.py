@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.test_codex_hooks import HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env, pwsh_run
+from tests.hook_helpers import HOOK_PROCESS_TIMEOUT, ROOT, bash_exe, isolated_env, pwsh_run
 
 HOOK = ROOT / "plugin/hooks/subagent-board.sh"
 SESSION = "cf225c95-1abe-4d54-8cc8-6f91b707d3ad"

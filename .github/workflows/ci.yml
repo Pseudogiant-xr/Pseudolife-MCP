@@ -316,8 +316,8 @@ jobs:
           python -m pytest -q -m "not real_model"
           tests/test_release_ux.py tests/test_eval_evidence.py tests/test_retained_evals.py
           tests/test_atlas_currency.py tests/test_client_install_ux.py
-          tests/test_codex_hook_launcher.py tests/test_label_pair.py
-          tests/test_merge_queue.py tests/test_plugin_packaging.py
+          tests/test_codex_hook_launcher.py
+          tests/test_plugin_packaging.py
           tests/test_schema_version.py
           tests/test_changelog_fragments.py tests/test_wall_clock_budgets.py
           "tests/test_disposable_database_guard.py::test_every_reap_and_full_bank_truncate_is_guarded_first"
@@ -344,16 +344,16 @@ jobs:
         if: ${{ needs.scope.outputs.rust_only == 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: >-
           python -m pytest -q -n 2 --dist loadfile
-          tests/test_batch_timeline.py tests/test_board_status.py tests/test_ci_merge_queue.py
-          tests/test_coordination_console.py tests/test_coordination_receive_ack.py tests/test_coordination_storage.py
-          tests/test_coordination_web.py tests/test_extractor_model_lists.py tests/test_integrate_script.py
-          tests/test_integrate_snapshot_admission.py tests/test_move_cli.py tests/test_operator_engine_transport.py
+          tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_stop_wake_hook.py
+          tests/test_batch_timeline.py tests/test_ci_merge_queue.py
+          tests/test_extractor_model_lists.py tests/test_integrate_script.py
+          tests/test_integrate_snapshot_admission.py
           tests/test_harness_database_turn.py tests/test_harness_database_turn_native.py tests/test_harness_selection.py
           tests/test_prune_worktrees.py
-          tests/test_runner_cleanup.py tests/test_rust_mcp_catalogue.py tests/test_rust_release_image.py tests/test_schema_version_guard.py
-          tests/test_update_engine.py tests/test_installer_engine.py tests/test_suite_classes.py
+          tests/test_runner_cleanup.py tests/test_rust_release_image.py
+          tests/test_installer_engine.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
-          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_codex_hook_native_golden.py tests/test_update_bridge.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
+          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_codex_hook_native_golden.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
           tests/test_scheduled_task_lock.py tests/test_fixture_guards_package_absent.py
           tests/test_suite_lock.py tests/test_ci_windows_lanes.py
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
@@ -389,11 +389,9 @@ jobs:
       # tests/pg_fixtures.py resolves the test server from this; the
       # fixture creates/truncates the test database itself.
       PSEUDOLIFE_TEST_DATABASE_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory_test
-      # The service's superuser, for tests/test_test_login_cli.py: it
-      # provisions `pseudolife-mcp test-login create`'s login on this
-      # disposable server and runs a slice of the PG-backed suite under it,
-      # proving the login can do everything the suite does and cannot open
-      # the production-named database. Skipped wherever it is unset.
+      # The service's superuser. Its consumer, the Python test-login
+      # command's server tests, was deleted with the frozen package's tests
+      # (30 November 2026); tests/report_redaction.py still redacts it.
       PSEUDOLIFE_TEST_LOGIN_ADMIN_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/postgres
 
     steps:
@@ -684,31 +682,22 @@ jobs:
         # files, one tool-annotations test and the tunnel profiles left, and
         # the backup, Docker restore, flat migration, child-Python, program
         # lookup and tunnel files left once their freeze exceptions landed
-        # (14 November 2026); those test files were deleted on 29 November.
-        # - test_embedded_pg: the embedded provider's attach, crash and
-        #   msvcrt start-lock paths.
-        # - test_shim (picks): the Windows daemon spawn (creationflags, no
-        #   console window), its msvcrt spawn lock, and one real shim-to-daemon
-        #   handshake.
+        # (14 November 2026); those test files were deleted on 29 November,
+        # and the frozen package's embedded-provider, shim, tunnel, conductor
+        # watcher, doctor and file-claim tests on 30 November.
         # - test_prune_worktrees, test_ops_install_worktree_retention: the
         #   retention script's junction and reparse-point refusal, its
         #   Win32_Process listing, and the weekly task's registration.
-        # - test_repository_claims: file claims refuse Windows junctions and
-        #   reserved names (CON, trailing dots and spaces).
-        # - test_tunnel_cli: the tunnel command's Windows paths.
         # - test_suite_lock (picks): the only CI coverage of the msvcrt lock
         #   backend, crash release and the native-Windows full-run refusal,
         #   and of ops/wsl-suite.ps1 forwarding a held lease's marker.
-        # - test_conductor_watch (picks): the watcher's detach flags, its
-        #   GetProcessTimes start-time check and its lifetime lock.
         # - test_client_install_ux, test_installer_plugin, test_codex_hooks
         #   (picks): a smoke of install.ps1 and the native Windows hooks; the
         #   full installer and hook matrix runs nightly.
         # - test_installer_client_update_schedule: install.ps1's offer of the
         #   daily client update task (Task Scheduler, schtasks) on a
         #   client-only install, Windows-only installer code.
-        # - test_schema_version, test_doctor_cli: schema pins and doctor,
-        #   cheap and platform-sensitive.
+        # - test_schema_version: schema pins, cheap and platform-sensitive.
         # - test_runner_cleanup: the parity runners' disk cleanup treats a
         #   directory junction as a link, which only Windows can make.
         # - test_selfhosted_windows_scripts: the Windows parity runner's hook
@@ -726,9 +715,7 @@ jobs:
         run: >-
           python -m pytest -ra --durations=30
           --junitxml=ci-results/test-lite-windows.xml
-          tests/test_embedded_pg.py
           tests/test_schema_version.py
-          tests/test_doctor_cli.py
           tests/test_installer_claude_profile.py
           tests/test_installer_claude_profile_native.py
           tests/test_installer_client_only.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
@@ -739,39 +726,19 @@ jobs:
           tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
           tests/test_shim_python.py
           tests/test_shim_cutover.py
-          tests/test_shim_autostart_refs.py
           tests/test_shim_autostart_native_default.py
-          tests/test_unattended_update.py
-          tests/test_update_engine.py
-          tests/test_update_bridge.py
-          tests/test_repository_claims.py
           tests/test_prune_worktrees.py
           tests/test_ops_install_worktree_retention.py
           tests/test_runner_cleanup.py
           tests/test_selfhosted_windows_scripts.py
           tests/test_windowless_children.py
           tests/test_scheduled_task_lock.py
-          tests/test_move_cli.py::test_signal_during_target_expose_undoes_serve
-          tests/test_move_cli.py::test_a_new_target_expose_is_undone_on_move_failure
-          tests/test_move_cli.py::test_failed_exposure_cleanup_is_recorded_for_manual_recovery
-          tests/test_move_cli.py::test_new_exposure_intent_is_recorded_before_the_remote_command
-          tests/test_move_cli.py::test_failed_new_exposure_can_be_resumed_from_a_stopped_target
-          tests/test_move_cli.py::test_lost_expose_reply_never_removes_another_operators_serve
-          tests/test_move_cli.py::test_lost_reply_undoes_a_serve_attributed_to_this_move
-          tests/test_move_cli.py::test_resume_never_uses_a_stale_exposure_receipt_to_remove_a_serve
-          tests/test_move_cli.py::test_yes_alone_never_consents_to_a_persistent_target_serve
-          tests/test_move_cli.py::test_interactive_yes_requires_an_explicit_expose_flag
-          tests/test_move_cli.py::test_interactive_move_asks_separately_for_persistent_exposure
-          tests/test_move_cli.py::test_postcommit_signal_records_followups_without_rollback
-          tests/test_move_cli.py::test_signal_after_confirmed_moved_marker_never_rolls_back_the_commit
-          tests/test_move_cli.py::test_signal_between_confirmed_marker_and_commit_record_is_deferred
           tests/test_installer_reruns.py
           tests/test_installer_reruns_native.py
           tests/test_installer_engine.py
           tests/test_installer_engine_native.py
           tests/test_installer_py_launcher_ps.py
           tests/test_installer_py_launcher_ps_native.py
-          tests/test_shim_runtime_reuse.py
           tests/test_installer_unattended.py
           tests/test_installer_unattended_native.py
           tests/test_installer_client_update_schedule.py
@@ -832,15 +799,7 @@ jobs:
           tests/test_integrate_script.py::test_a_suite_that_starts_during_the_check_waits_for_it
           tests/test_integrate_script.py::test_a_hook_a_batch_left_in_the_clone_does_not_run
           tests/test_integrate_script.py::test_a_no_hooks_path_that_exists_is_refused
-          tests/test_tunnel_cli.py
-          tests/test_shim.py::test_shim_forwards_initialize_instructions_and_tool_annotations
           tests/test_claude_shim_windows_prompt.py
-          tests/test_shim.py::test_spawn_daemon_never_allocates_a_console_window
-          tests/test_shim.py::test_concurrent_shims_spawn_exactly_one_daemon
-          tests/test_shim.py::test_spawn_lock_is_released_after_the_daemon_is_up
-          tests/test_shim.py::test_loopback_daemon_url_forms_still_spawn
-          tests/test_shim.py::test_no_spawn_env_falsy_value_still_spawns
-          tests/test_shim.py::test_startup_credential_check_passes_with_a_token_or_a_usable_token_file
           tests/test_suite_lock.py::test_contention_errors_read_as_busy
           tests/test_suite_lock.py::test_any_other_lock_error_is_raised_instead_of_waited_on
           tests/test_suite_lock.py::test_a_ticket_counts_while_its_owner_holds_it
@@ -850,16 +809,6 @@ jobs:
           tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
           tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
           tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
-          tests/test_conductor_watch.py::test_detach_starts_the_watcher_and_prints_its_address
-          tests/test_conductor_watch.py::test_detach_reports_one_already_running
-          tests/test_conductor_watch.py::test_detach_reports_a_child_that_never_came_up
-          tests/test_conductor_watch.py::test_detach_says_still_starting_while_the_child_runs_without_a_record
-          tests/test_conductor_watch.py::test_detach_that_lost_a_race_reports_the_winner
-          tests/test_conductor_watch.py::test_the_state_lock_excludes_a_watcher_in_another_process
-          tests/test_conductor_watch.py::test_a_second_watcher_on_the_same_state_exits_quietly
-          tests/test_conductor_watch.py::test_the_pid_file_names_the_watcher_while_it_runs
-          tests/test_conductor_watch.py::test_a_state_held_for_another_owner_is_refused
-          tests/test_conductor_watch.py::test_stop_asks_the_running_watcher_to_exit_at_its_next_poll
           tests/test_client_install_ux.py::test_installer_ps1_parses
           tests/test_client_install_ux.py::test_install_ps1_update_line_names_the_launcher_until_path_finds_it
           tests/test_client_install_ux.py::test_installers_support_codex_hook_on_windows
@@ -983,13 +932,11 @@ jobs:
         # store tests in test_coordination_turn_digest.py skip; the Linux
         # lanes run them. -rs prints every skip reason, so a platform skip
         # cannot pass for coverage.
-        # test_tunnel_cli.py runs the tunnel command on macOS;
-        # test_conductor_watch.py runs the watcher's `ps` start-time check
-        # there, and test_prune_worktrees.py the retention script's `ps`
-        # process listing.
+        # test_prune_worktrees.py runs the retention script's `ps` process
+        # listing on macOS.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_conductor_watch.py tests/test_wait_mail_cli.py tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_embedded_pg.py tests/test_tunnel_cli.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_update_bridge.py tests/test_move_cli.py::test_signal_during_target_expose_undoes_serve tests/test_move_cli.py::test_postcommit_signal_records_followups_without_rollback tests/test_move_cli.py::test_signal_after_confirmed_moved_marker_never_rolls_back_the_commit tests/test_move_cli.py::test_signal_between_confirmed_marker_and_commit_record_is_deferred -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -1121,13 +1068,11 @@ jobs:
           -ra --durations=30
           tests/test_memory_changes_hook.py
           tests/test_coordination_turn_digest.py
-          tests/test_wait_mail_cli.py
           tests/test_subagent_board_guard.py
           tests/test_codex_hook_setup.py
           tests/test_codex_hook_setup_edges.py
           tests/test_regression_gate_inputs.py
           tests/test_regression_gate_defaults.py
-          tests/test_update_cli.py
           tests/test_ops_update_wrappers.py
           tests/test_register_claude_desktop.py
           tests/test_installer_shim_upgrade.py
@@ -1159,14 +1104,6 @@ jobs:
           tests/test_installer_plugin_native.py
           --deselect tests/test_installer_plugin.py::test_fresh_machine_gets_marketplace_and_plugin
           --deselect tests/test_installer_plugin_native.py::test_fresh_machine_gets_marketplace_and_plugin
-          tests/test_shim.py
-          --deselect tests/test_shim.py::test_shim_forwards_initialize_instructions_and_tool_annotations
-          --deselect tests/test_shim.py::test_spawn_daemon_never_allocates_a_console_window
-          --deselect tests/test_shim.py::test_concurrent_shims_spawn_exactly_one_daemon
-          --deselect tests/test_shim.py::test_spawn_lock_is_released_after_the_daemon_is_up
-          --deselect tests/test_shim.py::test_loopback_daemon_url_forms_still_spawn
-          --deselect tests/test_shim.py::test_no_spawn_env_falsy_value_still_spawns
-          --deselect tests/test_shim.py::test_startup_credential_check_passes_with_a_token_or_a_usable_token_file
           tests/test_suite_lock.py
           --deselect tests/test_suite_lock.py::test_contention_errors_read_as_busy
           --deselect tests/test_suite_lock.py::test_any_other_lock_error_is_raised_instead_of_waited_on
@@ -1177,22 +1114,8 @@ jobs:
           --deselect tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
           --deselect tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
           --deselect tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
-          tests/test_conductor_watch.py
-          --deselect tests/test_conductor_watch.py::test_detach_starts_the_watcher_and_prints_its_address
-          --deselect tests/test_conductor_watch.py::test_detach_reports_one_already_running
-          --deselect tests/test_conductor_watch.py::test_detach_reports_a_child_that_never_came_up
-          --deselect tests/test_conductor_watch.py::test_detach_says_still_starting_while_the_child_runs_without_a_record
-          --deselect tests/test_conductor_watch.py::test_detach_that_lost_a_race_reports_the_winner
-          --deselect tests/test_conductor_watch.py::test_the_state_lock_excludes_a_watcher_in_another_process
-          --deselect tests/test_conductor_watch.py::test_a_second_watcher_on_the_same_state_exits_quietly
-          --deselect tests/test_conductor_watch.py::test_the_pid_file_names_the_watcher_while_it_runs
-          --deselect tests/test_conductor_watch.py::test_a_state_held_for_another_owner_is_refused
-          --deselect tests/test_conductor_watch.py::test_stop_asks_the_running_watcher_to_exit_at_its_next_poll
           tests/test_stop_wake_hook.py
           tests/test_codex_shim_health.py
-          tests/test_connect.py
-          tests/test_shim_runtimes.py
-          tests/test_wake_defaults.py
           tests/test_installer_legacy_hooks.py
           tests/test_installer_legacy_hooks_native.py
           tests/test_ops_install_cache_retention.py

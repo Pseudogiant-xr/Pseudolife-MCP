@@ -20,7 +20,7 @@ from unittest.mock import patch
 from rust.cli_harness import core
 from rust.cli_harness.rows import _bank, audit, backup, invite, maintainer, transfer
 from rust.daemon.harness import pgdisposable as pg
-from tests import test_transfer_cli
+from rust.cli_harness.rows import _transfer_seed
 
 # All database effects are mocked; do not clean up a synthetic seeded bank.
 for cleanup in (backup._drop_source, invite._drop_all, maintainer._drop_all,
@@ -50,7 +50,7 @@ with patch.object(_bank, "_login", return_value=("pseudolife_test", "fixture")),
         with patch.object(_bank, "create"), \
              patch.object(_bank, "connect", return_value=Connection()), \
              patch.object(_bank, "dump", return_value={"seeded": True}), \
-             patch.object(test_transfer_cli, "_seed_bank", side_effect=lambda conn: seed_calls.append("seed")):
+             patch.object(_transfer_seed, "_seed_bank", side_effect=lambda conn: seed_calls.append("seed")):
             assert backup._source() == parent_dsn
             invite.ensure("noschema")
             maintainer.ensure("notables")

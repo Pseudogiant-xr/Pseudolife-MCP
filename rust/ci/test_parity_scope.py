@@ -105,7 +105,7 @@ def test_frozen_audit_seed_helper_only_reaches_floor():
     "rust/cli_harness/runner.py", "rust/cli_harness/pg_create.py", "rust/cli_harness/lease_ci.py",
     "rust/cli_harness/rows/_bank.py", "rust/cli_harness/rows/lease_transport.py",
     # Test modules the harness imports (rows seed banks from them).
-    "tests/test_transfer_cli.py", "tests/pg_defaults.py", "tests/maintainer_authenticator.py",
+    "tests/pg_defaults.py", "tests/maintainer_authenticator.py",
     # The packages' __init__.
     "evals/rust_port/__init__.py", "tests/__init__.py",
 ])

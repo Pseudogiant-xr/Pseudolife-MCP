@@ -1,100 +1,20 @@
-"""``/health`` names the commit the running daemon image was built from.
+"""The daemon image bakes the commit it was built from, for ``/health``.
 
 The 2026-09-23 fresh-eyes review could not answer "what commit is
 deployed": ``/health`` carried the package version, which only moves with
 a release, and the main checkout sat two merges behind the deployed image.
 ``ops/Dockerfile.daemon-rust`` bakes ``PSEUDOLIFE_BUILD_GIT_SHA``,
 ``PSEUDOLIFE_BUILD_DIRTY`` and ``PSEUDOLIFE_BUILD_TIME`` from build args
-that ``ops/update.ps1|.sh`` fill from the checkout, and ``/health`` reports
-them as ``build: {git_sha, dirty, built_at}``.
-
-An image built without the args (a plain ``docker compose up --build``)
-reports ``"unknown"`` rather than nothing; a pip install, which has no
-image, omits the key. Like ``last_backup``, the block never touches
-``status``.
+that the update scripts fill from the checkout, and ``/health`` reports
+them as ``build: {git_sha, dirty, built_at}`` (the daemon's side is
+rust/daemon/src/health.rs, tested there). These pin the image, Compose and
+release-workflow side.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-
-import pytest
-
-from pseudolife_memory.daemon import _build_health_payload
-
-_ENV = ("PSEUDOLIFE_BUILD_GIT_SHA", "PSEUDOLIFE_BUILD_DIRTY",
-        "PSEUDOLIFE_BUILD_TIME", "PSEUDOLIFE_BUILD_SOURCE")
-
-
-class _Svc:
-    """Minimal MemoryService stand-in for _build_health_payload."""
-
-    _db_url = "postgresql://fake"
-    _persist_errors = 0
-    _init_refusal = None
-    _storage = None
-
-
-@pytest.fixture(autouse=True)
-def _no_ambient_stamp(monkeypatch):
-    for name in _ENV:
-        monkeypatch.delenv(name, raising=False)
-
-
-def test_a_stamped_image_names_its_commit(monkeypatch):
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_GIT_SHA", "59b87631" + "0" * 32)
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_DIRTY", "false")
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_TIME", "2026-09-25T03:00:00Z")
-
-    payload = _build_health_payload(_Svc(), token_present=False)
-
-    assert payload["build"] == {
-        "git_sha": "59b87631" + "0" * 32,
-        "dirty": False,
-        "built_at": "2026-09-25T03:00:00Z",
-        "source": "unknown",
-    }
-    assert payload["status"] == "ok"
-
-
-def test_a_dirty_build_says_so(monkeypatch):
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_GIT_SHA", "a" * 40)
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_DIRTY", "true")
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_TIME", "2026-09-25T03:00:00Z")
-
-    build = _build_health_payload(_Svc(), token_present=False)["build"]
-
-    assert build["dirty"] is True
-
-
-def test_an_unstamped_image_reports_unknown_not_a_guess(monkeypatch):
-    # The Dockerfile's ARG defaults: what a build without the update script
-    # bakes in.
-    for name in _ENV:
-        monkeypatch.setenv(name, "unknown")
-
-    build = _build_health_payload(_Svc(), token_present=False)["build"]
-
-    assert build == {"git_sha": "unknown", "dirty": None,
-                     "built_at": "unknown", "source": "unknown"}
-
-
-def test_the_build_says_whether_a_checkout_or_the_release_built_it(monkeypatch):
-    """Release images carry a commit too (release.yml), so the commit alone
-    cannot tell a checkout build from a release: the update notices need
-    to know which (a checkout build still reports the last release's
-    version, 2026-09-29)."""
-    monkeypatch.setenv("PSEUDOLIFE_BUILD_GIT_SHA", "a" * 40)
-    for source in ("checkout", "release"):
-        monkeypatch.setenv("PSEUDOLIFE_BUILD_SOURCE", source)
-        assert _build_health_payload(_Svc(), token_present=False)["build"]["source"] == source
-
-
-def test_a_pip_install_has_no_image_and_no_build_block():
-    payload = _build_health_payload(_Svc(), token_present=False)
-
-    assert "build" not in payload
 
 
 # --- The image carries the stamp ------------------------------------------

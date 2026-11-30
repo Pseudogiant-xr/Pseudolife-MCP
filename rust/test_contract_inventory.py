@@ -81,7 +81,8 @@ def test_audit_rejects_detached_required_surface_rows(monkeypatch, status):
 @pytest.mark.parametrize("fault,error", [
     ("missing-file", "^missing or extra test-file bucket$"),
     ("duplicate-file", "^duplicate test-file bucket$"),
-    ("missing-node", "^candidate node does not exist:"),
+    # The candidate files have left the tree, so a node is checked at its pin.
+    ("missing-node", "^candidate node does not exist at oracle pin:"),
     ("unsupported-node", "^external plugin cannot route:"),
     ("missing-surface", "^missing required surface row: MCP-MOUNT$"),
     ("invalid-status", "^invalid parity status:"),

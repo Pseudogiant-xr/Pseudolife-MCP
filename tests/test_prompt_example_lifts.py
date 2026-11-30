@@ -30,7 +30,8 @@ paid here: the shipped prompt is byte-pinned to a measured artifact
 its own ladder gate, and the archived ``ku_op_prompt_v*`` variants are the
 committed arms of past gates and cannot be edited at all.
 
-Carriers are the live ``dream.py`` constants plus every file under
+Carriers are the daemon's prompt constants
+(``rust/daemon/src/dream/prompts.rs``) plus every file under
 ``evals/prompts``; the Titlecase-only name scan on the shim-prompt branch
 misses both lowercase values and paraphrased prose, which is why this guard
 exists as well as that one.
@@ -48,9 +49,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.rust_consts import str_const
+
 _REPO = Path(__file__).resolve().parents[1]
 _PROMPTS = _REPO / "evals" / "prompts"
 _DATA = _REPO / "evals" / "data"
+_DAEMON_PROMPTS = _REPO / "rust" / "daemon" / "src" / "dream" / "prompts.rs"
 
 
 # ── carriers ─────────────────────────────────────────────────────────────
@@ -61,11 +65,9 @@ def _carriers() -> dict[str, str]:
     ``.md`` files are split the way ``claude_shim.main`` splits them: the
     text above ``\\n---\\n`` is provenance documentation the model never
     sees, and scanning it would report this repo's own prose."""
-    from pseudolife_memory.memory import dream
-
     out = {
-        "dream._SYSTEM_PROMPT": dream._SYSTEM_PROMPT,
-        "dream._EVENTS_SYSTEM_PROMPT": dream._EVENTS_SYSTEM_PROMPT,
+        "daemon SYSTEM_PROMPT": str_const("SYSTEM_PROMPT", _DAEMON_PROMPTS),
+        "daemon EVENTS_SYSTEM_PROMPT": str_const("EVENTS_SYSTEM_PROMPT", _DAEMON_PROMPTS),
     }
     for p in sorted(_PROMPTS.glob("*.md")):
         out[p.name] = p.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
@@ -145,7 +147,7 @@ def _example_values(text: str) -> set[str]:
 # `sonnet_extractor_v4.md` (2026-09-06, v2 plus the same blocks, the
 # deployed shim default). The glob picked each up and both dataset tests
 # went red by equality until they were listed.
-# ``dream._SYSTEM_PROMPT`` and ``assistant_facts_provenance.txt`` (which IS
+# The daemon's SYSTEM_PROMPT and ``assistant_facts_provenance.txt`` (which IS
 # the shipped prompt, regenerated from it) left these lists when the v12
 # base shipped (2026-09-07): the live constant now carries invented tokens
 # only and is held to an EMPTY allowlist by the same equality assertions.
@@ -202,14 +204,14 @@ def test_the_scan_finds_examples_in_every_prompt_family():
     """Non-vacuity. A regex drift that stopped seeing notes or values would
     make both dataset tests pass on anything."""
     c = _carriers()
-    for name in _OP_BLOCK_CARRIERS + ("dream._SYSTEM_PROMPT",
+    for name in _OP_BLOCK_CARRIERS + ("daemon SYSTEM_PROMPT",
                                       "assistant_facts_provenance.txt",
                                       "sonnet_extractor_v5.md",
-                                      "dream._EVENTS_SYSTEM_PROMPT",
+                                      "daemon EVENTS_SYSTEM_PROMPT",
                                       "events_pass_v1.txt", "events_pass_v2.txt"):
         assert _notes(c[name]), f"no worked-example note found in {name}"
         assert _example_values(c[name]), f"no example value found in {name}"
-    assert any(_shingles(n) for n in _notes(c["dream._SYSTEM_PROMPT"]))
+    assert any(_shingles(n) for n in _notes(c["daemon SYSTEM_PROMPT"]))
 
 
 _LAUNCHERS = ("install-shim-autostart.ps1", "install-shim-autostart.sh", "shim_autostart.py",
@@ -362,9 +364,7 @@ def _taubench_carriers() -> dict[str, str]:
     engine's rule prompt."""
     import ast
 
-    from pseudolife_memory.memory import dream
-
-    out = {"dream._RULE_LESSON_SYSTEM_PROMPT": dream._RULE_LESSON_SYSTEM_PROMPT}
+    out = {"daemon RULE_LESSON_SYSTEM_PROMPT": str_const("RULE_LESSON_SYSTEM_PROMPT", _DAEMON_PROMPTS)}
     for module in _PL_PROMPT_MODULES:
         stem = module.removesuffix(".py")
         tree = ast.parse((_PL_SRC / module).read_text(encoding="utf-8"))
