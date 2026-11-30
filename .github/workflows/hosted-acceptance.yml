@@ -17,7 +17,7 @@ on:
         description: Client the release's installer is asked for (default leaves PSEUDOLIFE_SHIM_ENGINE unset)
         default: native
         type: choice
-        options: [native, default, python]
+        options: [native, default]
 
 permissions:
   contents: read

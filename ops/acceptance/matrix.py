@@ -72,13 +72,13 @@ SCENARIOS = {
             Step("<legacy-installer> <0.23.x-fixture>"),
             Step("<native-opt-in> <0.23.x-fixture>"),
             Step(f"{INSTALLER} <rerun-from-0.23.x>"),
-            Step("<rollback> <0.23.x-fixture>"),
             Step("<legacy-installer> <0.24-python-fixture>"),
             Step("<native-opt-in> <0.24-python-fixture>"),
             Step(f"{INSTALLER} <rerun-from-0.24-python>"),
-            Step("<rollback> <0.24-python-fixture>"),
         ),
-        "Both legacy starting states moved to native, reran without changes, and rolled back to a working client.",
+        # No installer rollback to the Python client: the installers retired
+        # it (maintainer ruling, 1 December 2026).
+        "Both legacy starting states moved to native and reran without changes.",
     ),
     "ordinary-native-use": Scenario(
         (

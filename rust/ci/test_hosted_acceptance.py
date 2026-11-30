@@ -840,8 +840,12 @@ def test_legacy_clients_install_with_the_job_python(tmp_path, monkeypatch):
     monkeypatch.setattr(linux, "command", lambda argv, **options: envs.append(options["env"]) or
                         hosted.Result(0, b"", 0))
     profile = hosted.Profile(tmp_path / "home", "/usr/bin")
-    linux.live_install(None, tmp_path, profile, [], engine="python", overrides=linux.LEGACY_PYTHON)
+    linux.live_install(None, tmp_path, profile, [], engine=hosted.LEGACY_ENGINE, overrides=linux.LEGACY_PYTHON)
     assert envs[0]["PIPX_DEFAULT_PYTHON"] == sys.executable
+    # Only a legacy starting release's own installer is asked for its Python
+    # client, with the host's PATH.
+    assert envs[0][ENGINE] == "python"
+    assert os.environ["PATH"] in envs[0]["PATH"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
@@ -955,21 +959,21 @@ def _upgrade_with(tmp_path, monkeypatch, first, second, candidate="0.25.2", upda
     `first` and the second `second` (each a config text and its output).
     `candidate` is the release under test (0.25.2 stands for one carrying
     #1908's fix). `calls` records each install's engine (None: the run's
-    selection), and `updates`, when given, each hand-off's engine variable."""
+    selection), and `updates`, when given, each hand-off's engine variable.
+    Only a legacy starting release's own checkout is asked for the Python
+    client: the candidate's installer refuses it."""
     from ops.acceptance import hosted_linux as linux
 
     calls = []
 
     def live_install(peer, repo, profile, flags, *, overrides=None, engine=None):
         calls.append(engine)
-        step = len(calls) % 4  # per starting tag: legacy, run 1, run 2, rollback
-        config, launcher = profile.codex / "config.toml", profile.installed_launcher
+        assert (engine == hosted.LEGACY_ENGINE) == (Path(repo).name in ("v0.23.1", "v0.24.0")), (engine, repo)
+        step = len(calls) % 3  # per starting tag: legacy, run 1, run 2
+        config = profile.codex / "config.toml"
         if step == 1:
             config.write_text(LEGACY_CONFIG, encoding="utf-8")
             return hosted.Result(0, b"legacy installed\n", 1)
-        if step == 0:  # the rollback
-            launcher.unlink()
-            return hosted.Result(0, b"rolled back\n", 1)
         text, output = first if step == 2 else second
         config.write_text(text, encoding="utf-8")
         return hosted.Result(0, output, 1)
@@ -1007,8 +1011,12 @@ def test_the_upgrade_row_completes_the_lost_approval_once_then_holds_run_two_to_
     row, error, calls = _upgrade_with(tmp_path, monkeypatch, (RERUN_CONFIG, UNCHANGED),
                                       (RERUN_CONFIG, UNCHANGED))
     assert error is None, error
-    # Both starts: legacy install, two reruns on the run's engine, rollback.
-    assert calls == ["python", None, None, "python"] * 2
+    # Both starts: legacy install, then two reruns on the run's engine. No
+    # installer rollback to the Python client follows (it is retired).
+    assert calls == ["python", None, None] * 2
+    assert [entry["command"] for entry in row.commands] == list(matrix.commands(row.scenario, row.platform))
+    assert not any("PSEUDOLIFE_SHIM_ENGINE=python" in step["command"] or "<rollback>" in step["command"]
+                   for step in row.steps)
     reruns = [step for step in row.steps if step["command"].endswith(("<rerun>", "<second rerun>"))]
     assert [step["observed"] for step in reruns] == [True] * 4, reruns
     assert reruns[0]["changed_codex_settings"] == [linux.LOST_APPROVAL]
@@ -1319,8 +1327,24 @@ def test_a_digest_line_keeps_the_plain_marker_and_is_not_called_key_material():
 # --- The installer engine a run asks for (W121 gap G6) ---
 
 ENGINE = "PSEUDOLIFE_SHIM_ENGINE"
+# The native installer's banner from 0.26.0 to 0.27.x, and since the Python
+# client retired (1 December 2026).
 DEFAULT_BANNER = (b"Native client install (the default client; PSEUDOLIFE_SHIM_ENGINE=python installs the Python "
                   b"client instead).\n")
+NATIVE_BANNER = b"Native client install.\n"
+
+
+def test_the_engine_lines_recognise_the_current_native_banner():
+    root = Path(__file__).resolve().parents[2]
+    for script, banner in (("install-native.sh", 'echo "Native client install."'),
+                           ("install-native.ps1", 'Write-Host "Native client install."')):
+        assert banner in (root / "ops" / script).read_text(encoding="utf-8"), script
+    for output in (NATIVE_BANNER, DEFAULT_BANNER, b"Native client install (PSEUDOLIFE_SHIM_ENGINE=native)\n"):
+        assert [line for fragment, line in hosted.ENGINE_LINES if fragment in output] == [
+            "The installer announced the native client."], output
+    # The near miss: other native lines are not the banner.
+    for output in (b"==> Native client installed at /x\n", b"Native client 0.27.0 already installed at /x\n"):
+        assert not [line for fragment, line in hosted.ENGINE_LINES if fragment in output], output
 
 
 def captured_install_envs(monkeypatch):
@@ -1347,7 +1371,7 @@ def test_the_default_engine_leaves_the_installer_variable_unset(tmp_path, monkey
 
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
 @pytest.mark.parametrize("selected, expected, host_path", [
-    ("native", "native", False), ("default", None, False), ("python", "python", True)])
+    ("native", "native", False), ("default", None, False)])
 def test_an_install_without_an_engine_follows_the_run_selection(tmp_path, monkeypatch, selected, expected,
                                                                host_path):
     linux, envs = captured_install_envs(monkeypatch)
@@ -1360,7 +1384,7 @@ def test_an_install_without_an_engine_follows_the_run_selection(tmp_path, monkey
 
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
 @pytest.mark.parametrize("selected, expected, host_path", [
-    ("default", None, False), ("native", "native", False), ("python", "python", True)])
+    ("default", None, False), ("native", "native", False)])
 def test_a_cancelled_install_uses_the_selected_engine(tmp_path, monkeypatch, selected, expected, host_path):
     from threading import Event
     from ops.acceptance import hosted_linux as linux
@@ -1405,8 +1429,8 @@ def test_the_upgrade_keeps_its_python_fixtures_and_native_opt_in_under_the_defau
     row, error, calls = _upgrade_with(tmp_path, monkeypatch, (RERUN_CONFIG, UNCHANGED),
                                       (RERUN_CONFIG, UNCHANGED), updates=updates)
     assert error is None, error
-    # The legacy installs and rollbacks stay python, the reruns follow the run.
-    assert calls == ["python", None, None, "python"] * 2
+    # The legacy installs stay python, the reruns follow the run.
+    assert calls == ["python", None, None] * 2
     # Each hand-off stays the documented explicit opt-in.
     assert updates == ["native", "native"]
     reruns = [step["command"] for step in row.steps if step["command"].endswith(("<rerun>", "<second rerun>"))]
@@ -1440,7 +1464,11 @@ def test_the_stock_update_hand_off_stays_an_explicit_native_opt_in(tmp_path, mon
 def test_the_installer_label_names_the_engine(monkeypatch):
     assert hosted.installer("default") == "bash ops/install.sh"
     assert hosted.installer("native") == "PSEUDOLIFE_SHIM_ENGINE=native bash ops/install.sh"
-    assert hosted.installer("python") == "PSEUDOLIFE_SHIM_ENGINE=python bash ops/install.sh"
+    # The legacy engine is known when named, for a legacy start's own
+    # installer, and is never a run's choice.
+    assert hosted.known_engine(hosted.LEGACY_ENGINE) == "python"
+    with pytest.raises(ValueError):
+        hosted.select_engine(hosted.LEGACY_ENGINE)
     monkeypatch.setattr(hosted, "ENGINE", "default")
     assert hosted.installer() == "bash ops/install.sh"
     with pytest.raises(ValueError):
@@ -1452,7 +1480,7 @@ def test_the_installer_label_names_the_engine(monkeypatch):
 
 
 @pytest.mark.parametrize("argv, expected", [
-    ([], "native"), (["--engine", "default"], "default"), (["--engine", "python"], "python")])
+    ([], "native"), (["--engine", "native"], "native"), (["--engine", "default"], "default")])
 def test_the_run_option_selects_the_installer_engine(tmp_path, monkeypatch, argv, expected):
     import ops.acceptance
 
@@ -1466,7 +1494,7 @@ def test_the_run_option_selects_the_installer_engine(tmp_path, monkeypatch, argv
     assert seen == [expected]
 
 
-@pytest.mark.parametrize("engine", ["default", "python"])
+@pytest.mark.parametrize("engine", ["default", "native"])
 def test_the_run_option_reaches_the_runners_under_python_dash_m(tmp_path, monkeypatch, engine):
     # The workflow starts `python3 -m ops.acceptance.hosted`, so main() runs in
     # __main__, a second copy of the module; the runners read the package's.
@@ -1494,7 +1522,8 @@ def test_the_run_option_reaches_the_runners_under_python_dash_m(tmp_path, monkey
     assert seen == [(engine, hosted.installer(engine), None if engine == "default" else engine)]
 
 
-@pytest.mark.parametrize("value", ["", "auto"])
+# `python` asks for the Python client, which the installers retired and refuse.
+@pytest.mark.parametrize("value", ["", "auto", "python"])
 def test_the_run_option_refuses_an_engine_it_does_not_know(tmp_path, monkeypatch, value):
     monkeypatch.setattr(sys, "argv", ["hosted", "run", "--engine", value, "v0.26.0", "macos", "macos-arm64",
                                       str(tmp_path / "out")])
@@ -1510,6 +1539,7 @@ def test_the_workflow_passes_its_engine_input_to_the_run():
     events = workflow.get(True) or workflow["on"]
     engine = events["workflow_dispatch"]["inputs"]["engine"]
     assert (engine["type"], engine["default"], engine["options"]) == ("choice", "native", list(hosted.ENGINES))
+    assert engine["options"] == ["native", "default"]
     job = workflow["jobs"]["acceptance"]
     assert job["env"]["CLIENT_ENGINE"] == "${{ inputs.engine || 'native' }}"
     assert ENGINE not in job["env"]
@@ -1531,6 +1561,7 @@ FALLBACK = (DEFAULT_BANNER + b"==> the native client cannot serve this machine (
 @pytest.mark.skipif(os.name != "posix", reason="The Docker acceptance harness is POSIX-only")
 @pytest.mark.parametrize("output, native, launcher, installed", [
     (DEFAULT_BANNER, True, True, "native"),
+    (NATIVE_BANNER, True, True, "native"),
     (FALLBACK, False, True, "other"),
     (FALLBACK, False, False, "none"),
     (b"Python client installed\n", False, True, "other"),
@@ -1563,7 +1594,7 @@ def test_the_clean_install_row_records_what_the_default_installed(tmp_path, monk
     assert row.client_engine["variable"] == "unset"
     assert row.client_engine["installed"] == installed
     assert row.client_engine["installer_lines"] == (
-        ["The installer announced the native client."] * output.startswith(DEFAULT_BANNER)
+        ["The installer announced the native client."] * output.startswith((DEFAULT_BANNER, NATIVE_BANNER))
         + ["The installer fell back to the Python client."] * (output == FALLBACK))
     assert all(step["command"].startswith("bash ops/install.sh") for step in row.steps
                if "ops/install.sh" in step["command"])
