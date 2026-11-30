@@ -54,6 +54,8 @@ def _command_fixture(tmp_path, source):
         pytest.skip("native candidate required")
     script = tmp_path / "first_command.py"
     script.write_text("import pathlib\n"
+                      "with pathlib.Path(__file__).with_name('invocations').open('a') as _log:\n"
+                      "    _log.write('call\\n')\n"
                       "_first = pathlib.Path(__file__).with_name('first-command-ran')\n"
                       "if _first.exists():\n"
                       "    raise SystemExit(1)\n"
@@ -127,6 +129,8 @@ child.wait(timeout=10)
         assert (tmp_path / "child-signal").exists(), "updater abandoned its child group"
         assert int((tmp_path / "child-signal").read_text()) == getattr(signal, signal_name)
         assert proc.returncode != 0
+        # Interrupted, the update runs no further command.
+        assert (tmp_path / "invocations").read_text().splitlines() == ["call"]
         status = Path("/proc") / (tmp_path / "ready").read_text() / "stat"
         assert not status.exists() or status.read_text().split(")", 1)[1].split()[0] == "Z"
     finally:
@@ -168,6 +172,7 @@ child.wait()
         proc.wait(timeout=15)
         assert (tmp_path / "signal-2").exists(), "second interrupt never reached the owned group"
         assert proc.returncode != 0
+        assert (tmp_path / "invocations").read_text().splitlines() == ["call"]
     finally:
         (tmp_path / "stop").touch()
         if proc.poll() is None:
