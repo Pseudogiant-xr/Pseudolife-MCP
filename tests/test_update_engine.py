@@ -516,13 +516,13 @@ def test_shadow_reads_the_writers_private_state_and_presents_its_identity(host_e
         shadow = _render_compose((root / overlay).read_text(encoding="utf-8"), env)["services"]["pseudolife-rust-shadow"]
         for key in ("TZ", "PSEUDOLIFE_WRITER_ID", "PSEUDOLIFE_MCP_TOOLSET", "PSEUDOLIFE_MCP_TIER_MAP"):
             assert shadow["environment"].get(key) == writer["environment"][key], (overlay, key)
-        uid = re.search(r"useradd --uid (\d+) --gid (\d+)", (root / "ops/Dockerfile.daemon").read_text(encoding="utf-8"))
+        # The daemon account (the retired Python image's) owns /data, and a
+        # fresh shadow model volume inherits the image directory's owner.
+        uid = re.search(r"chown (\d+):(\d+) /models /data", (root / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8"))
+        assert uid.groups() == ("10001", "10001")
         assert shadow["user"] == f"{uid.group(1)}:{uid.group(2)}", overlay
         assert shadow["cap_drop"] == ["ALL"] and "cap_add" not in shadow, overlay
         assert "pseudolife_data:/data:ro" in shadow["volumes"], overlay
-    # A fresh shadow model volume inherits the image directory's owner.
-    rust = (root / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
-    assert f"chown {uid.group(1)}:{uid.group(2)} /models" in rust
 
 
 def _containerd_name(state, name, image_id):

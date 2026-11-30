@@ -107,20 +107,13 @@ def _name(requirement: str) -> str:
 
 def test_pypdfium2_is_a_core_dependency_pinned_exactly():
     """Every install extracts PDF text with the same PDFium (2026-10-26):
-    exactly pypdfium2 5.14.0, in pyproject and in the image lock, whose
-    wheels bundle the build the Rust daemon pins; ``pdf`` stays as an
-    accepted no-op extra."""
+    exactly pypdfium2 5.14.0 in pyproject, whose wheels bundle the build
+    the Rust daemon pins; ``pdf`` stays as an accepted no-op extra."""
     tomllib = pytest.importorskip("tomllib", reason="needs Python 3.11")
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     core = [r for r in project["dependencies"] if _name(r) == "pypdfium2"]
     assert core == ["pypdfium2==5.14.0"]
     assert project["optional-dependencies"]["pdf"] == []
-    lock = {}
-    for line in (ROOT / "ops" / "requirements.lock.txt").read_text(encoding="utf-8").splitlines():
-        if "==" in line and not line.startswith("#"):
-            name, version = line.split("==", 1)
-            lock[_name(name)] = version.strip()
-    assert lock.get("pypdfium2") == "5.14.0"
 
 
 def test_the_default_install_extracts_pdfs_with_pdfium(tmp_path, monkeypatch):

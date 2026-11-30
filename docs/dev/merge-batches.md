@@ -14,7 +14,7 @@ Each change waits for hosted CI once, on its batch:
 
 - **An ordinary pull request** (any head branch but `integrate/*`) without a
   docs-only scope decision runs the fast lanes only. In `ci.yml`: `scope`,
-  `guards`, `lock-resolve` and
+  `guards` and
   `frontend`; the `test` job and the lite OS lanes are skipped. In
   `rust.yml`: `Scope`, the `Rust` job (format, clippy, builds, nextest and
   the selected early parity replay described below),
@@ -99,7 +99,7 @@ Each change waits for hosted CI once, on its batch:
 - **A batch pull request** (from `integrate/*`) runs everything its diff
   needs, exactly as every pull request did before 2026-10-21 (the
   Rust-only and documentation-only scope skips still apply).
-- **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job, lock-resolve or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
+- **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
 - **A master push from an integration batch** skips what that batch already passed on the same code.
   `ops/integrate.py merge` merges a batch with a merge commit only while
   master is its base or an ancestor of its head, so the commit pushed to
@@ -129,7 +129,7 @@ Each change waits for hosted CI once, on its batch:
   one line saying why: not exactly one merged `integrate/*` pull request
   into master with this commit as its merge commit, a different tree, the
   newest batch run not completed, or an API error. In `ci.yml` that covers
-  `lock-resolve`, `test`, the lite OS lanes, `frontend` and the steps of
+  `test`, the lite OS lanes, `frontend` and the steps of
   `guards`. In `rust.yml` it covers the disposable-image check and each
   parity pair (OS and suite); when the batch passed every pair the push
   runs no parity shard (the scope job's `parity_any` is false and the
@@ -649,7 +649,7 @@ plan says. Notes:
 - It compiles default features on the platform of the machine that runs it
   only. Feature- and
   platform-gated code, clippy and fmt stay CI's, as does a change outside
-  `rust/` that breaks a workspace `include_str!` (`ops/requirements.lock.txt`).
+  `rust/` that breaks a workspace `include_str!` (`evals/prompts/sonnet_extractor_v5.md`).
 
 The script resolves only the derived metadata exceptions above (it merges
 with `rerere` off, so a remembered resolution is not replayed either) and

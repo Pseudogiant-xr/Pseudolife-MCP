@@ -445,8 +445,9 @@ def test_both_scope_jobs_ask_on_a_master_push_only(name, scope_id):
 
 
 PASSED = "fromJSON(needs.scope.outputs.batch_passed || '[]')"
-# test-lite-linux left with the lite tier (the Python freeze, 14 November 2026).
-CI_LANES = ("lock-resolve", "test", "test-lite-windows", "test-lite-macos", "frontend")
+# test-lite-linux left with the lite tier (the Python freeze, 14 November 2026),
+# lock-resolve with the Python daemon image (30 November 2026).
+CI_LANES = ("test", "test-lite-windows", "test-lite-macos", "frontend")
 
 
 @pytest.mark.parametrize("lane", CI_LANES)

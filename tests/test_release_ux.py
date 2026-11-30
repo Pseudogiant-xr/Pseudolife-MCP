@@ -9,7 +9,6 @@ the tracked tree carries no maintainer identifiers.
 
 from __future__ import annotations
 
-import ast
 import base64
 import gzip
 import hashlib
@@ -200,55 +199,9 @@ def test_schema_version_history_table_reaches_current() -> None:
         f"history table has gaps: {sorted(rows)}")
 
 
-def test_dockerfile_bakes_the_default_embedding_model() -> None:
-    """CRITICAL (2026-07-28 v25 review): the daemon image baked only
-    all-MiniLM-L6-v2 while ``EmbeddingConfig.model_name``'s default moved to
-    ``Qwen/Qwen3-Embedding-0.6B`` under ``HF_HUB_OFFLINE=1`` — a container
-    built from that state boots healthy (nothing touches the model until the
-    first tool call) and then throws ``OSError`` the moment a client calls
-    any memory tool, because the offline HF cache never has the new model.
-    Pin the bake to the code default so a future model swap can never leave
-    the two silently out of sync again.
-
-    The bake moved into ``ops/provision_embedding_models.py`` (2026-09-11),
-    so the model name now reaches the Dockerfile only through that script.
-    Matching the name against the Dockerfile text would pass on the prose
-    comment that names the model, which downloads nothing — check the
-    script's model list and the Dockerfile's invocation of it instead."""
-    ops = Path(__file__).resolve().parents[1] / "ops"
-    default_model = _default_embedding_model()
-    provisioned = _provisioned_models(ops / "provision_embedding_models.py")
-    assert default_model in provisioned, (
-        f"ops/provision_embedding_models.py does not provision the default "
-        f"embedding model ({default_model!r}, provisions {sorted(provisioned)}) "
-        f"— a container built from this image would boot healthy and OSError "
-        f"on the first tool call under HF_HUB_OFFLINE=1")
-    dockerfile = (ops / "Dockerfile.daemon").read_text(encoding="utf-8")
-    assert "python /app/provision_embedding_models.py" in dockerfile, (
-        "ops/Dockerfile.daemon does not run the provisioner, so nothing "
-        "downloads the models the guard above just checked")
-
-
-def _provisioned_models(script: Path) -> set[str]:
-    """The provisioner's ``QWEN_MODEL`` and ``MINILM_MODEL``, read as the
-    literals they are: running the script imports the frozen package."""
-    found = {}
-    for node in ast.parse(script.read_text(encoding="utf-8")).body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id in {"QWEN_MODEL", "MINILM_MODEL"}):
-            assert isinstance(node.value, ast.Constant) and isinstance(node.value.value, str), (
-                f"{script.name}: {node.targets[0].id} is no longer a string literal; "
-                "read it another way in tests/test_release_ux.py")
-            found[node.targets[0].id] = node.value.value
-    assert set(found) == {"QWEN_MODEL", "MINILM_MODEL"}, (
-        f"{script.name} no longer defines QWEN_MODEL and MINILM_MODEL: {sorted(found)}")
-    return set(found.values())
-
-
 def test_ci_warms_the_default_embedding_model() -> None:
-    """Same coupling as the Dockerfile guard above, same failure, different
-    surface — and this one shipped a red CI on PR #60 before it was caught.
+    """The default embedding model must reach CI's model warm step, or the
+    suite fails offline; this shipped a red CI on PR #60 before it was caught.
     CI warms an explicit model list, then runs the suite under
     ``HF_HUB_OFFLINE=1``; when the default moved to Qwen3 the warm step
     still fetched only MiniLM, so every embedder-touching test failed on a

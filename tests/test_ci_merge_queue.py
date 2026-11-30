@@ -31,9 +31,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 REQUIRED_CHECKS = {"test", "Parity / ubuntu-latest", "Parity / windows-latest"}
 # The checks docs/specs/2026-10-19-merge-queue.md asks the maintainer to add
 # before enabling the queue, which waits only for required checks.
-# test-lite-linux left with the lite tier (the Python freeze, 14 November 2026).
+# test-lite-linux left with the lite tier (the Python freeze, 14 November 2026),
+# lock-resolve with the Python daemon image (30 November 2026).
 ADDED_CHECKS = {"guards", "test-lite-windows", "test-lite-macos",
-                "frontend", "lock-resolve", "Rust daemon / disposable image"}
+                "frontend", "Rust daemon / disposable image"}
 SPEC = ROOT / "docs" / "specs" / "2026-10-19-merge-queue.md"
 
 
@@ -341,7 +342,7 @@ def test_the_fast_lanes_skip_every_suite_lane_and_keep_guards():
     assert jobs["guards"]["if"] == "needs.scope.outputs.python == 'false'"
     # Docs skip these jobs. Other changes retain the same-tree batch reuse
     # on push and the exact successful-push reuse on schedule.
-    for name in ("lock-resolve", "frontend"):
+    for name in ("frontend",):
         assert jobs[name]["needs"] == "scope", name
         assert jobs[name]["if"] == (
             f"${{{{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' "

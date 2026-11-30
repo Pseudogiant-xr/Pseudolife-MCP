@@ -1796,11 +1796,9 @@ def test_shim_mcp_dependency_stays_on_the_daemon_line():
     2.2.0 fails every tools/list against a daemon on 2.1.x (its upstream
     initialize gets an error response; the same bearer over curl succeeds).
     The 2026-09-28 remote-client dogfood hit this on a fresh pipx install.
-    pyproject's range is exactly the lock's minor line (floor and cap), so an
-    in-place upgrade cannot leave a shim on the previous line; raise both
-    together. The lock's mcp-types must match mcp exactly: mcp requires
-    ``mcp-types==<its own version>``, and a lock that moves only mcp (as
-    dependabot's 2.2.0 bump did) fails the image build."""
+    pyproject's range is exactly the last Python daemon image's minor line
+    (floor and cap), so an in-place upgrade cannot leave a shim on the
+    previous line."""
     import tomllib
     from pathlib import Path
 
@@ -1808,12 +1806,6 @@ def test_shim_mcp_dependency_stays_on_the_daemon_line():
     deps = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["dependencies"]
     mcp_spec = next(d for d in deps if re.match(r"mcp\s*(?:[<>=~!]|$)", d))
     assert mcp_spec == "mcp>=2.2,<2.3", mcp_spec
-    lock = (Path(__file__).resolve().parents[1] / "ops" / "requirements.lock.txt"
-            ).read_text(encoding="utf-8")
-    locked = re.search(r"^mcp==((\d+)\.(\d+)\.\S+)$", lock, re.M)
-    assert locked and (locked.group(2), locked.group(3)) == ("2", "2"), lock
-    types = re.search(r"^mcp-types==(\S+)$", lock, re.M)
-    assert types and types.group(1) == locked.group(1), (locked.group(1), types and types.group(1))
 
 
 @pytest.mark.parametrize("url,expected", [

@@ -6,6 +6,13 @@ services:
     build:
       context: ..
       dockerfile: ops/Dockerfile.daemon-rust
+      # Build stamp (image labels + /health's `build` block): update exports
+      # these from the checkout; a bare `compose up --build` bakes "unknown".
+      args:
+        GIT_SHA: ${PSEUDOLIFE_BUILD_GIT_SHA:-unknown}
+        GIT_DIRTY: ${PSEUDOLIFE_BUILD_DIRTY:-unknown}
+        BUILD_TIME: ${PSEUDOLIFE_BUILD_TIME:-unknown}
+        BUILD_SOURCE: checkout
     labels:
       org.pseudolife.engine: rust
     # The pinned models are a re-downloadable cache: keep them out of /data,

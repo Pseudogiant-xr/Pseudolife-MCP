@@ -713,12 +713,31 @@ def test_the_env_file_falls_back_to_the_working_directorys(world, clients, tmp_p
 
 def test_bundled_compose_files_match_the_checkouts():
     for name in ("docker-compose.yml", "docker-compose.ghcr.yml", "docker-compose.rust-shadow.yml"):
-        assert (up.BUNDLED_COMPOSE / name).read_bytes() == (ROOT / "ops" / name).read_bytes(), name
+        if name != "docker-compose.yml":
+            assert (up.BUNDLED_COMPOSE / name).read_bytes() == (ROOT / "ops" / name).read_bytes(), name
+
+    def without(lines, after, before):
+        # The lines strictly between `after` and the next `before`.
+        start = lines.index(after) + 1
+        end = lines.index(before, start)
+        return lines[:start] + lines[end:], lines[start:end]
+
+    # The checkout no longer builds the retired Python daemon image: only the
+    # frozen copy keeps the daemon's build block; every other line matches.
+    bundled = (up.BUNDLED_COMPOSE / "docker-compose.yml").read_text(encoding="utf-8").splitlines()
+    kept, build = without(bundled, "  pseudolife-daemon:",
+                          "    # Keep this tag in step with the package version in pyproject.toml; the")
+    assert build[0] == "    build:" and "      dockerfile: ops/Dockerfile.daemon" in build, build
+    assert (ROOT / "ops/docker-compose.yml").read_text(encoding="utf-8").splitlines() == kept
     # The frozen package's copies of the Rust overlays (frozen since 14
     # November 2026) predate the documents folder the native update and the
-    # installers add; every other line still matches.
+    # installers add, and the build stamp the checkout overlay took over from
+    # the Python build block; every other line still matches.
     for name in ("docker-compose.rust-daemon.yml", "docker-compose.rust-ghcr.yml"):
         ops = (ROOT / "ops" / name).read_text(encoding="utf-8").splitlines()
+        if name == "docker-compose.rust-daemon.yml":
+            ops, stamp = without(ops, "      dockerfile: ops/Dockerfile.daemon-rust", "    labels:")
+            assert "        GIT_SHA: ${PSEUDOLIFE_BUILD_GIT_SHA:-unknown}" in stamp, stamp
         documents = [line for line in ops if "document" in line.lower()]
         assert len(documents) == 4, name
         assert (up.BUNDLED_COMPOSE / name).read_text(encoding="utf-8").splitlines() == \

@@ -96,11 +96,8 @@ def test_ownership_migration_does_not_follow_symlinks(tmp_path, monkeypatch):
     assert (state / "nested" / "bank").read_text(encoding="utf-8") == "keep"
 
 
-def test_image_uses_the_privilege_dropping_entrypoint():
+def test_compose_forbids_new_privileges():
     root = Path(__file__).resolve().parents[1]
-    image = (root / "ops/Dockerfile.daemon").read_text(encoding="utf-8")
-    assert 'ENTRYPOINT ["python", "-m", "pseudolife_memory.container_entrypoint"]' in image
-    assert "HOME=/home/pseudolife" in image
     for path in ["ops/docker-compose.yml", "pseudolife_memory/compose/docker-compose.yml"]:
         compose = (root / path).read_text(encoding="utf-8")
         assert "no-new-privileges:true" in compose
