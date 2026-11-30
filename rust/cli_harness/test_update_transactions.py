@@ -699,6 +699,57 @@ def test_missing_checkout_rust_overlay_is_refused_before_any_tag(tmp_path, nativ
         assert after["images"] == images and selection.read_bytes() == accepted
 
 
+RETIRED_PYTHON = "this checkout cannot build the Python daemon"
+
+
+def test_retired_python_checkout_deploy_is_refused_before_any_change(tmp_path):
+    """A checkout without the retired Python image's build cannot rebuild a
+    Python daemon: `up --build` would build nothing and could report the old
+    image as deployed. Refused before the backup, the rollback tag or a
+    build, naming the move to Rust."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY to the built native CLI")
+    with host(tmp_path, "", "checkout", python_build=False) as (repo, env, state_path):
+        images = dict(json.loads(state_path.read_text())["images"])
+        result = run_arm(repo, env, binary, ["--checkout", str(repo), "--no-test-login", "--no-cache-prune",
+                                           "--json", "--health-retries", "1", "--health-delay-ms", "0",
+                                           "--rollback-tag", "pre-fixture"])
+        assert result.returncode == 2, result.stdout + result.stderr
+        steps = "\n".join(json.loads(result.stdout)["steps"])
+        assert RETIRED_PYTHON in steps and "nothing was changed" in steps, steps
+        assert "pseudolife-mcp update --engine rust --checkout" in steps and str(repo) in steps, steps
+        state = json.loads(state_path.read_text())
+        assert stages(state) == [] and state["images"] == images
+
+
+def test_switch_to_the_retired_python_engine_is_refused_before_any_change(tmp_path):
+    """--engine python on a checkout without ops/Dockerfile.daemon is refused
+    before the rollback tag or a build; the Rust daemon it runs stays. The
+    near miss: the same checkout's Rust activation still deploys."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY to the built native CLI")
+    with host(tmp_path, "", "engine", python_build=False) as (repo, env, state_path):
+        common = ["--checkout", str(repo), "--no-test-login", "--no-cache-prune", "--json",
+                  "--health-retries", "1", "--health-delay-ms", "0"]
+        first = run_arm(repo, env, binary, [*common, "--engine", "rust", "--rollback-tag", "pre-rust"])
+        assert first.returncode == 0, first.stdout + first.stderr
+        state = json.loads(state_path.read_text())
+        assert stages(state) == ["tag", "build", "backup", "up"]
+        before, images = len(state["calls"]), dict(state["images"])
+        selection = repo / "data/update-engine/docker-compose.engine.json"
+        accepted = selection.read_bytes()
+        back = run_arm(repo, env, binary, [*common, "--engine", "python", "--rollback-tag", "pre-python"])
+        assert back.returncode == 2, back.stdout + back.stderr
+        steps = "\n".join(json.loads(back.stdout)["steps"])
+        assert RETIRED_PYTHON in steps and "nothing was changed" in steps, steps
+        after = json.loads(state_path.read_text())
+        assert stages({"calls": after["calls"][before:]}) == []
+        assert after["images"] == images and selection.read_bytes() == accepted
+        assert after["running"]["Config"]["Labels"]["org.pseudolife.engine"] == "rust"
+
+
 @pytest.mark.parametrize("target", ["rust", "python"])
 def test_native_checkout_still_refuses_an_undeclared_mount_beside_the_rust_model_volume(tmp_path, target):
     """The overlay supplies only the /models volume: a running Rust daemon's
