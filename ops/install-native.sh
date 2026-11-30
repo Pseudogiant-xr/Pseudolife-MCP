@@ -507,7 +507,7 @@ native_fetch_refuse() {  # $1 = what was fetched (SHA256SUMS or the archive name
     case "$2" in
         2)
             if [ "$1" = SHA256SUMS ] && [ -z "${PSEUDOLIFE_NATIVE_ARCHIVE_URL:-}" ]; then
-                native_refuse "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NATIVE_NEWEST_RELEASE (if that checks out v$NATIVE_VERSION itself, its release is still being published: rerun in a few minutes)."
+                native_refuse "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NATIVE_NEWEST_RELEASE (if that checks out v$NATIVE_VERSION itself, its release is still being published: rerun in a few minutes, or check out the tag before it)."
             elif [ "$1" = SHA256SUMS ]; then
                 native_refuse "release v$NATIVE_VERSION has no SHA256SUMS at $native_base (releases before the native client carry none)" "Update this checkout to a newer release (git pull, or git checkout of a newer tag) and rerun."
             fi
@@ -802,12 +802,18 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
         native_refuse "the native client $NATIVE_VERSION predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NATIVE_INSTALLER_PROTOCOL or newer, so it lacks installer steps this checkout runs (a checkout of master can be ahead of the newest release)" "Check out the newest release and rerun its installer: $NATIVE_NEWEST_RELEASE"
     fi
     # A tunnel registered to start by itself through this machine's Python
-    # client keeps it on that client (issue #1632): refused here, before the
-    # host changes. A release without the check answers a usage error, and
+    # client (issue #1632) is refused here, before the host changes, naming
+    # its removal; the Python client is not installed for it. A release without the check answers a usage error, and
     # one that does not answer in time is not waited for; runtime install
     # itself refuses the same move later.
     native_check_status=0
     native_check_says="$(native_bounded both "$NATIVE_STAGED" runtime install --check)" || native_check_status=$?
+    # A release up to 0.27.0 still tells the user to stay on the Python
+    # client by rerunning with PSEUDOLIFE_SHIM_ENGINE=python, which this
+    # installer no longer offers; that sentence goes, its removal commands
+    # stay. Text from a newer release has neither, and passes unchanged.
+    native_check_says="$(printf '%s\n' "$native_check_says" | sed -e 's/; to stay on it, rerun the installer [^.]*\././' \
+        -e 's/ (or keep the Python client: rerun the installer [^)]*)//')"
     if [ "$native_check_status" = 3 ]; then
         printf '%s\n' "$native_check_says" >&2
         native_refuse "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."

@@ -173,9 +173,10 @@ param(
 # - Unset: the Python client when that record says so, else the native client
 #   by default. The native installer then falls back to the Python client,
 #   with one line saying why, when the native client cannot serve this machine
-#   (no client for the platform, one that does not run here, a checkout whose
-#   release predates this installer, a tunnel the Python client registered to
-#   start by itself): before anything changed it sets
+#   (no client for the platform, or one that does not run here; a checkout
+#   whose release predates this installer or is unpublished, and a tunnel the
+#   Python client registered to start by itself, are refused instead): before
+#   anything changed it sets
 #   $global:PseudolifeClientFallback to that line and returns, and this script
 #   carries on below with the Python client.
 # The record lives in the home Python's Path.home() names too (USERPROFILE on
@@ -994,6 +995,28 @@ if ($Engine -eq 'rust' -and -not $rustBearer) {
     exit 2
 }
 # <<< engine flag <<<
+function Get-DaemonHostPlatform {
+    # "Linux <machine>" on Linux (the daemon's architecture check), else $null.
+    if ($IsLinux) { return "Linux $(& uname -m 2>$null)" }
+    return $null
+}
+# >>> daemon architecture >>>
+# The daemon and PostgreSQL images are published for linux/amd64 only, so an
+# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
+# every client-only inference and before anything on the host changes. A
+# client-only install there (the native client runs on arm64) goes on.
+$daemonPlatform = Get-DaemonHostPlatform
+if (-not $ClientOnly -and ($daemonPlatform -cin @("Linux aarch64", "Linux arm64"))) {
+    # A rerun stages the client before this check; its download stays.
+    $archLeft = "Nothing was changed."
+    if ($script:nativeStaged -and $script:nativeDownloads) {
+        $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+    }
+    [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
+    if (Get-Command Remove-NativeStage -CommandType Function -ErrorAction SilentlyContinue) { Remove-NativeStage }
+    exit 1
+}
+# <<< daemon architecture <<<
 # -- 1. provider selection (before preflight, so it checks what you picked) ------
 # The official Windows CLI may be installed outside PATH. Keep its forwarding
 # command in this script's scope so discovery, preflight and registration use

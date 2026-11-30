@@ -1272,11 +1272,21 @@ impl Update {
     /// daemon on a host its published images cannot run (issue #1872).
     fn refuse_unsupported_daemon_host(&self) -> Result<()> {
         #[cfg(test)]
-        let (os, arch) = self
+        let (os, own_arch) = self
             .platform_probe
             .unwrap_or((std::env::consts::OS, std::env::consts::ARCH));
         #[cfg(not(test))]
-        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        let (os, own_arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        // The Docker engine that would pull the images decides (a
+        // DOCKER_HOST may name an x86_64 engine elsewhere); this build's own
+        // architecture stands in only when the engine cannot be asked.
+        let (code, out) = self.docker_call(&["info", "--format", "{{.Architecture}}"]);
+        let engine = out.trim();
+        let arch = if code == 0 && !engine.is_empty() && !engine.contains(char::is_whitespace) {
+            engine
+        } else {
+            own_arch
+        };
         match unsupported_daemon_host(os, arch) {
             Some(refusal) => Err(UpdateError::new(refusal)),
             None => Ok(()),
@@ -2610,11 +2620,12 @@ pub(super) const DEFAULT_ENGINE: &str = "rust";
 /// The daemon and PostgreSQL images are published for linux/amd64 only, so
 /// an arm64 Linux host cannot run the daemon (issue #1872; the maintainer
 /// left arm64 daemon hosts unsupported on 23 November 2026). The refusal for
-/// such a host, or nothing for any other. Updating this machine's client
-/// alone (`--clients-only`) never reaches this check.
+/// such a host, or nothing for any other: `os` is this build's (macOS and
+/// Windows are not this case) and `arch` the Docker engine's. Updating this
+/// machine's client alone (`--clients-only`) never reaches this check.
 pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
-    (os == "linux" && arch == "aarch64").then(|| {
-        "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux aarch64. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed".to_owned()
+    (os == "linux" && matches!(arch, "aarch64" | "arm64")).then(|| {
+        "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux aarch64. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed".to_owned()
     })
 }
 

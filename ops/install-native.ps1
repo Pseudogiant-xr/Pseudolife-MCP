@@ -520,7 +520,7 @@ function Initialize-NativeClient {
     if (($sumsFetch -eq "missing") -and -not $env:PSEUDOLIFE_NATIVE_ARCHIVE_URL) {
         # This checkout's release is not published yet (a version cut before
         # its assets), or predates the native client.
-        Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NativeNewestRelease (if that checks out v$($script:nativeVersion) itself, its release is still being published: rerun in a few minutes)."
+        Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NativeNewestRelease (if that checks out v$($script:nativeVersion) itself, its release is still being published: rerun in a few minutes, or check out the tag before it)."
     }
     if ($sumsFetch -eq "missing") {
         Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (releases before the native client carry none)" "Update this checkout to a newer release (git pull, or git checkout of a newer tag) and rerun."
@@ -621,8 +621,8 @@ function Initialize-NativeClient {
         Stop-NativeInstall "the native client $($script:nativeVersion) predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NativeInstallerProtocol or newer, so it lacks installer steps this checkout runs (a checkout of master can be ahead of the newest release)" "Check out the newest release and rerun its installer: $NativeNewestRelease"
     }
     # A tunnel registered to start by itself through this machine's Python
-    # client keeps it on that client (issue #1632): refused here, before the
-    # host changes. A release without the check answers a usage error, and
+    # client (issue #1632) is refused here, before the host changes, naming
+    # its removal; the Python client is not installed for it. A release without the check answers a usage error, and
     # one that does not answer in time is not waited for; runtime install
     # itself refuses the same move later.
     $check = $null
@@ -631,6 +631,11 @@ function Initialize-NativeClient {
         [Console]::Error.WriteLine("  the tunnel-service check did not answer in $NativeProbeSeconds s; runtime install checks again later")
     } elseif ($check) {
         $says = "$($check.Err)$($check.Out)".Trim()
+        # A release up to 0.27.0 still tells the user to stay on the Python
+        # client by rerunning with PSEUDOLIFE_SHIM_ENGINE=python, which this
+        # installer no longer offers; that sentence goes, its removal
+        # commands stay. Text from a newer release has neither.
+        $says = $says -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
             Stop-NativeInstall "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
@@ -1404,7 +1409,7 @@ if (-not $ClientOnly -and ($daemonPlatform -cin @("Linux aarch64", "Linux arm64"
         $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
     }
     [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
-    Remove-NativeStage
+    if (Get-Command Remove-NativeStage -CommandType Function -ErrorAction SilentlyContinue) { Remove-NativeStage }
     exit 1
 }
 # <<< daemon architecture <<<

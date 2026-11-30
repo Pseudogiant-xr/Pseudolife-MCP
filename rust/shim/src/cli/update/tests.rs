@@ -238,7 +238,7 @@ fn an_arm64_linux_daemon_host_is_refused_before_anything_changes() {
     assert_eq!(error.exit_code, 1);
     assert!(
         error.message.starts_with(
-            "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux aarch64."
+            "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux aarch64."
         ),
         "{}",
         error.message
@@ -275,9 +275,48 @@ fn every_other_daemon_host_passes_the_architecture_check() {
         }
     }
     assert_eq!(release::unsupported_daemon_host("linux", "x86_64"), None);
+    assert!(release::unsupported_daemon_host("linux", "arm64").is_some());
     assert_eq!(release::unsupported_daemon_host("macos", "aarch64"), None);
     assert_eq!(release::unsupported_daemon_host("windows", "aarch64"), None);
     assert!(release::unsupported_daemon_host("linux", "aarch64").is_some());
+}
+
+/// The engine's answer decides over this build's architecture: an x86_64
+/// engine named by DOCKER_HOST serves an arm64 machine, and an arm64 engine
+/// is refused whatever this build is.
+#[test]
+fn the_docker_engines_architecture_decides() {
+    for (own, engine, refused) in [
+        ("aarch64", "x86_64", false),
+        ("x86_64", "aarch64", true),
+        ("aarch64", "aarch64", true),
+    ] {
+        let mut update = Update::new(Options::parse(vec![]).unwrap());
+        update.release_lookup = Some(Box::new(|| Ok(Some("0.25.0".into()))));
+        update.health_probe = Some(|| None);
+        update.command_probe = Some(match engine {
+            "x86_64" => |args: &[String]| {
+                if args.first().map(String::as_str) == Some("info") {
+                    (0, "x86_64\n".into())
+                } else {
+                    (1, String::new())
+                }
+            },
+            _ => |args: &[String]| {
+                if args.first().map(String::as_str) == Some("info") {
+                    (0, "aarch64\n".into())
+                } else {
+                    (1, String::new())
+                }
+            },
+        });
+        update.platform_probe = Some(("linux", own));
+        let refusal = match update.deploy_release(None, None, None) {
+            Err(error) => error.message.contains("cannot run the daemon"),
+            Ok(()) => false,
+        };
+        assert_eq!(refusal, refused, "own {own}, engine {engine}");
+    }
 }
 
 #[tokio::test]

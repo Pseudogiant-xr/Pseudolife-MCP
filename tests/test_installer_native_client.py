@@ -75,6 +75,10 @@ case "$1" in
     version) [ -z "$STUB_HANG_VERSION" ] || sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
     runtime)
         if [ "$2" = install ] && [ "$3" = --check ]; then
+            if [ -n "$STUB_TUNNEL_TEXT" ]; then
+                printf '%s\n' "$STUB_TUNNEL_TEXT" >&2
+                exit "${STUB_TUNNEL_EXIT:-3}"
+            fi
             if [ -n "$STUB_REFUSE_TUNNEL" ]; then
                 echo "runtime install refused: this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" >&2
                 exit 3
@@ -1116,3 +1120,52 @@ def test_the_packed_real_client_fits_the_release_limit(tmp_path):
     if sys.platform.startswith("linux") and REAL.stat().st_size > native_client_stub.archive_binary_limit():
         # The hosted lane's debug build: only stripping makes it fit.
         assert packed.stat().st_size < REAL.stat().st_size
+
+
+# What the published 0.27.0 client's runtime install --check prints (its
+# tunnel_guard wording, before this installer stopped offering the Python
+# client): a refusal, and a made-by-hand note on a run that goes on.
+V0270_REFUSAL = (
+    "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself. "
+    "Nothing was changed; to stay on it, rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in "
+    "place of any PSEUDOLIFE_SHIM_ENGINE=native. The native client has no tunnel service command to manage that "
+    "registration after the move. To move to the native client, first remove the autostart with the service manager: "
+    "systemctl --user disable --now pseudolife-tunnel-dot.service && rm /home/u/.config/systemd/user/"
+    "pseudolife-tunnel-dot.service && systemctl --user daemon-reload && rm /home/u/.pseudolife-mcp/tunnel/"
+    "pseudolife-tunnel-dot.service-owner (or, while this machine runs the Python client, with pseudolife-mcp tunnel "
+    "service remove --profile dot), then rerun the installer. Registered: systemd user unit /home/u/.config/systemd/"
+    "user/pseudolife-tunnel-dot.service. Removing autostart means the tunnel will no longer start on its own.")
+V0270_REFUSAL_WINDOWS = V0270_REFUSAL.replace(
+    "with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native.",
+    "after $env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell, without setting it to native again.")
+V0270_NOTE = (
+    "warning: systemd user unit /home/u/.config/systemd/user/my-tunnel.service looks like a tunnel service made by "
+    "hand. It starts this machine's launcher with tunnel run. Disable it with: systemctl --user disable --now "
+    "my-tunnel.service ; /home/u/.config/systemd/user/my-tunnel.service can then be deleted. (or keep the Python "
+    "client: rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any "
+    "PSEUDOLIFE_SHIM_ENGINE=native)")
+
+
+@pytest.mark.parametrize("text", [V0270_REFUSAL, V0270_REFUSAL_WINDOWS], ids=["unix", "windows"])
+def test_a_v0270_tunnel_refusal_is_relayed_without_its_python_route(tmp_path, text):
+    result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_TUNNEL_TEXT": text})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
+    assert "PSEUDOLIFE_SHIM_ENGINE='python'" not in result.stderr
+    assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
+    # Its removal commands, which the refusal points at, are relayed whole.
+    assert ("Nothing was changed. The native client has no tunnel service command to manage that registration after "
+            "the move. To move to the native client, first remove the autostart with the service manager: systemctl "
+            "--user disable --now pseudolife-tunnel-dot.service && rm /home/u/.config/systemd/user/"
+            "pseudolife-tunnel-dot.service") in result.stderr
+    assert "(or, while this machine runs the Python client, with pseudolife-mcp tunnel service remove" in result.stderr
+    assert "Remove the autostart with the command the line above names" in result.stderr
+
+
+def test_a_v0270_hand_made_note_is_relayed_without_its_python_route(tmp_path):
+    result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_TUNNEL_TEXT": V0270_NOTE, "STUB_TUNNEL_EXIT": "0"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "STAGED" in result.stdout
+    assert "Disable it with: systemctl --user disable --now my-tunnel.service" in result.stderr
+    assert result.stderr.count("my-tunnel.service can then be deleted.") == 1
+    assert "keep the Python client" not in result.stderr and "PSEUDOLIFE_SHIM_ENGINE" not in result.stderr

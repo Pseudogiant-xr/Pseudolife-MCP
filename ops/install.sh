@@ -157,12 +157,14 @@ set -euo pipefail
 # - Unset: the Python client when that record says so, else the native
 #   client by default (PSEUDOLIFE_INSTALLER_DEFAULTED=1 tells the native
 #   installer so). When the native client cannot serve this machine (no
-#   client for the platform or its release, one that does not run here, a
-#   checkout whose release predates this installer, a tunnel the Python
-#   client registered to start by itself) and it is not installed already,
-#   the native installer, before anything on the host changed, runs this
-#   script again with PSEUDOLIFE_SHIM_ENGINE=python and its one line in
-#   PSEUDOLIFE_INSTALLER_FALLBACK, which is printed and records nothing.
+#   client for the platform or its release, or one that does not run here)
+#   and it is not installed already, the native installer, before anything
+#   on the host changed, runs this script again with
+#   PSEUDOLIFE_SHIM_ENGINE=python and its one line in
+#   PSEUDOLIFE_INSTALLER_FALLBACK, which is printed and records nothing. A
+#   checkout whose release predates this installer or is unpublished, and a
+#   tunnel the Python client registered to start by itself, are refused
+#   instead (maintainer ruling, 30 November 2026).
 # The record lives in the home Python's Path.home() names too (on Windows
 # USERPROFILE, which Git Bash's HOME need not be), and says python when its
 # text, white space trimmed at both ends, is exactly that (as Python's
@@ -1048,6 +1050,22 @@ if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
     exit 2
 fi
 # <<< engine flag <<<
+# >>> daemon architecture >>>
+# The daemon and PostgreSQL images are published for linux/amd64 only, so an
+# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
+# every client-only inference and before anything on the host changes. A
+# client-only install there (the native client runs on arm64) goes on.
+if [ -z "$CLIENT_ONLY" ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
+    case "$(uname -m 2>/dev/null)" in
+        aarch64|arm64)
+            # A rerun stages the client before this check; its download stays.
+            arch_left="Nothing was changed."
+            [ -z "${NATIVE_STAGED:-}" ] || arch_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+            echo "This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is Linux $(uname -m 2>/dev/null). Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.sh --client-only --daemon-url http://<daemon-host>:8765 --pairing-code <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $arch_left" >&2
+            exit 1 ;;
+    esac
+fi
+# <<< daemon architecture <<<
 # ── 1. provider selection (before preflight, so it checks what you picked) ─
 if [ -z "$CLIENT" ]; then
     if { [ -n "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] || [ ! -t 0 ]; }; then
