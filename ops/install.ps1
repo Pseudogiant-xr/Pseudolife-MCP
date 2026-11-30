@@ -996,8 +996,9 @@ if ($Engine -eq 'rust' -and -not $rustBearer) {
 }
 # <<< engine flag <<<
 function Get-DaemonHostPlatform {
-    # "Linux <machine>" on Linux (the daemon's architecture check), else $null.
-    if ($IsLinux) { return "Linux $(& uname -m 2>$null)" }
+    # "Linux <architecture>" on Linux, as .NET names it (X64, Arm64), for the
+    # daemon's architecture check, else $null; no program is run for it.
+    if ($IsLinux) { return "Linux $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" }
     return $null
 }
 # >>> daemon architecture >>>
@@ -1006,7 +1007,7 @@ function Get-DaemonHostPlatform {
 # every client-only inference and before anything on the host changes. A
 # client-only install there (the native client runs on arm64) goes on.
 $daemonPlatform = Get-DaemonHostPlatform
-if (-not $ClientOnly -and ($daemonPlatform -cin @("Linux aarch64", "Linux arm64"))) {
+if (-not $ClientOnly -and ($daemonPlatform -ceq "Linux Arm64")) {
     # A rerun stages the client before this check; its download stays.
     $archLeft = "Nothing was changed."
     if ($script:nativeStaged -and $script:nativeDownloads) {

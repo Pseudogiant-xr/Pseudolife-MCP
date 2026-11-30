@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -136,7 +137,7 @@ def test_sh_a_rerun_names_the_download_it_staged(tmp_path, sh_script):
 
 
 @pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
-@pytest.mark.parametrize("platform", ["Linux aarch64", "Linux arm64"])
+@pytest.mark.parametrize("platform", ["Linux Arm64"])
 def test_ps_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_path, ps_script, platform):
     result = _run_ps(tmp_path, ps_script, platform)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -152,10 +153,10 @@ def test_ps_an_arm64_linux_daemon_host_is_refused_before_anything_changes(tmp_pa
 
 @pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
 @pytest.mark.parametrize("platform, client_only", [
-    ("Linux aarch64", True),
-    ("Linux x86_64", False),
+    ("Linux Arm64", True),       # client-only on arm64: the client runs there
+    ("Linux X64", False),
     (None, False),               # Windows and macOS: not Linux
-    ("Linux AARCH64", False),    # uname never prints this; the match is exact
+    ("Linux arm64", False),      # .NET never prints this; the match is exact
 ])
 def test_ps_every_other_host_passes_the_block(tmp_path, ps_script, platform, client_only):
     result = _run_ps(tmp_path, ps_script, platform, client_only=client_only)
@@ -166,7 +167,7 @@ def test_ps_every_other_host_passes_the_block(tmp_path, ps_script, platform, cli
 
 @pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
 def test_ps_a_rerun_names_the_download_it_staged(tmp_path, ps_script):
-    result = _run_ps(tmp_path, ps_script, "Linux aarch64", staged=True)
+    result = _run_ps(tmp_path, ps_script, "Linux Arm64", staged=True)
     assert result.returncode == 1
     assert result.stderr.rstrip().endswith(
         "Nothing else was changed: the download in C:\\Users\\user\\.pseudolife-mcp\\downloads\\9.8.7 is kept for a "
@@ -193,3 +194,23 @@ def test_the_check_follows_every_client_only_inference_and_precedes_the_install(
 def test_each_shell_carries_one_block(pair):
     # The native installer and the Python-client path bring up the same daemon.
     assert _block(pair[0]) == _block(pair[1])
+
+
+@pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
+def test_ps_the_platform_is_read_without_running_a_program(tmp_path):
+    # A PATH with no uname (an installer test's sandbox, a minimal image)
+    # never fails the check: .NET names the architecture.
+    text = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = text.index("function Get-DaemonHostPlatform")
+    function = text[start:text.index("\n}", start) + 2]
+    assert "uname" not in function and "&" not in function
+    script = tmp_path / "platform.ps1"
+    script.write_text(function + '\n$value = Get-DaemonHostPlatform\nWrite-Output "VALUE=$value"\n', encoding="utf-8")
+    result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)], capture_output=True,
+                            text=True, timeout=120, env={**os.environ, "PATH": str(tmp_path)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    [line] = [text for text in result.stdout.splitlines() if text.startswith("VALUE=")]
+    if os.name == "nt" or sys.platform == "darwin":
+        assert line == "VALUE="
+    else:
+        assert line in ("VALUE=Linux X64", "VALUE=Linux Arm64"), line
