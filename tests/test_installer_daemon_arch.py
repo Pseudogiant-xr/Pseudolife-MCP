@@ -84,7 +84,7 @@ def _run_ps(tmp_path: Path, script_name: str, platform: str | None, *, client_on
         "function Remove-NativeStage { Write-Output 'STAGE REMOVED' }",
         f"$ClientOnly = ${str(client_only).lower()}",
         f"$script:nativeStaged = {stage}",
-        "$script:nativeDownloads = 'C:\\Users\\user\\.pseudolife-mcp\\downloads\\9.8.7'",
+        "$script:nativeDownloads = 'C:\\Users\\<user>\\.pseudolife-mcp\\downloads\\9.8.7'",
         _block(script_name),
         "Write-Output 'PASSED THE BLOCK'",
     ])
@@ -170,7 +170,7 @@ def test_ps_a_rerun_names_the_download_it_staged(tmp_path, ps_script):
     result = _run_ps(tmp_path, ps_script, "Linux Arm64", staged=True)
     assert result.returncode == 1
     assert result.stderr.rstrip().endswith(
-        "Nothing else was changed: the download in C:\\Users\\user\\.pseudolife-mcp\\downloads\\9.8.7 is kept for a "
+        "Nothing else was changed: the download in C:\\Users\\<user>\\.pseudolife-mcp\\downloads\\9.8.7 is kept for a "
         "rerun (delete it to free the space).")
 
 
