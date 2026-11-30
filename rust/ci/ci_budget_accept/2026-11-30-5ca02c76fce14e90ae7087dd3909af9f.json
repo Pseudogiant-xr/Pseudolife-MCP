@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "7a88019e7049c8ed",
+  "fingerprint": "fdbcdf0443853cb7",
+  "reason": "Splits rust/cli_harness/test_update_transactions.py by test function into two files of about equal hosted Windows time, so the cli shard no longer runs it whole: the CLI differential harness step (cli) keeps the first half and the new 'CLI updater transaction harness part 2' step runs the second last in cli-store, under !cancelled() once the shard's setup succeeded (the 'Download harness candidate' step gains the id shard_setup for that), with the same release stdio candidate, a serial pytest run and the same runners. Runner minutes move between the two shards and their sum holds: from the junit of batch runs 46272789572 and 46313166477 the second half is 6.8 and 8.8 min on windows-latest and 4.7 and 4.4 on ubuntu-latest, which the cli jobs (22.9 and 28.2 min on Windows, 15.4 and 14.2 on Linux) lose and the cli-store jobs (5.8 and 5.1, 1.8 and 2.4) gain, inside cli-store's estimates of 15.0 and 8.0. No other shard's steps changed; parity_scope.py changes only a comment on cli-store's contents; the new step's setup is two binary path lookups."
+}

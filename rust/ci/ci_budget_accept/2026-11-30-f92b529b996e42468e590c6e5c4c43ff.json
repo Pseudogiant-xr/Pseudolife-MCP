@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity",
+  "before": "de052eb5add188d9",
+  "fingerprint": "c428e1b1e849620d",
+  "reason": "The verdict script also accepts a skipped candidate on a push whose scope said parity_any=false and builds=false; one more comparison in the same 5-minute step, so its cost holds."
+}

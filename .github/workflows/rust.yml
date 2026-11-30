@@ -99,11 +99,15 @@ jobs:
     # request's latest run of this workflow on that head
     # (ops/ci_batch_passed.py; any failed check or API error lists none).
     # A push then skips the image check and each parity pair (os, suite) on
-    # that list, and runs everything else: the Rust job, the candidate,
-    # harness candidate and fixtures builds (which also keep master's Rust
-    # caches current for every pull request) and every pair the batch did
-    # not pass. Since the Python freeze (14 November 2026) no pair compares
-    # against a live Python oracle, so none is bound to its event.
+    # that list, and runs everything else: the Rust job and every pair the
+    # batch did not pass. The candidate, harness candidate and fixtures
+    # builds feed only the parity jobs, so a push whose batch passed every
+    # pair and all six builds skips them too (parity_scope.py's `builds`
+    # output); any pair left to run, or any build the batch did not pass,
+    # builds all six. The nightly's builds keep master's shim-release and
+    # shim-harness caches current. Since the Python freeze (14 November
+    # 2026) no pair compares against a live Python oracle, so none is bound
+    # to its event.
     if: github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')
     name: Scope
     runs-on: ubuntu-latest
@@ -121,6 +125,7 @@ jobs:
       batch_passed: ${{ steps.batch.outputs.passed }}
       push_passed: ${{ steps.push.outputs.passed }}
       parity_any: ${{ steps.parity.outputs.parity_any }}
+      builds: ${{ steps.parity.outputs.builds }}
       integrate: ${{ steps.trusted.outputs.integrate }}
     steps:
       - uses: actions/checkout@v4
@@ -616,7 +621,7 @@ jobs:
     # loopback bind fixture (the mutants dev build) too until 16 November
     # 2026, when the live security checks that bound with it left CI.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci') && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Fixtures / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -699,8 +704,10 @@ jobs:
   candidate:
     needs: scope
     # The parity jobs need its release builds, so skipping it on an ordinary
-    # pull request (scope's `full`) skips the parity matrix as well.
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    # pull request (scope's `full`) skips the parity matrix as well. A master
+    # push whose merged batch passed every parity pair and all six builds on
+    # the same tree skips it and the other two builds (scope's `builds`).
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Candidate / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -793,7 +800,7 @@ jobs:
     # its own; the cli-daemon parity cache this workflow stopped using frees
     # about as much.
     needs: scope
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') && (github.event_name != 'workflow_dispatch' || (inputs.mode == 'ci' || inputs.mode == 'stress')) && needs.scope.outputs.rust != 'false' && needs.scope.outputs.full != 'false' && needs.scope.outputs.builds != 'false' }}
     name: Candidate harness / ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -1091,6 +1098,10 @@ jobs:
           name: rust-shim-${{ runner.os }}
           path: rust/target/release
       - name: Download harness candidate
+        # The last setup step every shard runs; updater part 2 runs only
+        # when it, and so every self-hosted yield, disk and setup step
+        # before it, succeeded.
+        id: shard_setup
         uses: actions/download-artifact@v4
         with:
           name: rust-shim-harness-${{ runner.os }}
@@ -1160,9 +1171,12 @@ jobs:
         # against hosted's 2.5 s; the rest, the wrapper tests and the four
         # golden rows (1.9 min hosted) put it near 32 min. Hosted Windows
         # took 15.8 min that night, so it keeps 22 inside its 35-minute job.
-        # test_update_transactions.py is 12.9 of pytest's 13.9 hosted
-        # minutes (306 of 660 cases): next, split this step rather than
-        # raise it again.
+        # test_update_transactions.py was 12.9 of pytest's 13.9 hosted
+        # minutes (306 of 660 cases), and the step took 16.3 min on batch
+        # run 46272789572 (#2080), so the file was split by test function:
+        # the second half runs in cli-store ("CLI updater transaction
+        # harness part 2"). The limits stay until a batch measures the
+        # shorter step.
         timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 35 || 22 }}
         shell: pwsh
         run: |
@@ -1398,6 +1412,32 @@ jobs:
             ${{ runner.temp }}/graph-store-golden.json
             ${{ runner.temp }}/graph-read-golden.json
           if-no-files-found: error
+      # The second half of the updater transaction tests by test function,
+      # with the same candidate and serial run as in cli (the shared fixture
+      # is rust/cli_harness/update_transactions_support.py). It runs after
+      # every other cli-store step and whatever they did, so neither half of
+      # the shard hides the other's failures, but only once the shard's
+      # setup succeeded (a self-hosted runner that yielded to a full suite
+      # or refused on disk runs nothing), and before the junit upload, which
+      # carries its report. The PostgreSQL step's
+      # GITHUB_ENV lines (PSEUDOLIFE_TEST_PG_*) do not reach the updater: the
+      # fixture host passes it an allowlist, and the one client fixture that
+      # copies the environment drops every PSEUDOLIFE_ variable. From the
+      # junit of batch runs 46272789572 and 46313166477: 6.8 and 8.8 min on
+      # windows-latest, 4.7 and 4.4 on ubuntu-latest (the first half: 6.5
+      # and 8.8, 4.4 and 4.1). 15 is about 1.7 times the slower; self-hosted
+      # Windows ran these cases at about 5.4 s against hosted's 2.5 s (job
+      # 131853441705), so 165 cases near 15 min there, and 25.
+      - name: CLI updater transaction harness part 2
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && steps.shard_setup.outcome == 'success' }}
+        timeout-minutes: ${{ runner.environment == 'self-hosted' && runner.os == 'Windows' && 25 || 15 }}
+        shell: pwsh
+        run: |
+          $binaryName = if ($IsWindows) { 'pseudolife-stdio.exe' } else { 'pseudolife-stdio' }
+          $candidate = (Resolve-Path (Join-Path 'rust/target/release' $binaryName)).Path
+          $env:PSEUDOLIFE_RUST_BINARY = $candidate
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_update_transactions_part2.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-update-transactions-part2.xml')
+          exit $LASTEXITCODE
       # The original two parts keep their selectors and separate receipts.
       # The shared-setup barrier keeps disk/lease/setup failures fatal before
       # either part; explicit status permits comparison-failure continuation.
@@ -1641,8 +1681,9 @@ jobs:
     # push, skips the Rust, candidate and
     # parity jobs, a PR scope marked not full (any branch but integrate/*)
     # skips the candidate and parity jobs, and a master push whose merged
-    # batch passed every parity pair (parity_any false) skips parity-checks;
-    # any other skip still fails.
+    # batch passed every parity pair (parity_any false) skips parity-checks,
+    # and the candidate too when that batch also passed all six builds
+    # (builds false); any other skip still fails.
     # Static job names let GitHub report both required contexts even when
     # the docs decision skips these jobs before runner allocation.
     if: &parity_condition always() && (needs.scope.result != 'success' || needs.scope.outputs.docs != 'true') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')
@@ -1669,8 +1710,9 @@ jobs:
           $fastPr = $env:GATE_EVENT -ceq 'pull_request' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.full -ceq 'false'
           $pushPassed = $env:GATE_EVENT -ceq 'schedule' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.push_passed -ceq 'true'
           $noPairs = $env:GATE_EVENT -ceq 'push' -and $results['scope'].result -ceq 'success' -and $results['scope'].outputs.parity_any -ceq 'false'
+          $noBuilds = $noPairs -and $results['scope'].outputs.builds -ceq 'false'
           foreach ($job in @('rust', 'candidate', 'parity-checks')) {
-            $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks')
+            $skipChosen = $docsOnly -or ($fastPr -and $job -cne 'rust') -or ($pushPassed -and $job -cne 'candidate') -or ($noPairs -and $job -ceq 'parity-checks') -or ($noBuilds -and $job -ceq 'candidate')
             if ($results[$job].result -cne 'success' -and -not ($skipChosen -and $results[$job].result -ceq 'skipped')) {
               Write-Error "$job did not succeed"
               exit 1
