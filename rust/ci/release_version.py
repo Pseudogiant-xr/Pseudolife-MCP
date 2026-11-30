@@ -8,13 +8,12 @@ revisions back to that release. Every other place a release cut writes the
 version (``FIELDS``) is a *field* that must equal it; ``check`` names the
 one that differs.
 
-``pyproject.toml`` is one of those fields, and a required one, while the
-Python package is still published: the release cut keeps writing it, and
-``check`` keeps it equal. The pull request that deletes the package removes
-that field from ``FIELDS`` with the file, so the drift guard never goes
-quiet by accident. The compose copy packaged inside the frozen package
-(``pseudolife_memory/compose/docker-compose.yml``) is not a field here: the
-release procedure has it checked by hand.
+``pyproject.toml`` and ``server.json`` are not fields: 0.27.0 was the last
+wheel, no release job builds a wheel or publishes to the MCP Registry, and
+both files stay behind until the pull request that deletes the package, so a
+check of either would refuse every later tag. The compose copy packaged
+inside the frozen package (``pseudolife_memory/compose/docker-compose.yml``)
+is not a field here either: the release procedure has it checked by hand.
 
 Standard library only and no ``tomllib``, so it runs on Python 3.10 (the
 oldest interpreter ``ops/integrate.py`` supports) and reads text taken from
@@ -159,11 +158,6 @@ def _regex(pattern: str) -> Callable[[str], str | None]:
 # required is skipped while its file is absent; every one that exists must
 # equal the authority. Order is the order `check` reports in.
 FIELDS: tuple[tuple[str, str, Callable[[str], str | None], bool], ...] = (
-    # The Python package's metadata. Required while the release workflow
-    # still builds and publishes the wheel, so its metadata is checked before
-    # either build; removed with the package (see the module docstring).
-    ("pyproject.toml [project] version", "pyproject.toml",
-     lambda text: table_string(text, "project", "version"), True),
     ("rust/daemon/Cargo.toml [package] version", "rust/daemon/Cargo.toml",
      lambda text: table_string(text, "package", "version"), True),
     ("rust/Cargo.lock pseudolife-stdio", "rust/Cargo.lock",
@@ -172,8 +166,6 @@ FIELDS: tuple[tuple[str, str, Callable[[str], str | None], bool], ...] = (
      lambda text: lock_version(text, "pseudolife-daemon"), True),
     ("rust/shim/src/lifecycle.rs PACKAGE_VERSION", "rust/shim/src/lifecycle.rs",
      _regex(r'^pub const PACKAGE_VERSION: &str = "([^"]*)";'), True),
-    ("server.json version", "server.json", _json("version"), True),
-    ("server.json packages[0].version", "server.json", _json("packages", 0, "version"), True),
     ("plugin/release.json version", "plugin/release.json", _json("version"), True),
     ("ops/docker-compose.yml daemon image tag", "ops/docker-compose.yml",
      _regex(r"^\s*image:\s*pseudolife-daemon:(\S+)$"), True),
