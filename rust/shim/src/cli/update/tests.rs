@@ -2013,3 +2013,19 @@ fn the_retired_python_runtime_option_is_refused() {
         assert_eq!(retired(args), None, "{args:?}");
     }
 }
+
+#[test]
+fn the_retired_python_step_check_spares_the_routes_that_still_run() {
+    // A switch back to the Python daemon: a current checkout refuses it.
+    assert!(names_retired_python_step(
+        "use --engine python --checkout <repo> to switch back"
+    ));
+    assert!(names_retired_python_step("Rerun with --engine python."));
+    // The near misses: the Rust checkout engine and the shadow removal run.
+    assert!(!names_retired_python_step(
+        "use --engine rust --checkout <repo> to activate the Rust daemon"
+    ));
+    assert!(!names_retired_python_step(
+        "remove it with update --engine python --shadow --checkout <repo>"
+    ));
+}

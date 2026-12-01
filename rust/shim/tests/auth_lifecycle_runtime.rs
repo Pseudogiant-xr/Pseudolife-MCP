@@ -678,6 +678,154 @@ fn test_startup_exits_when_the_configured_token_file_is_unusable() {
     );
 }
 
+/// The startup refusal for an unusable token file and its message.
+fn token_file_refusal(path: &Path) -> String {
+    let provider = credentials::CredentialProvider::new(None, Some(path.to_path_buf())).unwrap();
+    let error = lifecycle::require_credential_for_auth(
+        "http://127.0.0.1:18765",
+        &json!({"auth":true}),
+        &provider,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, 1);
+    error.message
+}
+/// The installer rewrites only a token file that is already owner-only, and
+/// a client-only install never writes one, so a rerun is no general fix.
+fn assert_no_installer_rewrite(message: &str) {
+    assert!(!message.contains("(re)writes it"), "{message}");
+    assert!(!message.contains("Re-run ops/install"), "{message}");
+}
+#[test]
+fn test_a_missing_token_file_is_told_to_restore_it() {
+    let home = DisposableHome::new();
+    let message = token_file_refusal(&home.path("missing"));
+    assert!(
+        message.contains("configured credential file is missing"),
+        "{message}"
+    );
+    assert!(message.contains("Restore the file"), "{message}");
+    assert_no_installer_rewrite(&message);
+}
+#[test]
+fn test_a_malformed_token_file_is_told_to_hold_only_the_token() {
+    let home = DisposableHome::new();
+    let path = home.private_token("token", b"two words");
+    let message = token_file_refusal(&path);
+    assert!(
+        message.contains("credential file contains an invalid bearer token"),
+        "{message}"
+    );
+    assert!(message.contains("Write only the token"), "{message}");
+    assert_no_installer_rewrite(&message);
+}
+#[cfg(unix)]
+#[test]
+fn test_a_token_file_others_can_read_is_told_to_chmod_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = DisposableHome::new();
+    let path = home.private_token("token", b"fixture-token");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let message = token_file_refusal(&path);
+    assert!(
+        message.contains("credential file must be owner-only"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("chmod 600 '{}'", path.display())),
+        "{message}"
+    );
+    assert_no_installer_rewrite(&message);
+}
+#[test]
+fn test_each_token_file_refusal_names_its_own_fix_on_each_platform() {
+    // A quote in the name: each command quotes the path for its shell.
+    let home = DisposableHome::new();
+    let path = home.path("it's token");
+    let shown = path.display().to_string();
+    let fix = |reason: &'static str, windows: bool| {
+        lifecycle::credential_file_fix(&credentials::CredentialError(reason), &path, windows)
+    };
+    let posix = format!("chmod 600 '{}'", shown.replace('\'', r"'\''"));
+    let powershell = format!("'{}'", shown.replace('\'', "''"));
+    let cases: Vec<(&str, bool, String)> = vec![
+        (
+            "configured credential file is missing",
+            false,
+            "ops/install.sh --client <client>".into(),
+        ),
+        (
+            "configured credential file is missing",
+            true,
+            r"ops\install.ps1 -Client <client>".into(),
+        ),
+        // The installer writes its own path, not one set by hand.
+        (
+            "configured credential file is missing",
+            false,
+            "If it is the token file the installer wrote for this client".into(),
+        ),
+        ("credential file must be owner-only", false, posix),
+        (
+            "credential file must be owner-only",
+            true,
+            // PowerShell's variable, not cmd's %USERNAME%, which PowerShell
+            // passes on literally.
+            format!("icacls {powershell} /inheritance:r /grant:r \"${{env:USERNAME}}:F\""),
+        ),
+        (
+            "credential file must be owner-only",
+            true,
+            format!("icacls {powershell} /remove <account>"),
+        ),
+        (
+            "credential file contains an invalid bearer token",
+            false,
+            "Write only the token into it, as UTF-8 text".into(),
+        ),
+        (
+            "credential file must be a private regular file",
+            true,
+            "replace it with a regular file".into(),
+        ),
+        (
+            "configured credential file is unavailable",
+            false,
+            "no other program holds it locked".into(),
+        ),
+        (
+            "credential path ancestors cannot be inspected",
+            true,
+            "every folder on the path".into(),
+        ),
+        // A reason this table does not know, under plain folders, gets the
+        // guide's section rather than a guess.
+        (
+            "a reason no check gives today",
+            true,
+            "When the shim refuses its token file".into(),
+        ),
+    ];
+    for (reason, windows, expected) in cases {
+        let text = fix(reason, windows);
+        assert!(
+            text.contains(&expected),
+            "{reason} (windows={windows}): {text}"
+        );
+        assert_no_installer_rewrite(&text);
+        // Only a missing file is one the installer can write; the near miss
+        // is every other reason, where its writer refuses or never writes.
+        assert_eq!(
+            text.contains("rerunning the installer"),
+            reason == "configured credential file is missing",
+            "{reason}: {text}"
+        );
+    }
+    // The other platform's command never appears.
+    assert!(!fix("credential file must be owner-only", false).contains("icacls"));
+    assert!(!fix("credential file must be owner-only", true).contains("chmod"));
+}
+
 #[test]
 fn test_the_shim_notice_names_its_own_launcher() {
     let home = DisposableHome::new();

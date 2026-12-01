@@ -858,6 +858,55 @@ fn spawn_detached(binary: &Path, args: &[String], log: &Path) -> io::Result<u32>
     command.spawn().map(|child| child.id())
 }
 
+/// What fixes a token file the shim refused, by the reason it gave, as
+/// docs/guide/configuration.md "When the shim refuses its token file" lists
+/// them; `windows` picks that platform's commands. Rerunning the installer
+/// is no general fix: its writer replaces only a file that is already
+/// owner-only, and a client-only install never writes the file.
+pub fn credential_file_fix(error: &CredentialError, path: &Path, windows: bool) -> String {
+    // Quoted for the shell each command is given for: POSIX single quotes,
+    // and PowerShell's, where a quote is doubled.
+    let posix = crate::private_path::shell_quoted(path);
+    let powershell = format!("'{}'", path.display().to_string().replace('\'', "''"));
+    match error.0 {
+        "configured credential file is missing" => {
+            let installer = if windows {
+                r"ops\install.ps1 -Client <client>"
+            } else {
+                "ops/install.sh --client <client>"
+            };
+            format!(
+                "Restore the file, or set PSEUDOLIFE_MCP_TOKEN_FILE to the file that holds the token. If it is the token file the installer wrote for this client on the daemon's own host, rerunning the installer for this client ({installer}) writes it again."
+            )
+        }
+        // `/grant:r` replaces only this account's entry: another account's
+        // explicit entry stays until it is removed.
+        "credential file must be owner-only" if windows => format!(
+            "Other accounts can read it, or another account owns it. In PowerShell, not elevated, as the account that runs the shim: icacls {powershell} /inheritance:r /grant:r \"${{env:USERNAME}}:F\" (in Command Prompt, \"%USERNAME%:F\"), then run icacls {powershell} and remove any other account it still lists with icacls {powershell} /remove <account>. If another account owns it (a file written from an elevated prompt is owned by Administrators), delete it and write the token again from a normal shell first."
+        ),
+        "credential file must be owner-only" => format!(
+            "Other accounts can read it, or another account owns it. As the account that runs the shim, run chmod 600 {posix}; if another account owns it, delete it and write the token again as this account first."
+        ),
+        "credential file contains an invalid bearer token" => {
+            "Write only the token into it, as UTF-8 text: one line, no spaces or control characters, at most 4096 bytes.".to_owned()
+        }
+        "credential file must be a private regular file" => {
+            "It is a link, a junction, a hard link or not a file: replace it with a regular file that holds only the token and only the account that runs the shim can read.".to_owned()
+        }
+        "configured credential file is unavailable" => {
+            "Check that the account that runs the shim can read it and that no other program holds it locked.".to_owned()
+        }
+        "credential path ancestors cannot be inspected" => {
+            "Check that the account that runs the shim can read every folder on the path.".to_owned()
+        }
+        // A folder above the file (a redirect another account could change)
+        // names itself and its one fix.
+        _ => crate::private_path::explain(path).unwrap_or_else(|| {
+            "The file must exist, be readable only by the account that runs the shim, and hold only the token (docs/guide/configuration.md, \"When the shim refuses its token file\", gives the fix for each reason).".to_owned()
+        }),
+    }
+}
+
 pub fn require_credential_for_auth(
     url: &str,
     health: &Value,
@@ -867,7 +916,7 @@ pub fn require_credential_for_auth(
         return Ok(());
     }
     if let Some(path) = provider.path() {
-        return provider.snapshot().map(|_| ()).map_err(|error| StartupError::fatal(format!("[shim] the daemon at {url} requires bearer authentication (/health reports auth=true) and the configured credential file cannot be used: {error}\n  PSEUDOLIFE_MCP_TOKEN_FILE={}\n  The file must exist, be owner-only, and hold only the token. Re-run ops/install.* --client <client> with PSEUDOLIFE_MCP_TOKEN set in the environment so the installer (re)writes it, or fix the file by hand.", path.display())));
+        return provider.snapshot().map(|_| ()).map_err(|error| StartupError::fatal(format!("[shim] the daemon at {url} requires bearer authentication (/health reports auth=true) and the configured credential file cannot be used: {error}\n  PSEUDOLIFE_MCP_TOKEN_FILE={}\n  {}", path.display(), credential_file_fix(&error, path, cfg!(windows)))));
     }
     if provider
         .snapshot()
