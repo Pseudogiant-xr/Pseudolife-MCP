@@ -401,7 +401,7 @@ def fixture(args):
                     if case == "bf16 ONNX":
                         refused = refused and all(part in proc.stderr for part in (
                             b"embedding.cpu_dtype", b"PSEUDOLIFE_EMBEDDING_CPU_DTYPE",
-                            b"fp32", b"auto", b"Python engine"))
+                            b"fp32", b"auto")) and b"Python" not in proc.stderr
                     report["refusals"].append({"case": case, "refused": bool(refused)})
                 saved_prompt_file = root / "model/config_sentence_transformers.json"
                 saved_prompt_file.write_text(json.dumps({"prompts": {"query": "query "}, "default_prompt_name": "query"}), encoding="utf-8")

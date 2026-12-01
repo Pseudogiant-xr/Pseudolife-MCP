@@ -52,8 +52,8 @@ a Python-side finding. This implementation remains a cutover blocker until
 that runtime artifact is provisioned. CPU ONNX does not implement torch's
 automatic bf16 policy: `auto` uses fp32, while an effective explicit bf16 request
 refuses with a repair naming `embedding.cpu_dtype`, the
-`PSEUDOLIFE_EMBEDDING_CPU_DTYPE` override, supported `fp32`/`auto` settings and
-the Python-engine alternative. The evidence pins fp32. Cache overrides must
+`PSEUDOLIFE_EMBEDDING_CPU_DTYPE` override and supported `fp32`/`auto`
+settings. The evidence pins fp32. Cache overrides must
 already be expanded; `~`/environment-variable interpolation in HF_HOME,
 HF_HUB_CACHE and XDG_CACHE_HOME is deferred. Nonpositive batch/sequence limits
 refuse, and a zero-token batch reports `empty tokenization`.
