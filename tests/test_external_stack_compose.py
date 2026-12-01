@@ -36,7 +36,8 @@ def expected_stack():
     expected = copy.deepcopy(base)
     del expected["services"][EXTRACTOR]
     for service in expected["services"].values():
-        del service["build"]
+        # The daemon has none since the Python image retired.
+        service.pop("build", None)
     ghcr = load(ROOT / "ops/docker-compose.ghcr.yml")
     # Image replacement is the only supported overlay difference. A new
     # runtime override must be accounted for here rather than silently lost.

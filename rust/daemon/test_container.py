@@ -15,7 +15,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATHS = ("ops/Dockerfile.daemon", "ops/docker-compose.yml", "ops/docker-compose.ghcr.yml",
+DEFAULT_PATHS = ("ops/docker-compose.yml", "ops/docker-compose.ghcr.yml",
                  "pseudolife_memory/compose/docker-compose.yml", "pseudolife_memory/compose/docker-compose.ghcr.yml",
                  "pseudolife_memory/update_cli.py", ".github/workflows/release.yml",
                  "ops/install.sh", "ops/install.ps1")
@@ -46,9 +46,6 @@ def require_python_defaults(contents, graph):
         assert not any(symbol in text for symbol in
                        ("Dockerfile.daemon-rust", "docker-compose.rust.yml", "w3j-daemon-rust",
                         "pseudolife-daemon-rust")), path
-    commands = [json.loads(line[4:]) for line in contents["ops/Dockerfile.daemon"].splitlines()
-                if line.startswith("CMD ")]
-    assert commands[-1] == ["python", "-m", "pseudolife_memory.cli", "serve"]
 
 
 def load(name):
@@ -90,7 +87,6 @@ class ContainerTests(unittest.TestCase):
         # Isolate each forbidden input: the real workflow now legitimately
         # references the verified opt-in image, so it is not a negative fixture.
         contents = {path: "" for path in DEFAULT_PATHS}
-        contents["ops/Dockerfile.daemon"] = 'CMD ["python", "-m", "pseudolife_memory.cli", "serve"]\n'
         unverified = "0" * 64
         require_python_defaults(contents, unverified)
         for path in DEFAULT_PATHS:
@@ -98,10 +94,6 @@ class ContainerTests(unittest.TestCase):
             counterfactual[path] += "\nimage: w3j-daemon-rust:prep\n"
             with self.subTest(path=path), self.assertRaises(AssertionError):
                 require_python_defaults(counterfactual, unverified)
-        native_cmd = dict(contents)
-        native_cmd["ops/Dockerfile.daemon"] = 'CMD ["pseudolife-daemon"]\n'
-        with self.assertRaises(AssertionError):
-            require_python_defaults(native_cmd, unverified)
         with self.assertRaises(AssertionError):
             require_python_defaults(counterfactual, verified_graph())
 
@@ -117,8 +109,6 @@ class ContainerTests(unittest.TestCase):
         for path, replacement in (
             ("ops/docker-compose.yml", re.sub(r"(?m)^    image: pseudolife-daemon:.*$",
                 "    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.0", contents["ops/docker-compose.yml"])),
-            ("ops/Dockerfile.daemon", contents["ops/Dockerfile.daemon"].replace(
-                'CMD ["python", "-m", "pseudolife_memory.cli", "serve"]', 'CMD ["pseudolife-daemon"]')),
             # The Rust Dockerfile in a job other than rust-image (the images
             # job, which builds only the pg image since 0.26.0).
             (".github/workflows/release.yml", contents[".github/workflows/release.yml"].replace(
@@ -186,12 +176,6 @@ class ContainerTests(unittest.TestCase):
         self.assertIn("COPY frontend/dist /app/static", dockerfile.splitlines())
         self.assertIn("PSEUDOLIFE_DAEMON_STATIC_DIR=/app/static", dockerfile)
         self.assertTrue((ROOT / "frontend/dist/index.html").is_file())
-
-    def test_python_image_installs_and_serves_the_console(self):
-        dockerfile = (ROOT / "ops/Dockerfile.daemon").read_text(encoding="utf-8")
-        self.assertIn("--mount=type=bind,source=setup.py,target=/app/setup.py", dockerfile)
-        self.assertIn("--mount=type=bind,source=frontend/dist,target=/app/frontend/dist", dockerfile)
-        self.assertIn("COPY frontend/dist /app/pseudolife_memory/web/static", dockerfile.splitlines())
 
     def test_image_probe_rejects_changed_console_bytes(self):
         import io
@@ -532,8 +516,10 @@ class RuntimeAccountTest(unittest.TestCase):
             return found
         entry = (ROOT / "ops/provision-daemon-models.sh").read_text(encoding="utf-8")
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
-        account = re.search(r"useradd --uid (\d+) --gid (\d+)", (ROOT / "ops/Dockerfile.daemon").read_text(encoding="utf-8"))
+        account = re.search(r"chown (\d+):(\d+) /models /data", dockerfile)
         uid, gid = account.groups()
+        # The retired Python image's account, which owns existing /data volumes.
+        self.assertEqual((uid, gid), ("10001", "10001"))
         # Root only until the drop: supplementary groups, gid, uid and the
         # inheritable set all go; setuid from root clears permitted/effective.
         self.assertIn(f"exec setpriv --reuid={uid} --regid={gid} --clear-groups --inh-caps=-all -- /bin/sh \"$0\" \"$@\"",

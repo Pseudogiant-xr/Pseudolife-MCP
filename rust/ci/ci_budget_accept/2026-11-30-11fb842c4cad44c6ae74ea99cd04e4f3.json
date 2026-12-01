@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "lock-resolve",
+  "before": "9202b1100550c092",
+  "fingerprint": null,
+  "reason": "Removed with the retired Python daemon image: the job replayed ops/Dockerfile.daemon's constrained install of ops/requirements.lock.txt as a pip dry run (ops/check_lock_resolves.py), and all three files are deleted. Removing it saves its 0.5 measured minutes and one hosted slot on every ci.yml run, pull requests included."
+}

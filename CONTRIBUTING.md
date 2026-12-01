@@ -181,7 +181,7 @@ then.
 
 All tests must pass. Every PR requires fresh CI for its current head
 integrated with current master. An ordinary pull request runs only the
-fast lanes (`scope`, `guards`, `lock-resolve` and `frontend`); it lands
+fast lanes (`scope`, `guards` and `frontend`); it lands
 through an integration batch ([docs/dev/merge-batches.md](docs/dev/merge-batches.md)),
 whose own pull request runs the full PostgreSQL, Windows, macOS and
 required analysis checks on the combined head. If master moves, update the

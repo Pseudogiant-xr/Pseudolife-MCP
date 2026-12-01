@@ -267,12 +267,18 @@ def _program(path, script):
 
 
 @contextmanager
-def host(tmp_path, failure="", mode="release"):
+def host(tmp_path, failure="", mode="release", python_build=True):
+    """``python_build`` models a checkout from before the Python daemon image
+    retired (30 November 2026): it still has ops/Dockerfile.daemon and its
+    Compose configuration builds the daemon. Only such a checkout can deploy
+    or switch to the Python engine; without it both are refused."""
     home = tmp_path / "home"
     ops = home / "checkout/ops"
     ops.mkdir(parents=True)
     for name in FILES:
         (ops / name).write_text("services:\n  pseudolife-daemon:\n    image: pseudolife-daemon:0.21.0\n")
+    if python_build:
+        (ops / "Dockerfile.daemon").write_text("FROM scratch\n")
     (ops / ".env").write_text("PSEUDOLIFE_MCP_TOKEN=fixture-bearer\n")
     repo = ops.parent
     # The checkout's release version is its native client crate's; the
@@ -417,6 +423,8 @@ def host(tmp_path, failure="", mode="release"):
                              "ports": [{"target": 8765, "published": str(server.server_port), "host_ip": "127.0.0.1"}]},
                              "pseudolife-pg": {"environment": {"POSTGRES_USER": "fixture", "POSTGRES_DB": "fixture"}}},
                        "volumes": {"state": {"name": "fixture-state"}}}
+    if python_build:
+        state["config"]["services"][SERVICE]["build"] = {"context": str(repo), "dockerfile": "ops/Dockerfile.daemon"}
     # Use actual labels for release discovery; null-label behavior is covered
     # by engine mode, where project discovery identifies the container.
     if mode in ("release", "checkout"):

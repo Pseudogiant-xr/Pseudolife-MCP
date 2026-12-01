@@ -14,7 +14,6 @@ live test_beam_within_run_pairs.py
 live test_bench_production_port_guard.py
 live test_capture_metrics.py
 live test_changelog_fragments.py
-live test_check_lock_resolves.py
 live test_ci_batch_passed.py
 live test_ci_budget_integration.py
 live test_ci_failure_lines.py
@@ -46,7 +45,6 @@ live test_console_source_guards.py
 live test_coordination_secrets.py
 live test_coordination_turn_digest.py
 live test_cross_judge_gates.py
-live test_daemon_image_is_cpu_only.py
 live test_disposable_database_guard.py
 live test_eval_embedder_stamp.py
 live test_eval_embedder_stamp_writers.py
@@ -131,7 +129,6 @@ live test_ops_restore_rehearsal.py
 live test_ops_restore_skips_held.py
 live test_ops_script_modes.py
 live test_ops_update_wrappers.py
-live test_pdfium_pin.py
 live test_pg_conn_reset_files.py
 live test_pg_defaults.py
 live test_pg_run_isolation.py

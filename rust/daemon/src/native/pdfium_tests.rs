@@ -67,20 +67,6 @@ fn this_build_has_a_pin_on_every_ci_platform() {
     assert_eq!(build.tag, "chromium/8076");
 }
 
-#[test]
-fn the_python_lock_names_the_pypdfium2_this_pin_was_checked_against() {
-    // pin_pdfium.py checked that this pypdfium2 bundles the pinned build; the PDF differential
-    // compares the two daemons byte for byte, so the pins move together.
-    let pin: serde_json::Value = serde_json::from_str(PIN_JSON).unwrap();
-    let oracle = pin["oracle_pypdfium2"].as_str().expect("oracle_pypdfium2");
-    let lock = include_str!("../../../../ops/requirements.lock.txt");
-    let locked: Vec<&str> = lock
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("pypdfium2=="))
-        .collect();
-    assert_eq!(locked, [oracle], "ops/requirements.lock.txt pypdfium2");
-}
-
 // ── which archive entries are kept (pure) ───────────────────────────────
 
 fn build_for(library: &str, archive: &[u8], lib_bytes: &[u8]) -> Build {

@@ -45,7 +45,7 @@
 # Ordinary pull requests (2026-10-21): a PR merges through
 # an integration batch (docs/dev/merge-batches.md), whose own PR from an
 # integrate/* branch runs every lane, so a push to any other PR branch runs
-# only the fast lanes: scope, guards, lock-resolve and frontend. Since
+# only the fast lanes: scope, guards and frontend. Since
 # 2026-10-29 that includes a PR changing CI or dependency inputs (workflows,
 # pyproject.toml, a lock file, the Rust toolchain pin): only batches spend
 # the heavy lanes (maintainer decision), and the batch runs the edited
@@ -349,7 +349,7 @@ jobs:
           tests/test_extractor_model_lists.py tests/test_integrate_script.py
           tests/test_integrate_snapshot_admission.py
           tests/test_harness_database_turn.py tests/test_harness_database_turn_native.py tests/test_harness_selection.py
-          tests/test_pdfium_pin.py tests/test_prune_worktrees.py
+          tests/test_prune_worktrees.py
           tests/test_runner_cleanup.py tests/test_rust_release_image.py
           tests/test_installer_engine_native.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
@@ -359,35 +359,6 @@ jobs:
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
           tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
-
-  lock-resolve:
-    # Replays the daemon image's constrained install (ops/Dockerfile.daemon
-    # step 2) as a pip dry run, so a lock whose pins contradict each other
-    # goes red on its pull request instead of in the image build. No other
-    # job resolves ops/requirements.lock.txt (the tests that read it match
-    # single pins): Dependabot's #875 (aiohttp 3.14.4, which needs
-    # yarl>=1.25.1, against a lock pinning yarl 1.24.2) was green everywhere
-    # else. Runs on every event, never scoped by the diff, since it is cheap
-    # (the resolve step took 74 s on a hosted runner, run 39450066156 on
-    # 2026-10-21) and a path filter would be one more way to skip it. Its one
-    # skip is a master push whose merged batch passed it on the same tree;
-    # a failed scope still runs it. It gates a merge only
-    # once the ruleset requires it (docs/specs/2026-10-19-merge-queue.md).
-    # The Python must be the image's (tests/test_check_lock_resolves.py pins
-    # it to the FROM line).
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'lock-resolve') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: The lock resolves the way the daemon image installs it
-        run: python ops/check_lock_resolves.py
 
   test:
     needs: scope
