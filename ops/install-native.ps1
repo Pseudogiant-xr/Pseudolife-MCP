@@ -1704,7 +1704,7 @@ function Test-RetiredContainer {
     exit 1
 }
 function Write-RetiredBankRefusal([string]$Bank) {
-    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)")
 }
 $script:retiredStalePython = $false
 if (-not $ClientOnly) {
@@ -1732,13 +1732,13 @@ if (-not $ClientOnly) {
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
-            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
         # A top-level object whose status is a string, as update reads it.
         $retiredStatus = if ($retiredHealth -is [pscustomobject] -and $retiredHealth.status -is [string]) { $retiredHealth.status } else { '' }
         if ($retiredCode -lt 200 -or $retiredCode -ge 300 -or $retiredStatus -cne 'ok') {
-            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
         Write-RetiredPythonRefusal
