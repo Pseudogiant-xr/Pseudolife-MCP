@@ -864,7 +864,10 @@ fn spawn_detached(binary: &Path, args: &[String], log: &Path) -> io::Result<u32>
 /// is no general fix: its writer replaces only a file that is already
 /// owner-only, and a client-only install never writes the file.
 pub fn credential_file_fix(error: &CredentialError, path: &Path, windows: bool) -> String {
-    let file = path.display();
+    // Quoted for the shell each command is given for: POSIX single quotes,
+    // and PowerShell's, where a quote is doubled.
+    let posix = crate::private_path::shell_quoted(path);
+    let powershell = format!("'{}'", path.display().to_string().replace('\'', "''"));
     match error.0 {
         "configured credential file is missing" => {
             let installer = if windows {
@@ -873,17 +876,19 @@ pub fn credential_file_fix(error: &CredentialError, path: &Path, windows: bool) 
                 "ops/install.sh --client <client>"
             };
             format!(
-                "Restore the file, or set PSEUDOLIFE_MCP_TOKEN_FILE to the file that holds the token. On the daemon's own host, rerunning the installer for this client ({installer}) with PSEUDOLIFE_MCP_TOKEN set in its environment writes a missing file owner-only."
+                "Restore the file, or set PSEUDOLIFE_MCP_TOKEN_FILE to the file that holds the token. If it is the token file the installer wrote for this client on the daemon's own host, rerunning the installer for this client ({installer}) writes it again."
             )
         }
+        // `/grant:r` replaces only this account's entry: another account's
+        // explicit entry stays until it is removed.
         "credential file must be owner-only" if windows => format!(
-            "Other accounts can read it, or another account owns it. Make it private from a normal shell, not an elevated one, as the account that runs the shim: icacls \"{file}\" /inheritance:r /grant:r \"%USERNAME%:F\". A file written from an elevated prompt is owned by Administrators: delete it, write the token again from a normal shell, then run that icacls command."
+            "Other accounts can read it, or another account owns it. In PowerShell, not elevated, as the account that runs the shim: icacls {powershell} /inheritance:r /grant:r \"${{env:USERNAME}}:F\" (in Command Prompt, \"%USERNAME%:F\"), then run icacls {powershell} and remove any other account it still lists with icacls {powershell} /remove <account>. If another account owns it (a file written from an elevated prompt is owned by Administrators), delete it and write the token again from a normal shell first."
         ),
         "credential file must be owner-only" => format!(
-            "Other accounts can read it, or another account owns it. As the account that runs the shim, run chmod 600 \"{file}\"; if another account owns it, delete it and write the token again as this account first."
+            "Other accounts can read it, or another account owns it. As the account that runs the shim, run chmod 600 {posix}; if another account owns it, delete it and write the token again as this account first."
         ),
         "credential file contains an invalid bearer token" => {
-            "Write only the token into it: one line, no spaces or control characters, at most 4096 bytes.".to_owned()
+            "Write only the token into it, as UTF-8 text: one line, no spaces or control characters, at most 4096 bytes.".to_owned()
         }
         "credential file must be a private regular file" => {
             "It is a link, a junction, a hard link or not a file: replace it with a regular file that holds only the token and only the account that runs the shim can read.".to_owned()

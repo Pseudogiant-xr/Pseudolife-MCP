@@ -732,68 +732,78 @@ fn test_a_token_file_others_can_read_is_told_to_chmod_it() {
         "{message}"
     );
     assert!(
-        message.contains(&format!("chmod 600 \"{}\"", path.display())),
+        message.contains(&format!("chmod 600 '{}'", path.display())),
         "{message}"
     );
     assert_no_installer_rewrite(&message);
 }
 #[test]
 fn test_each_token_file_refusal_names_its_own_fix_on_each_platform() {
-    let path = Path::new("/fixture/token");
+    // A quote in the name: each command quotes the path for its shell.
+    let home = DisposableHome::new();
+    let path = home.path("it's token");
+    let shown = path.display().to_string();
     let fix = |reason: &'static str, windows: bool| {
-        lifecycle::credential_file_fix(&credentials::CredentialError(reason), path, windows)
+        lifecycle::credential_file_fix(&credentials::CredentialError(reason), &path, windows)
     };
-    let cases: [(&str, bool, &str); 9] = [
+    let posix = format!("chmod 600 '{}'", shown.replace('\'', r"'\''"));
+    let powershell = format!("'{}'", shown.replace('\'', "''"));
+    let cases: Vec<(&str, bool, String)> = vec![
         (
             "configured credential file is missing",
             false,
-            "ops/install.sh --client <client>",
+            "ops/install.sh --client <client>".into(),
         ),
         (
             "configured credential file is missing",
             true,
-            r"ops\install.ps1 -Client <client>",
+            r"ops\install.ps1 -Client <client>".into(),
         ),
+        ("credential file must be owner-only", false, posix),
         (
             "credential file must be owner-only",
-            false,
-            "chmod 600 \"/fixture/token\"",
+            true,
+            // PowerShell's variable, not cmd's %USERNAME%, which PowerShell
+            // passes on literally.
+            format!("icacls {powershell} /inheritance:r /grant:r \"${{env:USERNAME}}:F\""),
         ),
         (
             "credential file must be owner-only",
             true,
-            "icacls \"/fixture/token\" /inheritance:r /grant:r \"%USERNAME%:F\"",
+            format!("icacls {powershell} /remove <account>"),
         ),
         (
             "credential file contains an invalid bearer token",
             false,
-            "Write only the token",
+            "Write only the token into it, as UTF-8 text".into(),
         ),
         (
             "credential file must be a private regular file",
             true,
-            "replace it with a regular file",
+            "replace it with a regular file".into(),
         ),
         (
             "configured credential file is unavailable",
             false,
-            "no other program holds it locked",
+            "no other program holds it locked".into(),
         ),
         (
             "credential path ancestors cannot be inspected",
             true,
-            "every folder on the path",
+            "every folder on the path".into(),
         ),
+        // A reason this table does not know, under plain folders, gets the
+        // guide's section rather than a guess.
         (
-            "credential file owner could not be determined",
+            "a reason no check gives today",
             true,
-            "When the shim refuses its token file",
+            "When the shim refuses its token file".into(),
         ),
     ];
     for (reason, windows, expected) in cases {
         let text = fix(reason, windows);
         assert!(
-            text.contains(expected),
+            text.contains(&expected),
             "{reason} (windows={windows}): {text}"
         );
         assert_no_installer_rewrite(&text);

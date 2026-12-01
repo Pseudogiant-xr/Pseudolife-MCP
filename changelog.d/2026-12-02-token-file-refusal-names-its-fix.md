@@ -8,13 +8,17 @@
   gives, the same fixes as the configuration guide's "When the shim refuses
   its token file":
   - a missing file: restore it or point `PSEUDOLIFE_MCP_TOKEN_FILE` at the
-    file that holds the token; on the daemon's own host, rerunning the
-    installer for the client with `PSEUDOLIFE_MCP_TOKEN` set writes it;
+    file that holds the token; when it is the token file the installer wrote
+    for the client on the daemon's own host, rerunning the installer for
+    that client writes it again;
   - a file other accounts can read or another account owns:
-    `chmod 600 "<file>"` on Linux and macOS, and on Windows the `icacls`
-    command from a normal shell (a file an elevated prompt wrote is deleted
-    and written again first);
-  - a file holding anything but the token, a link or non-file, an unreadable
-    file or folder: the one fix for each, and a redirect in a folder above
-    it names that folder and its fix.
+    `chmod 600 '<file>'` on Linux and macOS; on Windows, in PowerShell and
+    not elevated, `icacls '<file>' /inheritance:r /grant:r
+    "${env:USERNAME}:F"` (the Command Prompt form is named too), then
+    `icacls '<file>' /remove <account>` for any other account it still
+    lists; a file another account owns, such as one an elevated prompt
+    wrote, is deleted and written again first;
+  - a file holding anything but the token (written as UTF-8 text), a link
+    or non-file, an unreadable file or folder: the one fix for each, and a
+    redirect in a folder above it names that folder and its fix.
 - Which token files the shim accepts is unchanged.
