@@ -1561,6 +1561,57 @@ fn a_registration_credential_problem_is_fixed_in_the_registration() {
         "{recovery}"
     );
     assert!(!recovery.contains("in this shell"), "{recovery}");
+    // A refused token file gets the fix for its reason: the installer
+    // rewrites only a file that is already owner-only and a client-only
+    // install never writes one, so a bare rerun is no fix.
+    assert!(recovery.contains("Restore the file"), "{recovery}");
+    assert!(!recovery.contains("re-run ops/install"), "{recovery}");
+}
+
+/// Doctor's recovery for a token file others can read, named in `source`.
+#[cfg(unix)]
+fn shared_token_recovery(registered: bool) -> (String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let path = home.0.join("shared token");
+    std::fs::write(&path, b"w11sec-shared-file-token\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let fixture = healthy_fixture();
+    let mut command = diagnose(&home, &fixture.url);
+    if registered {
+        let registration = json!({"mcpServers": {"pseudolife-memory": {"env": {
+            "PSEUDOLIFE_MCP_TOKEN_FILE": path.to_str().unwrap()}}}});
+        std::fs::write(home.0.join(".claude.json"), registration.to_string()).unwrap();
+        command.env_remove("CLAUDE_CONFIG_DIR");
+    } else {
+        command.env("PSEUDOLIFE_MCP_TOKEN_FILE", &path);
+    }
+    let output = command.output().unwrap();
+    let map = assert_unusable_credential(
+        &fixture,
+        &output,
+        "CredentialUnavailable",
+        Some("w11sec-shared-file-token"),
+    );
+    (map["recovery"].as_str().unwrap().to_owned(), path)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shared_token_file_is_told_to_chmod_it_wherever_it_is_configured() {
+    for registered in [false, true] {
+        let (recovery, path) = shared_token_recovery(registered);
+        assert!(
+            recovery.contains(&format!("chmod 600 '{}'", path.display())),
+            "{recovery}"
+        );
+        assert!(!recovery.contains("re-run ops/install"), "{recovery}");
+        assert_eq!(
+            recovery.contains("that registration's env block"),
+            registered,
+            "{recovery}"
+        );
+    }
 }
 
 #[cfg(unix)]
