@@ -326,8 +326,9 @@ curl http://127.0.0.1:8765/health
 # Stdio shim (per-session episode identity). `pseudolife-mcp` here is the
 # native client, which the installer sets up (no host Python; a client-only
 # install sets up just the client); there is no package to pip install.
-# PSEUDOLIFE_MCP_NO_SPAWN=1 makes the shim wait for the container instead
-# of starting a daemon itself; set it on Docker-tier registrations like these.
+# PSEUDOLIFE_MCP_NO_SPAWN=1 makes the shim wait for the container: it then
+# starts no daemon, even one PSEUDOLIFE_MCP_SERVE_COMMAND names; set it on
+# Docker-tier registrations like these.
 claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 codex mcp add pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 
@@ -718,8 +719,9 @@ See [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 retired, so move its bank to the Docker tier with [Move a lite bank to
 Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker).
 
-**Docker tier from a checkout:** after a `git pull` (or local code
-change), redeploy the **daemon only** — safely, without touching Postgres
+**Docker tier from a checkout:** after a `git pull` on a branch (or a
+local code change; a release-tag checkout updates with `pseudolife-mcp
+update` above), redeploy the **daemon only** — safely, without touching Postgres
 or the extractor:
 
 ```powershell
@@ -877,9 +879,10 @@ host Python, and there is no package to pip install):
 claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 ```
 
-`PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier registrations: the shim
-then waits for the container instead of starting a daemon itself, whose
-port bind could race a still-booting Docker and shadow the real bank.
+`PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier registrations: the
+native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names
+one, and this setting rules that out too, so the shim waits for the
+container.
 
 Direct HTTP works too — the daemon serves MCP over HTTP natively (no shim,
 no host command, nothing OS-specific; concurrent sessions then share one
@@ -1335,8 +1338,8 @@ wire bytes: 4 MiB for the text-bearing writes (`/api/facts/set`,
 everything else; a larger body gets HTTP 413 `{"error":
 "request_too_large"}`. No CDN, fully offline: a Svelte
 build committed under `frontend/dist/` with vendored OFL fonts
-and a vendored 3D engine, served straight from the daemon, so neither the
-daemon image needs Node. The released daemon image ships the build. For UI
+and a vendored 3D engine, served straight from the daemon, so the daemon
+image does not need Node. The released daemon image ships the build. For UI
 development, the [Vite fixture-server workflow](frontend/README.md#develop)
 serves the Console at `http://localhost:5173/ui/` against canned data
 without Postgres or torch. Its payloads self-announce
@@ -1473,8 +1476,10 @@ gemini mcp remove pseudolife-memory -s user
 docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
 ```
 
-Where an install wrote hooks into its clients' settings, also remove
-the SessionStart briefing hook — plus the UserPromptSubmit memory-change
+A machine that ran the retired host-process daemon also has its logon
+task: remove it with `Unregister-ScheduledTask -TaskName "Pseudolife-MCP
+Daemon"`. Where an install wrote hooks into its clients' settings, also
+remove the SessionStart briefing hook — plus the UserPromptSubmit memory-change
 hook (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from `~/.claude/settings.json` and/or
 `~/.codex/hooks.json` (a timestamped `.bak-*` sits next to each edited file).
 

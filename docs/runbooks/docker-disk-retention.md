@@ -245,8 +245,9 @@ the age pass on a later run.
 
 **Rollback images.** After a healthy deploy the native updater
 (`pseudolife-mcp update`, which the checkout scripts run) retires its own
-rollback tags: of the tags it stamped for this Compose project
-(`...-pre-update-pl-<project>-<timestamp>`) it keeps the newest
+rollback tags: of the tags it stamped for this Compose project (tags
+containing `-pre-update-pl-`, a hash of the project and a timestamp) it
+keeps the newest
 `--keep-rollbacks` (default 2), and never removes this deploy's rollback
 tag or an image a running container uses. It warns `rollback-tag retention
 skipped` and removes nothing when it cannot verify the project. Any other

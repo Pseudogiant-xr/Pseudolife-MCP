@@ -445,10 +445,9 @@ owner-only check. Or let `-ReadToken` write it.
 
 A file the shim refuses (it lost its owner-only permissions in a rotation,
 another account owns it, it is a link) is named in the shim's error with
-the reason. Rerun the installer for that client with `PSEUDOLIFE_MCP_TOKEN`
-set in its environment, which rewrites the file owner-only, or fix the file
-by hand: `chmod 600 <file>` on Linux and macOS, the `icacls` command above
-on Windows. Every reason and its fix, and the Windows rule for folders that
+the reason. Fix the file by hand: `chmod 600 <file>` on Linux and macOS,
+the `icacls` command above on Windows. A client-only install never rewrites
+it, so rerunning the installer does not repair it. Every reason and its fix, and the Windows rule for folders that
 grant Modify rather than Full Control: [When the shim refuses its token
 file](configuration.md#when-the-shim-refuses-its-token-file).
 
@@ -1237,8 +1236,7 @@ token). New sessions pick it up.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another
-account, a link, or holding more than the token). Rerun the installer
-with `PSEUDOLIFE_MCP_TOKEN` set, or fix the file by hand
+account, a link, or holding more than the token). Fix the file by hand
 ([The token file](#the-token-file)); each reason's fix: [When the shim
 refuses its token file](configuration.md#when-the-shim-refuses-its-token-file).
 

@@ -72,8 +72,8 @@ also record `candidate_count`, `scored_candidates`, and the
 `complete_pool_or_skip` scoring policy.
 
 The daemon provisions its pinned reranker model with the embedding model
-at install or first start, and loads it on the first reranked search; later
-calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
+at install or first start, and loads it in the background when it starts
+(without holding up readiness); reranked calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
 added to a top-20 search). A `reranker.skip_margin` skips the pass when
 the top-2 bi-encoder gap is decisive. If the model fails to load, the
 reranker disables itself for the life of the daemon, logging why, and

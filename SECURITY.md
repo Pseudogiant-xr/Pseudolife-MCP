@@ -81,9 +81,9 @@ The shipped configuration is deliberately conservative:
   extractor shim) are found only in absolute `PATH`
   directories or the program's known install location, never in the
   current directory. A program the client starts by its bare name, such as
-  `docker` in `update` and `test-login`, still goes through the operating system's own search,
-  which on Windows may include the current directory unless
-  `NoDefaultCurrentDirectoryInExePath` is set.
+  `docker` in `update` and `test-login`, is found by the platform's own
+  program search instead, which for the native client does not include
+  the current directory.
 - **Postgres is never LAN-exposed.** Remote clients only ever reach the
   daemon.
 

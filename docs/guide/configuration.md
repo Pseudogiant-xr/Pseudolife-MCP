@@ -11,14 +11,14 @@ backups. Part of the [user guide](../../README.md#documentation).
 | `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v59). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
-| `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The Docker-tier installers set this on every shim registration — after a reboot the shim can probe before Docker Desktop has bound the port, and a spawned host fallback then wins the bind race and shadows the real bank with whatever stale local state it finds. |
+| `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
 | `PSEUDOLIFE_MCP_HOST` / `_PORT` | `127.0.0.1` / `8765` | Daemon bind address. |
 | `PSEUDOLIFE_MCP_TOKEN` | _(unset)_ | Bearer token; **required** to bind a non-loopback host (a `PSEUDOLIFE_MCP_TOKENS` map also satisfies this). Maps to the reserved principal `default`, which keeps the `X-PL-Writer`/`PSEUDOLIFE_WRITER_ID` writer path. |
 | `PSEUDOLIFE_MCP_TOKEN_FILE` | _(unset)_ | Client-side private file containing the bearer token. The shim reloads it for each operation, so replacing its contents does not require a client restart. An explicitly configured file takes precedence over a literal token; an unavailable, unsafe or malformed file fails closed, and the error names the fix ([When the shim refuses its token file](#when-the-shim-refuses-its-token-file)). The daemon continues to use its own token configuration. |
 | `PSEUDOLIFE_MCP_PROXY_TIMEOUT_SECONDS` | `180` | Total deadline for one upstream shim operation, including connection and initialization. Accepts finite positive seconds; invalid values use the default. Set the client's tool timeout above this value to leave time for the shim's sanitized failure response. An uncertain write is never automatically replayed. |
 | `PSEUDOLIFE_MCP_TOKENS` | _(unset)_ | Per-principal bearer tokens: `token:principal,token:principal`. A matched token's principal **is** the writer id and keys the toolset tier (the identity axis that survives the MCP 2026-07-28 stateless core). Malformed entries are logged and skipped — a skipped token does not authenticate, and a map that parses to zero entries with no singular token refuses startup rather than running open. May be set alongside `PSEUDOLIFE_MCP_TOKEN`; the map wins for its tokens. Note the singular-token holder is fully trusted and may still assert any writer via `X-PL-Writer` — mint per-principal tokens when that distinction matters. |
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
-| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Weights cache + legacy-migration source (including a pre-v57 ChromaDB document store, imported once). The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
+| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) are imported by the release update, not by the daemon. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
 | `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
@@ -3131,7 +3131,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   visible, never silent. This is the arm the preregistered flat-band
   verdict measured as tying the 8-band continuum on every gate (ranking,
   forced-eviction retention quality, real recorded queries — see the
-  [benchmarks page](benchmarks.md#band-structure)), so the simpler
+  [benchmarks page](benchmarks.md#band-structure--the-continuum-earns-nothing-on-either-side)), so the simpler
   structure ships. The **`continuum` preset is retained** as an optional layout: the 8-tier `working … forever` layout with promotion
   thresholds, per-tier retention policies, and the 2026-07-25 demotion
   cascade (a full band demotes into the next; only overflow past
@@ -3817,7 +3817,8 @@ The shim is torch-free, so sessions attach near-instantly; the daemon pays
 the one-time embedder warmup once for everyone. The Rust daemon does not
 read a v≤0.1 `cms_state.pt`: the retired Python daemon migrated that file
 into Postgres on its first run, so a bank that old is migrated by a Python
-release (0.23.1 or earlier) before the Rust daemon can serve it.
+release (the updater's archived bridge is 0.23.1) before the Rust daemon can
+serve it.
 
 A failed dream-tracking initialization leaves `/health` up. It
 disables the dream alone: `memory_dream` pull and commit refuse while
@@ -3882,17 +3883,17 @@ and `pending`.
 
 The shim re-reads `PSEUDOLIFE_MCP_TOKEN_FILE` on every call and fails
 closed on a file it cannot trust. At startup against a daemon that requires
-a bearer it exits with the reason and the file on stderr, and names the fix
-(rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, or fix the file by
-hand); after that, an MCP call that cannot read the token fails as
-`credential_unavailable` without being sent, and its message names the
-folder and the one fix when a folder above the file is the cause. It never
-prints the token. The reasons, and the fix for each:
+a bearer it exits with the reason and the file on stderr; after that, an
+MCP call that cannot read the token fails as `credential_unavailable`, and
+its message names the folder and the one fix when a folder above the file
+is the cause. Its `operation_outcome` is `not_dispatched` when the call was
+never sent and `unknown` when it may have reached the daemon, so check that
+call's result before retrying it. It never prints the token. The reasons,
+and the fix for each:
 
 | Reason | Fix |
 |---|---|
-| `credential file must be owner-only` | Other accounts can read it; a plain rewrite during a token rotation does this. Rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, or fix it by hand: `chmod 600 <file>` on Linux and macOS, the `icacls` command below on Windows. |
-| `credential file is owned by another account` | Rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, as the account that runs the shim, or fix the file by hand so that account owns it. On Windows a file written from an elevated prompt is owned by Administrators. Narrowing that file's permissions instead would lock the shim's own account out of it. |
+| `credential file must be owner-only` | Other accounts can read it (a plain rewrite during a token rotation does this), or another account owns it. Fix it by hand as the account that runs the shim: `chmod 600 <file>` on Linux and macOS, the `icacls` command below on Windows. On Windows a file written from an elevated prompt is owned by Administrators; narrowing its permissions would lock the shim's own account out of it, so replace it instead (below). |
 | `configured credential file is missing` | Restore the file, or set `PSEUDOLIFE_MCP_TOKEN_FILE` to the file that holds the token. |
 | `configured credential file is unavailable` | Check that the shim's account can read it and no other program holds it locked. |
 | `credential path ancestors cannot be inspected` | Check that the shim's account can read every directory on the path. |
@@ -3900,25 +3901,28 @@ prints the token. The reasons, and the fix for each:
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
 
-**Repairing a token file:** rerun the installer for that client
-(`ops/install.sh --client <client>`, or `ops\install.ps1 -Client <client>`
-on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment, which
-rewrites the file owner-only, or fix the file by hand as the account that
-runs the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
+**Repairing a token file:** fix the file by hand as the account that runs
+the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
 
 ```bat
 icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 ```
 
 from a normal shell, not an elevated one (an elevated shell's new file is
-owned by Administrators and fails the owner-only check). The shim's
-startup error names both ways out.
+owned by Administrators and fails the owner-only check). On the daemon's
+own host you can instead delete the file and rerun the installer for that
+client (`ops/install.sh --client <client>`, or `ops\install.ps1 -Client
+<client>` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment:
+it writes a missing file owner-only, but refuses to rewrite an existing
+file that is not already owner-only. A client-only install never writes
+the file; it uses the one you supplied.
 
-Pseudolife's own token-file writer (Codex setup, the Claude Desktop
-registration, unattended updates) replaces an existing file you own whose
-permissions are too broad; it refuses links, hard links, non-files and a
-file another account owns, except, on Windows, an Administrators-owned file
-when the writer itself runs elevated.
+Pseudolife's own token-file writer (the installer, Codex setup, the Claude
+Desktop registration, unattended updates) replaces only an existing file
+that is already owner-only; it refuses links, hard links, non-files, a file
+another account owns and a file whose permissions are too broad, except,
+on Windows, an Administrators-owned file when the writer itself runs
+elevated.
 
 **On Windows, keep token files in a folder you have Full Control of.** A
 folder that grants only Modify, as many secondary drives do, withholds the
@@ -5339,8 +5343,7 @@ session's note points at them.
 ## Schema version history
 
 The current Postgres meta version is **v59**; migrations are additive
-`ADD COLUMN IF NOT EXISTS` on daemon start, and legacy file-mode `.pt`
-banks auto-migrate into Postgres. The one exception is v25 itself: a
+`ADD COLUMN IF NOT EXISTS` on daemon start. The one exception is v25 itself: a
 vector *dimension* change on an existing column is not additive, so
 `ensure_schema` refuses to start against a bank still dimensioned at
 v24 or earlier instead of attempting an in-place ALTER — re-embed it

@@ -541,10 +541,11 @@ upgrade the client or configure that entry manually before using the shim.
    tools are callable in the new task; `doctor` only proves protocol inventory.
    Store a truthful decision and verify it from another task when testing writes.
 
-For a cold daemon (its first start downloads the models), add `startup_timeout_sec = 240`,
+For a daemon that may still be starting, add `startup_timeout_sec = 240`,
 `tool_timeout_sec = 240`, and `required = true` to the existing MCP server
-table. This allows the shim's 180-second startup wait plus handshake margin;
-the tool budget allows first-call model loading and leaves a margin beyond the
+table. With `PSEUDOLIFE_MCP_NO_SPAWN=1` the shim waits 5 seconds for the
+daemon, then starts from the handshake it cached for that URL; the tool
+budget allows first-call model loading and leaves a margin beyond the
 shim's 180-second operation deadline. Prewarm the daemon if the
 initial model download takes longer. `required` waits for memory's initial
 catalog and makes startup failure explicit. Codex otherwise has a 10-second

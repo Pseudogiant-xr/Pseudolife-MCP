@@ -10,7 +10,7 @@ The 2026-10-23 [D9 decision](../../rust/CUTOVER.md) retired these routes. The
 Rust daemon, the only daemon since the Python one was retired, answers each
 with `501`; use the replacement where one exists.
 
-| Deprecated route | Replacement |
+| Retired route | Replacement |
 |---|---|
 | `POST /api/lessons/restore` | `memory_graph_review(action="restore_slot", store="lesson", src="entity\|attribute")` |
 | `POST /api/world/restore` | `memory_graph_review(action="restore_slot", store="world", src="entity\|attribute")` |
