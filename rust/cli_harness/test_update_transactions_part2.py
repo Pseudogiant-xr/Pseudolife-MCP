@@ -1116,7 +1116,7 @@ def test_plain_checkout_allows_a_forwarded_health_endpoint(tmp_path):
 
 
 @pytest.mark.parametrize("missing", ["missing_sums", "missing_bundle", "missing_checksum"])
-def test_release_without_native_bundle_names_python_or_new_release(tmp_path, missing):
+def test_release_without_native_bundle_names_a_release_that_ships_one(tmp_path, missing):
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
@@ -1126,7 +1126,9 @@ def test_release_without_native_bundle_names_python_or_new_release(tmp_path, mis
         state_path.write_text(json.dumps(state))
         result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--reinstall", "--json"])
         assert result.returncode == 2, result.stdout + result.stderr
-        assert "Python updater" in result.stdout and "--tag" in result.stdout
+        # The retired Python updater is no longer offered (1 December 2026).
+        assert "--tag a release that ships pseudolife-compose-" in result.stdout, result.stdout
+        assert "Python updater" not in result.stdout
         assert stages(json.loads(state_path.read_text())) == []
 
 
