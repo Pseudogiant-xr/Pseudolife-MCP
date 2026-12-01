@@ -512,7 +512,11 @@ def test_engine_python_is_refused_before_anything_changes(tmp_path, script):
                          "ENGINE=python\n" + stage + 'echo "ENGINE:$ENGINE"\n')
         output, flag = proc.stdout + proc.stderr, "--engine python"
     assert proc.returncode == 2, output
-    assert f"{flag} is retired" in output and "Nothing was changed" in output, output
+    # Option A (1 December 2026): the installer moves no Python host, so the
+    # text names the update that does.
+    assert output.strip().splitlines()[-1] == (
+        f"{flag} is retired: the Python daemon gets no more fixes, so this installer runs only the Rust daemon; "
+        f"pseudolife-mcp update moves a host still on Python to it. Drop {flag}. Nothing was changed."), output
     assert "ENGINE:" not in output, output
 
 

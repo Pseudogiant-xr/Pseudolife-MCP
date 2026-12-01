@@ -676,13 +676,19 @@ function Install-NativeClient {
     # one still run it (Invoke-NativeHelper), and the script's end removes it.
     # Its own messages are relayed after it ends, without a release up to
     # 0.27.0's advice to stay on the Python client (as for its --check above).
-    $installErr = [System.IO.Path]::GetTempFileName()
+    # Its stderr redirected must not become a terminating error under Stop
+    # (PowerShell before 7.2 wraps it as one).
+    $installErr = $null
+    $savedPreference = $ErrorActionPreference
     try {
+        $installErr = [System.IO.Path]::GetTempFileName()
+        $ErrorActionPreference = 'Continue'
         $launcher = & $script:nativeStaged runtime install --archive $script:nativeArchive --sha256sums $script:nativeSums --version $script:nativeVersion 2> $installErr | Select-Object -Last 1
         $installExit = $LASTEXITCODE
     } catch { return $null } finally {
-        $said = Get-Content -LiteralPath $installErr -Raw -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $installErr -Force -ErrorAction SilentlyContinue
+        $ErrorActionPreference = $savedPreference
+        $said = if ($installErr) { Get-Content -LiteralPath $installErr -Raw -ErrorAction SilentlyContinue }
+        if ($installErr) { Remove-Item -LiteralPath $installErr -Force -ErrorAction SilentlyContinue }
         if ($said) {
             [Console]::Error.WriteLine(($said.TrimEnd() -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''))
         }
@@ -1375,7 +1381,7 @@ if (-not $ClientOnly -and "$ClientUpdateSchedule" -notin "", "ask", "no") {
 # ignores case; the helper and update do not.
 $Engine = "$Engine".ToLowerInvariant()
 if ($Engine -eq 'python') {
-    [Console]::Error.WriteLine("-Engine python is retired: the Python daemon gets no more fixes, so this installer runs the Rust daemon and moves a host still on Python to it. Drop -Engine python. Nothing was changed.")
+    [Console]::Error.WriteLine("-Engine python is retired: the Python daemon gets no more fixes, so this installer runs only the Rust daemon; pseudolife-mcp update moves a host still on Python to it. Drop -Engine python. Nothing was changed.")
     exit 2
 }
 if ($Engine -and $ClientOnly) {
@@ -1678,12 +1684,10 @@ if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
     if ($retiredEngine -eq 'python') {
-        $retiredVersion = $null
-        try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3
-            if ($retiredHealth.status -eq 'ok') { $retiredVersion = "$($retiredHealth.version)" }
-        } catch { $retiredVersion = $null }
-        if (-not $retiredVersion) {
+        # Any answer from /health means it runs; only then can update move it.
+        $retiredRuns = $false
+        try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3; $retiredRuns = $true } catch { $retiredRuns = $false }
+        if (-not $retiredRuns) {
             [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }

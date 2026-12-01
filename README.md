@@ -538,8 +538,8 @@ A new install runs the Rust daemon, a small image (about 0.3 GB,
 measured 2026-11-10) that
 downloads its pinned models once (about 2.4 GB) into their own volume.
 The Python daemon is retired: the installer never installs it, refuses
-`--engine python` (Windows: `-Engine python`), and moves a host still on
-it to Rust through `pseudolife-mcp update`
+`--engine python` (Windows: `-Engine python`), and refuses a host still
+on it, naming `pseudolife-mcp update`, which moves it to Rust
 ([Daemon engine](docs/guide/install-and-move.md)). The daemon runs
 identically on Windows / macOS / Linux. Requires only Docker (with the compose v2 and
 buildx plugins, which Docker Desktop bundles); besides the Rust daemon and

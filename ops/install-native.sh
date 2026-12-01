@@ -1531,7 +1531,7 @@ esac
 # bank question), so an implied client-only install refuses it too.
 case "$ENGINE" in
     ""|rust) ;;
-    python) echo "--engine python is retired: the Python daemon gets no more fixes, so this installer runs the Rust daemon and moves a host still on Python to it. Drop --engine python. Nothing was changed." >&2; exit 2 ;;
+    python) echo "--engine python is retired: the Python daemon gets no more fixes, so this installer runs only the Rust daemon; pseudolife-mcp update moves a host still on Python to it. Drop --engine python. Nothing was changed." >&2; exit 2 ;;
     *) echo "--engine must be rust; nothing was changed." >&2; exit 2 ;;
 esac
 if [ -n "$ENGINE" ] && [ -n "$CLIENT_ONLY" ]; then
@@ -1795,8 +1795,9 @@ fi
 # healthy start), belongs to an install that stopped before its daemon first
 # ran: a rerun finishes it. A recorded one has held a bank, and is refused.
 installer_made_volume() {  # $1 = volume; status 0 for this installer's unfinished first install
-    docker volume inspect --format '{{json .Labels}}' "$1" 2>/dev/null | grep -q '"org.pseudolife.created-by":"installer"' &&
-        ! grep -q '^PSEUDOLIFE_INSTALL_IMAGES_HASH=.' "$env_file" 2>/dev/null
+    made_labels="$(docker volume inspect --format '{{json .Labels}}' "$1" 2>/dev/null)" || return 1
+    case "$made_labels" in *'"org.pseudolife.created-by":"installer"'*) ;; *) return 1 ;; esac
+    ! grep -q '^PSEUDOLIFE_INSTALL_IMAGES_HASH=.' "$env_file" 2>/dev/null
 }
 retired_left() {  # how a refusal here ends: the verified download stage 2 made is kept, as native_refuse says
     if [ -n "${native_dir:-}" ] && [ -d "$native_dir" ] && [ -n "$(ls -A "$native_dir" 2>/dev/null)" ]; then
@@ -1815,9 +1816,8 @@ if [ -z "$CLIENT_ONLY" ]; then
     retired_engine="$(native_helper engine detect --repo "$repo")" || exit 1
     case "$retired_engine" in
         python)
-            if ! retired_health="$(curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)" ||
-                    ! printf '%s' "$retired_health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' ||
-                    ! printf '%s' "$retired_health" | grep -q '"version"[[:space:]]*:[[:space:]]*"[^"]'; then
+            # Any answer from /health means it runs; only then can update move it.
+            if ! curl -fsS --max-time 3 http://127.0.0.1:8765/health >/dev/null 2>&1; then
                 echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi

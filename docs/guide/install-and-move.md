@@ -39,8 +39,7 @@ Python one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`, then
 rerun. A bank volume the installer itself created that has not yet held a
 deployment (an install that stopped before its daemon first ran) is not
 refused: a rerun finishes that install.
-`--engine rust` names the same engine explicitly and switches through
-update (below).
+`--engine rust` names the same engine explicitly.
 
 A release-mode `pseudolife-mcp update` moves a Docker host still on the
 Python daemon to the Rust daemon: the Python daemon is retired and gets no
@@ -93,13 +92,11 @@ a terminal to resume it.
 A rerun keeps the engine already installed, also after `docker compose
 down`. A Rust daemon stays on the release it was installed or last updated
 to: move it with `pseudolife-mcp update`, not by pulling the checkout and
-rerunning. Naming the other engine on an existing install, or `--engine
-rust` for a bank that already exists, finishes the install on the current
-engine and then switches through `pseudolife-mcp update --engine <engine>`.
-That update backs up the bank, tags a rollback, and accepts the new daemon
-only after it passes its health check; if it fails, it prints the commands
-that restore the previous one. The first rerun after such a switch
-recreates the daemon once to match. A Rust daemon selected by checkout-mode
+rerunning. The installer switches no engine: on a host still on the
+Python daemon it refuses, `--engine rust` included, and names
+`pseudolife-mcp update`, which backs up the bank, tags a rollback, and
+accepts the Rust daemon only after it passes its health check; if it
+fails, it prints the commands that restore the previous one. A Rust daemon selected by checkout-mode
 `update --checkout` is left to that command: the installer refuses and
 names it. `--engine` applies only to a Docker install, so a client-only
 install refuses it.

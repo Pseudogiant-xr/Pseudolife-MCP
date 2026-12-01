@@ -502,7 +502,7 @@ def test_manually_recreated_container_config_is_reconciled_without_rebuilding(wo
     assert world.plan() == "start"
 
 
-def test_a_token_only_change_recreates_the_daemon_before_the_switch(world):
+def test_a_token_only_change_recreates_the_daemon(world):
     # #1968 case 2's route: once the bearer is restored (set by hand or
     # minted), the rerun's stage 7 must recreate the Rust daemon with it
     # before the engine switch's update reads the daemon with that bearer.

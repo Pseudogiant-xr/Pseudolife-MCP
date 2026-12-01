@@ -65,6 +65,7 @@ PWSH = shutil.which("pwsh")
 needs_bash = pytest.mark.skipif(BASH is None, reason="needs a working bash")
 needs_pwsh = pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
 
+LABELLED = '{"org.pseudolife.created-by":"installer"}'
 HEALTHY = '{"status": "ok", "version": "0.22.1", "auth": true}'
 
 
@@ -146,8 +147,12 @@ def _retired(shell: str, tmp_path: Path, **kwargs) -> subprocess.CompletedProces
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_path, shell):
-    result = _retired(shell, tmp_path, detect="python", health=HEALTHY, volumes=BANK)
+@pytest.mark.parametrize("health", [HEALTHY, '{"status": "starting", "version": "0.22.1"}', '{"status": "ok"}'],
+                         ids=["ok", "not-ok", "no-version"])
+def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_path, shell, health):
+    # Any /health answer means it runs (update then moves it): only no
+    # answer is the stopped case.
+    result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [RUNNING]
@@ -155,12 +160,10 @@ def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-@pytest.mark.parametrize("health", [None, '{"status": "starting", "version": "0.22.1"}', '{"status": "ok"}',
-                                    '{"status": "ok", "version": ""}'],
-                         ids=["no-answer", "not-ok", "no-version", "empty-version"])
+@pytest.mark.parametrize("health", [None], ids=["no-answer"])
 def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tmp_path, shell, health):
-    # Without an ok /health answer that names its version, the daemon is not
-    # running: it has to be started before update can move it.
+    # With no /health answer the daemon is not running: it has to be started
+    # before update can move it.
     result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
@@ -251,6 +254,7 @@ def test_the_check_follows_preflight_and_precedes_every_host_change(script, pref
 @needs_bash
 @pytest.mark.parametrize("installed, bank, expected", [
     ("none", "1", None), ("none", "", "rust"), ("python", "1", "python"), ("rust", "1", "rust"),
+    ("none", "labelled", "rust"),   # this installer's unfinished first install
 ])
 def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed, bank, expected):
     stage = _between(SH, "# ── 4b. daemon engine", "# ── 4c. create volumes", inclusive=False)
@@ -258,12 +262,13 @@ def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
     body = "\n".join([
         _between(SH, *RETIRED_SH).split("if [ -z \"$CLIENT_ONLY\" ]", 1)[0],
         'engine_helper() { case "$1" in detect) echo ' + installed + ' ;; prepare) [ "$5" = python ] || echo /f/e.yml ;; esac; }',
-        f"ENGINE=''\nRUST_BEARER=1\nTRANSPORT=shim\nPSEUDOLIFE_MCP_TOKEN=fixture\nBANK_EXISTED='{bank}'\nbank_vol={BANK}",
+        f"ENGINE=''\nRUST_BEARER=1\nTRANSPORT=shim\nPSEUDOLIFE_MCP_TOKEN=fixture\nBANK_EXISTED='{'1' if bank else ''}'\nbank_vol={BANK}",
+        f"env_file='{(tmp_path / 'absent.env').as_posix()}'",
         "get_env() { :; }",
         stage,
         'echo "RESULT:$COMPOSE_ENGINE"',
     ])
-    result = _run_sh(tmp_path, body)
+    result = _run_sh(tmp_path, body, labels=LABELLED if bank == "labelled" else "null")
     if expected in (None, "python"):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stderr.strip().splitlines() == [bank_refusal(BANK) if expected is None else RUNNING]
@@ -276,6 +281,7 @@ def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
 @needs_pwsh
 @pytest.mark.parametrize("installed, bank, expected", [
     ("none", True, None), ("none", False, "rust"), ("python", True, "python"), ("rust", True, "rust"),
+    ("none", "labelled", "rust"),   # this installer's unfinished first install
 ])
 def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed, bank, expected):
     stage = _between(PS, "# -- 4b. daemon engine", "# -- 4c. create volumes", inclusive=False)
@@ -286,12 +292,13 @@ def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
         "function Invoke-EngineHelper { $global:LASTEXITCODE = 0;"
         f" if ($args[0] -eq 'detect') {{ return '{installed}' }}; if ($args[4] -ne 'python') {{ return '/f/e.yml' }} }}",
         "$Engine = ''\n$rustBearer = $true\n$Transport = 'shim'\n$env:PSEUDOLIFE_MCP_TOKEN = 'fixture'",
-        f"$bankExisted = ${str(bank).lower()}\n$bankVol = '{BANK}'",
+        f"$envFile = '{tmp_path / 'absent.env'}'",
+        f"$bankExisted = ${'true' if bank else 'false'}\n$bankVol = '{BANK}'",
         "function Get-EnvValue($name) { return $null }",
         stage.replace(definition, ""),
         'Write-Output "RESULT:$composeEngine"',
     ])
-    result = _run_ps(tmp_path, body)
+    result = _run_ps(tmp_path, body, labels=LABELLED if bank == "labelled" else "null")
     if expected in (None, "python"):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stderr.strip().splitlines() == [bank_refusal(BANK) if expected is None else RUNNING]
