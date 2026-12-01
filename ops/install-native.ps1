@@ -1653,9 +1653,10 @@ if ($ClientOnly) {
 # before anything on the host changes. pseudolife-mcp update moves a
 # running Python daemon to the Rust daemon.
 # A bank volume this installer created (stage 4c labels it), with no
-# deployment recorded in ops/.env (the record follows the daemon's first
-# healthy start), belongs to an install that stopped before its daemon first
-# ran: a rerun finishes it. A recorded one has held a bank, and is refused.
+# deployment recorded in ops/.env (the record is a successful install's last
+# step), belongs to this installer's own install that never finished: a
+# rerun finishes it. A recorded one belongs to a finished install, and is
+# refused.
 function Test-InstallerMadeVolume([string]$Volume) {
     $labels = docker volume inspect --format '{{json .Labels}}' $Volume 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $labels) { return $false }
@@ -1684,11 +1685,24 @@ if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
     if ($retiredEngine -eq 'python') {
-        # Any answer from /health means it runs; only then can update move it.
+        # No answer: stopped. A healthy answer (status ok and its version,
+        # which pseudolife-mcp update needs before it moves the daemon): the
+        # approved refusal. Any other answer, a 503 included: it runs but
+        # update cannot move it until it is healthy.
+        $retiredHealth = $null
         $retiredRuns = $false
-        try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3; $retiredRuns = $true } catch { $retiredRuns = $false }
+        try {
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck
+            $retiredRuns = $true
+        } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
             [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+            exit 1
+        }
+        $retiredStatus = try { "$($retiredHealth.status)" } catch { '' }
+        $retiredVersion = try { "$($retiredHealth.version)" } catch { '' }
+        if ($retiredStatus -ne 'ok' -or -not $retiredVersion) {
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
         Write-RetiredPythonRefusal

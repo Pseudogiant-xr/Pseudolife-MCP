@@ -26,6 +26,9 @@ RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust
            "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
 MOVE = ("move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows "
         "$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer.")
+UNHEALTHY = ("This host's daemon is the retired Python daemon and it answers /health but does not report itself "
+             "healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs "
+             "pseudolife-mcp-daemon shows why), " + MOVE + " Nothing was changed.")
 STOPPED = ("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose "
            "file (or docker start pseudolife-mcp-daemon), " + MOVE + " Nothing was changed.")
 BANK = "pseudolife-mcp-bank-pg18"
@@ -147,11 +150,8 @@ def _retired(shell: str, tmp_path: Path, **kwargs) -> subprocess.CompletedProces
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-@pytest.mark.parametrize("health", [HEALTHY, '{"status": "starting", "version": "0.22.1"}', '{"status": "ok"}'],
-                         ids=["ok", "not-ok", "no-version"])
+@pytest.mark.parametrize("health", [HEALTHY, '{"version":"0.22.1","status":"ok"}'], ids=["ok", "compact"])
 def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_path, shell, health):
-    # Any /health answer means it runs (update then moves it): only no
-    # answer is the stopped case.
     result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
@@ -169,6 +169,21 @@ def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tm
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [STOPPED]
     assert not [c for c in _calls(tmp_path) if c.startswith("docker|") and "volume ls" not in c]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("health", ['{"status": "degraded", "version": "0.22.1"}', '{"status": "ok"}',
+                                    '{"status": "ok", "version": ""}', '"starting"'],
+                         ids=["not-ok", "no-version", "empty-version", "not-an-object"])
+def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_path, shell, health):
+    # pseudolife-mcp update moves a Python daemon only once /health reports
+    # status ok and its version, so an answer without them (a 503 included)
+    # is neither "not running" nor ready to move.
+    result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PASSED" not in result.stdout
+    assert result.stderr.strip().splitlines() == [UNHEALTHY]
+    assert not [c for c in _calls(tmp_path) if c.startswith("docker|")]
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -351,9 +366,9 @@ def test_no_installer_path_keeps_or_switches_a_python_daemon(script):
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
 @pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "unrecorded"])
 def test_a_labelled_bank_with_a_recorded_deployment_is_refused(tmp_path, shell, recorded):
-    # The label outlives the first run: once a deployment was recorded in
-    # ops/.env (after the daemon's first healthy start) the bank has been
-    # used, and only update may move it.
+    # The label outlives the first run: once ops/.env records a finished
+    # install (its last step), the bank is no longer the installer's own
+    # unfinished one, and is refused.
     env = tmp_path / "repo" / "ops" / ".env"
     env.parent.mkdir(parents=True)
     env.write_text("PSEUDOLIFE_INSTALL_IMAGES_HASH=abc123\n" if recorded else "PSEUDOLIFE_INSTALL_EXTRACTOR=sidecar\n",

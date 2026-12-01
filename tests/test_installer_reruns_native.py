@@ -504,8 +504,8 @@ def test_manually_recreated_container_config_is_reconciled_without_rebuilding(wo
 
 def test_a_token_only_change_recreates_the_daemon(world):
     # #1968 case 2's route: once the bearer is restored (set by hand or
-    # minted), the rerun's stage 7 must recreate the Rust daemon with it
-    # before the engine switch's update reads the daemon with that bearer.
+    # minted), the rerun's stage 7 must recreate the Rust daemon with it, so
+    # the daemon and its clients share that bearer.
     # The plan sees the token through the resolved Compose config.
     world.world["config"]["services"]["daemon"]["environment"] = {"PSEUDOLIFE_MCP_TOKEN": "old-bearer"}
     assert world.record().returncode == 0
