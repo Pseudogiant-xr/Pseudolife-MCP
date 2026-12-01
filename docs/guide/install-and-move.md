@@ -72,10 +72,11 @@ bank, it first runs the archived Python 0.23.1 daemon to finish the
 import. This applies to banks below schema 57, with counters still in
 `weights.pt`, or with an unfinished Chroma import. The archived image is
 available only for Linux amd64, including x64 Docker Desktop running
-Linux containers. On a host using Linux arm64 images, the native updater
-refuses before taking a backup. Restore a verified backup on a Linux
-amd64 Docker host, complete the update there, then move the migrated
-bank back. The Python updater uses its own import path.
+Linux containers. A Linux arm64 host cannot run the daemon at all (the
+published images are amd64 only), so the native updater refuses there
+before taking a backup. Restore a verified backup on a Linux amd64 Docker
+host, run the daemon and complete the update there, and connect the arm64
+machine to it as a client. The Python updater uses its own import path.
 
 A scheduled (`--unattended`) update on a Python host always holds and
 posts one notice, also when the host is already at the newest release,
