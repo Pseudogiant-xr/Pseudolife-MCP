@@ -5,7 +5,8 @@
 > **This run finished and shipped.** Both threads completed and every artifact
 > is committed on `master` (commit `7cab1d83`, "evals: publish the write-side
 > band result + make the V2 reanswer path resumable", PR #36). Re-running it
-> costs ~13 hours and produces nothing new.
+> costs ~13 hours and produces nothing new. Its launch scripts were deleted
+> on 29 November 2026 with the other Python-engine benches.
 >
 > Where the results live:
 >

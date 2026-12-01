@@ -1,6 +1,9 @@
 # Runbook — token-matched rag arms (2026-09-04)
 
-The runs recorded here measured the frozen Python engine.
+The runs recorded here measured the frozen Python engine. Their scripts
+(`evals/rag_lite_rebuild.py`, `evals/beam_adapter.py`) were deleted on
+29 November 2026 with the other Python-engine benches, so the commands below
+are a record of what ran, not a procedure.
 
 Every memory-vs-RAG comparison this project has published scores a ~100-token
 fact context against a ~1,200-token raw-turn context, and reports the accuracy

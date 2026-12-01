@@ -177,17 +177,14 @@ of it:
   set. Without a usable credential every session fails as *"Couldn't start
   for Cowork and Code sessions … unhandled errors in a TaskGroup"*, a 401
   (or an unusable token file) the shim now names on stderr at startup.
-- **The shim must be able to read that file.** Source installers now use
-  the matching checkout, but PyPI releases through 0.15.0 read only the literal
-  `PSEUDOLIFE_MCP_TOKEN`, which Desktop never delivers. Before writing
-  anything the registrar runs `<command> --help` and looks for the
-  `PSEUDOLIFE_MCP_TOKEN_FILE` line a capable shim prints; a shim that
-  answers without it is refused (exit 4, nothing written) with the
-  upgrade named — `pipx upgrade pseudolife-mcp`, or `pipx install --force .` from
-  the checkout for a change not yet released — and so is a shim from
-  before `--help` existed (it answers "unknown mode"). On Windows, run that
-  upgrade with every session using the shim closed (Desktop fully quit
-  from the tray), or it can leave the shim half-removed. A probe that yields
+- **The shim must be able to read that file.** PyPI releases through
+  0.15.0 read only the literal `PSEUDOLIFE_MCP_TOKEN`, which Desktop never
+  delivers. Before writing anything the registrar runs `<command> --help`
+  and looks for the `PSEUDOLIFE_MCP_TOKEN_FILE` line a capable shim prints;
+  a shim that answers without it is refused (exit 4, nothing written) with
+  the fix named — install the native client (rerun the installer), then
+  rerun — and so is a shim from before `--help` existed (it answers
+  "unknown mode"). A probe that yields
   no evidence (missing, not executable, timeout, any other non-zero exit,
   exit 0 with no output) is not blocking: the run proceeds and says the
   check did not happen, so a clean exit 0 from the registrar is proof only
@@ -239,12 +236,7 @@ For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
 with that flag. Add `--client` only to add Codex, naming every client you
-use. From a checkout with Python 3.10 or newer, the helper also runs on its
-own and asks once:
-
-```bash
-python ops/setup-codex-hooks.py
-```
+use.
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
@@ -262,13 +254,14 @@ command asks again. The manual copy therefore runs through a launcher,
 `~/.codex/pseudolife/hooks/run.sh` (`run.ps1` on Windows), whose commands
 never change. It runs the script bundle that `current` beside it names.
 Bundles are content-addressed and verified, and so are the launchers. The
-update (`pseudolife-mcp update`, or from a checkout `ops/update.ps1 -All`,
-`ops/update.sh --all`, `ops/update_clients.py`) writes the new bundle,
+update (`pseudolife-mcp update`, or from a checkout `ops/update.ps1 -All`
+or `ops/update.sh --all`) writes the new bundle,
 checks it, moves `current` and removes the bundle it replaced, all without
 asking, because nothing Codex approved changed. A manual copy set up before
 2026-09-30 names a bundle directly in its commands; the update says so, and
-one more installer run that approves the Codex hooks (or `python
-ops/setup-codex-hooks.py`) is the last approval it needs. When the
+one more installer run that approves the Codex hooks
+(`--codex-hook-trust yes`, `-CodexHookTrust yes` on Windows) is the last
+approval it needs. When the
 `current` pointer is broken, the launcher says to rerun the installer and
 approve the Codex hooks. A client older than 0.26.0 does not know this
 release's launcher bytes, so its `doctor` and installer verification report
@@ -346,9 +339,8 @@ under the child's own board address: the lookup is keyed by the payload's
 [the Stop hook](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
 In Claude Code the entry does nothing. Setup approves it with the others
 and treats it as optional, like `Stop`; an existing install lists it once in
-Codex's startup hook review, so approve it there or rerun
-`python ops/setup-codex-hooks.py --source plugin --trust ask` after the
-update.
+Codex's startup hook review, so approve it there or rerun the installer
+with `--codex-hook-trust yes` (`-CodexHookTrust yes`) after the update.
 
 The plugin also carries Claude Code's subagent board guard on `PreToolUse`
 (matched to `memory_agents` and `memory_message` only; since 2026-09-30),
@@ -378,16 +370,16 @@ fails, setup reports the remaining step: rerun the installer with
 `--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
 then retry the Codex task.
 
-| Setting | Docker installer | Standalone helper |
-|---|---|---|
-| Hook source; default `auto` | `--codex-hooks auto\|manual\|plugin\|skip` | `--source auto\|manual\|plugin\|skip` |
-| Scoped approval; default `ask` | `--codex-hook-trust ask\|yes\|no` | `--trust ask\|yes\|no` |
-| Standing block; default `auto` | `--instructions auto\|append\|skip` | `--instructions auto\|append\|skip` |
+| Setting | Installer flag |
+|---|---|
+| Hook source; default `auto` | `--codex-hooks auto\|manual\|plugin\|skip` |
+| Scoped approval; default `ask` | `--codex-hook-trust ask\|yes\|no` |
+| Standing block; default `auto` | `--instructions auto\|append\|skip` |
 
 PowerShell uses `-CodexHooks`, `-CodexHookTrust`, and `-Instructions` with
 the same values. For unattended setup, explicit `yes` authorizes scoped
 trust and the fallback; `ask` without an interactive terminal does not grant
-approval. The helper also accepts `--non-interactive` to disable prompting.
+approval.
 The same approval, `yes` or a yes at the prompt (which names it), also sets
 `approval_mode = "approve"` for the `memory_message` tool, so a task the
 doorbell wakes can read its board mail without stalling on a prompt. It keeps
@@ -400,10 +392,8 @@ tool, so this also covers sending board mail
 # installation, rerun the installer as you installed it, adding
 # --codex-hook-trust yes):
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
-# Existing installation, from a checkout with Python, same scoped approval:
-python ops/setup-codex-hooks.py --trust yes --non-interactive
 # Standing instructions only:
-python ops/setup-codex-hooks.py --source skip --instructions append --non-interactive
+ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
 ```
 
 ```powershell
@@ -473,20 +463,16 @@ run, or keep both when a standing copy is useful for subagents.
 
 ### Verify the registered runtime
 
-The source installers install the host shim from their checkout, including
-when an older installation has the same version number. This keeps the shim's
-credential handling aligned with the daemon built from that checkout. The
-Codex setup helpers can run before package installation; no `PYTHONPATH`
-setting or preinstalled Pseudolife package is required.
-With the native client (the installers' default) the installer instead runs the Codex
-setup as steps of the native client it has just downloaded and verified
-(`pseudolife-mcp installer codex-credentials`, `codex-hooks`,
-`codex-runtime-defaults`), with no Python involved.
-
-Fresh registrations use the executable produced by the selected package
-manager. A competing older executable on `PATH` must not be mistaken for the
-new installation. For an existing bare command, a reported path mismatch
-needs to be resolved before the installer can confirm the upgrade.
+The installers download and verify the native client and run the Codex
+setup as its steps (`pseudolife-mcp installer codex-credentials`,
+`codex-hooks`, `codex-runtime-defaults`), with no Python involved. Fresh
+registrations name the client's launcher by its full path
+(`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), so an
+older `pseudolife-mcp` elsewhere on `PATH` is not mistaken for it. An
+existing registration that names the bare command is checked: when
+`pseudolife-mcp` on `PATH` resolves to a different executable, the installer
+says so; remove the earlier one from `PATH`, then rerun.
 
 For an update, use the intended checkout and rerun its installer with the
 same client selection when migrating an installation from before the agent
@@ -495,8 +481,8 @@ cache from a release; from a checkout, `ops/update.ps1` / `ops/update.sh`
 update the daemon only by default, and `-All` / `--all` also refresh host
 shims and client plugin caches, followed by a client restart. Follow the [README update recipe](../../README.md#updating)
 for the installer migration and Windows prerequisites. Existing custom MCP
-registrations are preserved. If one points at a separate virtual environment,
-upgrade that exact environment as described below. Update the Pseudolife
+registrations are preserved. If one points at a Python interpreter (the
+retired Python client), step 3 below moves it. Update the Pseudolife
 plugin through the client's plugin manager, or with `pseudolife-mcp update` or
 `-All` / `--all`, which install Claude Code's new copy beside the one running
 sessions use ([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
@@ -505,9 +491,10 @@ refreshes its plugin copy through `codex plugin marketplace upgrade`. The
 update says when a changed approved definition needs an approval. Editing a plugin cache directly does not
 survive plugin updates.
 
-Docker-tier stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a
-client waits for the Docker daemon instead of starting a fallback over a
-different bank. A missing, disabled, or unverified setting leaves setup
+Stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a client always
+waits for the Docker daemon: the native shim starts a daemon only when
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out
+too. A missing, disabled, or unverified setting leaves setup
 incomplete. Add the setting to the existing registration while preserving
 its command, arguments, daemon URL, credential path, and other environment
 entries. If a client's registration command cannot set environment variables,
@@ -516,8 +503,8 @@ upgrade the client or configure that entry manually before using the shim.
 1. Inspect `codex mcp list` and `codex mcp get pseudolife-memory` (or the
    plugin's MCP configuration). Keep one registration. Identify the exact
    executable; a repo venv can differ from a global executable or plugin cache.
-2. In that environment run `pseudolife-mcp doctor`. It reports interpreter,
-   source path, installed package/SDK versions, health, instructions and tool
+2. With that executable run `pseudolife-mcp doctor`. It reports the
+   client's executable, its folder and version, health, instructions and tool
    annotations. It neither starts a daemon nor calls a bank tool. A healthy
    endpoint alone does not establish a working stdio handshake. A shell
    without `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE` borrows the
@@ -542,24 +529,23 @@ upgrade the client or configure that entry manually before using the shim.
    a sanitized stderr message and still initializes. Tool requests retain their own fresh upstream
    connections, but persistent authentication failures still need correction;
    reconnect after recovery to receive the startup guidance.
-3. Run that interpreter with `-m pip check` and `-m pip show pseudolife-mcp mcp`.
-   For a stale published installation, use that interpreter's
-   `-m pip install --upgrade pseudolife-mcp`; for a source checkout,
-   reinstall the intended checkout with `-m pip install -e .` to refresh
-   dependencies and editable metadata.
-   On Windows, run either with every session using that shim closed
-   (Claude Desktop fully quit from the tray), or it can leave the shim
-   half-removed.
-   Re-running the Docker installer preserves existing registrations; it does
-   not repair a different interpreter already registered with Codex.
+3. If the registration points at a Python interpreter (a pipx, `pip
+   --user` or installer-managed Python client), rerun the installer: it
+   moves the registration to the native launcher, backing up each file it
+   changes. An editable or custom registration is preserved with a warning;
+   point its command at the launcher by hand. If the native client's
+   handshake fails while the daemon is
+   healthy, `doctor` names the repair: `pseudolife-mcp update --clients-only
+   --reinstall --tag <version>`.
 4. Reconnect and ask for a real memory search and lesson search. Confirm the
    tools are callable in the new task; `doctor` only proves protocol inventory.
    Store a truthful decision and verify it from another task when testing writes.
 
-For a cold lite daemon, add `startup_timeout_sec = 240`,
+For a daemon that may still be starting, add `startup_timeout_sec = 240`,
 `tool_timeout_sec = 240`, and `required = true` to the existing MCP server
-table. This allows the shim's 180-second startup wait plus handshake margin;
-the tool budget allows first-call model loading and leaves a margin beyond the
+table. With `PSEUDOLIFE_MCP_NO_SPAWN=1` the shim waits 5 seconds for the
+daemon, then starts from the handshake it cached for that URL; the tool
+budget allows first-call model loading and leaves a margin beyond the
 shim's 180-second operation deadline. Prewarm the daemon if the
 initial model download takes longer. `required` waits for memory's initial
 catalog and makes startup failure explicit. Codex otherwise has a 10-second
@@ -678,8 +664,8 @@ the policy: the installer offers to append the block to `~/.gemini/GEMINI.md`
 
 `--client generic` prints two paste-ready `mcpServers` shapes — stdio shim
 (per-session identity; needs the `pseudolife-mcp` client on `PATH` or by its
-full path in `"command"`: the native client the installers set up, or the
-Python client from `pip install pseudolife-mcp`) and plain HTTP —
+full path in `"command"`: the native client the installers set up) and
+plain HTTP —
 plus the usual config homes per tool. These agents get the tools and the
 server `instructions` field; there is no hook layer to wire, so pair the
 config with a standing `AGENTS.md` block (the installer offers a

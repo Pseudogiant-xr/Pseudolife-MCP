@@ -1,8 +1,8 @@
-<!-- i18n-sync: v15 -->
+<!-- i18n-sync: v16 -->
 
 # Pseudolife-MCP
 
-[英語版 README(正典)](../../README.md) — 同期バージョン: v15 (2026-11-26)
+[英語版 README(正典)](../../README.md) — 同期バージョン: v16 (2026-12-01)
 
 **Claude Code、Codex、その他の MCP クライアントに永続的な長期メモリを提供します。**
 
@@ -23,6 +23,9 @@
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 ```
@@ -40,6 +43,9 @@ lite ティア(組み込みの PostgreSQL バンクを持ち、Docker を使わ�
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 # Codex: add --client codex / -Client codex

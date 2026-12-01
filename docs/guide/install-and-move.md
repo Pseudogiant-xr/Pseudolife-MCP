@@ -61,7 +61,10 @@ cause is fixed. A release that publishes no Rust image is refused the same
 way. The scheduled `--unattended` update does not make the move: on a
 Python host it holds and asks for one attended `pseudolife-mcp update`.
 `--no-backup` is refused on a Python host, and `--engine python` is refused
-in release mode (a checkout deploy still takes it). The one run that stays
+in release mode. A checkout deploy refuses it too, before any backup, unless
+the checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
+the refusal names `pseudolife-mcp update --engine rust --checkout <repo>`
+instead. The one run that stays
 on Python is the explicit bearer handover (`--allow-auth-change`): the move
 needs a bearer, so a Python daemon that runs without one first gets it that
 way, and the next attended update moves the host.
@@ -152,9 +155,10 @@ release (an older client updates on Python first, then runs
 `pseudolife-mcp update --clients-only`). With a recorded Python choice,
 run `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`, or
 rerun the installer with that setting. Running sessions keep their runtime.
-New sessions use the native client through the existing launcher. Pip, pipx
-and lite installs update in place; a lite bank moves to Docker instead
-(above). See [The native client](configuration.md#the-native-client) for
+New sessions use the native client through the existing launcher. A pip
+or pipx install gets no release after 0.27.0, where PyPI stays: rerun
+the installer to move the machine to the native client. A lite bank moves to
+Docker instead (above). See [The native client](configuration.md#the-native-client) for
 the supported platforms and tunnel limits.
 
 On the native client, tunnels run in the foreground. A tunnel the Python

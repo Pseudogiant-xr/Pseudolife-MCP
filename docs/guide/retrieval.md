@@ -71,17 +71,14 @@ Reserved reference slots remain available in either case. The parameters
 also record `candidate_count`, `scored_candidates`, and the
 `complete_pool_or_skip` scoring policy.
 
-First call lazy-loads the ~80 MB model from the HuggingFace Hub; later
-calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
+The daemon provisions its pinned reranker model with the embedding model
+at install or first start, and loads it in the background when it starts
+(without holding up readiness); reranked calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
 added to a top-20 search). A `reranker.skip_margin` skips the pass when
 the top-2 bi-encoder gap is decisive. If the model fails to load, the
-reranker disables itself silently and retrieval falls back to bi-encoder
-ranking — search never breaks because of an optional component. The
-Python daemon image runs offline (`HF_HUB_OFFLINE=1`) and does not include
-the reranker's model, so a Docker host on the Python engine takes that
-fallback; the download applies to pip and host-process installs. The Rust
-daemon, the Docker default, provisions its pinned reranker model with the
-embedding model at install or first start.
+reranker disables itself for the life of the daemon, logging why, and
+retrieval falls back to bi-encoder ranking — search never breaks because
+of an optional component.
 
 `memory_search(..., rerank=True, explain=True)` surfaces the per-candidate
 `original_score`, `ce_score`, and `fused_score` under `trace.reranker`
@@ -178,7 +175,7 @@ current embedder.** Until 2026-09-25 this page recommended
 measured on the MiniLM embedder (2026-06-19). On the agent searches above
 that pair would flag 26% of searches, including 20% of the searches whose
 hits the agent then reported using, and it caught 3 of the 4 absent-answer
-probes (`evals/serving_policy_replay.py`, artifact
+probes (`evals/serving_policy_replay.py`, since deleted; artifact
 `evals/results/serving-policy-replay-20260925-r3.json`). Leave both knobs at
 their defaults until a real answerability signal exists.
 
@@ -259,8 +256,7 @@ for both kill switches.
 
 ## Knowledge graph (ontology-lite)
 
-The cortex's canonical facts are joined to a typed entity graph
-(Postgres mode only). Edges use a **closed relation vocabulary** —
+The cortex's canonical facts are joined to a typed entity graph. Edges use a **closed relation vocabulary** —
 builtins `depends-on`*, `part-of`*, `runs-on`↔`hosts`, `uses`,
 `configures`, `stores-data-in`, `related-to` (* = transitive) — so a
 weak model can't fragment the graph with `depends_on`/`dependsOn`
@@ -448,7 +444,7 @@ inside the last permitted hop's re-queries leaves that hop's entities and
 edges complete and cuts only `texts`. Graph expansion is deliberately
 untouched (the hub gate and
 `max_entities` already bound it): on the paired 20-question run
-(`evals/recall_fanout_bench.py`,
+(`evals/recall_fanout_bench.py`, since deleted;
 `evals/results/recall-fanout-cap-20260904.json`) the caps took the mean
 call to 12.40 searches and 4.166 s with the entity, edge and iteration
 counts identical on every question and no expected target lost. A fourth

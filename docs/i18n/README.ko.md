@@ -1,8 +1,8 @@
-<!-- i18n-sync: v15 -->
+<!-- i18n-sync: v16 -->
 
 # Pseudolife-MCP
 
-[영어 원본 README](../../README.md)와 동기화된 버전: v15 (2026-11-26)
+[영어 원본 README](../../README.md)와 동기화된 버전: v16 (2026-12-01)
 
 **Claude Code, Codex, 그리고 그 밖의 MCP 클라이언트를 위한 영구적인 장기 메모리.**
 
@@ -36,6 +36,9 @@
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 ```
@@ -64,6 +67,9 @@ Gemini CLI는 엔드투엔드로 연결되어 있으며, 그 외의 에이전트
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 # Codex: add --client codex / -Client codex

@@ -1,4 +1,4 @@
-<!-- i18n-source: v15 (2026-11-26) — canonical English text for the translated
+<!-- i18n-source: v16 (2026-12-01) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -43,6 +43,9 @@ dream extractor you choose and wires your coding agents through the native
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 ```
@@ -71,6 +74,9 @@ config. One command from clone to first memory:
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 # Codex: add --client codex / -Client codex

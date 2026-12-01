@@ -1,8 +1,8 @@
-<!-- i18n-sync: v15 -->
+<!-- i18n-sync: v16 -->
 
 # Pseudolife-MCP
 
-[英文版 README](../../README.md) · 已同步:v15 (2026-11-26)
+[英文版 README](../../README.md) · 已同步:v16 (2026-12-01)
 
 **为 Claude Code、Codex 及其他 MCP 客户端提供持久的长期记忆。**
 
@@ -23,6 +23,9 @@
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 ```
@@ -40,6 +43,9 @@ lite 层(即带有内嵌 PostgreSQL 记忆库、无需 Docker 的 pip 包)已停
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 # Codex: add --client codex / -Client codex

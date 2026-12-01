@@ -19,6 +19,11 @@ flowchart TD
     H -. changed credentials or connection .-> F
 ```
 
+The forms this guide gives for the Python client apply only to a machine
+still on that retired client, usually one whose tunnel autostart keeps it
+there ([Autostart and private storage](#autostart-and-private-storage));
+every other machine runs the native client.
+
 **With the native client**, `tunnel setup` can save a profile using an
 explicit `--daemon-url` and owner-only `--token-file` after `--accept-access`
 and an authenticated daemon check. Resume the prepared profile with
@@ -230,13 +235,12 @@ daemon principal, including its other sessions; it does not change authenticatio
 permissions or create a dedicated principal. Each tools/list request rechecks full
 discovery and restores it when needed, then reports an error if it cannot do so.
 
-With the Python client, `pseudolife-mcp update` (and `ops/update_clients.py`
-from a checkout) refreshes
+With the Python client, `pseudolife-mcp update` refreshes
 running saved tunnels after it installs the new shim runtime, by running
 `tunnel update` through the installed launcher. A refresh freezes the bridge and
 packages of the process that runs it, so this moves running tunnels onto the
 release just installed and never onto a checkout's code. Without an installed
-launcher (pip or lite installs) the step is skipped and names
+launcher (a pip install) the step is skipped and names
 `pseudolife-mcp tunnel update`; when the shim step fails it is skipped and names
 the launcher command to run once the shim is fixed. The refresh runs without
 `PYTHON*` environment variables, so an exported `PYTHONPATH` cannot reach the

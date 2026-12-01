@@ -12,6 +12,8 @@ best-effort but security reports jump the queue.
 ## Supported versions
 
 Pre-1.0: only the latest release (and current `master`) receives fixes.
+The Python package on PyPI (frozen at 0.27.0) and the archived Python daemon
+image receive no fixes; update to the latest release.
 
 ## Threat model — what the design promises
 
@@ -78,10 +80,10 @@ The shipped configuration is deliberately conservative:
   for `backup`, `codex` for Codex setup, `claude` and `codex` for the
   extractor shim) are found only in absolute `PATH`
   directories or the program's known install location, never in the
-  current directory. A program the Python client starts by its bare name,
-  such as `docker`, still goes through the operating system's own search,
-  which on Windows may include the current directory unless
-  `NoDefaultCurrentDirectoryInExePath` is set.
+  current directory. A program the client starts by its bare name, such as
+  `docker` in `update` and `test-login`, is found by the platform's own
+  program search instead, which for the native client does not include
+  the current directory.
 - **Postgres is never LAN-exposed.** Remote clients only ever reach the
   daemon.
 

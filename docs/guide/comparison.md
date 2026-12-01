@@ -166,10 +166,10 @@ Anthropic — and the `openai-only` / `openai-fallback` modes trade it away
 the same way toward OpenAI (the Codex CLI carries the stream). The
 `endpoint` modes send it wherever the named server runs: nowhere past your
 network for a local or LAN model, to the provider for a hosted one.
-Retrieval embeddings are local too, and the weights are baked into the
-image. (Not the same as "never touches the network": the first pip install
-downloads an embedding model, and image pulls are image pulls. Those carry
-no memory content.)
+Retrieval embeddings are local too: the daemon downloads its pinned,
+hash-checked models once, at install or first start. (Not the same as
+"never touches the network": that download and image pulls are network
+traffic. They carry no memory content.)
 
 This one is checkable rather than assertable, which is the point. Pull the
 network, run a dream, and watch it produce facts. Or read

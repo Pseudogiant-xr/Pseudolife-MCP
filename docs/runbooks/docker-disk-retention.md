@@ -19,7 +19,7 @@ automate aggressively.
 
 | Trigger | Script | Default policy |
 |---|---|---|
-| After every healthy deploy | `ops/update.ps1` / `.sh` (`pseudolife_memory/update_cli.py`, or the native updater), the build-cache prune after health (last) | age 168h, 20GB ceiling, fstrim |
+| After every healthy deploy | `ops/update.ps1` / `.sh` (the native client's `update --checkout`), the build-cache prune after health (last) | age 168h, 20GB ceiling, fstrim |
 | Weekly, if registered | Scheduled Task → `ops/prune-build-cache.ps1 -PruneDanglingImages` | age 168h, 20GB ceiling, dangling images, fstrim |
 
 The deploy hook only passes `-MaxAgeHours`; `-MaxUsedSpaceGB` therefore
@@ -243,13 +243,17 @@ case where nothing is old enough yet; when the remaining cache is
 genuinely pinned by live images it stalls, warns, and leaves the rest to
 the age pass on a later run.
 
-**Rollback images are no longer retired by the deploy (since 0.22.0).**
-The Python updater (`pseudolife_memory/update_cli.py`) keeps every
-rollback tag and warns `rollback-tag retention skipped`, even with
-`--keep-rollbacks 0`, because a legacy `-pre-` tag name cannot prove which
-project it belongs to; it no longer calls `ops/prune-rollbacks.*`. Rollback
-images therefore accumulate on a host that deploys through it, and each
-one keeps the build-cache layers it holds pinned, so the age pass deletes
+**Rollback images.** After a healthy deploy the native updater
+(`pseudolife-mcp update`, which the checkout scripts run) retires its own
+rollback tags: of the tags it stamped for this Compose project (tags
+containing `-pre-update-pl-`, a hash of the project and a timestamp) it
+keeps the newest
+`--keep-rollbacks` (default 2), and never removes this deploy's rollback
+tag or an image a running container uses. It warns `rollback-tag retention
+skipped` and removes nothing when it cannot verify the project. Any other
+rollback tag (a legacy `-pre-` tag from the retired Python updater, or one
+with an operator suffix such as `-keep`) is never removed by a deploy, and
+each keeps the build-cache layers it holds pinned, so the age pass deletes
 their records without freeing those bytes. List them with `docker image ls
 --filter reference='*:*-pre-*'`, and remove the ones you no longer need
 with `docker image rm <tag>`, keeping the newest last-good one.

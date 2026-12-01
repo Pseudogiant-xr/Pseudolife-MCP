@@ -4,14 +4,13 @@ Manual, full-corpus graph consolidation. Writes touch the graph only
 (cortex/MIRAS untouched); the lesson and world stores are additionally
 *listed* for curation (cross-key duplicates), never written.
 
-## Deprecated REST routes (D9 / Proposal A / B2r)
+## Retired REST routes (D9 / Proposal A / B2r)
 
-The 2026-10-23 [D9 decision](../../rust/CUTOVER.md) deprecates these routes
-for removal in a later release. Python handlers remain unchanged; Rust
-keeps its declared `501` responses. REST examples below describe the retained
-Python handlers only; use the replacement where one exists.
+The 2026-10-23 [D9 decision](../../rust/CUTOVER.md) retired these routes. The
+Rust daemon, the only daemon since the Python one was retired, answers each
+with `501`; use the replacement where one exists.
 
-| Deprecated route | Replacement |
+| Retired route | Replacement |
 |---|---|
 | `POST /api/lessons/restore` | `memory_graph_review(action="restore_slot", store="lesson", src="entity\|attribute")` |
 | `POST /api/world/restore` | `memory_graph_review(action="restore_slot", store="world", src="entity\|attribute")` |
@@ -30,7 +29,7 @@ queue per tick (`memory.deep_dream.judge_batch`), each mode-gated:
 | merge proposals | `judge_mode` (`off` / `shadow` / `auto-reject` / `auto`) | single reject >= 0.8; two-vote reject (second opinion) >= 0.7 mean, only when the second opinion came from a different model (since 2026-09-30); a reject naming a relation (recorded as `relate`: distinct, but related FROM → INTO; since 2026-09-30) counts as a reject in both gates, and an applied reject with a relate vote also files that relation as a link proposal (source `merge-judge-relate`) for the link judge — registered, typed relations only (never the untyped `related-to`, since 2026-10-17), at most once per pair, and a failed filing never undoes the reject; `auto` only: two-vote accept on a non-`low_differential` row >= 0.6 mean, under the same different-model rule (`judge_second_model`, optionally on its own endpoint `judge_second_url`; Console: Deep dream → Merge judge second model / second endpoint URL, live). Tiebreak (schema v56, `judge_tiebreak_mode`, default `shadow`): a `split` row gets one third opinion from `judge_third_model` (optionally on `judge_third_url`, key `PSEUDOLIFE_JUDGE_THIRD_API_KEY`), asked only when that model is set and is neither the first nor the second; in `auto` a 2-of-3 majority applies through the two-vote gates — two reject-class votes >= 0.7 mean reject (under `auto-reject` or `auto`), two accepts >= 0.6 mean fold only under `judge_mode: auto` on a non-`low_differential` row — and only when the third vote was served by a model other than both earlier ones and the second vote's served model known; promoting the mode keeps the recorded votes and applies from them, while setting `judge_third_model` / `judge_third_url` re-judges every queue once |
 | link proposals | `link_judge_mode` | accept >= `link_accept_min_confidence` becomes a live edge, `decided_by='dream-judge'`; reject >= `link_reject_min_confidence`; a retype is recorded (`judge_relation`) for a reviewer to apply. Second opinion (schema v56, `link_judge_two_vote`, default `shadow`): a first accept or reject below its gate is judged again by the merge judge's second model and endpoint (while `judge_second_opinion` is on); in `auto`, and only while `link_judge_mode` is `auto`, two agreeing accepts or rejects from different models at mean >= `link_two_vote_min_confidence` (0.7) apply; a retype never does; promoting the mode keeps the recorded votes and applies from them, while changing the gate re-judges every queue once |
 | junk proposals | `junk_judge_mode` | keep >= `junk_keep_min_confidence`; delete >= `junk_delete_min_confidence` only under the evidence bar (degree <= `junk_max_auto_degree`, at most one fact slot) |
-| lesson / world duplicates | `curation_judge_mode` | `auto-distinct`: the reversible dismissal; `auto`: also retire the losing slot (reversible — `restore_slot` / `POST /api/lessons/restore`) after folding the carry-over into the surviving lesson |
+| lesson / world duplicates | `curation_judge_mode` | `auto-distinct`: the reversible dismissal; `auto`: also retire the losing slot (reversible — `restore_slot`) after folding the carry-over into the surviving lesson |
 | link candidates (Step C) | `candidate_judge_mode` (`off` / `shadow` / `auto`) | one slice per tick after each deep apply: `propose` files an edge proposal (source `deep-dream-judge`), `dismiss` marks the pair distinct (for the merge analyzer too); every judged pair is memoised for `candidate_rejudge_days` |
 
 **Promoting a mode from `shadow`:** read `review_queue.judge_agreement`
@@ -118,11 +117,7 @@ response is bounded: when the JSON text would exceed ~250 KB, each list is
 cut to its leading 40 items (fewer if still over) and `truncated` maps each
 cut key to its full length, with a `hint`. Cut candidates and duplicate
 listings resurface on the next pass; the pending merge proposals are always
-listed in full by `memory_graph_review(action="list")`, and
-`GET /api/graph/proposal-evidence?offset=&limit=` pages through them WITH the
-merge judge's evidence pack (up to 100 rows a page; `group` spans the whole
-queue; read every page before settling, since settling or a newly filed
-proposal shifts offsets). A 316-proposal queue
+listed in full by `memory_graph_review(action="list")`. A 316-proposal queue
 with snippets was 1.12 MB on the wire on 2026-09-20, past the 1 MiB event
 limit in the SDK client, and failed as a phantom disconnect. The Console
 and the sweep tick read the unbounded service result. Review:
@@ -167,7 +162,7 @@ happens automatically and unreviewed** — supersedes violating edges and merges
 exact-duplicate entities. Those two halves are NOT equally reversible:
 
 - **Supersession is reversible.** It is an `UPDATE edges SET superseded_at`
-  (`storage/postgres.py::supersede_edge`); the row survives and an explicit
+  (`rust/daemon/src/storage/graph.rs::supersede_edge`); the row survives and an explicit
   human re-assertion revives it.
 - **An exact-duplicate merge is a delete, and is not reversible from inside
   the daemon.** After re-pointing edges, fact/lesson refs, aliases and sources
@@ -266,9 +261,7 @@ Nothing is ever auto-deleted:
   `memory_forget(scope="lesson"|"world", ...)` (or re-write the surviving
   slot first to fold in anything the dropped one added). A forget RETIRES
   the slot (row kept, audit row in `store_decisions`): undo it with
-  `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`
-  or `POST /api/lessons/restore` / `POST /api/world/restore`;
-  `GET /api/curation/retired` lists what is currently retired.
+  `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.
 - **Distinct** → `memory_graph_review(action="dismiss_slot_pair",
   store="lesson"|"world", src=<a_key>, dst=<b_key>)` (REST equivalent:
   `POST /api/curation/dismiss-duplicate`) — the pair is persisted
