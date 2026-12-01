@@ -538,7 +538,7 @@ def test_ps_the_engine_stage_takes_a_stale_python_record_for_no_daemon(tmp_path)
         "$script:retiredStalePython = $true",
         "function Get-EnvValue($name) { return $null }",
         stage.replace(definition, ""),
-        'Write-Output "RESULT:$composeEngine:$installedEngine"',
+        'Write-Output "RESULT:${composeEngine}:$installedEngine"',
     ])
     result = _run_ps(tmp_path, body)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -581,7 +581,10 @@ def test_the_real_client_reads_a_stale_python_record_and_the_installs_rust_recor
         return ran.stdout.strip()
 
     assert detect() == "python"
-    body = (f"native_helper() {{ PSEUDOLIFE_MCP_DATA_DIR='{data}' PSEUDOLIFE_DOCKER='{docker}' '{binary}' installer \"$@\"; }}\n"
+    # The real engine detect; volume-names (which reads ops/.env through
+    # docker compose) stays the fixture's.
+    body = (f"native_helper() {{ case \"$1\" in engine) PSEUDOLIFE_MCP_DATA_DIR='{data}' PSEUDOLIFE_DOCKER='{docker}' "
+            f"'{binary}' installer \"$@\" ;; volume-names) printf '%s\\n' {BANK} pseudolife-mcp-state ;; esac; }}\n"
             f"repo='{repo}'\nenv_file='{env_file}'\n" + _between(SH, *RETIRED_SH) + 'echo "STALE:$RETIRED_STALE_PYTHON"')
     result = _run_sh(tmp_path, body, container="absent")
     assert result.returncode == 0, result.stdout + result.stderr
