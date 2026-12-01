@@ -205,9 +205,7 @@ id starts a new session and has no link to the old one's handoff.
 Handoffs are served only by key (`memory_fact_get`) and through the hook:
 `memory_search`, `memory_recall`, the briefing, the Console's facts list,
 the graph and its review queues, and the dream's extraction input never
-show them, and no graph node is created for the entity. The Python daemon
-has no handoff: it prints its one-line pointer, and the slot is an ordinary
-fact there.
+show them, and no graph node is created for the entity.
 
 ## Inferred outcomes at session close
 
@@ -241,8 +239,8 @@ startup instruction for coordination check-in:
 
 It backs up your `settings.json`, then adds the hooks **alongside** any
 existing ones (idempotent — safe to re-run; it installs only what's
-missing). Requires `pseudolife-mcp` on PATH — `pip install -e .` in the
-repo puts it there.
+missing). Requires `pseudolife-mcp` on PATH — the installers put the native
+client there, and say so when they cannot.
 
 Prefer to wire it by hand? The briefing's `--hook-json` flag emits the
 `hookSpecificOutput.additionalContext` payload Claude Code injects — the
@@ -330,9 +328,8 @@ pops back to it, and closing the session cascade-closes any still-open
 children. A session-scoped `memory_search(episodes=[root_id])` expands to
 the whole subtree, so a sub-episode's entries surface under their parent
 session too. (Calling `memory_episode_start` with nothing open simply opens
-a root.) In Postgres mode episodes live in the `episodes` table
-(`session_key` + `parent_id` columns); in file mode they ride
-`cms_state.pt` under the `episodes` key.
+a root.) Episodes live in the `episodes` table (`session_key` +
+`parent_id` columns).
 
 Tags are a parallel multi-valued axis to `source`: pass
 `tags=["decision", "blocker"]` on store, filter with

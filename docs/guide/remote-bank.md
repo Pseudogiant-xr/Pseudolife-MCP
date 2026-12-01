@@ -212,8 +212,6 @@ Plain HTTP is acceptable only inside a private network you trust.
         - "192.168.1.20:8765:8765"
   ```
 
-- **Host-process daemon:** set `PSEUDOLIFE_MCP_HOST` to the interface
-  address; the token requirement then applies directly.
 - **Reverse proxy:** terminate TLS at the proxy and forward to
   `127.0.0.1:8765`. The token relaxes the `Host` check, so the proxy's
   hostname needs no further configuration. Pass the daemon's error
@@ -318,7 +316,7 @@ The rules:
   retrying.
 - On a Docker install `invite` runs inside the daemon container, so the
   host never handles the database password; elsewhere it uses
-  `PSEUDOLIFE_MCP_DATABASE_URL` or the lite tier's embedded Postgres.
+  `PSEUDOLIFE_MCP_DATABASE_URL`.
 
 Invited principals live in the bank's `principals` table (schema v53), with
 only the SHA-256 of each token and code. A physical backup carries them; a
@@ -446,13 +444,12 @@ new file is owned by Administrators rather than by you, and fails the
 owner-only check. Or let `-ReadToken` write it.
 
 A file the shim refuses (it lost its owner-only permissions in a rotation,
-another account owns it, it is a link) is named in every MCP call's error
-with the reason and the one fix. On Windows that fix is usually `python -m
-pseudolife_memory.credentials repair <file>`, run with the shim's own
-interpreter, which rewrites the file owner-only with the same token; on
-Linux and macOS a too-open file takes `chmod 600 <file>`. Every reason and
-its fix, and the Windows rule for folders that grant Modify rather than
-Full Control: [When the shim refuses its token
+another account owns it, it is a link) is named in the shim's error with
+the reason. Rerun the installer for that client with `PSEUDOLIFE_MCP_TOKEN`
+set in its environment, which rewrites the file owner-only, or fix the file
+by hand: `chmod 600 <file>` on Linux and macOS, the `icacls` command above
+on Windows. Every reason and its fix, and the Windows rule for folders that
+grant Modify rather than Full Control: [When the shim refuses its token
 file](configuration.md#when-the-shim-refuses-its-token-file).
 
 ### With the installer (client-only path)
@@ -559,12 +556,11 @@ Details: [unattended client updates](configuration.md#unattended-client-updates-
 
 ### By hand
 
-With the Python client's package (a client-only install sets up the native
-client instead):
+The client-only installer above installs the native client and registers
+it. To write the registrations yourself, install the client with it first,
+then:
 
 ```bash
-pipx install pseudolife-mcp
-
 claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_WRITER_ID=claude-code \
   -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
@@ -580,8 +576,10 @@ codex mcp add pseudolife-memory \
   -- <shim path>
 ```
 
-`<shim path>` is the absolute path of the `pseudolife-mcp` executable pipx
-installed, `<url>` an origin such as `http://100.64.0.2:8765` (no `/mcp`, no
+`<shim path>` is the absolute path of the native client's launcher
+(`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), `<url>`
+an origin such as `http://100.64.0.2:8765` (no `/mcp`, no
 path).
 
 The shim waits up to 5 seconds for a remote daemon that does not answer,
@@ -606,10 +604,11 @@ On a headless box, the provider CLIs (`claude`, `codex`) must be on the
 ### `PSEUDOLIFE_MCP_NO_SPAWN=1` is required
 
 Set it on every client registration. The shim never spawns a local daemon
-for a non-loopback URL, but a client-only install over an SSH tunnel uses a
-loopback URL: if the tunnel drops, a shim without this setting would spawn a
-local daemon on the tunnel's port and serve an empty bank in place of the
-real one.
+for a non-loopback URL, and on a loopback one it starts a daemon only when
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one. A client-only install over an SSH
+tunnel uses a loopback URL, so with this setting a dropped tunnel leaves the
+shim waiting for the real daemon whatever else is configured, never serving
+an empty bank on the tunnel's port.
 
 ### Verify
 
@@ -949,7 +948,11 @@ daemon, keep the target stopped and gated. Follow the reported next step.
 When the output gives `move-target recovery-commands`, run that command on
 the target to inspect the carry journal and get the recovery instructions.
 
-The rest of this section describes the Python client's move.
+The rest of this section describes the frozen Python client's move, for a
+machine still on that client. The native `move` above takes the same `--to`,
+`--target-url`, `--expose-target`, `--no-keep-tokens`, `--target-work-dir`
+and `--yes` options, but refuses `--target-checkout`: it moves only to an
+installed release.
 
 **Install the destination first**, using the installer or your stack manager,
 then run the move on the source. An owning checkout supplies restore/update;
@@ -1216,19 +1219,9 @@ finish (finish it with the commands the report and the move record list).
 ## Troubleshooting
 
 **"unhandled errors in a TaskGroup" on every `tools/list`, while `curl` with
-the same token succeeds.** This is not an auth failure. Keep the shim's MCP
-client library on the same major-minor line as the daemon's: a remote client
-on `mcp` 2.2 against a daemon on 2.1 failed exactly this way over a tailnet
-(2026-09-28), although the same mix works on loopback. Each release pins one
-line for both (`mcp>=2.2,<2.3` since 0.18.2, `mcp>=2.1,<2.2` before), so the
-fix is a shim from the daemon's release:
-
-```bash
-pipx install --force "pseudolife-mcp==<the daemon's version>"
-```
-
-or, for a daemon on the 2.1 line, `pipx runpip pseudolife-mcp install
-"mcp<2.2"`.
+the same token succeeds.** Retired: this was the retired Python client's MCP
+library mismatch; rerun the client-only installer, which moves the machine
+to the native client.
 
 **A session starts with "the memory daemon refused this machine's token".**
 The daemon answered the token this machine holds with a 401 or 403, or as
@@ -1244,9 +1237,10 @@ token). New sessions pick it up.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another
-account, a link, or holding more than the token). Each reason's fix,
-including the `repair` command: [When the shim refuses its token
-file](configuration.md#when-the-shim-refuses-its-token-file).
+account, a link, or holding more than the token). Rerun the installer
+with `PSEUDOLIFE_MCP_TOKEN` set, or fix the file by hand
+([The token file](#the-token-file)); each reason's fix: [When the shim
+refuses its token file](configuration.md#when-the-shim-refuses-its-token-file).
 
 ## What latency to expect
 
@@ -1263,7 +1257,7 @@ The daemon host does not have to be your workstation. Plan for:
 
 - **Disk:** allow for the daemon image, its models, Postgres, and growing
   bank volumes. See [image and model sizes](../../README.md#install--containerized-any-os)
-  for the Rust and Python daemon footprints and the optional extractor image.
+  for the daemon's footprint and the optional extractor image.
 - **Memory:** the reference deployment caps the daemon container at 6 GiB
   (`PSEUDOLIFE_DAEMON_MEM_LIMIT`).
 - **Extractor:** dreams need an extractor the daemon host can reach: the

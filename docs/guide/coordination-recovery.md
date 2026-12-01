@@ -58,9 +58,6 @@ credentials and requires deliberate rebinds.
    state file. Wake remains off until separately requested at adapter launch;
    restoring a backup never grants live delivery by itself.
 
-The Python module is also callable directly with the same arguments:
-`python -m pseudolife_memory.coordination_recovery`.
-
 ## A move is not a restore
 
 `pseudolife-mcp move` ([moving a bank](remote-bank.md#moving-a-bank))

@@ -354,7 +354,7 @@ deterministic eval functions (single pass per prompt):
 > committed run under the anchored scorer
 > (`evals/results/lme-v2-smoke-slice2-rescored-strictmc.summary.json` and
 > `…-slice2-compose-rescored-strictmc.summary.json`, produced offline by
-> `evals/rescore_strict_mc.py`):
+> `evals/rescore_strict_mc.py`, since deleted):
 >
 > | arm | default answer prompt | composition-aware prompt |
 > |-----|----------------------|--------------------------|

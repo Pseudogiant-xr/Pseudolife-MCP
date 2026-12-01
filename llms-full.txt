@@ -67,7 +67,10 @@ cause is fixed. A release that publishes no Rust image is refused the same
 way. The scheduled `--unattended` update does not make the move: on a
 Python host it holds and asks for one attended `pseudolife-mcp update`.
 `--no-backup` is refused on a Python host, and `--engine python` is refused
-in release mode (a checkout deploy still takes it). The one run that stays
+in release mode. A checkout deploy refuses it too, before any backup, unless
+the checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
+the refusal names `pseudolife-mcp update --engine rust --checkout <repo>`
+instead. The one run that stays
 on Python is the explicit bearer handover (`--allow-auth-change`): the move
 needs a bearer, so a Python daemon that runs without one first gets it that
 way, and the next attended update moves the host.
@@ -158,9 +161,10 @@ release (an older client updates on Python first, then runs
 `pseudolife-mcp update --clients-only`). With a recorded Python choice,
 run `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`, or
 rerun the installer with that setting. Running sessions keep their runtime.
-New sessions use the native client through the existing launcher. Pip, pipx
-and lite installs update in place; a lite bank moves to Docker instead
-(above). See [The native client](configuration.md#the-native-client) for
+New sessions use the native client through the existing launcher. A pip
+or pipx install gets no release after 0.27.0, where PyPI stays: rerun
+the installer to move the machine to the native client. A lite bank moves to
+Docker instead (above). See [The native client](configuration.md#the-native-client) for
 the supported platforms and tunnel limits.
 
 On the native client, tunnels run in the foreground. A tunnel the Python
@@ -515,10 +519,9 @@ Keep one daemon for one bank.
 
 <!-- mcp-name: io.github.Pseudogiant-xr/pseudolife-mcp -->
 
-[![PyPI](https://img.shields.io/pypi/v/pseudolife-mcp)](https://pypi.org/project/pseudolife-mcp/)
+[![Release](https://img.shields.io/github/v/release/Pseudogiant-xr/Pseudolife-MCP)](https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/latest)
 [![CI](https://github.com/Pseudogiant-xr/Pseudolife-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/Pseudogiant-xr/Pseudolife-MCP/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Python 3.10+](https://img.shields.io/pypi/pyversions/pseudolife-mcp)](https://pypi.org/project/pseudolife-mcp/)
 
 [简体中文](docs/i18n/README.zh.md) ·
 [日本語](docs/i18n/README.ja.md) ·
@@ -611,6 +614,9 @@ it changes anything and names the fix):
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 ```
@@ -648,6 +654,9 @@ first memory:
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 ops/install.sh          # Linux / macOS
 ops\install.ps1         # Windows (pwsh 7+)
 # Codex: add --client codex / -Client codex
@@ -831,16 +840,15 @@ ops/preflight-native.sh --client codex    # or ops\preflight-native.ps1 -Client 
 # guide's "Deploy and connect clients" does.
 curl http://127.0.0.1:8765/health
 
-# Stdio shim (per-session episode identity), by hand with the Python
-# client's package; the installer sets up the native client instead.
+# Stdio shim (per-session episode identity). `pseudolife-mcp` here is the
+# native client, which the installer sets up (no host Python; a client-only
+# install sets up just the client); there is no package to pip install.
 # PSEUDOLIFE_MCP_NO_SPAWN=1 makes the shim wait for the container instead
-# of spawning a host fallback that can shadow the Docker bank after a
-# reboot; set it on Docker-tier registrations like these.
-pip install pseudolife-mcp
+# of starting a daemon itself; set it on Docker-tier registrations like these.
 claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 codex mcp add pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 
-# ...or direct HTTP (no pip package needed; fine for single-session setups):
+# ...or direct HTTP (no client install needed; fine for single-session setups):
 claude mcp add --transport http --scope user pseudolife-memory http://127.0.0.1:8765/mcp
 codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp
 
@@ -975,8 +983,9 @@ is agent context every session, so it stays lean.
 | `document_search(query, top_k?)` | RAG search over the reference bank only |
 | `memory_toolset(action)` | Check or change this principal's visibility tier: `status` / `expand` / `collapse` |
 
-Each tool returns plain JSON. See `pseudolife_memory/mcp_server.py` for
-docstrings — those are what Claude reads to decide when to call which tool.
+Each tool returns plain JSON. See the daemon's tool catalogue,
+`rust/daemon/src/mcp/tools.jsonl`, for the descriptions — those are what
+Claude reads to decide when to call which tool.
 The five recall-path tools return **compact entries** by default (result
 payloads are agent context on every retrieval; search and recent entries
 keep their write `date`), and `memory_fact_get` likewise drops bookkeeping
@@ -995,15 +1004,13 @@ deployments:
 
 One **memory daemon** owns the bank and serves MCP over streamable HTTP
 at `/mcp`; every Claude Code session (and any LAN agent) attaches to it.
-**Postgres 18 + pgvector** (in Docker on the durable tier; the lite tier
-runs the same Postgres embedded, no container) is the durable source of
+**Postgres 18 + pgvector** (in Docker) is the durable source of
 truth —
 the in-memory store is a write-through cache hydrated at startup
 (the CMS counters live in the bank too, in `cms_counters` since schema
 v57; there are no MLP weights).
 
-The daemon runs **either** containerized (recommended) **or** as a host
-process. Claude Code attaches through a thin
+The daemon runs in Docker. Claude Code attaches through a thin
 torch-free stdio **shim** (the installer default — per-session identity,
 needed for concurrent sessions) **or** directly over **HTTP** (simpler for
 a single session):
@@ -1012,7 +1019,7 @@ a single session):
 Claude session A ─┐  stdio shim (installer default) or HTTP
 Claude session B ─┼───────────────────► pseudolife-mcp daemon ─► Postgres (Docker)
 LAN agent ────────┘  or stdio shim         (single writer)        pgvector
-                     (per session)         host proc OR Docker
+                     (per session)         (Docker)
 ```
 
 This kills two v0.1 hazards by construction: a single writer means
@@ -1063,6 +1070,9 @@ with the installer's `claude-only` mode).
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 cd Pseudolife-MCP
+# Check out the newest release (master can be ahead of it):
+git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"   # Linux / macOS
+git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)   # Windows
 
 # Then run the installer (above). It creates the bank and state volumes and
 # starts Postgres, the Rust daemon and, with an extractor mode that needs it,
@@ -1072,9 +1082,9 @@ cd Pseudolife-MCP
 Without the installer, start the prebuilt Rust daemon and Postgres images
 with the self-contained stack file: its fresh-host steps in
 [Running under Portainer or another stack manager](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager) create the
-volumes, the `.env` and the bearer token. `ops/docker-compose.yml` on its
-own builds the retired Python daemon; the installers and update use it only
-as the base under the Rust overlay. Update with `pseudolife-mcp update`
+volumes, the `.env` and the bearer token. `ops/docker-compose.yml` is the
+base the installers and update layer the Rust daemon overlay on; it builds
+no daemon on its own. Update with `pseudolife-mcp update`
 (backup, pinned image, rollback tag; see [Updating](#updating)), not a bare
 `pull` + `up -d`.
 
@@ -1108,12 +1118,6 @@ To relocate the bank itself, install the destination first, then run
 [`pseudolife-mcp move`](docs/guide/remote-bank.md#moving-a-bank) on its current
 host; start with `--dry-run` instead of manually copying volumes.
 
-**Host-process install (Windows, for GPU / dev):** run Postgres in Docker
-but the daemon on host Python — for hacking on the daemon or running the
-embedder on a local GPU. Steps, the `pseudolife-mcp` CLI modes, and the
-logon autostart task:
-[Configuration — host-process install](docs/guide/configuration.md#host-process-install-windows-for-gpu--dev).
-
 ## Updating
 
 **Upgrading from before the agent board (no bearer token yet):** this
@@ -1125,7 +1129,7 @@ The installer creates a bearer token for the default shim install and
 migrates the environment of the installer-managed `pseudolife-memory`
 stdio registration for Claude Code in place. Custom registrations are
 preserved; follow the installer's printed credential warnings for Gemini
-or custom registrations. `-All` / `--all` and `ops/update_clients.py` do not
+or custom registrations. `-All` / `--all` does not
 create the token or migrate the registration environment. Then refresh clients
 with the **Everything at once** recipe below and restart them.
 
@@ -1143,8 +1147,8 @@ then run `claude plugin marketplace add https://github.com/Pseudogiant-xr/Pseudo
 from a release:
 
 ```bash
-pseudolife-mcp update            # the newest release on PyPI
-pseudolife-mcp update --tag 0.15.1
+pseudolife-mcp update            # the newest GitHub release
+pseudolife-mcp update --tag 0.27.0
 pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when current
 ```
 
@@ -1152,8 +1156,8 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 answers "unknown mode", and that daemon never announces a release): from a
 checkout, `git pull`, then rerun the installer as you installed it, which
 installs the native client (`ops/update.sh` / `ops/update.ps1` refuse until
-it is there); for a pipx or pip install, `pipx install --force "pseudolife-mcp==<version>"`
-or `pip install --upgrade "pseudolife-mcp==<version>"`. A lite install does
+it is there); a pipx or pip install of the Python client moves to the
+native client the same way, by rerunning the installer. A lite install does
 not take this path: the lite tier is retired, so move its bank with
 [Move a lite bank to
 Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker) instead. After that, `pseudolife-mcp update` exists.
@@ -1168,16 +1172,13 @@ bank up (the checkout's backup script when the compose project still has
 one, else its own `pg_dump` + state-volume tar into `~/.pseudolife-mcp/
 backups`), tags the running image for rollback, recreates **only** the
 daemon container from the compose files it was created with (or the
-package's bundled copies when the checkout is gone), waits for `/health`
+release's Compose bundle when the checkout is gone), waits for `/health`
 at the new version, then installs the release as a new shim runtime beside
 the running one, refreshes the plugin cache and prints the Codex hook
 step. The backup stays visible and deliberate: nothing here automates it
 away. `--clients-only` / `--daemon-only` take one half; the shim itself
 runs from wherever it was registered, so use its full path when
-`pseudolife-mcp` is not on `PATH`. On a **pip / lite** install it upgrades
-the package in the interpreter that holds it (pip, or pipx) and restarts
-nothing: it says what to restart (a lite bank moves to Docker instead; see
-below).
+`pseudolife-mcp` is not on `PATH`.
 
 A Docker host still on the retired Python daemon moves to the Rust daemon
 on its next attended update, after the update has checked the
@@ -1206,7 +1207,9 @@ GitHub for a stable release with the complete native asset set and
 `RELEASE-READY.json`. An eligible update appears in the session briefing as
 `release X is available — run pseudolife-mcp update`. The native updater
 uses the same readiness requirement when it discovers the latest release.
-The Python daemon and updater discover releases through PyPI.
+Releases are published on GitHub only: PyPI and the MCP Registry stay at
+0.27.0, the last Python release, so the retired Python daemon and updater,
+which discover releases through PyPI, announce no later release.
 See [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update)
 for client-only and explicit-tag selection. With `updates.unattended_clients: true` in
 `config.yaml` (off by default) a Docker-tier shim on the daemon's host
@@ -1232,10 +1235,6 @@ See [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 retired, so move its bank to the Docker tier with [Move a lite bank to
 Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker).
 
-Before upgrading a pip or pipx install on Windows, first close every Claude
-Code, Codex and Claude Desktop session using the shim (quit Desktop from the
-tray): upgrading a package that is running can leave it half-removed.
-
 **Docker tier from a checkout:** after a `git pull` (or local code
 change), redeploy the **daemon only** — safely, without touching Postgres
 or the extractor:
@@ -1253,8 +1252,7 @@ implementation; without a native client that runs checkout deploys they
 refuse, naming the installer, and change nothing. It backs up the bank (`pg_dump` + a state-volume tar), tags a rollback
 image (when a previous one exists — it says so loudly when there isn't),
 rebuilds + recreates **only** the daemon, and waits for `/health`.
-It never runs `down -v`. (Host-process install: just restart the daemon —
-`pip install -e .` is editable.) Build cache is pruned automatically after
+It never runs `down -v`. Build cache is pruned automatically after
 every healthy deploy; see
 [Docker disk retention](docs/runbooks/docker-disk-retention.md) for the
 weekly Scheduled Task and the manual `.vhdx` compact. Never run
@@ -1308,19 +1306,18 @@ the launcher in place (Claude Code, Codex, Claude Desktop and Gemini CLI;
 each file is backed up first as `<file>.bak-<stamp>`), and removes older
 runtimes once no process runs from them and no registration names them.
 Sessions already running keep the runtime they started with; the next
-session start uses the new one. A shim running straight from this
-checkout's `.venv` is already live and is named instead. It then
+session start uses the new one. It then
 refreshes the plugin cache when its bytes differ from the marketplace
 clone (`claude plugin update` installs the new copy beside the one
 running sessions use; nothing is uninstalled), and reports whether
-Codex's hook copy matches the checkout (that refresh is a consent step:
-`python ops/setup-codex-hooks.py`). It ends with a ladder of what moved
+Codex's hook copy matches the checkout (changed handlers need your
+approval in Codex's `/hooks`). It ends with a ladder of what moved
 and which clients need a restart; a client-side step that fails is
-reported, never a failed deploy. The same helper runs on its own:
-`python ops/update_clients.py`. The native client has no command to list or
+reported, never a failed deploy. `pseudolife-mcp update --clients-only`
+moves the clients alone to the newest release (an unreleased plugin or
+shim change takes `-All` / `--all`). The native client has no command to list or
 prune runtimes by hand: the update's shim step removes unused ones. Custom
-registrations are preserved and named; upgrade those in their own
-interpreter. A daemon-side credential change with an old shim leaves the
+registrations are preserved and named. A daemon-side credential change with an old shim leaves the
 two out of step: the Claude Desktop registrar refuses a shim that cannot
 read the selected token file (exit 4), and names the upgrade.
 
@@ -1389,18 +1386,17 @@ Details, non-default ports/tokens, and migration:
 
 **Manual transport registration.** The installer's default (shim mode)
 registers a thin stdio shim — one shim process per session, so every
-session carries its own tier-1 identity. The same wiring by hand, with the
-Python client's package (the installers set up the native client instead,
-which needs no host Python):
+session carries its own tier-1 identity. The same wiring by hand, where
+`pseudolife-mcp` is the native client the installer set up (it needs no
+host Python, and there is no package to pip install):
 
 ```bash
-pip install pseudolife-mcp    # daemon in Docker
 claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 ```
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier registrations: the shim
-then waits for the container instead of spawning a host-side fallback whose
-port bind can race a still-booting Docker and shadow the real bank.
+then waits for the container instead of starting a daemon itself, whose
+port bind could race a still-booting Docker and shadow the real bank.
 
 Direct HTTP works too — the daemon serves MCP over HTTP natively (no shim,
 no host command, nothing OS-specific; concurrent sessions then share one
@@ -1485,26 +1481,24 @@ releases through 0.15.0 only read the literal `PSEUDOLIFE_MCP_TOKEN`, so
 the registrar probes `<command> --help` for the file form first and
 refuses an older shim (exit 4, nothing written) rather than register an
 entry that would fail with the same TaskGroup error — upgrade the shim
-(re-run the installer, or `python ops/update_clients.py --only shim` from
-the checkout: it installs a new runtime beside the running one, so no
-session has to close) and re-run. After any edit, fully quit Desktop from the tray or
+(re-run the installer: it installs a new runtime beside the running one,
+so no session has to close) and re-run. After any edit, fully quit Desktop from the tray or
 menu-bar icon and relaunch — closing the window does not reload the
 config.
 
 Codex — the installer's default (shim mode) wires the same stdio shim, so a
 Codex session gets its own tier-1 identity instead of inheriting a
-concurrent Claude session's episode. By hand, with the Python client's
-package:
+concurrent Claude session's episode. By hand, with the native client the
+installer set up:
 
 ```bash
-pip install pseudolife-mcp
 codex mcp add pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
 ```
 
 (Same Docker-tier note as the Claude wiring above: keep
 `PSEUDOLIFE_MCP_NO_SPAWN=1` when the daemon runs in Docker.)
 
-The HTTP one-liner works too (no pip package needed):
+The HTTP one-liner works too (no client install needed):
 
 ```bash
 codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp
@@ -1525,14 +1519,13 @@ Codex reads it when connecting. This is unnecessary for the default stdio shim.
 Gemini CLI — same shape (`-s user` matters: Gemini defaults to project
 scope; the `-e` env gives Gemini sessions their own write attribution, and
 the same Docker-tier `PSEUDOLIFE_MCP_NO_SPAWN=1` note as above applies). By
-hand, with the Python client's package:
+hand, with the native client the installer set up:
 
 ```bash
-pip install pseudolife-mcp
 gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory pseudolife-mcp
 ```
 
-Or HTTP, no pip package needed:
+Or HTTP, no client install needed:
 
 ```bash
 gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
@@ -1639,9 +1632,8 @@ start).
 For an existing Codex installation, rerun the installer with
 `--codex-hook-trust yes` (`-CodexHookTrust yes`): a rerun of a Docker install
 does not ask, so it approves only with that flag. Add `--client` only to add
-Codex, naming every client you use. From a checkout with Python 3.10 or
-newer, `python ops/setup-codex-hooks.py` runs the same step and asks once.
-The step detects the hook source, backs up changed configuration,
+Codex, naming every client you use. Or approve the handlers yourself in
+Codex's `/hooks`. The installer's step detects the hook source, backs up changed configuration,
 persists scoped trust through Codex, and verifies startup briefing, prompt
 reminder, and session cleanup, plus the agent-board check-in where the board
 is on. A first install runs this step for you.
@@ -1679,7 +1671,7 @@ install (for manual copies the update installs them itself, verified by
 content). Changed definitions need approval again, and so does a
 handler a plugin update adds; Codex skips an unapproved one silently in the
 desktop app, which `pseudolife-mcp update` (from a checkout, `ops/update.ps1
--All` or `ops/update_clients.py`) reports as `needs-approval`. If automatic setup cannot
+-All` / `ops/update.sh --all`) reports as `needs-approval`. If automatic setup cannot
 use the installed runtime's trust interface, it reports the problem and
 asks you to open `/hooks` to review and trust the definitions. Approved standing
 instructions remain available as fallback. Installed files alone do not
@@ -1709,8 +1701,7 @@ memory_supersede(
 )
 ```
 `old_text=` still selects by the full stored text when that text is exactly
-unique among live entries; it is the legacy selector and the only one file
-mode has. Ambiguous or missing targets change nothing.
+unique among live entries; it is the legacy selector. Ambiguous or missing targets change nothing.
 
 **Hygiene** — `memory` and `fact` scopes hard-delete (at least one filter
 is required for scope `memory`, preventing accidental wholesale deletion;
@@ -1718,7 +1709,7 @@ several filters narrow the match, so `text="probe", source="status"` is
 the probe entry in that source, not the whole source; a match over
 `memory.delete_confirm_threshold` entries — default 20, `0` disables — is
 refused with `would_delete` until the call repeats with
-`confirm_bulk=true`; on Postgres, forgetting an entry also retires the
+`confirm_bulk=true`; forgetting an entry also retires the
 current facts, dream edges and lessons it was the last surviving source of,
 keeping them as history, and queues affected session digests for
 regeneration); `lesson` and `world` scopes retire the slot with an
@@ -1862,9 +1853,7 @@ everything else; a larger body gets HTTP 413 `{"error":
 "request_too_large"}`. No CDN, fully offline: a Svelte
 build committed under `frontend/dist/` with vendored OFL fonts
 and a vendored 3D engine, served straight from the daemon, so neither the
-daemon image nor an install from the Python wheel needs Node. The released
-daemon images and wheel ship the build. The Python daemon run directly from
-a checkout or a normal editable install answers `/ui/` with 404. For UI
+daemon image needs Node. The released daemon image ships the build. For UI
 development, the [Vite fixture-server workflow](frontend/README.md#develop)
 serves the Console at `http://localhost:5173/ui/` against canned data
 without Postgres or torch. Its payloads self-announce
@@ -1891,9 +1880,9 @@ and checks it against the committed build.
 | Episodes + tags | Session episodes daemon-owned, keyed by a resolved five-tier session identity; hook eager-open or lazy-open on first store + idle reaper + prune-empty + resume-after-reap; nested sub-episodes with subtree-expanded recall; multi-valued `tags=[...]` |
 | Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle only); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
-| Optional components | Cross-encoder reranker (`rerank=True`, ~80 MB, downloaded on first use by the Python daemon, whose offline image does not include it; the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes the move to it refuse before the backup, naming the setting); ONNX embedding backend (`pip install .[onnx]` — load-only, and auto-selected when installed and the configured model's artifact is already on disk, ~3x faster CPU encode on MiniLM. The configured artifact must already exist locally: the daemon image provisions MiniLM's while building, while a pip install stays on torch until you provision it yourself. Models whose Transformer module loads from a subfolder use torch on native Windows, and the default Qwen3-Embedding-0.6B has no ONNX export at all); NLI contradiction scorer (`pip install .[nli]`, ~278 MB) |
+| Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
-| Schema version | v59 (Postgres meta version) — additive `ADD COLUMN IF NOT EXISTS` migrations on daemon start, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you run [`ops/migrate_embeddings.py`](docs/runbooks/embedding-v25-migration.md); legacy file-mode `.pt` banks auto-migrate into Postgres; [full version history](docs/guide/configuration.md#schema-version-history) |
+| Schema version | v59 (Postgres meta version) — additive `ADD COLUMN IF NOT EXISTS` migrations on daemon start, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](docs/runbooks/embedding-v25-migration.md)); [full version history](docs/guide/configuration.md#schema-version-history) |
 
 ## Troubleshooting
 
@@ -1917,11 +1906,9 @@ pseudolife-mcp-daemon`).
   running the CLI shim (`stall.shim_remote` is true when that is not the
   daemon's machine) by running `claude`, then `/login` (or `codex login`). See
   [When dreaming stalls](docs/guide/dreaming.md#when-dreaming-stalls).
-- **Lite daemon refuses to start on Windows** with a message about the data
-  path: the embedded Postgres runtime needs an **ASCII-only** data
-  directory. Set `PSEUDOLIFE_MCP_DATA_DIR` to one (e.g.
-  `C:\pseudolife-data`) —
-  [Configuration](docs/guide/configuration.md#connection--deployment-env-vars).
+- **Lite daemon refuses to start**: the lite tier is retired; move its
+  bank with [Move a lite bank to
+  Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker).
 - **First build is slow / big.** The Rust daemon downloads about 2.4 GB of
   models once, before its first start; the extractor sidecar
   adds a ~5.3 GB model download on its first build. Every start after that is
@@ -1950,15 +1937,8 @@ pseudolife-mcp-daemon`).
   thread at start (~5–10 s); a very early first call can race it and take a
   few seconds.
 - **Tools vanish after an upgrade / the client log says "Connection
-  closed"**: the shim's registered command can live outside the repo venv,
-  and the shim needs the MCP SDK v2 — an SDK older than v2 in that
-  environment crashes the shim on start. The shim detects this and
-  prints the interpreter path and the exact fix on stderr: `pip install -U
-  "mcp>=2.2,<2.3"` in that interpreter, or re-run the installer (which
-  registers the project venv's shim). When a file named `mcp.py` (or an
-  `mcp` package folder) in the directory the shim started from hides the
-  SDK, the shim names that path instead: move or rename it, or start
-  from another directory.
+  closed"** with a registration that still runs the retired Python client:
+  rerun the installer, which moves the registration to the native client.
 - **Claude Desktop says "Couldn't start for Cowork and Code sessions. Error:
   unhandled errors in a TaskGroup (1 sub-exception)"**: the real exception
   is at the bottom of `mcp-server-pseudolife-desktop.log`
@@ -1973,13 +1953,11 @@ pseudolife-mcp-daemon`).
   the file lives under
   `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`. If the
   entry already carries `PSEUDOLIFE_MCP_TOKEN_FILE` and still 401s, the
-  shim predates token-file support (PyPI releases through 0.15.0 read only
+  shim predates token-file support (releases through 0.15.0 read only
   the literal token): `pseudolife-mcp --help` from a capable shim lists
-  `PSEUDOLIFE_MCP_TOKEN_FILE`; upgrade the shim (`python
-  ops/update_clients.py --only shim` from the checkout installs a new
-  runtime beside the running one, so no session has to close) and re-run
-  the installer, which now refuses to register an older one against a
-  token file.
+  `PSEUDOLIFE_MCP_TOKEN_FILE`; re-run the installer, which installs the
+  native client as a new runtime beside the running one (no session has
+  to close) and refuses to register an older shim against a token file.
 - **A harness "removed tools" notice is not an outage.** A resumed session
   can carry a larger tool roster in its transcript than the current
   [toolset tier](docs/guide/configuration.md#toolset-tiers) serves —
@@ -2012,17 +1990,17 @@ gemini mcp remove pseudolife-memory -s user
 docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
 ```
 
-Host-process installs: also unregister the logon task
-(`Unregister-ScheduledTask -TaskName "Pseudolife-MCP Daemon"`) and remove
+Where an install wrote hooks into its clients' settings, also remove
 the SessionStart briefing hook — plus the UserPromptSubmit memory-change
 hook (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from `~/.claude/settings.json` and/or
 `~/.codex/hooks.json` (a timestamped `.bak-*` sits next to each edited file).
 
 ## Testing
 
-`pip install -e .[dev]`, then `pytest tests/`. The suite covers every
-layer, from the MemoryService surface to the Cortex Console REST API;
-model-heavy pieces are stubbed so it stays fast and offline. The PG-backed
+`pip install -e .[dev]`, then `pytest tests/`. The Python suite covers
+the installers, plugin hooks, ops scripts and doc guards; the daemon and
+native client are tested in Rust (`cargo nextest run`, see
+[rust/DEV.md](rust/DEV.md)). The PG-backed
 suites each target a throwaway per-run `pseudolife_memory_test_<pid>`
 database on the bundled dev container (never your real bank; concurrent
 runs can't collide), dropped on exit, and skip cleanly without Postgres.
@@ -2096,7 +2074,7 @@ Alongside the associative store (a flat similarity-ranked pool since
 store is similarity-ranked, the cortex is **identity-not-similarity,
 supersession-not-decay, currency-not-frequency** — one *current* value per
 `(entity, attribute)` slot (or a member set, for [set-valued
-slots](#set-valued-slots)), retrievable out of the context window.
+slots](#set-valued-slots-schema-v26)), retrievable out of the context window.
 
 - **Single-writer capture.** The LLM **dream** pass (the extractor sidecar)
   is the sole *automatic* writer of canonical facts, plus deliberate
@@ -2302,8 +2280,7 @@ replace-all behavior. Missing, ambiguous, already-superseded or unavailable
 targets return `new_memory_stored: false` with `reason`, `error` and
 `target_errors`; none of the selected entries change on target-validation
 failure. Search again and resubmit IDs. Success results include
-`superseded_ids`, which is empty in file mode: file-mode entries have no
-durable row ID and therefore require unique exact text.
+`superseded_ids`.
 
 Whole-selection validation does not provide transactional rollback for later
 encoding or storage failures. Operational failure recovery remains a separate
@@ -2709,12 +2686,10 @@ row records who, why, and the verbatim record. The undo is
 src="entity|attribute")` — restoring from the retired row while it still
 exists, or from the audit snapshot once compaction has purged it; a bare
 entity in `src` (no `|attribute`) restores every retired aspect of that
-entity. `POST /api/world/restore` is deprecated; use the
-`memory_graph_review(action="restore_slot", store="world", src=...)`
-action above instead. `GET /api/curation/retired` is also deprecated
-(no replacement; no caller). Both are for removal in a later release under
-[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23).
-Python handlers remain unchanged; Rust keeps its declared `501` responses.
+entity. `POST /api/world/restore` and `GET /api/curation/retired` are retired
+under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the
+daemon answers both with `501`. Use the `restore_slot` action above; the
+listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 > The world cortex here is populated **manually** via `memory_world_set`.
@@ -2790,7 +2765,7 @@ removed or retargeted during an extended outage, their state may no longer
 prove the commit outcome: the service remains blocked for operator recovery
 instead of claiming a successful retry. This protocol does not repair
 historical losses or recover prior unsaved changes. It assumes the existing
-single-daemon writer. File-mode synthesis still returns `skipped: no-storage`.
+single-daemon writer.
 
 **Lessons keep their sources, and only a forget retires them (2026-10-01).**
 Synthesis records where each lesson came from. Its `provenance` lists the
@@ -2840,12 +2815,10 @@ row records who, why, and the verbatim record. The undo is
 src="entity|attribute")` — restoring from the retired row while it still
 exists, or from the audit snapshot once compaction has purged it; a bare
 entity in `src` (no `|attribute`) restores every retired aspect of that
-entity. `POST /api/lessons/restore` is deprecated; use the
-`memory_graph_review(action="restore_slot", store="lesson", src=...)`
-action above instead. `GET /api/curation/retired` is also deprecated
-(no replacement; no caller). Both are for removal in a later release under
-[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23).
-Python handlers remain unchanged; Rust keeps its declared `501` responses.
+entity. `POST /api/lessons/restore` and `GET /api/curation/retired` are retired
+under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the
+daemon answers both with `501`. Use the `restore_slot` action above; the
+listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 `used_ids` is a second, unrelated payload riding the same call: the ids of
@@ -3097,7 +3070,7 @@ fields plus one sentence saying what happened and what to do:
   memory system itself; rephrase as the fact), `below_surprise_threshold`
   (a near-duplicate; no need to retry), `rejected`.
 - `memory_get` / `memory_reinforce`: `faded: true` (a wrong id, a forgotten
-  or evicted entry, or a file-mode bank).
+  or evicted entry).
 - `memory_set_add` / `memory_set_remove`: `member_invalid`,
   `member_capped`, `member_not_found`, `member_remove_refused`.
 - `memory_graph_review`: `bad_pair`, `bad_store`, `not_pending`,
@@ -3194,17 +3167,14 @@ Reserved reference slots remain available in either case. The parameters
 also record `candidate_count`, `scored_candidates`, and the
 `complete_pool_or_skip` scoring policy.
 
-First call lazy-loads the ~80 MB model from the HuggingFace Hub; later
+The daemon provisions its pinned reranker model with the embedding model
+at install or first start, and loads it on the first reranked search; later
 calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
 added to a top-20 search). A `reranker.skip_margin` skips the pass when
 the top-2 bi-encoder gap is decisive. If the model fails to load, the
-reranker disables itself silently and retrieval falls back to bi-encoder
-ranking — search never breaks because of an optional component. The
-Python daemon image runs offline (`HF_HUB_OFFLINE=1`) and does not include
-the reranker's model, so a Docker host on the Python engine takes that
-fallback; the download applies to pip and host-process installs. The Rust
-daemon, the Docker default, provisions its pinned reranker model with the
-embedding model at install or first start.
+reranker disables itself for the life of the daemon, logging why, and
+retrieval falls back to bi-encoder ranking — search never breaks because
+of an optional component.
 
 `memory_search(..., rerank=True, explain=True)` surfaces the per-candidate
 `original_score`, `ce_score`, and `fused_score` under `trace.reranker`
@@ -3301,7 +3271,7 @@ current embedder.** Until 2026-09-25 this page recommended
 measured on the MiniLM embedder (2026-06-19). On the agent searches above
 that pair would flag 26% of searches, including 20% of the searches whose
 hits the agent then reported using, and it caught 3 of the 4 absent-answer
-probes (`evals/serving_policy_replay.py`, artifact
+probes (`evals/serving_policy_replay.py`, since deleted; artifact
 `evals/results/serving-policy-replay-20260925-r3.json`). Leave both knobs at
 their defaults until a real answerability signal exists.
 
@@ -3382,8 +3352,7 @@ for both kill switches.
 
 ## Knowledge graph (ontology-lite)
 
-The cortex's canonical facts are joined to a typed entity graph
-(Postgres mode only). Edges use a **closed relation vocabulary** —
+The cortex's canonical facts are joined to a typed entity graph. Edges use a **closed relation vocabulary** —
 builtins `depends-on`*, `part-of`*, `runs-on`↔`hosts`, `uses`,
 `configures`, `stores-data-in`, `related-to` (* = transitive) — so a
 weak model can't fragment the graph with `depends_on`/`dependsOn`
@@ -3571,7 +3540,7 @@ inside the last permitted hop's re-queries leaves that hop's entities and
 edges complete and cuts only `texts`. Graph expansion is deliberately
 untouched (the hub gate and
 `max_entities` already bound it): on the paired 20-question run
-(`evals/recall_fanout_bench.py`,
+(`evals/recall_fanout_bench.py`, since deleted;
 `evals/results/recall-fanout-cap-20260904.json`) the caps took the mean
 call to 12.40 searches and 4.166 s with the entity, edge and iteration
 counts identical on every question and no expected target lost. A fourth
@@ -3603,7 +3572,7 @@ A **dream** distils the recent associative stream (MIRAS) into canonical
 cortex facts: pull unconsolidated memories → extract
 `(entity, attribute, value)` claims (a claim may also carry
 `op: "add"|"remove"` to target a [set-valued
-slot](memory-model.md#set-valued-slots) — solicited by the shipped prompt
+slot](memory-model.md#set-valued-slots-schema-v26) — solicited by the shipped prompt
 since 2026-08-01, paired with a counts-are-never-members rule; see the
 [memory model](memory-model.md#dream-extraction) for the measurement
 story) → `memory_fact_set` → acknowledge the exact input entries.
@@ -3635,9 +3604,8 @@ it re-persists what it can, excludes what it cannot, and reports
 
 PostgreSQL schema v38 classifies old entries once using the previous cursor
 and the configured source eligibility. Entries excluded by that policy stay
-pending so a later policy change can include them. File mode persists entry
-identities and acknowledgement in the same format-v7 checkpoint. This
-migration preserves the old boundary; it does not recover entries already
+pending so a later policy change can include them. This migration
+preserves the old boundary; it does not recover entries already
 skipped before migration. Logical imports create a new bank token identity;
 old source-bank tokens cannot commit against the imported bank.
 If a file import fails validation before writing any imported content,
@@ -3933,9 +3901,7 @@ E2B QAT** instead (also ladder-verified) — see the `MODEL_URL` and
 `MODEL_SHA256` build-args in `ops/Dockerfile.extractor` (the build checks the
 GGUF against that hash, so a different model needs both), or mount any GGUF over `/models/extractor.gguf`
 via a machine-local `ops/docker-compose.override.yml` (gitignored; example
-in the compose file). If you run the daemon *outside* Docker (embedded
-stdio mode), the `$env:` variables above apply directly and `localhost`
-URLs work as-is. A local or LAN model keeps all memory text on your
+in the compose file). A local or LAN model keeps all memory text on your
 network; the same env triple pointed at a hosted endpoint does not.
 
 ## Extractor modes and dreamer models
@@ -4110,10 +4076,7 @@ steps:
      loop on a Docker-tier Debian 13 host with no checkout `.venv`
      (2026-09-29). On every platform both autostart scripts ask
      `ops/shim_python.py` for one — the checkout's `.venv`, then pipx's
-     `pseudolife-mcp` venv (the installer's shim install; not on Windows,
-     where `ops/install.ps1` treats anything running from that venv as a
-     session holding the MCP shim and would refuse every later shim
-     upgrade), then a venv the
+     `pseudolife-mcp` venv (not on Windows), then a venv the
      helper made on an earlier run (`~/.pseudolife-mcp/shim-venv`), then a
      `python3` or `python` on PATH that imports the package, else a venv it creates
      there from the checkout (torch from PyTorch's CPU wheel index; the
@@ -4276,8 +4239,8 @@ ticks.
 
 `idle` is time since the newest band entry, not since the last request — a
 session that only *reads* stays quiescent. Polled every
-`sweep_interval_seconds` (600s). It runs **only in the
-daemon** — the embedded stdio mode never sweeps. There is **no turn-based
+`sweep_interval_seconds` (600s). It runs in the daemon. There is **no
+turn-based
 trigger** (the cortex does not "dream every N turns"), by design:
 consolidating mid-session would distil half-formed, still-changing state
 into canonical facts and burn the CPU extractor during your foreground
@@ -4338,8 +4301,8 @@ stall record and reports it:
   or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
   `all_proxy`), is never judged. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
-  remove the fallback, or start the extractor it names. The Python daemon
-  also logs it once at startup and once when a dream first skips it.
+  remove the fallback, or start the extractor it names. The daemon also
+  logs it once, the first time a dream skips it.
 - **Where it shows.** `memory_dream(action="status")` carries `stall` (null
   while dreams are served) and `last_stall`; `/health` reports
   `extractor: "stalled"` with a `stall` sub-object while `status` stays
@@ -4812,18 +4775,9 @@ are `merge`, `link`, `junk`, `curation` and `candidate`, with a total limit of
 1–100. It queues work without changing automation modes or immediately calling
 a model.
 
-`GET /api/graph/proposal-evidence` is deprecated (no replacement; no caller).
-Deprecated under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23), for removal in a later release. Python handlers remain unchanged; Rust keeps its declared `501` responses.
-The following describes the retained Python handler, not a new integration path:
-page through a merge queue with
-`GET /api/graph/proposal-evidence?offset=0&limit=25` (limit 1–100). Each item
-is the evidence pack the merge judge itself reads: per-side display, degree,
-scopes and snippets at the judge's snippet cap, `low_differential`, the
-`judge`/`judge2` opinions, and a `group` computed over the whole queue, so
-rows sharing an entity stay one decision across pages. The response carries
-`total` and `next_offset` (`null` on the last page). Offsets shift as rows
-are settled or new proposals are filed, so read the queue first and settle
-it afterwards.
+`GET /api/graph/proposal-evidence` is retired under
+[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the daemon
+answers it with `501`. It had no caller and has no replacement.
 
 New automatic rejections and pair dismissals also retain the evidence and policy
 behind the decision. A bounded sweep can reopen them when those inputs change;
@@ -5024,7 +4978,7 @@ Pass the selected member IDs rather than copying their text. All targets
 must resolve before any changes; a missing, retired or ambiguous target
 returns a no-op with diagnostics so the caller can reload the candidates.
 Legacy `replaces=[...]` requires unique exact text and does not fall back to
-similarity. File-mode entries have no row IDs and use that exact-text form.
+similarity.
 
 The clustering is deterministic greedy: highest-relevance entry seeds
 the cluster, any unclustered candidate whose cosine with the seed
@@ -5251,9 +5205,7 @@ id starts a new session and has no link to the old one's handoff.
 Handoffs are served only by key (`memory_fact_get`) and through the hook:
 `memory_search`, `memory_recall`, the briefing, the Console's facts list,
 the graph and its review queues, and the dream's extraction input never
-show them, and no graph node is created for the entity. The Python daemon
-has no handoff: it prints its one-line pointer, and the slot is an ordinary
-fact there.
+show them, and no graph node is created for the entity.
 
 ## Inferred outcomes at session close
 
@@ -5287,8 +5239,8 @@ startup instruction for coordination check-in:
 
 It backs up your `settings.json`, then adds the hooks **alongside** any
 existing ones (idempotent — safe to re-run; it installs only what's
-missing). Requires `pseudolife-mcp` on PATH — `pip install -e .` in the
-repo puts it there.
+missing). Requires `pseudolife-mcp` on PATH — the installers put the native
+client there, and say so when they cannot.
 
 Prefer to wire it by hand? The briefing's `--hook-json` flag emits the
 `hookSpecificOutput.additionalContext` payload Claude Code injects — the
@@ -5376,9 +5328,8 @@ pops back to it, and closing the session cascade-closes any still-open
 children. A session-scoped `memory_search(episodes=[root_id])` expands to
 the whole subtree, so a sub-episode's entries surface under their parent
 session too. (Calling `memory_episode_start` with nothing open simply opens
-a root.) In Postgres mode episodes live in the `episodes` table
-(`session_key` + `parent_id` columns); in file mode they ride
-`cms_state.pt` under the `episodes` key.
+a root.) Episodes live in the `episodes` table (`session_key` +
+`parent_id` columns).
 
 Tags are a parallel multi-valued axis to `source`: pass
 `tags=["decision", "blocker"]` on store, filter with
@@ -5400,26 +5351,26 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(unset → lite/file mode)_ | Postgres DSN; when set, PG is the source of truth (schema v59). Unset: with the `[lite]` extra installed the daemon auto-starts an embedded PostgreSQL and fills this in itself (its superuser password is a random per-bank secret in the owner-only `<data_dir>/embedded_pg.secret`, with SCRAM authentication; a bank from before 2026-10-25 moves off the old fixed `postgres` password at its next start); otherwise v0.1 file-only mode (announced loudly at startup). |
-| `PSEUDOLIFE_MCP_STORAGE` | `auto` | `files` opts the daemon out of the `[lite]` embedded Postgres (file mode even when pg0-embedded is installed). Only consulted when no DSN is set. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v59). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
-| `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The Docker-tier installers set this on every shim registration — after a reboot the shim can probe before Docker Desktop has bound the port, and a spawned host fallback then wins the bind race and shadows the real bank with whatever stale local state it finds. Leave unset on pip/lite installs, where the spawn fallback is the intended zero-config path. |
+| `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The Docker-tier installers set this on every shim registration — after a reboot the shim can probe before Docker Desktop has bound the port, and a spawned host fallback then wins the bind race and shadows the real bank with whatever stale local state it finds. |
 | `PSEUDOLIFE_MCP_HOST` / `_PORT` | `127.0.0.1` / `8765` | Daemon bind address. |
 | `PSEUDOLIFE_MCP_TOKEN` | _(unset)_ | Bearer token; **required** to bind a non-loopback host (a `PSEUDOLIFE_MCP_TOKENS` map also satisfies this). Maps to the reserved principal `default`, which keeps the `X-PL-Writer`/`PSEUDOLIFE_WRITER_ID` writer path. |
 | `PSEUDOLIFE_MCP_TOKEN_FILE` | _(unset)_ | Client-side private file containing the bearer token. The shim reloads it for each operation, so replacing its contents does not require a client restart. An explicitly configured file takes precedence over a literal token; an unavailable, unsafe or malformed file fails closed, and the error names the fix ([When the shim refuses its token file](#when-the-shim-refuses-its-token-file)). The daemon continues to use its own token configuration. |
 | `PSEUDOLIFE_MCP_PROXY_TIMEOUT_SECONDS` | `180` | Total deadline for one upstream shim operation, including connection and initialization. Accepts finite positive seconds; invalid values use the default. Set the client's tool timeout above this value to leave time for the shim's sanitized failure response. An uncertain write is never automatically replayed. |
 | `PSEUDOLIFE_MCP_TOKENS` | _(unset)_ | Per-principal bearer tokens: `token:principal,token:principal`. A matched token's principal **is** the writer id and keys the toolset tier (the identity axis that survives the MCP 2026-07-28 stateless core). Malformed entries are logged and skipped — a skipped token does not authenticate, and a map that parses to zero entries with no singular token refuses startup rather than running open. May be set alongside `PSEUDOLIFE_MCP_TOKEN`; the map wins for its tokens. Note the singular-token holder is fully trusted and may still assert any writer via `X-PL-Writer` — mint per-principal tokens when that distinction matters. |
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
-| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Weights cache + legacy-migration source (including a pre-v57 ChromaDB document store, imported once). When the `[lite]` embedded Postgres engages, the default moves to a stable per-user dir instead (`%LOCALAPPDATA%\pseudolife-mcp`, `~/.local/share/pseudolife-mcp`, or `~/Library/Application Support/pseudolife-mcp`) — a per-launch-directory Postgres bank would be a data-scattering footgun. Windows lite note: must be ASCII-only (the daemon refuses otherwise, with the remedy in the message). |
+| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Weights cache + legacy-migration source (including a pre-v57 ChromaDB document store, imported once). The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
 | `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
-| `PSEUDOLIFE_MCP_AUTOSAVE_SECONDS` | `30` | Interval of the file-mode autosave loop (weights/state cadence; Postgres-mode entries are transactional regardless). |
+| `PSEUDOLIFE_MCP_AUTOSAVE_SECONDS` | `30` | Interval of the daemon's autosave loop, which saves the counters, access counts and any canonical change whose own save failed (entries write through at each call regardless). |
 | `PSEUDOLIFE_MALLOC_TRIM_SECONDS` | `60` | Daemon on Linux/glibc only (the Docker tier): how often a background thread calls `malloc_trim(0)` to hand back heap memory glibc keeps after embedder encode bursts. Measured 2026-09-23 with four persistent worker threads, 1,007-1,433 MiB of it was still resident at idle with the fp32 embedder (897-1,476 MiB bf16), and a trim took a median 7 ms with no measurable slowdown of the next encode (`evals/results/allocator-trim-pool-20260923.json`, `allocator-trim-probe-20260923.json`, `allocator-trim-latency-20260923.json`). It lowers what the daemon holds after a burst, not the peak of the burst itself. `0` disables. |
 | `PSEUDOLIFE_SESSION_REAP_SECONDS` | `300` | How often the idle-session reaper sweeps. The idle *threshold* it enforces is `PSEUDOLIFE_SESSION_IDLE_SECONDS` — see [Episodes](episodes.md). |
 | `PSEUDOLIFE_LEGACY_TRANSPORT_SESSION` | _(unset)_ | Set `1` to restore the retired `mcp-session-id` transport-session fallback for one release (rollback hatch; logs a warning on first use). The header names the HTTP *connection*, not the session — concurrent sessions share it — and the MCP 2026-07-28 revision removes it from the protocol. Session identity rides the hook-registered episode handle and `X-PL-Session` instead — see [Episodes](episodes.md). |
-| `PSEUDOLIFE_DAEMON_MEM_LIMIT` | `6g` | Docker tier only (read by compose, not the daemon): hard memory cap on the daemon container, with the memory+swap total pinned to the same value — no swap, so exceeding the cap is a clean container restart rather than a host-wide memory event. Measured 2026-09-23 with the fp32 embedder, the daemon held ~3.1–3.3 GiB anon at rest and up to 4.5 GB hours later, and the old `4g` default OOM-killed it under an ordinary request burst; bf16 takes ~1.4 GB off. `/health`'s `memory` block reports use against the cap. Raise for very large banks. |
-| `PSEUDOLIFE_EMBEDDING_CPU_DTYPE` | _(unset)_ | Overrides `embedding.cpu_dtype` (`auto` / `fp32` / `bf16`) — the torch embedder's precision on a CPU. Set `fp32` to roll a daemon back from bf16 without a rebuild; `/health`'s `embedder` block shows the resident dtype. |
+| `PSEUDOLIFE_DAEMON_MEM_LIMIT` | `6g` | Docker tier only (read by compose, not the daemon): hard memory cap on the daemon container, with the memory+swap total pinned to the same value — no swap, so exceeding the cap is a clean container restart rather than a host-wide memory event. Measured 2026-09-23 with the fp32 embedder, the daemon held ~3.1–3.3 GiB anon at rest and up to 4.5 GB hours later, and the old `4g` default OOM-killed it under an ordinary request burst (those are the retired Python daemon's figures, where bf16 took ~1.4 GB off; the Rust daemon runs fp32 only). `/health`'s `memory` block reports use against the cap. Raise for very large banks. |
+| `PSEUDOLIFE_EMBEDDING_CPU_DTYPE` | _(unset)_ | Overrides `embedding.cpu_dtype` (`auto` / `fp32`) — the embedder's precision on a CPU. The daemon runs its ONNX embedder in fp32 (`auto` means fp32) and refuses `bf16`, set in either place, when it builds the embedder at startup (and in `pseudolife-daemon check-config`), naming both settings to change. |
 
 For the Docker stack, set these in `ops/.env`
 (`cp ops/.env.example ops/.env` — the install/update scripts scaffold it too;
@@ -5455,20 +5406,21 @@ the launching shell's environment is preserved after the deployment command.
 
 ## Docker runtime account
 
-Both daemon images run the daemon as UID/GID `10001:10001` with no effective
-or permitted capabilities. Each starts with a short ownership bootstrap as
+The daemon image (the Rust daemon, `pseudolife-daemon-rust`, the only one
+releases publish) runs the daemon as UID/GID `10001:10001` with no effective
+or permitted capabilities. It starts with a short ownership bootstrap as
 root, then clears supplementary groups and permanently switches to that
-account before the daemon starts: the Python image's entrypoint does this for
-`/data`; the Rust image's entrypoint does it for `/data` and its model cache
-`/models` (using `setpriv`), before it provisions the pinned models. Existing
-root-owned state is transferred automatically, including files an earlier
-root-run Rust daemon, a restore or update's model provisioning left; file
-contents, non-root ownership, application code and baked models are
-preserved, and symbolic links and other mounts are not followed. A volume
-whose root-owned files cannot be transferred (for example one mounted
-read-only) stops the start with a message naming the directory. Install and
-both update modes run these entrypoints on every container start, including
-daemon-only `--no-deps` recreates and a switch between engines. No host
+account before the daemon starts: its entrypoint does this for `/data` and
+its model cache `/models` (using `setpriv`), before it provisions the pinned
+models. Existing root-owned state is transferred automatically, including
+files an earlier root-run Rust daemon, a restore or update's model
+provisioning left; file contents, non-root ownership, application code and
+baked models are preserved, and symbolic links and other mounts are not
+followed. A volume whose root-owned files cannot be transferred (for example
+one mounted read-only) stops the start with a message naming the directory.
+Install and both update modes run this entrypoint on every container start,
+including daemon-only `--no-deps` recreates and the switch from the retired
+Python daemon. No host
 account changes are needed. Compose also enables `no-new-privileges` and
 restricts bootstrap capabilities; the running daemon has no effective or
 permitted capabilities.
@@ -5700,7 +5652,8 @@ Since 2026-09-28 the check-in also says when a message is due, not only
 how to send one (a review of six sessions had found 15 status updates, 9
 peer lists and 7 receives against no sends until a human asked for one). It
 carries two field-neutral rules, the two of five candidates that changed
-decisions in `evals/coordination_checkin_bench.py` (see `evals/README.md`):
+decisions in `evals/coordination_checkin_bench.py` (since deleted; see
+`evals/README.md`):
 before using something shared, look for whoever holds it or has it
 booked, and if someone does, message them that you are next, even when
 their status says when they expect to finish, because a status line is not
@@ -5981,8 +5934,10 @@ durable park is not evidence of a durable listener.
 Arm it from the main conversation: a command started by a foreground subagent
 ends with that subagent's final response, and `-p` runs end background commands
 shortly after their final result. When `pseudolife-mcp` is not on the shell's
-`PATH`, call the shim's own executable or `python -m pseudolife_memory.cli
-wait-mail` under the interpreter the shim runs on. In Claude Code's auto mode a
+`PATH`, call the launcher by its full path
+(`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows; see
+[The native client](#the-native-client)). In Claude Code's auto mode a
 classifier reviews each such command, and in one 2026-09-23 session it refused
 a long-running waiter script from the home directory as persistence (it allowed
 the same script in another). The recommended setup is a narrow allow rule,
@@ -6199,8 +6154,9 @@ the command.
 
 `pseudolife-mcp lease break NAME` is the operator's way to free a lease whose
 holder will never release it, such as a dead session's day-long claim. It opens
-the bank directly, as `board-audit` and `export` do
-(`PSEUDOLIFE_MCP_DATABASE_URL`, else the lite tier's data dir), grants the
+the bank directly, as `board-audit` does
+(`PSEUDOLIFE_MCP_DATABASE_URL`, else it runs inside the
+`pseudolife-mcp-daemon` container), grants the
 lease to the next waiter, and logs a `lease_break` with the operator as its
 actor. It frees the board's record only: a process still holding the local lock
 keeps it until it exits. If `lease break` or `lease conductor` says it lost the
@@ -6673,8 +6629,9 @@ before changing anything (`--yes` answers for it), then:
    ports.
 2. Writes `coordination.maintainer.rp_id` and `origin` into the daemon's
    config file, with a backup beside it, and restarts the daemon container
-   (`docker restart`: the same container and volumes). A lite daemon is not
-   restarted for you: stop `pseudolife-mcp serve` and run the command again.
+   (`docker restart`: the same container and volumes). A daemon outside
+   Docker is not restarted for you: restart it the way it was started and
+   run the command again.
 3. Opens the Console at the new address (`<origin>/ui/`) signed in, the
    way `pseudolife-mcp console` does, with the bearer of the environment it
    runs in; a browser keeps its sign-in per address, so a new address needs
@@ -6922,13 +6879,14 @@ A refusal that carries such a detail surfaces it after the code in the MCP
 tool's error (`ambiguous_recipient: 518a3e67aa, 518a3e67ab`) and as a
 separate `detail` field beside `error` on REST.
 These calls work in the CLI and desktop without live wake support.
-Codex hook setup (`ops/setup-codex-hooks.py`, or the installer's Codex step)
+The installer's Codex hook step (`pseudolife-mcp installer codex-hooks`)
 asks for the `memory_message` approval together with the hooks. Its prompt
-names it, and a yes, or `--trust yes`, sets
+names it, and a yes, or `--codex-hook-trust yes` (`-CodexHookTrust yes` on
+Windows), sets
 `tools.memory_message.approval_mode = "approve"` on the `pseudolife-memory`
 server in Codex's user configuration, through Codex's own config writer and
-after a backup. A no, or `--trust no`, leaves it as it is. A value you chose
-yourself (`"prompt"`, say) is kept, and an existing `"approve"` is left
+after a backup. A no, or `--codex-hook-trust no`, leaves it as it is. A
+value you chose yourself (`"prompt"`, say) is kept, and an existing `"approve"` is left
 alone. The JSON report's `mailbox_approval` says which happened: `set`,
 `already`, `kept-explicit`, `declined`, `after-registration`, or `unavailable`
 (no `pseudolife-memory` server in the user configuration, Codex refused the
@@ -6963,9 +6921,8 @@ it, use the host's normal approval flow.
 
 Codex's documented app-server API can accept tool output into an idle or busy
 task. This integration is experimental: OpenAI also labels its WebSocket transport
-experimental and unsupported. Install the optional dependency in the shim's exact
-runtime with `python -m pip install 'pseudolife-mcp[codex]'`, or install the `codex`
-extra from the checkout when testing unreleased changes.
+experimental and unsupported. The native client includes the delivery path (its
+`codex-delivery` feature is on by default), so there is nothing extra to install.
 
 The owner must expose an authenticated loopback WebSocket app-server and keep its
 client connected. Configure that server's `--ws-auth capability-token` and
@@ -7213,7 +7170,8 @@ mail: `memory_message(action="history")` and `POST /api/coordination/history`
 return the calling instance's retained sent and received messages
 ([Delivery and recovery](#delivery-and-recovery)).
 `pseudolife-mcp board-audit` reaches the bank directly, through
-`PSEUDOLIFE_MCP_DATABASE_URL` or the lite tier's embedded instance;
+`PSEUDOLIFE_MCP_DATABASE_URL`, else it runs inside the
+`pseudolife-mcp-daemon` container;
 `export` and `verify` read one read-only snapshot, so they are safe beside a
 running daemon:
 
@@ -7976,9 +7934,8 @@ authority each ring used (`wake_reason`).
 
 The trust boundary is access to the bank's database, as for `lease break`
 and `board-audit redact`: no MCP tool or REST action grants it. A session
-whose shell can reach the database can make itself the conductor: on the
-lite tier, where the bank is local, or wherever it can read `ops/.env` or
-run `docker exec` on the daemon host. Keep that access away from sessions
+whose shell can reach the database can make itself the conductor: wherever
+it can read `ops/.env` or run `docker exec` on the daemon host. Keep that access away from sessions
 you would not trust as your conductor. Grant one session's own address,
 never a shared one: the Claude Desktop app's own MCP server, for example, is
 one board address shared by every Desktop conversation, so granting it would
@@ -8318,8 +8275,8 @@ also capped (below, and by the daemon's `wake` caps under
   `CLAUDE_PLUGIN_ROOT`), unless Claude Code started the hook for its own
   session (`CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID` equal to the
   payload's id), which always stays Claude's. This is the plugin install:
-  a manual Codex install (`ops/setup-codex-hooks.py` without the plugin)
-  has no `Stop` hook, so no gate. Either path makes the same one request,
+  a manual Codex install (the installer's manual hook copies, without the
+  plugin) has no `Stop` hook, so no gate. Either path makes the same one request,
   through the managed connection file under the Codex home or the explicit
   daemon
   settings (with the other hooks' checks: an explicit URL may not disagree
@@ -8333,8 +8290,8 @@ also capped (below, and by the daemon's `wake` caps under
   explicit `PSEUDOLIFE_AGENT_WAKE_HOOK` or `PSEUDOLIFE_AGENT_COORDINATION`
   of `0`, `false`, `no` or `off` turns it off. Whether Codex honours the
   decision of a hook declared `async` has not been probed on a live install.
-  `ops/setup-codex-hooks.py` approves it with the other three definitions
-  (see [Codex specifics](providers.md#codex-specifics)).
+  The installer's Codex hook step approves it with the other three
+  definitions (see [Codex specifics](providers.md#codex-specifics)).
 - The plugin's subagent liveness hook (schema v50, `subagent-board.sh`),
   which keeps a Claude Code session's `children` current (see [Delivery and
   recovery](#delivery-and-recovery)), runs on SubagentStart and from a
@@ -8342,7 +8299,7 @@ also capped (below, and by the daemon's `wake` caps under
   below. Both entries are no-ops in Codex: `lifecycle.ps1 -Event
   SubagentBoardStart|SubagentBoardStop` exits at once, and the bash script
   exits in Codex context. Codex's native subagents are linked to their
-  parent by the shim instead. `ops/setup-codex-hooks.py` approves the
+  parent by the shim instead. The installer's Codex hook step approves the
   entries Codex lists and treats them as optional, like Stop, accepting
   either or both of SubagentStop's two handlers; one disabled in `/hooks`
   stays disabled.
@@ -8390,8 +8347,8 @@ memory_policy:
 
 The separate output is the plugin's third SessionStart handler
 (`session-start.sh memory-policy`, or `lifecycle.ps1 -Event MemoryPolicy` in
-Codex on Windows); `ops/setup-codex-hooks.py` installs and approves it for
-manual Codex hooks too. For every other variant it answers an empty body and
+Codex on Windows); the installer's Codex hook step installs and approves it
+for manual Codex hooks too. For every other variant it answers an empty body and
 adds nothing. The `install-hook` scripts' settings hooks do not carry it, so
 `full_separate_hook` serves no policy to those installs.
 
@@ -8418,20 +8375,19 @@ every variant.
 The LongMemEval measurements cited in this section came from the Python engine.
 
 - **Embedding backbone `Qwen/Qwen3-Embedding-0.6B`** (`EmbeddingConfig.model_name`,
-  default since schema v25) — torch on the CPU, no GPU sidecar, in the
-  precision `EmbeddingConfig.cpu_dtype` picks: `auto` (the default) loads
-  the model straight into bf16 when the CPU has native bf16 (x86
-  AVX512_BF16 / AMX_BF16) and uses fp32 otherwise, since bf16 without
-  native support is slow; `fp32` / `bf16` force one. Measured 2026-09-23 on
-  the production image, bf16 held ~1.4 GB steady vs ~2.85 GB for fp32, and
-  on 400 real bank entries bf16 queries against stored fp32 vectors kept
-  top-8 overlap 0.994 and rank-0 60/60, with the regression gate scoring
-  every arm identically to its fp32 baseline
-  (`evals/results/embedder-cpu-bf16-probe-20260923.json`). The default
-  applies everywhere the embedder runs, evals included: an eval on a
-  native-bf16 CPU embeds in bf16. Vectors are stored as float32
-  either way. `PSEUDOLIFE_EMBEDDING_CPU_DTYPE` overrides the config value;
-  `/health` reports the resident `embedder.dtype`. It's
+  default since schema v25) — on the CPU, no GPU sidecar. The Rust daemon
+  runs it through ONNX Runtime in fp32: `EmbeddingConfig.cpu_dtype`
+  accepts `auto` (the default, which means fp32) or `fp32`, and an
+  explicit `bf16` stops the daemon at startup with an error naming the
+  setting to change. `PSEUDOLIFE_EMBEDDING_CPU_DTYPE` overrides the config
+  value. The retired Python engine's `auto` loaded torch weights in bf16
+  on a CPU with native bf16 (x86 AVX512_BF16 / AMX_BF16); measured
+  2026-09-23 on its production image, bf16 held ~1.4 GB steady vs
+  ~2.85 GB for fp32, and on 400 real bank entries bf16 queries against
+  stored fp32 vectors kept top-8 overlap 0.994 and rank-0 60/60, with the
+  regression gate scoring every arm identically to its fp32 baseline
+  (`evals/results/embedder-cpu-bf16-probe-20260923.json`). Vectors are
+  stored as float32 either way. It's
   instruction-asymmetric: query-side text (search/recall probes) is encoded
   with `EmbeddingConfig.query_prefix`'s instruction prefix via
   `encode_query()`; everything stored (entries, fact/world/lesson claim
@@ -8446,8 +8402,11 @@ The LongMemEval measurements cited in this section came from the Python engine.
   for what this changes about retrieval, and the
   [schema version history](#schema-version-history) below for the v25
   cutover itself.
-- **ONNX acceleration is load-only** (`EmbeddingConfig.backend = "onnx"`).
-  The MCP defaults select it only when the optional ONNX stack is installed
+- **ONNX selection on the retired Python engine.** The Rust daemon always
+  runs the embedder through ONNX Runtime, on the pinned model files it
+  provisions; the rest of this item describes how the retired Python
+  engine chose between torch and ONNX. ONNX acceleration was load-only
+  there (`EmbeddingConfig.backend = "onnx"`). The MCP defaults select it only when the optional ONNX stack is installed
   *and* the loader would load it: the configured model's artifact already
   resolves locally, and, on native Windows, the model's Transformer module
   does not load from a nested subfolder (see the end of this item).
@@ -8522,7 +8481,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `forever` drops). The multi-band presets (`continuum`, `titans`,
   `moneta`, `yaad`, `memora`, and a `custom` list of more than one band)
   and every band `retention_policy` other than `balanced` were retired on
-  2026-11-02: the Python daemon still runs them, and the Rust daemon
+  2026-11-02: only the retired Python daemon runs them, and the Rust daemon
   refuses to start on them, naming the setting and the fix. A
   `pseudolife-mcp update` checks this before it moves a host to the Rust
   daemon: it refuses before the backup and leaves the Python daemon running
@@ -8542,10 +8501,10 @@ The LongMemEval measurements cited in this section came from the Python engine.
   fields stay unchanged, including rows in unrecognized bands. Capacity
   is at least the old total, the complete row count and 5,250; larger banks
   use the single-band custom layout below. Banks that have not run this
-  migration still accept existing presets on the Python daemon. A migrated bank must keep its
+  migration still accept existing presets on the retired Python daemon. A migrated bank must keep its
   matching flat layout: changing its preset back to continuum is refused
   before hydration. A bank that has never been migrated can still switch
-  from flat to continuum through the existing startup rebalance on the
+  from flat to continuum through the startup rebalance on the retired
   Python daemon; that is not an inverse of this migration.
 
   The command commits its data migration before atomically replacing the
@@ -8942,7 +8901,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   label flags, `correct_with`, `source_entries`, `entity_ref`,
   `contenders` — moving provenance, support, writer/session id, tx/valid
   time and the supersession chain behind `verbose=True`. Measured on the
-  2026-09-04 agent token ledger (`evals/agent_token_ledger.py`, r3): a
+  2026-09-04 agent token ledger (`evals/agent_token_ledger.py`, r3, since
+  deleted): a
   default `top_k=8` search fell from 14,745 to 9,951 chars mean,
   `memory_fact_get` from 2,175 to 1,296. These are PROJECTIONS above the
   service layer — ranking, `min_score` and every benchmark number are
@@ -8968,7 +8928,7 @@ visibility, not auth (the bearer token is the security boundary) — but
 Claude clients gate calls against their own tool list, so in practice a
 session expands its tier before calling a hidden tool. Defaults:
 `PSEUDOLIFE_MCP_TOOLSET` (unset → `full`; the Docker compose file ships
-`core`, so lite and host-process installs start at `full`) sets the baseline;
+`core`, so a daemon started outside it starts at `full`) sets the baseline;
 `PSEUDOLIFE_MCP_TIER_MAP="claude-desktop:minimal,claude-code:core"` sets
 per-client defaults by principal (writer id). Any caller can step its tier
 up or down at runtime with `memory_toolset(action="expand"|"collapse"|"status")`
@@ -8981,36 +8941,6 @@ notice tiers at all.
 the curated core set and hides the power/hygiene tools (`memory_forget`,
 `memory_relation_define`, `memory_dream`, `memory_graph_review`, …) that a
 small model can misuse.
-
-## Host-process install (Windows, for GPU / dev)
-
-Runs Postgres in Docker but the daemon on host Python. Use this if you
-want to hack on the daemon or run the embedder on a local GPU. Requires
-Python 3.10+, Docker Desktop, and roughly 2 GB of disk — the
-Qwen3-Embedding-0.6B weights (~1.2 GB) download on first run, on top of
-CPU torch and the Python environment.
-
-```powershell
-git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
-cd Pseudolife-MCP
-python -m venv .venv
-.venv\Scripts\activate
-pip install -e .
-
-# 1. Start Postgres 18 + pgvector (one-time build, then persistent).
-docker compose -f ops/docker-compose.yml up -d --build pseudolife-pg
-
-# 2. Register the daemon to auto-start at logon (binds 127.0.0.1:8765).
-ops\install-autostart.ps1
-Start-ScheduledTask -TaskName "Pseudolife-MCP Daemon"
-```
-
-The `pseudolife-mcp` console-script is now on your PATH — run
-`pseudolife-mcp --help` for all modes. The main ones: `pseudolife-mcp serve`
-(the daemon), `pseudolife-mcp` (the stdio shim — auto-starts the daemon if
-absent), `pseudolife-mcp embedded` (the v0.1 in-process stdio server; no
-daemon, no Postgres — an escape hatch), and `pseudolife-mcp briefing`
-(print the session-start briefing; used by the hook).
 
 ## stdio shim (per-session identity)
 
@@ -9137,9 +9067,11 @@ The Python updater keeps the Python client, saying why in one line, when:
   and changes nothing while it is registered.
 
 If the native client steps start and fail, the run ends with their exit
-code. Not moved: a pip, pipx or lite install, which `update` upgrades in
-place (a lite bank moves to Docker instead:
-[Move a lite bank to Docker](#move-a-lite-bank-to-docker)); a checkout's
+code. Not moved: a pip or pipx install, for which nothing newer than 0.27.0
+(the last wheel) exists, so rerun the installer, which moves its
+registrations to the native launcher; a lite install, whose
+bank moves to Docker instead
+([Move a lite bank to Docker](#move-a-lite-bank-to-docker)); a checkout's
 environment; and an update started from 0.22.0 or earlier, which has no
 client hand-off.
 
@@ -9189,11 +9121,11 @@ an `X-PL-Session` header, the strongest of the five
 unset or `claude-code`) the header is the session id Claude Code launched the
 shim with, the same id its SessionStart hook registers, so the shim and the
 hook share one session episode. Other hosts get one id per shim process. The
-shim opens no episode itself; see [Episodes](episodes.md). The shim works against
-**either** daemon deployment, host-process or the containerized stack — it's
-just an HTTP client to `PSEUDOLIFE_MCP_DAEMON_URL` and only spawns a new host
-daemon when nothing answers there already (a cross-process lock keeps
-concurrent shims from each spawning one). On a Docker-tier install set
+shim opens no episode itself; see [Episodes](episodes.md). The shim is just
+an HTTP client to `PSEUDOLIFE_MCP_DAEMON_URL`; it starts a daemon itself only
+when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one (a JSON argv array) and nothing
+answers there already (a cross-process lock keeps concurrent shims from each
+spawning one). On a Docker-tier install set
 `PSEUDOLIFE_MCP_NO_SPAWN=1` in the shim's env — the installers do — so the
 shim waits for the container instead of spawning a fallback that races its
 port bind. Point Claude Code at it directly:
@@ -9202,44 +9134,35 @@ port bind. Point Claude Code at it directly:
 {
   "mcpServers": {
     "pseudolife-memory": {
-      "command": "C:\\path\\to\\Pseudolife-MCP\\.venv\\Scripts\\pseudolife-mcp.exe",
+      "command": "C:\\Users\\<user>\\AppData\\Local\\pseudolife-mcp\\bin\\pseudolife-mcp.exe",
       "env": {
         "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765",
-        "PSEUDOLIFE_MCP_NO_SPAWN": "1",
-        "PSEUDOLIFE_MCP_DATABASE_URL": "postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory",
-        "PSEUDOLIFE_MCP_DATA_DIR": "${USERPROFILE}\\.pseudolife-mcp"
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
       }
     }
   }
 }
 ```
 
-Replace `C:\path\to\Pseudolife-MCP` with wherever you cloned the repo. The
-`PSEUDOLIFE_MCP_DATABASE_URL` matches the bundled `ops/docker-compose.yml`
-defaults (user/password `pseudolife`, host port `5433`) — change it only if
-you edit the compose file or override the password. The default password is
+The command is the launcher the installer puts at
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` (replace `<user>`;
+on Linux and macOS it is `~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`).
+The shim needs no database settings: the daemon container holds them, with
+the bundled `ops/docker-compose.yml` defaults (user/password `pseudolife`,
+host port `5433`) unless you edit the compose file or override the
+password. The default password is
 safe for the stock loopback-only stack (nothing off-box can reach Postgres);
 to use your own anyway, set `POSTGRES_PASSWORD` in `ops/.env` **before the
 first launch** (see the note in `ops/docker-compose.yml` for changing it
 later).
 
 The shim is torch-free, so sessions attach near-instantly; the daemon pays
-the one-time embedder warmup once for everyone. On first run with a v≤0.1
-`cms_state.pt` present in `PSEUDOLIFE_MCP_DATA_DIR`, the daemon
-auto-migrates it into Postgres and renames the originals `*.pre-v8.bak`
-(never deletes them). The import records its progress in a
-`legacy_migration` meta row, so one that fails part-way resumes on the next
-start instead of leaving a short bank behind. While it is unfinished the
-daemon keeps serving and `/health` stays `status: "ok"` (so healthchecks and
-`ops/update.ps1` are not tripped by it) but carries an extra
-`migration_partial` field; the matching ERROR lines in the daemon log name
-the resume path. A resume merges rather than overwrites — cortex facts
-written during that window are kept, and only slots nobody has written land
-from the legacy bank. Leave the original `.pt` files in place until it
-completes: the resume reads them, and deleting one makes the bank
-unfinishable.
+the one-time embedder warmup once for everyone. The Rust daemon does not
+read a v≤0.1 `cms_state.pt`: the retired Python daemon migrated that file
+into Postgres on its first run, so a bank that old is migrated by a Python
+release (0.23.1 or earlier) before the Rust daemon can serve it.
 
-`/health` treats a failed dream-tracking initialization the same way. It
+A failed dream-tracking initialization leaves `/health` up. It
 disables the dream alone: `memory_dream` pull and commit refuse while
 every other tool serves normally, and `status` stays `"ok"`. The payload
 then carries a `dream_tracking_error` field with the error code only
@@ -9302,15 +9225,17 @@ and `pending`.
 
 The shim re-reads `PSEUDOLIFE_MCP_TOKEN_FILE` on every call and fails
 closed on a file it cannot trust. At startup against a daemon that requires
-a bearer it exits with the reason on stderr; after that, every MCP call's
-error names the reason, the file and the one fix, and the error's data
-carries the same `reason`, `recovery` and `credential_file` (never the
-token):
+a bearer it exits with the reason and the file on stderr, and names the fix
+(rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, or fix the file by
+hand); after that, an MCP call that cannot read the token fails as
+`credential_unavailable` without being sent, and its message names the
+folder and the one fix when a folder above the file is the cause. It never
+prints the token. The reasons, and the fix for each:
 
-| `reason` | The fix the error names |
+| Reason | Fix |
 |---|---|
-| `credential file must be owner-only` | Other accounts can read it; a plain rewrite during a token rotation does this. Linux and macOS: `chmod 600 <file>`. Windows: the `repair` command below. |
-| `credential file is owned by another account` | The `repair` command below, run as the account that runs the shim. On Windows a file written from an elevated prompt is owned by Administrators. Narrowing that file's permissions instead would lock the shim's own account out of it. |
+| `credential file must be owner-only` | Other accounts can read it; a plain rewrite during a token rotation does this. Rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, or fix it by hand: `chmod 600 <file>` on Linux and macOS, the `icacls` command below on Windows. |
+| `credential file is owned by another account` | Rerun the installer with `PSEUDOLIFE_MCP_TOKEN` set, as the account that runs the shim, or fix the file by hand so that account owns it. On Windows a file written from an elevated prompt is owned by Administrators. Narrowing that file's permissions instead would lock the shim's own account out of it. |
 | `configured credential file is missing` | Restore the file, or set `PSEUDOLIFE_MCP_TOKEN_FILE` to the file that holds the token. |
 | `configured credential file is unavailable` | Check that the shim's account can read it and no other program holds it locked. |
 | `credential path ancestors cannot be inspected` | Check that the shim's account can read every directory on the path. |
@@ -9318,29 +9243,25 @@ token):
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
 
-A token file replaced in the middle of a call (a rotation) reports
-`credential changed during the operation`. It says to retry only when the
-call cannot have reached the daemon; otherwise check the call's result
-before retrying.
+**Repairing a token file:** rerun the installer for that client
+(`ops/install.sh --client <client>`, or `ops\install.ps1 -Client <client>`
+on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment, which
+rewrites the file owner-only, or fix the file by hand as the account that
+runs the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
 
-**Repairing a token file:**
-
-```bash
-<shim python> -m pseudolife_memory.credentials repair <file>
+```bat
+icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 ```
 
-The error prints this line with the shim runtime's own interpreter filled
-in (in PowerShell, start the line with `& `). Run it as the account that
-runs the shim. It reads the file once (it must be one regular file holding
-a valid token), writes a new file that is owner-only before the token goes
-into it, and renames that over the old one only while the file it read is
-still in place, so a token rotation that lands meanwhile is never undone
-(`credential file changed while it was being repaired`: run it again). It
-never prints the token. Pseudolife's own token-file writer (Codex setup,
-the Claude Desktop registration, unattended updates) likewise replaces an
-existing file you own whose permissions are too broad; it still refuses
-links, hard links, non-files and a file another account owns, except, on
-Windows, an Administrators-owned file when the writer itself runs elevated.
+from a normal shell, not an elevated one (an elevated shell's new file is
+owned by Administrators and fails the owner-only check). The shim's
+startup error names both ways out.
+
+Pseudolife's own token-file writer (Codex setup, the Claude Desktop
+registration, unattended updates) replaces an existing file you own whose
+permissions are too broad; it refuses links, hard links, non-files and a
+file another account owns, except, on Windows, an Administrators-owned file
+when the writer itself runs elevated.
 
 **On Windows, keep token files in a folder you have Full Control of.** A
 folder that grants only Modify, as many secondary drives do, withholds the
@@ -9417,8 +9338,8 @@ version is then the marketplace commit (12 hex characters, as for
 Anthropic's own plugins), so every change to the plugin gets a folder of
 its own and an update never replaces a folder a session is using:
 
-- `pseudolife-mcp update`, `ops/update.ps1 -All` / `ops/update.sh --all`
-  and `python ops/update_clients.py` refresh the marketplace clone and
+- `pseudolife-mcp update` and `ops/update.ps1 -All` / `ops/update.sh --all`
+  refresh the marketplace clone and
   compare its plugin tree with the installed cache, byte for byte (CRLF
   read as LF; the top-level dot entries Claude Code keeps there, such as
   `.in_use/` and `.orphaned_at`, are skipped). When the two differ they run
@@ -9472,7 +9393,9 @@ it; the updater reports that as failed and leaves the plugin installed.
 
 Codex keeps a copy of its own (a plugin without a version sits under
 `local/` in `~/.codex/plugins/cache/`) and runs plugin hooks only once
-they are approved; see `ops/setup-codex-hooks.py`.
+they are approved: rerun the installer with `--codex-hook-trust yes`
+(`-CodexHookTrust yes` on Windows), or approve them in Codex's `/hooks`
+([Codex hook re-approval](#codex-hook-re-approval-on-every-update-path)).
 
 ## Session identity
 
@@ -9576,27 +9499,12 @@ To wipe the bank in this mode you must drop those volumes deliberately —
 `pseudolife-mcp backup` first**; `stop` / `start` and `up -d --build` keep both
 volumes.
 
-**File mode (no daemon / no Postgres — the `embedded` CLI, or unset
-`PSEUDOLIFE_MCP_DATABASE_URL`).** Everything lives under
-`PSEUDOLIFE_MCP_DATA_DIR`:
-
-```
-data/
-├── memory_state/
-│   └── cms_state.pt        # Associative entries + metadata (file mode)
-├── cortex_state.pt         # Slot-keyed canonical facts (cortex, schema v8)
-└── config.yaml             # Optional overrides
-```
-
-File mode has no document store: since schema v57 ingested documents live in
-the Postgres bank (`reference_chunks`), so `document_ingest` needs a DSN or
-the lite tier. A `data/chromadb/` directory left by a pre-v57 install is
-imported into the bank the first time the data dir runs with Postgres, and is
-never written or removed.
-
-In **file mode only**, wipe memory by deleting `data/` and restarting; wipe
-just the associative store via `data/memory_state/`. (In containerized mode these files are not the source
-of truth — see the volume note above.)
+**File mode is retired:** the daemon needs `PSEUDOLIFE_MCP_DATABASE_URL`
+and refuses to start without it, so a `data/` directory is never the bank.
+Files a pre-v57 install left in the state volume (a ChromaDB document store,
+`weights.pt`) are import-only: a bank below schema v57 or with pending legacy
+imports takes release-mode `pseudolife-mcp update`, which imports it through
+the archived 0.23.1 image before the Rust daemon opens it.
 
 ### Documents directory
 
@@ -10004,27 +9912,6 @@ that runs `ops/backup.sh` does the same job, but cron starts with a bare
 environment: set `PATH` (so it finds `docker`) and any
 `PSEUDOLIFE_BACKUP_MIRROR*` variables in the crontab itself.
 
-### Pip and lite banks
-
-The pip tiers (lite / host-process) also use `pseudolife-mcp backup`
-from the Python client (the native client refuses a lite bank):
-same shape — a `pg_dump | gzip` of the bank (`--no-owner --no-acl`, so
-the artifact restores under any role — rehearsed in the test suite
-against a role-named PostgreSQL 18; since the Docker tier's 16→18 bump
-(2026-08-14) both tiers run PostgreSQL 18, so a lite dump restores
-straight into the Docker tier; the lite tier uses the embedded
-runtime's own bundled `pg_dump`, attaching to the running instance or
-starting it for the duration) plus a
-`pseudolife_lite_state-*.tar.gz` of the data dir (weights, config, any
-pre-v57 ChromaDB store; ingested documents are in the dump since v57; `embedded_pg/` is excluded — the dump covers it — and so is `embedded_pg.secret`, the bank's superuser password, since a restore gives the fresh cluster its own; so is installed software the default data dir also holds, which reinstalls: `runtimes/` and `bin/` (the shim) and `native/` (pinned native runtimes)), with the same
-7-day rotation (`--keep-days`). The artifact names
-(`pseudolife_lite_memory-*` / `pseudolife_lite_state-*`) are deliberately
-disjoint from `ops/backup.*`'s, so the two tools can share a directory
-without either's rotation or restore-picker ever touching the other's
-files. A backup never initializes a bank that doesn't exist yet, a run
-that produced no dump never rotates dumps, and rotation only ever
-deletes files the tool itself wrote.
-
 ### Move a lite bank to Docker
 
 The lite tier is retired: the installer refuses a machine that still holds
@@ -10165,17 +10052,17 @@ inert — and refuses an export whose format version or embedding dimension
 it cannot honor. Operational telemetry (retrieval/read logs, the client-session
 record, the dream-run journal), agent instance credentials, coordination mail and
 the board's audit log deliberately stay behind, and the manifest lists exactly which
-tables were excluded. Ingested `document_ingest` files live on the state
-volume/data dir, not in Postgres — carry those with the physical backup's
-state archive.
+tables were excluded. Ingested `document_ingest` documents live in the
+bank's `reference_chunks` table (since schema v57), so the export carries
+them.
 
-Both commands resolve the bank the way `backup` does: the explicit
-`PSEUDOLIFE_MCP_DATABASE_URL` first (for the Docker tier that is
-`postgresql://pseudolife:<POSTGRES_PASSWORD from
-ops/.env>@127.0.0.1:5433/pseudolife_memory`), else the lite tier's
-embedded instance, attached or started for the duration — never
-initialized: importing is how a fresh bank gets *filled*, but creating
-one is the daemon's job.
+Both commands need `PSEUDOLIFE_MCP_DATABASE_URL` (for the Docker tier that
+is `postgresql://pseudolife:<POSTGRES_PASSWORD from
+ops/.env>@127.0.0.1:5433/pseudolife_memory`); without it they refuse and
+print that DSN. They never initialize a bank: importing is how a fresh bank
+gets *filled*, but creating one is the daemon's job. A retired lite bank is
+refused with a pointer to
+[Move a lite bank to Docker](#move-a-lite-bank-to-docker).
 
 ## Updating: `pseudolife-mcp update`
 
@@ -10188,18 +10075,20 @@ for a checkout that always run the installed native client's
 checkout deploys they refuse (exit 1), naming the installer, and change
 nothing. `--native` (`-Native`) and `PSEUDOLIFE_NATIVE_UPDATE` change nothing
 now. `--python-runtime`, which asked for the Python updater, is refused
-(exit 2) before anything runs.
+(exit 2) before anything runs. Releases are published on GitHub only, where
+the native updater finds them; PyPI and the MCP Registry stay at 0.27.0, the
+last wheel.
 
 **The first update from 0.15.0 or earlier** has no such command (that
 shim answers "unknown mode", and that daemon never checks for a release,
 so nothing announces it): from a checkout, `git pull`, then rerun the
 installer as you installed it, which installs the native client
 (`ops/update.sh` / `ops/update.ps1` refuse until it is there); for a pipx or
-pip install,
-`pipx install --force "pseudolife-mcp==<version>"` or
-`pip install --upgrade "pseudolife-mcp==<version>"`; a lite install moves
-its bank instead ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)),
-because the lite tier is retired. After that, `pseudolife-mcp update`
+pip install, run the installer, which installs the native client and moves
+the registrations to its launcher (PyPI has no package newer than 0.27.0); a
+lite install moves its bank instead
+([Move a lite bank to Docker](#move-a-lite-bank-to-docker)), because the
+lite tier is retired. After that, `pseudolife-mcp update`
 exists. The installers make `pseudolife-mcp` typed in a terminal reach the
 shim launcher ([Where the shim lives](#where-the-shim-lives-side-by-side-runtimes-behind-one-launcher));
 in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
@@ -10208,11 +10097,11 @@ print.
 
 | command | what it does |
 |---|---|
-| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. Pip and lite installs upgrade the package in place and leave restarts to the operator. |
+| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
 | `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step (+ refreshing running saved tunnels), or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
-| `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) still selects either engine and records the choice. An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
+| `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
 | `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`, unless one of that runtime's installed requirements is outside the range its own `pseudolife-mcp` declares, as an mcp 2.1 runtime left by a 0.18.1 update is: then it installs again and says why); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
 | `--env-file <path>` | the compose env file, when the one the container was created with is gone (without it the recreate would reset the Postgres password, the volume names and the bearer, so it stops instead) |
@@ -10234,15 +10123,16 @@ native, PyPI for Python) and you supplied no `--tag`. It also refuses a
 downgrade without `--allow-downgrade`,
 Docker installed but not answering (Docker Desktop stopped is not "no
 daemon container": the shim runtime this runs from is never pip-upgraded
-in its place), on a pip install an editable checkout, and with
+in its place), on a pip install (the frozen Python updater) an editable
+checkout, and with
 `--clients-only` a release whose version equals a current shim runtime
 built from a checkout (a checkout-built daemon still reports the last
 release's version, and the launcher starts the newest runtime: the
 release build would replace the checkout's code; the refusal names the
-checkout command). On Windows a pip install's own upgrade command is printed
-rather than run, since pip cannot replace the running console script;
-pipx's `install --force` likewise, since it deletes the environment the
-command runs from.
+checkout command). On Windows the frozen Python updater prints a pip
+install's own upgrade command rather than running it, since pip cannot
+replace the running console script, and pipx's `install --force` likewise,
+since it deletes the environment the command runs from.
 
 A silent endpoint or one without a release version on `/health` needs the
 running daemon's address:
@@ -10296,6 +10186,19 @@ plugin copy through `codex plugin marketplace upgrade` when only its scripts
 are behind. It prints approval steps only when Codex would ask again, and
 the check compares Codex's installed copy with the daemon just deployed,
 never with a checkout at some other commit.
+
+### Checkout deploys on a Python daemon host
+
+The checkout no longer builds the Python daemon image (`ops/Dockerfile.daemon`
+was deleted on 30 November 2026). On a host still running the Python daemon,
+`pseudolife-mcp update --checkout <repo>` and `--engine python --checkout
+<repo>` therefore refuse when the checkout cannot build it, before any
+backup, rollback tag or build, and name the Rust daemon instead:
+`pseudolife-mcp update --engine rust --checkout <repo>`. A bank below schema
+v57, or with pending legacy imports, cannot move to Rust from a checkout: run
+release-mode `pseudolife-mcp update` first, which imports it through the
+archived 0.23.1 image. An older checkout that still has the Python build
+deploys as before.
 
 ### A newer release runs its own update
 
@@ -10484,8 +10387,8 @@ last attempt failed, and which command to run, instead of trying again.
 Only a Docker-tier registration
 on this host takes it (the daemon URL is loopback and the registration
 carries `PSEUDOLIFE_MCP_NO_SPAWN`, as the Docker-tier installers set it):
-on a lite daemon or against a remote one the command could not succeed,
-so nothing is started. A plugin cache that is stale while the daemon and
+on a daemon outside Docker or against a remote one the command could not
+succeed, so nothing is started. A plugin cache that is stale while the daemon and
 the shim are at the same version is not refreshed unattended; the
 briefing's hooks-differ line names the command for that. The daemon
 recreate, with its backup and rollback tag, is never taken by this knob:
@@ -10556,8 +10459,8 @@ unattended run treats it as a hold-off (exit 4, with a notice), never a
 failure. The unattended run reads the daemon's version again after taking
 the lock and before the backup and the rollback tag, so a release an
 attended update applied in the meantime is "nothing to do" (exit 3), never
-tagged as the rollback of the version it replaced. `--check` and the pip
-tier take no lock; `ops/update_clients.py` does not either.
+tagged as the rollback of the version it replaced. `--check` takes no
+lock.
 
 The "no session is active" check sees only sessions on the agent board:
 clients started through the shim with its board adapter, whose bearer
@@ -10707,9 +10610,9 @@ When Codex skips a modified or untrusted handler, doctor reports
 handlers there, then start a new session.
 [Codex hook review guidance](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)
 
-For the frozen Python client, run
-`python ops/setup-codex-hooks.py --source plugin --trust ask` from a
-checkout, approve the handlers and start a new session.
+On a host still running the frozen Python client, approve the handlers the
+same way in `/hooks`, or rerun the installer with `--codex-hook-trust yes`
+(`-CodexHookTrust yes` on Windows), then start a new session.
 
 A `disabled` result means enable the
 Pseudolife handlers in Codex `/hooks` if wanted. `not-loaded` means check
@@ -10743,7 +10646,7 @@ So an update whose normalized definitions remain equivalent needs no approval:
   Codex's fetch and a changed definition lands, the read-back reports
   `stale` with approval steps. A manual upgrade may change `hooks.json`
   and need approval when the branch has not been inspected.
-- Manual copies (`setup-codex-hooks.py --source manual`) run through a
+- Manual copies (the installer's `--codex-hooks manual`) run through a
   launcher whose commands never change, and the update refreshes them
   itself ([the launcher](providers.md)).
 
@@ -10754,16 +10657,14 @@ launcher). When the scripts cannot be compared at all (release mode with no
 Claude plugin cache holding the daemon's scripts), a plugin copy whose
 scripts differ is treated as needing approval too, to be safe. Then, and
 only then, every update path (`pseudolife-mcp
-update`, `ops/update.ps1` / `update.sh`, `ops/update_clients.py`, the
-unattended run's board notice) prints the complete steps: which files
+update`, `ops/update.ps1` / `update.sh`, the unattended run's board
+notice) prints the complete steps: which files
 changed (read from Codex's installed plugin copy, or its marketplace clone
 when there is none, against the checkout, or against the Claude plugin
 cache when that holds the daemon's scripts), the refresh (update the plugin
 in Codex's plugin manager, or `codex plugin marketplace upgrade
-pseudolife-mcp`, so its copy holds the new scripts;
-`ops/setup-codex-hooks.py --source plugin` approves what Codex lists and
-does not pull one), the approval (`/hooks` in a Codex
-session, or `python ops/setup-codex-hooks.py --source plugin --trust yes` /
+pseudolife-mcp`, so its copy holds the new scripts), the approval
+(`/hooks` in a Codex session, or a rerun of the installer with
 `--codex-hook-trust yes` for an unattended install), what is off until
 then (the handlers Codex has not approved), and the check:
 `pseudolife-mcp doctor` reports `codex_hooks = current`, or
@@ -10802,10 +10703,12 @@ before 2026-08-14 also need the PostgreSQL 16 → 18 volume cutover —
 The milestones:
 
 > `POST /api/lessons/restore` and `POST /api/world/restore` in the v37
-> history below are deprecated; use `memory_graph_review(action="restore_slot")`
-> with `store="lesson"` or `store="world"` instead. Removal is in a later
-> release under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23);
-> Python handlers remain unchanged and Rust keeps its declared `501` responses.
+> history below are retired: the daemon answers them with `501`, as it does
+> the other routes retired under [D9 / Proposal A / B2r](../../rust/CUTOVER.md)
+> (2026-10-23: `GET /api/curation/retired`, `GET /api/graph/communities` and
+> `GET /api/graph/proposal-evidence`). Use
+> `memory_graph_review(action="restore_slot")` with `store="lesson"` or
+> `store="world"` instead.
 
 | Version | What it added |
 |---|---|
@@ -10835,7 +10738,7 @@ The milestones:
 | v34 | `retrieval_events.served_facts` — the fact half of the reranker training tuple. The v31 event log recorded only served *entries*; the cortex-first block's facts, served above those entries in every `memory_search` response, were invisible to a future learned reranker. The search handler now attaches them (`[{entity_norm, attribute_norm, rank, score, kind, contested}]`) to the exact event row that search wrote, keyed by the event id `search(return_event_id=True)` hands back — no session-window guessing. `NULL` = a pre-v34 row or a search that served no facts. Also (no DDL): `memory_stats` `read_audit` gains `graduation_candidates` — entries served in ≥60% of the last 30 days' distinct sessions (once ≥8 sessions are on record), i.e. static-context ("promote to CLAUDE.md") candidates that retrieval keeps re-paying for per query. Additive/idempotent |
 | v35 | `entries.authority` / `entries.distortion_tolerance` and `facts.authority` / `facts.distortion_tolerance` — the write-time label pair (authority collapse, arXiv 2608.01679; the compaction cliff, arXiv 2608.22752). `authority` is the SPEECH ACT of the text (`directive` \| `observation` \| `quoted`), deliberately a separate axis from the `origin` tier (who wrote — which drives supersession arithmetic and which entries never persisted anyway); `distortion_tolerance` is the fidelity class (`constraint` \| `procedural` \| `belief` \| `preference` \| `episodic`). Set at write time — explicit `memory_store` / `memory_fact_set` parameters, or a deterministic heuristic under the `auto` default that asserts only `constraint` (rule-sized deontic/imperative text) and `quoted`/`directive` — and inherited through `memory_supersede` / `memory_consolidate` / fact supersession unless the new write restates one. Consumers: the dream carries a `constraint` source's text verbatim onto a derived fact and a post-dream guard reports any constraint entry left without a verbatim carrier (`constraint_verbatim` / `constraint_misses`); a `quoted` source is low-trust for the two-man rule; `constraint` facts are pinned ahead of cosine in `memory_search`'s cortex block and `memory_recall` (`memory.cortex.pin_constraints`). `NULL` = observation / unlabelled, exactly the pre-v35 reading, so the migration is a no-op on an existing bank — no backfill, by design. Additive/idempotent |
 | v36 | Review-queue autonomy (2026-09-02). `edge_proposals.judge_verdict` / `judge_confidence` / `judge_note` / `judge_model` / `judged_at` / `judge_relation` / `decided_by` / `decided_at` — the link judge's opinion on a pending link proposal (the retype verdict's corrected relation in `judge_relation`) and who settled the row; `entity_proposals.judge2_verdict` / `judge2_confidence` / `judge2_model` / `judged2_at` — the merge judge's SECOND opinion beside the v30 first one (two-vote agreement is the apply gate for rows the single-vote 0.8 reject gate leaves pending); and `curation_judgments` (`store`, sorted slot keys, verdict, keep, fold, confidence, note, model, judged_at) — the store-curation judge's memo, because the lesson/world duplicate listings are recomputed per pass and would otherwise be re-sent every sweep. `NULL` judge columns = not yet judged, exactly the pre-v36 behaviour, so the migration is a no-op on existing banks. Gates measured by `evals/queue_judge_ladder.py` against `evals/results/queue-judge-panel-20260902.json`. Additive/idempotent |
-| v37 | Retire-not-delete (2026-09-03). `store_decisions` (`id`, `store`, `entity_norm`, `attribute_norm`, `action`, `decided_by`, `reason`, `record` JSONB, `decided_at`) — the FK-free audit of lesson/world forgets and restores. A `memory_forget(scope="lesson"\|"world")` now retires the slot's rows (`status='retired'`, rows kept; `memory.compaction` treats them like any non-live record) instead of deleting them, and the audit row carries the verbatim record so `lesson_restore` / `world_restore` (`memory_graph_review(action="restore_slot")`, `POST /api/lessons/restore`, `POST /api/world/restore`) still work after compaction has purged the retired row. Also (no DDL): merge and junk rejects write text-keyed tombstones to `dismissed_pairs` (canonical pair / `junk:<canonical>` self-pair) so a verdict outlives the CASCADE-deleted proposal row. No column changes; the table starts empty on an existing bank, so the migration is a no-op there. Since 2026-10-01 (no DDL) the table also holds lesson lineage rows (`action='lineage'`, `decided_by='lesson_synthesis'`: the entries a synthesised lesson was derived from) and the `retire` rows of lessons retired because a forget removed their last lineage entry (`decided_by='source_cascade'`, `reason='source_forgotten'`). Additive/idempotent |
+| v37 | Retire-not-delete (2026-09-03). `store_decisions` (`id`, `store`, `entity_norm`, `attribute_norm`, `action`, `decided_by`, `reason`, `record` JSONB, `decided_at`) — the FK-free audit of lesson/world forgets and restores. A `memory_forget(scope="lesson"\|"world")` now retires the slot's rows (`status='retired'`, rows kept; `memory.compaction` treats them like any non-live record) instead of deleting them, and the audit row carries the verbatim record so `lesson_restore` / `world_restore` (`memory_graph_review(action="restore_slot")`; the `POST /api/lessons/restore` and `POST /api/world/restore` routes are retired, see above) still work after compaction has purged the retired row. Also (no DDL): merge and junk rejects write text-keyed tombstones to `dismissed_pairs` (canonical pair / `junk:<canonical>` self-pair) so a verdict outlives the CASCADE-deleted proposal row. No column changes; the table starts empty on an existing bank, so the migration is a no-op there. Since 2026-10-01 (no DDL) the table also holds lesson lineage rows (`action='lineage'`, `decided_by='lesson_synthesis'`: the entries a synthesised lesson was derived from) and the `retire` rows of lessons retired because a forget removed their last lineage entry (`decided_by='source_cascade'`, `reason='source_forgotten'`). Additive/idempotent |
 | v38 | Durable dream acknowledgement. `entries.dream_state` records `pending`, `acknowledged`, or `legacy-covered`; pre-existing rows retain `NULL` for one-time classification against the legacy cursor and configured source eligibility. New writes default to `pending`, regardless of their timestamps. Exact-entry commit tokens use a bank-local secret in `meta`; logical export excludes that secret. The numeric cursor remains display metadata. This preserves the previous migration boundary; it does not repair historical skipped entries. Additive/idempotent |
 | v39 | `memory_trace_invalidations` preserves source-supersession events by normalized slot and source entry ID, without entry or fact foreign keys. Explicit correction records entry retirement and existing trace invalidations together. Events survive source deletion, cortex snapshots and compaction; confirmation still clears the served warning. Table creation and older logical imports reconstruct only surviving superseded source/trace pairs. **Upgrade effect:** the first v39 start materialises one event per surviving superseded-source trace pair — 2077 pairs on the reference bank on 2026-09-11, measured with `ops/measure_reverify_population.py`. That reproduces the warnings the bank already served, but from then on they no longer drain when the source is evicted or deleted; each clears only when its slot is confirmed again (`memory_fact_set` at the slot with the same or a new value, or accepting a contender). To clear a population deliberately, re-assert those slots. `re_verify` stays a passive flag and is still excluded from `correct_with`. Additive/idempotent |
 | v40 | Agent coordination (2026-09-11). Adds `coordination_agents` for bearer-owned instances, hashed credentials, explicit scope, activity and adapter attachment generations, and `coordination_messages` for one-recipient mail, per-recipient ordering, sender request-key deduplication, expiry and acknowledgment. Agent rows have no episode FK; episode cleanup cannot remove mail. No embeddings or changes to memory tables. Both tables are operational data excluded from portable knowledge exports. Additive/idempotent; existing banks start with empty coordination tables and the feature remains disabled until configured. |
@@ -10957,9 +10860,6 @@ credentials and requires deliberate rebinds.
    configuration and restart the daemon. Point each adapter at its new explicit
    state file. Wake remains off until separately requested at adapter launch;
    restoring a backup never grants live delivery by itself.
-
-The Python module is also callable directly with the same arguments:
-`python -m pseudolife_memory.coordination_recovery`.
 
 ## A move is not a restore
 
@@ -11264,17 +11164,14 @@ of it:
   set. Without a usable credential every session fails as *"Couldn't start
   for Cowork and Code sessions … unhandled errors in a TaskGroup"*, a 401
   (or an unusable token file) the shim now names on stderr at startup.
-- **The shim must be able to read that file.** Source installers now use
-  the matching checkout, but PyPI releases through 0.15.0 read only the literal
-  `PSEUDOLIFE_MCP_TOKEN`, which Desktop never delivers. Before writing
-  anything the registrar runs `<command> --help` and looks for the
-  `PSEUDOLIFE_MCP_TOKEN_FILE` line a capable shim prints; a shim that
-  answers without it is refused (exit 4, nothing written) with the
-  upgrade named — `pipx upgrade pseudolife-mcp`, or `pipx install --force .` from
-  the checkout for a change not yet released — and so is a shim from
-  before `--help` existed (it answers "unknown mode"). On Windows, run that
-  upgrade with every session using the shim closed (Desktop fully quit
-  from the tray), or it can leave the shim half-removed. A probe that yields
+- **The shim must be able to read that file.** PyPI releases through
+  0.15.0 read only the literal `PSEUDOLIFE_MCP_TOKEN`, which Desktop never
+  delivers. Before writing anything the registrar runs `<command> --help`
+  and looks for the `PSEUDOLIFE_MCP_TOKEN_FILE` line a capable shim prints;
+  a shim that answers without it is refused (exit 4, nothing written) with
+  the fix named — install the native client (rerun the installer), then
+  rerun — and so is a shim from before `--help` existed (it answers
+  "unknown mode"). A probe that yields
   no evidence (missing, not executable, timeout, any other non-zero exit,
   exit 0 with no output) is not blocking: the run proceeds and says the
   check did not happen, so a clean exit 0 from the registrar is proof only
@@ -11326,12 +11223,7 @@ For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
 with that flag. Add `--client` only to add Codex, naming every client you
-use. From a checkout with Python 3.10 or newer, the helper also runs on its
-own and asks once:
-
-```bash
-python ops/setup-codex-hooks.py
-```
+use.
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
@@ -11349,13 +11241,14 @@ command asks again. The manual copy therefore runs through a launcher,
 `~/.codex/pseudolife/hooks/run.sh` (`run.ps1` on Windows), whose commands
 never change. It runs the script bundle that `current` beside it names.
 Bundles are content-addressed and verified, and so are the launchers. The
-update (`pseudolife-mcp update`, or from a checkout `ops/update.ps1 -All`,
-`ops/update.sh --all`, `ops/update_clients.py`) writes the new bundle,
+update (`pseudolife-mcp update`, or from a checkout `ops/update.ps1 -All`
+or `ops/update.sh --all`) writes the new bundle,
 checks it, moves `current` and removes the bundle it replaced, all without
 asking, because nothing Codex approved changed. A manual copy set up before
 2026-09-30 names a bundle directly in its commands; the update says so, and
-one more installer run that approves the Codex hooks (or `python
-ops/setup-codex-hooks.py`) is the last approval it needs. When the
+one more installer run that approves the Codex hooks
+(`--codex-hook-trust yes`, `-CodexHookTrust yes` on Windows) is the last
+approval it needs. When the
 `current` pointer is broken, the launcher says to rerun the installer and
 approve the Codex hooks. A client older than 0.26.0 does not know this
 release's launcher bytes, so its `doctor` and installer verification report
@@ -11433,9 +11326,8 @@ under the child's own board address: the lookup is keyed by the payload's
 [the Stop hook](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
 In Claude Code the entry does nothing. Setup approves it with the others
 and treats it as optional, like `Stop`; an existing install lists it once in
-Codex's startup hook review, so approve it there or rerun
-`python ops/setup-codex-hooks.py --source plugin --trust ask` after the
-update.
+Codex's startup hook review, so approve it there or rerun the installer
+with `--codex-hook-trust yes` (`-CodexHookTrust yes`) after the update.
 
 The plugin also carries Claude Code's subagent board guard on `PreToolUse`
 (matched to `memory_agents` and `memory_message` only; since 2026-09-30),
@@ -11465,16 +11357,16 @@ fails, setup reports the remaining step: rerun the installer with
 `--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
 then retry the Codex task.
 
-| Setting | Docker installer | Standalone helper |
-|---|---|---|
-| Hook source; default `auto` | `--codex-hooks auto\|manual\|plugin\|skip` | `--source auto\|manual\|plugin\|skip` |
-| Scoped approval; default `ask` | `--codex-hook-trust ask\|yes\|no` | `--trust ask\|yes\|no` |
-| Standing block; default `auto` | `--instructions auto\|append\|skip` | `--instructions auto\|append\|skip` |
+| Setting | Installer flag |
+|---|---|
+| Hook source; default `auto` | `--codex-hooks auto\|manual\|plugin\|skip` |
+| Scoped approval; default `ask` | `--codex-hook-trust ask\|yes\|no` |
+| Standing block; default `auto` | `--instructions auto\|append\|skip` |
 
 PowerShell uses `-CodexHooks`, `-CodexHookTrust`, and `-Instructions` with
 the same values. For unattended setup, explicit `yes` authorizes scoped
 trust and the fallback; `ask` without an interactive terminal does not grant
-approval. The helper also accepts `--non-interactive` to disable prompting.
+approval.
 The same approval, `yes` or a yes at the prompt (which names it), also sets
 `approval_mode = "approve"` for the `memory_message` tool, so a task the
 doorbell wakes can read its board mail without stalling on a prompt. It keeps
@@ -11487,10 +11379,8 @@ tool, so this also covers sending board mail
 # installation, rerun the installer as you installed it, adding
 # --codex-hook-trust yes):
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
-# Existing installation, from a checkout with Python, same scoped approval:
-python ops/setup-codex-hooks.py --trust yes --non-interactive
 # Standing instructions only:
-python ops/setup-codex-hooks.py --source skip --instructions append --non-interactive
+ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
 ```
 
 ```powershell
@@ -11560,20 +11450,16 @@ run, or keep both when a standing copy is useful for subagents.
 
 ### Verify the registered runtime
 
-The source installers install the host shim from their checkout, including
-when an older installation has the same version number. This keeps the shim's
-credential handling aligned with the daemon built from that checkout. The
-Codex setup helpers can run before package installation; no `PYTHONPATH`
-setting or preinstalled Pseudolife package is required.
-With the native client (the installers' default) the installer instead runs the Codex
-setup as steps of the native client it has just downloaded and verified
-(`pseudolife-mcp installer codex-credentials`, `codex-hooks`,
-`codex-runtime-defaults`), with no Python involved.
-
-Fresh registrations use the executable produced by the selected package
-manager. A competing older executable on `PATH` must not be mistaken for the
-new installation. For an existing bare command, a reported path mismatch
-needs to be resolved before the installer can confirm the upgrade.
+The installers download and verify the native client and run the Codex
+setup as its steps (`pseudolife-mcp installer codex-credentials`,
+`codex-hooks`, `codex-runtime-defaults`), with no Python involved. Fresh
+registrations name the client's launcher by its full path
+(`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), so an
+older `pseudolife-mcp` elsewhere on `PATH` is not mistaken for it. An
+existing registration that names the bare command is checked: when
+`pseudolife-mcp` on `PATH` resolves to a different executable, the installer
+says so; remove the earlier one from `PATH`, then rerun.
 
 For an update, use the intended checkout and rerun its installer with the
 same client selection when migrating an installation from before the agent
@@ -11582,8 +11468,8 @@ cache from a release; from a checkout, `ops/update.ps1` / `ops/update.sh`
 update the daemon only by default, and `-All` / `--all` also refresh host
 shims and client plugin caches, followed by a client restart. Follow the [README update recipe](../../README.md#updating)
 for the installer migration and Windows prerequisites. Existing custom MCP
-registrations are preserved. If one points at a separate virtual environment,
-upgrade that exact environment as described below. Update the Pseudolife
+registrations are preserved. If one points at a Python interpreter (the
+retired Python client), step 3 below moves it. Update the Pseudolife
 plugin through the client's plugin manager, or with `pseudolife-mcp update` or
 `-All` / `--all`, which install Claude Code's new copy beside the one running
 sessions use ([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
@@ -11592,9 +11478,10 @@ refreshes its plugin copy through `codex plugin marketplace upgrade`. The
 update says when a changed approved definition needs an approval. Editing a plugin cache directly does not
 survive plugin updates.
 
-Docker-tier stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a
-client waits for the Docker daemon instead of starting a fallback over a
-different bank. A missing, disabled, or unverified setting leaves setup
+Stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a client always
+waits for the Docker daemon: the native shim starts a daemon only when
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out
+too. A missing, disabled, or unverified setting leaves setup
 incomplete. Add the setting to the existing registration while preserving
 its command, arguments, daemon URL, credential path, and other environment
 entries. If a client's registration command cannot set environment variables,
@@ -11603,8 +11490,8 @@ upgrade the client or configure that entry manually before using the shim.
 1. Inspect `codex mcp list` and `codex mcp get pseudolife-memory` (or the
    plugin's MCP configuration). Keep one registration. Identify the exact
    executable; a repo venv can differ from a global executable or plugin cache.
-2. In that environment run `pseudolife-mcp doctor`. It reports interpreter,
-   source path, installed package/SDK versions, health, instructions and tool
+2. With that executable run `pseudolife-mcp doctor`. It reports the
+   client's executable, its folder and version, health, instructions and tool
    annotations. It neither starts a daemon nor calls a bank tool. A healthy
    endpoint alone does not establish a working stdio handshake. A shell
    without `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE` borrows the
@@ -11629,21 +11516,19 @@ upgrade the client or configure that entry manually before using the shim.
    a sanitized stderr message and still initializes. Tool requests retain their own fresh upstream
    connections, but persistent authentication failures still need correction;
    reconnect after recovery to receive the startup guidance.
-3. Run that interpreter with `-m pip check` and `-m pip show pseudolife-mcp mcp`.
-   For a stale published installation, use that interpreter's
-   `-m pip install --upgrade pseudolife-mcp`; for a source checkout,
-   reinstall the intended checkout with `-m pip install -e .` to refresh
-   dependencies and editable metadata.
-   On Windows, run either with every session using that shim closed
-   (Claude Desktop fully quit from the tray), or it can leave the shim
-   half-removed.
-   Re-running the Docker installer preserves existing registrations; it does
-   not repair a different interpreter already registered with Codex.
+3. If the registration points at a Python interpreter (a pipx, `pip
+   --user` or installer-managed Python client), rerun the installer: it
+   moves the registration to the native launcher, backing up each file it
+   changes. An editable or custom registration is preserved with a warning;
+   point its command at the launcher by hand. If the native client's
+   handshake fails while the daemon is
+   healthy, `doctor` names the repair: `pseudolife-mcp update --clients-only
+   --reinstall --tag <version>`.
 4. Reconnect and ask for a real memory search and lesson search. Confirm the
    tools are callable in the new task; `doctor` only proves protocol inventory.
    Store a truthful decision and verify it from another task when testing writes.
 
-For a cold lite daemon, add `startup_timeout_sec = 240`,
+For a cold daemon (its first start downloads the models), add `startup_timeout_sec = 240`,
 `tool_timeout_sec = 240`, and `required = true` to the existing MCP server
 table. This allows the shim's 180-second startup wait plus handshake margin;
 the tool budget allows first-call model loading and leaves a margin beyond the
@@ -11765,8 +11650,8 @@ the policy: the installer offers to append the block to `~/.gemini/GEMINI.md`
 
 `--client generic` prints two paste-ready `mcpServers` shapes — stdio shim
 (per-session identity; needs the `pseudolife-mcp` client on `PATH` or by its
-full path in `"command"`: the native client the installers set up, or the
-Python client from `pip install pseudolife-mcp`) and plain HTTP —
+full path in `"command"`: the native client the installers set up) and
+plain HTTP —
 plus the usual config homes per tool. These agents get the tools and the
 server `instructions` field; there is no hook layer to wire, so pair the
 config with a standing `AGENTS.md` block (the installer offers a
@@ -12161,7 +12046,7 @@ deterministic eval functions (single pass per prompt):
 > committed run under the anchored scorer
 > (`evals/results/lme-v2-smoke-slice2-rescored-strictmc.summary.json` and
 > `…-slice2-compose-rescored-strictmc.summary.json`, produced offline by
-> `evals/rescore_strict_mc.py`):
+> `evals/rescore_strict_mc.py`, since deleted):
 >
 > | arm | default answer prompt | composition-aware prompt |
 > |-----|----------------------|--------------------------|
@@ -12621,10 +12506,10 @@ Anthropic — and the `openai-only` / `openai-fallback` modes trade it away
 the same way toward OpenAI (the Codex CLI carries the stream). The
 `endpoint` modes send it wherever the named server runs: nowhere past your
 network for a local or LAN model, to the provider for a hosted one.
-Retrieval embeddings are local too, and the weights are baked into the
-image. (Not the same as "never touches the network": the first pip install
-downloads an embedding model, and image pulls are image pulls. Those carry
-no memory content.)
+Retrieval embeddings are local too: the daemon downloads its pinned,
+hash-checked models once, at install or first start. (Not the same as
+"never touches the network": that download and image pulls are network
+traffic. They carry no memory content.)
 
 This one is checkable rather than assertable, which is the point. Pull the
 network, run a dream, and watch it produce facts. Or read
@@ -13230,8 +13115,6 @@ Plain HTTP is acceptable only inside a private network you trust.
         - "192.168.1.20:8765:8765"
   ```
 
-- **Host-process daemon:** set `PSEUDOLIFE_MCP_HOST` to the interface
-  address; the token requirement then applies directly.
 - **Reverse proxy:** terminate TLS at the proxy and forward to
   `127.0.0.1:8765`. The token relaxes the `Host` check, so the proxy's
   hostname needs no further configuration. Pass the daemon's error
@@ -13336,7 +13219,7 @@ The rules:
   retrying.
 - On a Docker install `invite` runs inside the daemon container, so the
   host never handles the database password; elsewhere it uses
-  `PSEUDOLIFE_MCP_DATABASE_URL` or the lite tier's embedded Postgres.
+  `PSEUDOLIFE_MCP_DATABASE_URL`.
 
 Invited principals live in the bank's `principals` table (schema v53), with
 only the SHA-256 of each token and code. A physical backup carries them; a
@@ -13464,13 +13347,12 @@ new file is owned by Administrators rather than by you, and fails the
 owner-only check. Or let `-ReadToken` write it.
 
 A file the shim refuses (it lost its owner-only permissions in a rotation,
-another account owns it, it is a link) is named in every MCP call's error
-with the reason and the one fix. On Windows that fix is usually `python -m
-pseudolife_memory.credentials repair <file>`, run with the shim's own
-interpreter, which rewrites the file owner-only with the same token; on
-Linux and macOS a too-open file takes `chmod 600 <file>`. Every reason and
-its fix, and the Windows rule for folders that grant Modify rather than
-Full Control: [When the shim refuses its token
+another account owns it, it is a link) is named in the shim's error with
+the reason. Rerun the installer for that client with `PSEUDOLIFE_MCP_TOKEN`
+set in its environment, which rewrites the file owner-only, or fix the file
+by hand: `chmod 600 <file>` on Linux and macOS, the `icacls` command above
+on Windows. Every reason and its fix, and the Windows rule for folders that
+grant Modify rather than Full Control: [When the shim refuses its token
 file](configuration.md#when-the-shim-refuses-its-token-file).
 
 ### With the installer (client-only path)
@@ -13577,12 +13459,11 @@ Details: [unattended client updates](configuration.md#unattended-client-updates-
 
 ### By hand
 
-With the Python client's package (a client-only install sets up the native
-client instead):
+The client-only installer above installs the native client and registers
+it. To write the registrations yourself, install the client with it first,
+then:
 
 ```bash
-pipx install pseudolife-mcp
-
 claude mcp add --scope user pseudolife-memory \
   -e PSEUDOLIFE_WRITER_ID=claude-code \
   -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
@@ -13598,8 +13479,10 @@ codex mcp add pseudolife-memory \
   -- <shim path>
 ```
 
-`<shim path>` is the absolute path of the `pseudolife-mcp` executable pipx
-installed, `<url>` an origin such as `http://100.64.0.2:8765` (no `/mcp`, no
+`<shim path>` is the absolute path of the native client's launcher
+(`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, or
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), `<url>`
+an origin such as `http://100.64.0.2:8765` (no `/mcp`, no
 path).
 
 The shim waits up to 5 seconds for a remote daemon that does not answer,
@@ -13624,10 +13507,11 @@ On a headless box, the provider CLIs (`claude`, `codex`) must be on the
 ### `PSEUDOLIFE_MCP_NO_SPAWN=1` is required
 
 Set it on every client registration. The shim never spawns a local daemon
-for a non-loopback URL, but a client-only install over an SSH tunnel uses a
-loopback URL: if the tunnel drops, a shim without this setting would spawn a
-local daemon on the tunnel's port and serve an empty bank in place of the
-real one.
+for a non-loopback URL, and on a loopback one it starts a daemon only when
+`PSEUDOLIFE_MCP_SERVE_COMMAND` names one. A client-only install over an SSH
+tunnel uses a loopback URL, so with this setting a dropped tunnel leaves the
+shim waiting for the real daemon whatever else is configured, never serving
+an empty bank on the tunnel's port.
 
 ### Verify
 
@@ -13967,7 +13851,11 @@ daemon, keep the target stopped and gated. Follow the reported next step.
 When the output gives `move-target recovery-commands`, run that command on
 the target to inspect the carry journal and get the recovery instructions.
 
-The rest of this section describes the Python client's move.
+The rest of this section describes the frozen Python client's move, for a
+machine still on that client. The native `move` above takes the same `--to`,
+`--target-url`, `--expose-target`, `--no-keep-tokens`, `--target-work-dir`
+and `--yes` options, but refuses `--target-checkout`: it moves only to an
+installed release.
 
 **Install the destination first**, using the installer or your stack manager,
 then run the move on the source. An owning checkout supplies restore/update;
@@ -14234,19 +14122,9 @@ finish (finish it with the commands the report and the move record list).
 ## Troubleshooting
 
 **"unhandled errors in a TaskGroup" on every `tools/list`, while `curl` with
-the same token succeeds.** This is not an auth failure. Keep the shim's MCP
-client library on the same major-minor line as the daemon's: a remote client
-on `mcp` 2.2 against a daemon on 2.1 failed exactly this way over a tailnet
-(2026-09-28), although the same mix works on loopback. Each release pins one
-line for both (`mcp>=2.2,<2.3` since 0.18.2, `mcp>=2.1,<2.2` before), so the
-fix is a shim from the daemon's release:
-
-```bash
-pipx install --force "pseudolife-mcp==<the daemon's version>"
-```
-
-or, for a daemon on the 2.1 line, `pipx runpip pseudolife-mcp install
-"mcp<2.2"`.
+the same token succeeds.** Retired: this was the retired Python client's MCP
+library mismatch; rerun the client-only installer, which moves the machine
+to the native client.
 
 **A session starts with "the memory daemon refused this machine's token".**
 The daemon answered the token this machine holds with a 401 or 403, or as
@@ -14262,9 +14140,10 @@ token). New sessions pick it up.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another
-account, a link, or holding more than the token). Each reason's fix,
-including the `repair` command: [When the shim refuses its token
-file](configuration.md#when-the-shim-refuses-its-token-file).
+account, a link, or holding more than the token). Rerun the installer
+with `PSEUDOLIFE_MCP_TOKEN` set, or fix the file by hand
+([The token file](#the-token-file)); each reason's fix: [When the shim
+refuses its token file](configuration.md#when-the-shim-refuses-its-token-file).
 
 ## What latency to expect
 
@@ -14281,7 +14160,7 @@ The daemon host does not have to be your workstation. Plan for:
 
 - **Disk:** allow for the daemon image, its models, Postgres, and growing
   bank volumes. See [image and model sizes](../../README.md#install--containerized-any-os)
-  for the Rust and Python daemon footprints and the optional extractor image.
+  for the daemon's footprint and the optional extractor image.
 - **Memory:** the reference deployment caps the daemon container at 6 GiB
   (`PSEUDOLIFE_DAEMON_MEM_LIMIT`).
 - **Extractor:** dreams need an extractor the daemon host can reach: the
@@ -14320,6 +14199,11 @@ flowchart TD
     H --> D
     H -. changed credentials or connection .-> F
 ```
+
+The forms this guide gives for the Python client apply only to a machine
+still on that retired client, usually one whose tunnel autostart keeps it
+there ([Autostart and private storage](#autostart-and-private-storage));
+every other machine runs the native client.
 
 **With the native client**, `tunnel setup` can save a profile using an
 explicit `--daemon-url` and owner-only `--token-file` after `--accept-access`
@@ -14532,13 +14416,12 @@ daemon principal, including its other sessions; it does not change authenticatio
 permissions or create a dedicated principal. Each tools/list request rechecks full
 discovery and restores it when needed, then reports an error if it cannot do so.
 
-With the Python client, `pseudolife-mcp update` (and `ops/update_clients.py`
-from a checkout) refreshes
+With the Python client, `pseudolife-mcp update` refreshes
 running saved tunnels after it installs the new shim runtime, by running
 `tunnel update` through the installed launcher. A refresh freezes the bridge and
 packages of the process that runs it, so this moves running tunnels onto the
 release just installed and never onto a checkout's code. Without an installed
-launcher (pip or lite installs) the step is skipped and names
+launcher (a pip install) the step is skipped and names
 `pseudolife-mcp tunnel update`; when the shim step fails it is skipped and names
 the launcher command to run once the shim is fixed. The refresh runs without
 `PYTHON*` environment variables, so an exported `PYTHONPATH` cannot reach the

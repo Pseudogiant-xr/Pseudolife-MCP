@@ -13,7 +13,7 @@ Alongside the associative store (a flat similarity-ranked pool since
 store is similarity-ranked, the cortex is **identity-not-similarity,
 supersession-not-decay, currency-not-frequency** — one *current* value per
 `(entity, attribute)` slot (or a member set, for [set-valued
-slots](#set-valued-slots)), retrievable out of the context window.
+slots](#set-valued-slots-schema-v26)), retrievable out of the context window.
 
 - **Single-writer capture.** The LLM **dream** pass (the extractor sidecar)
   is the sole *automatic* writer of canonical facts, plus deliberate
@@ -219,8 +219,7 @@ replace-all behavior. Missing, ambiguous, already-superseded or unavailable
 targets return `new_memory_stored: false` with `reason`, `error` and
 `target_errors`; none of the selected entries change on target-validation
 failure. Search again and resubmit IDs. Success results include
-`superseded_ids`, which is empty in file mode: file-mode entries have no
-durable row ID and therefore require unique exact text.
+`superseded_ids`.
 
 Whole-selection validation does not provide transactional rollback for later
 encoding or storage failures. Operational failure recovery remains a separate
@@ -626,12 +625,10 @@ row records who, why, and the verbatim record. The undo is
 src="entity|attribute")` — restoring from the retired row while it still
 exists, or from the audit snapshot once compaction has purged it; a bare
 entity in `src` (no `|attribute`) restores every retired aspect of that
-entity. `POST /api/world/restore` is deprecated; use the
-`memory_graph_review(action="restore_slot", store="world", src=...)`
-action above instead. `GET /api/curation/retired` is also deprecated
-(no replacement; no caller). Both are for removal in a later release under
-[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23).
-Python handlers remain unchanged; Rust keeps its declared `501` responses.
+entity. `POST /api/world/restore` and `GET /api/curation/retired` are retired
+under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the
+daemon answers both with `501`. Use the `restore_slot` action above; the
+listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 > The world cortex here is populated **manually** via `memory_world_set`.
@@ -707,7 +704,7 @@ removed or retargeted during an extended outage, their state may no longer
 prove the commit outcome: the service remains blocked for operator recovery
 instead of claiming a successful retry. This protocol does not repair
 historical losses or recover prior unsaved changes. It assumes the existing
-single-daemon writer. File-mode synthesis still returns `skipped: no-storage`.
+single-daemon writer.
 
 **Lessons keep their sources, and only a forget retires them (2026-10-01).**
 Synthesis records where each lesson came from. Its `provenance` lists the
@@ -757,12 +754,10 @@ row records who, why, and the verbatim record. The undo is
 src="entity|attribute")` — restoring from the retired row while it still
 exists, or from the audit snapshot once compaction has purged it; a bare
 entity in `src` (no `|attribute`) restores every retired aspect of that
-entity. `POST /api/lessons/restore` is deprecated; use the
-`memory_graph_review(action="restore_slot", store="lesson", src=...)`
-action above instead. `GET /api/curation/retired` is also deprecated
-(no replacement; no caller). Both are for removal in a later release under
-[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23).
-Python handlers remain unchanged; Rust keeps its declared `501` responses.
+entity. `POST /api/lessons/restore` and `GET /api/curation/retired` are retired
+under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the
+daemon answers both with `501`. Use the `restore_slot` action above; the
+listing had no caller and has no replacement.
 Only `scope="memory"` and `scope="fact"` still hard-delete.
 
 `used_ids` is a second, unrelated payload riding the same call: the ids of
@@ -1014,7 +1009,7 @@ fields plus one sentence saying what happened and what to do:
   memory system itself; rephrase as the fact), `below_surprise_threshold`
   (a near-duplicate; no need to retry), `rejected`.
 - `memory_get` / `memory_reinforce`: `faded: true` (a wrong id, a forgotten
-  or evicted entry, or a file-mode bank).
+  or evicted entry).
 - `memory_set_add` / `memory_set_remove`: `member_invalid`,
   `member_capped`, `member_not_found`, `member_remove_refused`.
 - `memory_graph_review`: `bad_pair`, `bad_store`, `not_pending`,

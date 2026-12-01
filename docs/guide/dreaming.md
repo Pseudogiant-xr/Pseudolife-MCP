@@ -10,7 +10,7 @@ A **dream** distils the recent associative stream (MIRAS) into canonical
 cortex facts: pull unconsolidated memories → extract
 `(entity, attribute, value)` claims (a claim may also carry
 `op: "add"|"remove"` to target a [set-valued
-slot](memory-model.md#set-valued-slots) — solicited by the shipped prompt
+slot](memory-model.md#set-valued-slots-schema-v26) — solicited by the shipped prompt
 since 2026-08-01, paired with a counts-are-never-members rule; see the
 [memory model](memory-model.md#dream-extraction) for the measurement
 story) → `memory_fact_set` → acknowledge the exact input entries.
@@ -42,9 +42,8 @@ it re-persists what it can, excludes what it cannot, and reports
 
 PostgreSQL schema v38 classifies old entries once using the previous cursor
 and the configured source eligibility. Entries excluded by that policy stay
-pending so a later policy change can include them. File mode persists entry
-identities and acknowledgement in the same format-v7 checkpoint. This
-migration preserves the old boundary; it does not recover entries already
+pending so a later policy change can include them. This migration
+preserves the old boundary; it does not recover entries already
 skipped before migration. Logical imports create a new bank token identity;
 old source-bank tokens cannot commit against the imported bank.
 If a file import fails validation before writing any imported content,
@@ -340,9 +339,7 @@ E2B QAT** instead (also ladder-verified) — see the `MODEL_URL` and
 `MODEL_SHA256` build-args in `ops/Dockerfile.extractor` (the build checks the
 GGUF against that hash, so a different model needs both), or mount any GGUF over `/models/extractor.gguf`
 via a machine-local `ops/docker-compose.override.yml` (gitignored; example
-in the compose file). If you run the daemon *outside* Docker (embedded
-stdio mode), the `$env:` variables above apply directly and `localhost`
-URLs work as-is. A local or LAN model keeps all memory text on your
+in the compose file). A local or LAN model keeps all memory text on your
 network; the same env triple pointed at a hosted endpoint does not.
 
 ## Extractor modes and dreamer models
@@ -517,10 +514,7 @@ steps:
      loop on a Docker-tier Debian 13 host with no checkout `.venv`
      (2026-09-29). On every platform both autostart scripts ask
      `ops/shim_python.py` for one — the checkout's `.venv`, then pipx's
-     `pseudolife-mcp` venv (the installer's shim install; not on Windows,
-     where `ops/install.ps1` treats anything running from that venv as a
-     session holding the MCP shim and would refuse every later shim
-     upgrade), then a venv the
+     `pseudolife-mcp` venv (not on Windows), then a venv the
      helper made on an earlier run (`~/.pseudolife-mcp/shim-venv`), then a
      `python3` or `python` on PATH that imports the package, else a venv it creates
      there from the checkout (torch from PyTorch's CPU wheel index; the
@@ -683,8 +677,8 @@ ticks.
 
 `idle` is time since the newest band entry, not since the last request — a
 session that only *reads* stays quiescent. Polled every
-`sweep_interval_seconds` (600s). It runs **only in the
-daemon** — the embedded stdio mode never sweeps. There is **no turn-based
+`sweep_interval_seconds` (600s). It runs in the daemon. There is **no
+turn-based
 trigger** (the cortex does not "dream every N turns"), by design:
 consolidating mid-session would distil half-formed, still-changing state
 into canonical facts and burn the CPU extractor during your foreground
@@ -745,8 +739,8 @@ stall record and reports it:
   or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
   `all_proxy`), is never judged. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
-  remove the fallback, or start the extractor it names. The Python daemon
-  also logs it once at startup and once when a dream first skips it.
+  remove the fallback, or start the extractor it names. The daemon also
+  logs it once, the first time a dream skips it.
 - **Where it shows.** `memory_dream(action="status")` carries `stall` (null
   while dreams are served) and `last_stall`; `/health` reports
   `extractor: "stalled"` with a `stall` sub-object while `status` stays
@@ -1219,18 +1213,9 @@ are `merge`, `link`, `junk`, `curation` and `candidate`, with a total limit of
 1–100. It queues work without changing automation modes or immediately calling
 a model.
 
-`GET /api/graph/proposal-evidence` is deprecated (no replacement; no caller).
-Deprecated under [D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23), for removal in a later release. Python handlers remain unchanged; Rust keeps its declared `501` responses.
-The following describes the retained Python handler, not a new integration path:
-page through a merge queue with
-`GET /api/graph/proposal-evidence?offset=0&limit=25` (limit 1–100). Each item
-is the evidence pack the merge judge itself reads: per-side display, degree,
-scopes and snippets at the judge's snippet cap, `low_differential`, the
-`judge`/`judge2` opinions, and a `group` computed over the whole queue, so
-rows sharing an entity stay one decision across pages. The response carries
-`total` and `next_offset` (`null` on the last page). Offsets shift as rows
-are settled or new proposals are filed, so read the queue first and settle
-it afterwards.
+`GET /api/graph/proposal-evidence` is retired under
+[D9 / Proposal A / B2r](../../rust/CUTOVER.md) (2026-10-23): the daemon
+answers it with `501`. It had no caller and has no replacement.
 
 New automatic rejections and pair dismissals also retain the evidence and policy
 behind the decision. A bounded sweep can reopen them when those inputs change;
@@ -1431,7 +1416,7 @@ Pass the selected member IDs rather than copying their text. All targets
 must resolve before any changes; a missing, retired or ambiguous target
 returns a no-op with diagnostics so the caller can reload the candidates.
 Legacy `replaces=[...]` requires unique exact text and does not fall back to
-similarity. File-mode entries have no row IDs and use that exact-text form.
+similarity.
 
 The clustering is deterministic greedy: highest-relevance entry seeds
 the cluster, any unclustered candidate whose cosine with the seed
