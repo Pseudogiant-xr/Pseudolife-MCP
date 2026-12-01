@@ -87,7 +87,7 @@ pub enum Cause {
 const REPLACE: &str = "replace the link with a folder you own and move what it led to there";
 
 /// `path` quoted for a POSIX shell: in single quotes, each `'` written `'\''`.
-fn shell_quoted(path: &Path) -> String {
+pub(crate) fn shell_quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
