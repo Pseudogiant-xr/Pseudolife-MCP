@@ -275,7 +275,9 @@ fn every_other_daemon_host_passes_the_architecture_check() {
         }
     }
     assert_eq!(release::unsupported_daemon_host("linux", "x86_64"), None);
-    assert!(release::unsupported_daemon_host("linux", "arm64").is_some());
+    // The architecture shown is the one detected.
+    assert!(release::unsupported_daemon_host("linux", "arm64")
+        .is_some_and(|text| text.contains("this host's Docker engine is Linux arm64.")));
     assert_eq!(release::unsupported_daemon_host("macos", "aarch64"), None);
     assert_eq!(release::unsupported_daemon_host("windows", "aarch64"), None);
     assert!(release::unsupported_daemon_host("linux", "aarch64").is_some());

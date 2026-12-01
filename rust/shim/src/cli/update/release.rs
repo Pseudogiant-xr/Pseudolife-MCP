@@ -2625,7 +2625,7 @@ pub(super) const DEFAULT_ENGINE: &str = "rust";
 /// machine's client alone (`--clients-only`) never reaches this check.
 pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
     (os == "linux" && matches!(arch, "aarch64" | "arm64")).then(|| {
-        "this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux aarch64. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed".to_owned()
+        format!("this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux {arch}. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed")
     })
 }
 
