@@ -72,9 +72,10 @@ each exists because it was violated at least once.
      nothing.
    - A change under `plugin/` or to the shim needs the client step, since a
      daemon deploy never touches them: checkout mode moves clients only with
-     `-All` / `--all` and refuses `--clients-only` (then run `python
-     ops/update_clients.py`); new sessions start on them, running ones are
-     untouched.
+     `-All` / `--all` and refuses `--clients-only` (`pseudolife-mcp update
+     --clients-only` installs the newest release's clients alone, so an
+     unreleased plugin or shim change takes `-All` / `--all`); new sessions
+     start on them, running ones are untouched.
 7. **After deploy, verify live**, not just `/health`: exercise the changed
    path through the daemon (an MCP call, a psql check of new DDL).
 8. **A change is not released until install and update do its setup**
@@ -505,8 +506,8 @@ prove are yours.
 ## Release / publish procedure
 
 Invoke the `release-procedure` skill for any release, version cut or
-publish (GitHub release, PyPI, MCP registry, GHCR, plugin marketplace); do
-not release from memory of it.
+publish (GitHub release, GHCR, plugin marketplace; PyPI and the MCP registry
+stay frozen at 0.27.0); do not release from memory of it.
 
 ## Repo hygiene — no PII, ever (public repo)
 
