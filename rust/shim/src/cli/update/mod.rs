@@ -1446,5 +1446,15 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
     }
 }
 
+/// Whether `text` tells its reader to run the Python engine: an `--engine
+/// python` step other than the shadow removal (`--engine python --shadow`),
+/// which still runs, since a current checkout no longer builds the Python
+/// daemon (issue #2100).
+#[cfg(test)]
+pub(crate) fn names_retired_python_step(text: &str) -> bool {
+    text.match_indices("--engine python")
+        .any(|(at, found)| !text[at + found.len()..].starts_with(" --shadow"))
+}
+
 #[cfg(test)]
 mod tests;
