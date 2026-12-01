@@ -1,6 +1,6 @@
 """CLI-PAIRING (pair): ``pseudolife-mcp pair`` (pair_cli.py).
 
-Canonical argv (the producers: ``ops/install.sh`` / ``ops/install.ps1``'s
+Canonical argv (the producers: ``ops/install-native.sh`` / ``ops/install-native.ps1``'s
 client-only pair, ``docs/guide/remote-bank.md``, the agent-isolation guide):
 ``pair <url> <code>`` and ``pair <url> --read-code --token-file P --json``.
 

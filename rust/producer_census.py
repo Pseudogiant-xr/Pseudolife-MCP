@@ -681,7 +681,9 @@ def scan_files(root: Path, paths: list[str]) -> list[dict]:
             calls.extend(http_mentions(text, path))
             calls.extend(cli_calls(text, path))
             calls.extend(module_cli_calls(text, path))
-            if path in {"ops/install.sh", "ops/install.ps1"}:
+            # ops/install.sh / .ps1 only dispatch to the native installers,
+            # which carry the installers' CLI calls.
+            if path in {"ops/install.sh", "ops/install.ps1", "ops/install-native.sh", "ops/install-native.ps1"}:
                 calls.extend(installer_cli_calls(text, path))
             if path.endswith(".py"):
                 calls.extend(python_calls(text, path))
