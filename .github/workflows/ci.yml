@@ -762,6 +762,7 @@ jobs:
           tests/test_scheduled_task_lock.py
           tests/test_installer_reruns_native.py
           tests/test_installer_engine_native.py
+          tests/test_installer_retired_daemon.py
           tests/test_installer_py_launcher_ps_native.py
           tests/test_installer_unattended_native.py
           tests/test_installer_client_update_schedule.py
@@ -957,7 +958,7 @@ jobs:
         # listing on macOS.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the

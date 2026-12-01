@@ -195,8 +195,9 @@ def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tm
     ('{"status": "OK", "version": "0.22.1"}', 200),           # update compares case-sensitively
     ('"starting"', 200),
     ('{"status": "ok", "version": "0.22.1"}', 503),           # update requires a 2xx answer
-    ('{"status": "degraded", "db": {"status": "ok"}}', 200),  # only the top-level status counts
-], ids=["degraded-503", "error-500", "degraded-200", "upper-ok", "not-an-object", "ok-body-503", "nested-ok"])
+    ('{"status": "degraded", "version": "0.22.1", "db": {"status": "ok"}}', 200),  # only the top-level status counts
+    ('{"status": ["ok"], "version": "0.22.1"}', 200),        # a status that is not a string
+], ids=["degraded-503", "error-500", "degraded-200", "upper-ok", "not-an-object", "ok-body-503", "nested-ok", "status-not-a-string"])
 def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_path, shell, health, code):
     # pseudolife-mcp update moves a Python daemon only once /health reports
     # status ok, so any other answer, a 503 included, is neither "not

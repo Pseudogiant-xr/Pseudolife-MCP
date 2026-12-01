@@ -1821,7 +1821,9 @@ if [ -z "$CLIENT_ONLY" ]; then
             # status ok, which pseudolife-mcp update needs before it moves the
             # daemon): the approved refusal. Any other answer, a 503 included
             # (so no -f): it runs but update cannot move it until it is healthy.
-            if ! retired_health="$(curl -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
+            # -q first: a user's .curlrc (include, say) must not change what
+            # the probe reads.
+            if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
                 echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi
