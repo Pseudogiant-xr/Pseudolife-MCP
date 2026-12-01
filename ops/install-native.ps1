@@ -1678,13 +1678,47 @@ function Write-RetiredPythonRefusal {
     # A running Python daemon (approved text, 1 December 2026).
     [Console]::Error.WriteLine("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
 }
+function Invoke-RetiredBankCheck {
+    # A bank volume no daemon runs: refused, unless it is this installer's own
+    # unfinished first install. -ccontains, as sh's grep -Fx: volume names
+    # are case-sensitive.
+    $retiredVolumes = @(Invoke-NativeHelper volume-names --repo $repo --env-file $envFile)
+    if ($LASTEXITCODE -ne 0 -or $retiredVolumes.Count -ne 2) { throw "Could not resolve Docker volumes; check ops/.env with ops/preflight-native.ps1 and rerun." }
+    $retiredBank = "$($retiredVolumes[0])"
+    $retiredExisting = @(docker volume ls --format '{{.Name}}')
+    if ($LASTEXITCODE -ne 0) { throw "Could not list Docker volumes; check docker info and rerun." }
+    if ($retiredBank -and ($retiredExisting -ccontains $retiredBank) -and -not (Test-InstallerMadeVolume $retiredBank)) {
+        Write-RetiredBankRefusal $retiredBank
+        exit 1
+    }
+}
+function Test-RetiredContainer {
+    # $true when the daemon container exists, $false when docker says there
+    # is none; any other failure refuses, as the engine helper does.
+    # Continue: before 7.2 redirected native stderr is an error under Stop.
+    $ErrorActionPreference = 'Continue'
+    $said = docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1
+    if ($LASTEXITCODE -eq 0) { return $true }
+    if ("$said" -match '(?i)no such') { return $false }
+    [Console]::Error.WriteLine("Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started.")
+    exit 1
+}
 function Write-RetiredBankRefusal([string]$Bank) {
     [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
 }
+$script:retiredStalePython = $false
 if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
-    if ($retiredEngine -eq 'python') {
+    if ($retiredEngine -eq 'python' -and -not (Test-RetiredContainer)) {
+        # Only a Python record is left (docker compose down, or the container
+        # removed): no daemon to move. A bank no daemon runs is refused as
+        # below; without one this installs as a fresh host does, and the
+        # install's engine accept writes the Rust record that supersedes the
+        # stale one.
+        Invoke-RetiredBankCheck
+        $script:retiredStalePython = $true
+    } elseif ($retiredEngine -eq 'python') {
         # No answer: stopped. A healthy answer (HTTP 2xx and status ok, which
         # pseudolife-mcp update needs before it moves the daemon): the
         # approved refusal. Any other answer, a 503 included (so
@@ -1710,15 +1744,7 @@ if (-not $ClientOnly) {
         Write-RetiredPythonRefusal
         exit 1
     } elseif ($retiredEngine -eq 'none') {
-        $retiredVolumes = @(Invoke-NativeHelper volume-names --repo $repo --env-file $envFile)
-        if ($LASTEXITCODE -ne 0 -or $retiredVolumes.Count -ne 2) { throw "Could not resolve Docker volumes; check ops/.env with ops/preflight-native.ps1 and rerun." }
-        $retiredBank = "$($retiredVolumes[0])"
-        $retiredExisting = @(docker volume ls --format '{{.Name}}')
-        if ($LASTEXITCODE -ne 0) { throw "Could not list Docker volumes; check docker info and rerun." }
-        if ($retiredBank -and ($retiredExisting -contains $retiredBank) -and -not (Test-InstallerMadeVolume $retiredBank)) {
-            Write-RetiredBankRefusal $retiredBank
-            exit 1
-        }
+        Invoke-RetiredBankCheck
     }
 }
 # <<< retired daemon <<<
@@ -1941,6 +1967,9 @@ $engineFiles = @()
 if (-not $ClientOnly) {
     $installedEngine = "$(Invoke-EngineHelper detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # A stale Python record with no container (the retired daemon block) is a
+    # host with no daemon.
+    if ($installedEngine -eq 'python' -and $script:retiredStalePython) { $installedEngine = 'none' }
     if ($installedEngine -eq 'none') {
         # An existing bank reaches Rust only through update, which checks its
         # schema and counters first, and that needs its daemon running.

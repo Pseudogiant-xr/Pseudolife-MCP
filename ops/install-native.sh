@@ -1813,36 +1813,60 @@ retired_python_refusal() {  # a running Python daemon (approved text, 1 December
 retired_bank_refusal() {  # $1 = the bank volume
     echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
 }
+retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is this installer's own unfinished first install
+    retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1
+    retired_bank="$(printf '%s\n' "$retired_volumes" | sed -n '1p')"
+    [ -n "$retired_bank" ] || return 0
+    if ! retired_listed="$(docker volume ls --format '{{.Name}}')"; then
+        echo "Could not list Docker volumes; check docker info and rerun." >&2
+        exit 1
+    fi
+    # A here-string, not a pipe: grep -q leaving early must not fail the list under pipefail.
+    if grep -Fxq -- "$retired_bank" <<< "$retired_listed" && ! installer_made_volume "$retired_bank"; then
+        retired_bank_refusal "$retired_bank"
+        exit 1
+    fi
+}
+retired_has_container() {  # status 0 when the daemon container exists, 1 when docker says there is none
+    retired_inspect="$(docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1)" && return 0
+    case "$retired_inspect" in *"No such"*|*"no such"*) return 1 ;; esac
+    echo "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started." >&2
+    exit 1
+}
+RETIRED_STALE_PYTHON=""
 if [ -z "$CLIENT_ONLY" ]; then
     retired_engine="$(native_helper engine detect --repo "$repo")" || exit 1
     case "$retired_engine" in
         python)
-            # No answer: stopped. A healthy answer (HTTP 2xx and a top-level
-            # status ok, which pseudolife-mcp update needs before it moves the
-            # daemon): the approved refusal. Any other answer, a 503 included
-            # (so no -f): it runs but update cannot move it until it is healthy.
-            # -q first: a user's .curlrc (include, say) must not change what
-            # the probe reads.
-            if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
-                echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
-                exit 1
-            fi
-            retired_code="${retired_health##*$'\n'}"
-            retired_status="$(native_helper json-field status <<< "${retired_health%$'\n'*}" 2>/dev/null)" || retired_status=""
-            if [[ ! $retired_code =~ ^2[0-9][0-9]$ ]] || [ "$retired_status" != ok ]; then
-                echo "This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
-                exit 1
-            fi
-            retired_python_refusal
-            exit 1 ;;
-        none)
-            retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1
-            retired_bank="$(printf '%s\n' "$retired_volumes" | sed -n '1p')"
-            if [ -n "$retired_bank" ] && docker volume ls --format '{{.Name}}' | grep -Fxq -- "$retired_bank" &&
-                    ! installer_made_volume "$retired_bank"; then
-                retired_bank_refusal "$retired_bank"
+            if ! retired_has_container; then
+                # Only a Python record is left (docker compose down, or the
+                # container removed): no daemon to move. A bank no daemon runs
+                # is refused as below; without one this installs as a fresh
+                # host does, and the install's engine accept writes the Rust
+                # record that supersedes the stale one.
+                retired_bank_check
+                RETIRED_STALE_PYTHON=1
+            else
+                # No answer: stopped. A healthy answer (HTTP 2xx and a top-level
+                # status ok, which pseudolife-mcp update needs before it moves the
+                # daemon): the approved refusal. Any other answer, a 503 included
+                # (so no -f): it runs but update cannot move it until it is healthy.
+                # -q first: a user's .curlrc (include, say) must not change what
+                # the probe reads.
+                if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
+                    echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+                    exit 1
+                fi
+                retired_code="${retired_health##*$'\n'}"
+                retired_status="$(native_helper json-field status <<< "${retired_health%$'\n'*}" 2>/dev/null)" || retired_status=""
+                if [[ ! $retired_code =~ ^2[0-9][0-9]$ ]] || [ "$retired_status" != ok ]; then
+                    echo "This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+                    exit 1
+                fi
+                retired_python_refusal
                 exit 1
             fi ;;
+        none) retired_bank_check ;;
     esac
 fi
 # <<< retired daemon <<<
@@ -2085,6 +2109,9 @@ COMPOSE_ENGINE=""
 engine_files=()
 if [ -z "$CLIENT_ONLY" ]; then
     INSTALLED_ENGINE="$(engine_helper detect --repo "$repo")" || exit 1
+    # A stale Python record with no container (the retired daemon block) is a
+    # host with no daemon.
+    if [ "$INSTALLED_ENGINE" = python ] && [ -n "$RETIRED_STALE_PYTHON" ]; then INSTALLED_ENGINE=none; fi
     case "$INSTALLED_ENGINE" in
         none)
             # An existing bank reaches Rust only through update, which checks

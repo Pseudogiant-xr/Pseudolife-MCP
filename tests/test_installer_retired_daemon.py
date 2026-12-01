@@ -79,9 +79,21 @@ LABELLED = '{"org.pseudolife.created-by":"installer"}'
 HEALTHY = '{"status": "ok", "version": "0.22.1", "auth": true}'
 
 
+CONTAINER_SH = {
+    "present": 'printf "/pseudolife-mcp-daemon\\n"',
+    "absent": 'echo "Error: No such container: pseudolife-mcp-daemon" >&2; return 1',
+    "error": 'echo "Cannot connect to the Docker daemon" >&2; return 1',
+}
+CONTAINER_PS = {
+    "present": "return '/pseudolife-mcp-daemon'",
+    "absent": "$global:LASTEXITCODE = 1; return 'Error response from daemon: No such container: pseudolife-mcp-daemon'",
+    "error": "$global:LASTEXITCODE = 1; return 'error during connect: the docker daemon is not running'",
+}
+
+
 def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
             volumes: str = "", client_only: str = "", labels: str = "null",
-            code: int = 200) -> subprocess.CompletedProcess:
+            code: int = 200, container: str = "present", volume_ls_fails: bool = False) -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     script = "\n".join([
         "set -euo pipefail",
@@ -94,7 +106,9 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f'"engine detect") echo {detect} ;; "volume-names "*) printf "%s\\n" {BANK} pseudolife-mcp-state ;; '
         f'"json-field status") "{PYTHON}" -I -c {JSON_FIELD} ;; esac; }}',
         'docker() { printf "docker|%s\\n" "$*" >>"$CALLS"; case "$1 ${2:-}" in '
-        f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; '
+        f'"container inspect") {CONTAINER_SH[container]} ;; '
+        + ('"volume ls") return 1 ;; ' if volume_ls_fails else f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; ')
+        + ''
         f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
          f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; "
@@ -113,7 +127,7 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
 
 def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
             volumes: str = "", client_only: bool = False, labels: str = "null",
-            code: int = 200) -> subprocess.CompletedProcess:
+            code: int = 200, container: str = "present", volume_ls_fails: bool = False) -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     health_fn = ("function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; throw 'refused' }"
                  if health is None else
@@ -134,7 +148,9 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f" if ($args[0] -eq 'engine') {{ return '{detect}' }};"
         f" if ($args[0] -eq 'volume-names') {{ return @('{BANK}', 'pseudolife-mcp-state') }} }}",
         "function docker { Add-Content -LiteralPath $env:CALLS -Value ('docker|' + (@($args) -join ' '));"
-        f" $global:LASTEXITCODE = 0; if ($args[1] -eq 'inspect') {{ return '{labels}' }}; return @({vols}) }}",
+        f" $global:LASTEXITCODE = 0; if ($args[0] -eq 'container') {{ {CONTAINER_PS[container]} }};"
+        f" if ($args[1] -eq 'inspect') {{ return '{labels}' }};"
+        + (" $global:LASTEXITCODE = 1; return @() }" if volume_ls_fails else f" return @({vols}) }}"),
         health_fn,
         body,
         "Write-Output 'PASSED'",
@@ -174,7 +190,7 @@ def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [RUNNING]
-    assert not [c for c in _calls(tmp_path) if c.startswith("docker|")]
+    assert not [c for c in _calls(tmp_path) if c.startswith("docker|") and "container inspect" not in c]
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -186,7 +202,7 @@ def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tm
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [STOPPED]
-    assert not [c for c in _calls(tmp_path) if c.startswith("docker|") and "volume ls" not in c]
+    assert not [c for c in _calls(tmp_path) if c.startswith("docker|") and "volume ls" not in c and "container inspect" not in c]
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -208,7 +224,7 @@ def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [UNHEALTHY]
-    assert not [c for c in _calls(tmp_path) if c.startswith("docker|")]
+    assert not [c for c in _calls(tmp_path) if c.startswith("docker|") and "container inspect" not in c]
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -217,7 +233,7 @@ def test_a_bank_no_daemon_runs_is_refused_before_anything_changes(tmp_path, shel
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
-    assert [c for c in _calls(tmp_path) if c.startswith("docker|")] == [
+    assert [c for c in _calls(tmp_path) if c.startswith("docker|") and "container inspect" not in c] == [
         "docker|volume ls --format {{.Name}}", "docker|volume inspect --format {{json .Labels}} " + BANK]
 
 
@@ -415,3 +431,165 @@ def test_a_labelled_bank_with_a_recorded_deployment_is_refused(tmp_path, shell, 
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         assert "PASSED" in result.stdout
+
+
+# -- a Python record with no container (the conductor's review, 1 December 2026) --
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_python_record_with_no_container_and_no_bank_installs_as_a_fresh_host(tmp_path, shell):
+    # docker compose down, or a removed container, leaves only the record:
+    # there is no daemon to start or move, so no "docker start" for a
+    # container that does not exist.
+    flag = 'echo "STALE:$RETIRED_STALE_PYTHON"' if shell == "bash" else 'Write-Output "STALE:$script:retiredStalePython"'
+    if shell == "bash":
+        if BASH is None:
+            pytest.skip("needs a working bash")
+        result = _run_sh(tmp_path, _between(SH, *RETIRED_SH) + flag, detect="python", container="absent")
+    else:
+        if PWSH is None:
+            pytest.skip("needs PowerShell 7")
+        result = _run_ps(tmp_path, _between(PS, *RETIRED_PS) + flag, detect="python", container="absent")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "STALE:1" in result.stdout or "STALE:True" in result.stdout, result.stdout
+    assert "PASSED" in result.stdout
+    assert result.stderr.strip() == ""
+    assert not [c for c in _calls(tmp_path) if c.startswith("curl")]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("labels, refused", [("null", True), (LABELLED, False)], ids=["bank", "own-unfinished-bank"])
+def test_a_python_record_with_no_container_and_a_bank_gets_the_bank_refusal(tmp_path, shell, labels, refused):
+    result = _retired(shell, tmp_path, detect="python", container="absent", volumes=BANK, labels=labels)
+    if refused:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "PASSED" in result.stdout
+    assert not [c for c in _calls(tmp_path) if c.startswith("curl")]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_stopped_python_container_that_exists_still_gets_the_stopped_text(tmp_path, shell):
+    # The near miss: the container is there but does not answer.
+    result = _retired(shell, tmp_path, detect="python", container="present", volumes=BANK)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stderr.strip().splitlines() == [STOPPED]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_container_docker_cannot_inspect_is_refused_not_taken_for_absent(tmp_path, shell):
+    result = _retired(shell, tmp_path, detect="python", container="error", volumes=BANK)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stderr.strip().splitlines() == [
+        "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started."]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("detect", ["none", "python"])
+def test_a_volume_list_docker_cannot_give_is_refused_not_taken_for_no_bank(tmp_path, shell, detect):
+    # Fail closed, in both installers: an unreadable list is not an empty one.
+    result = _retired(shell, tmp_path, detect=detect, container="absent", volumes=BANK, volume_ls_fails=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Could not list Docker volumes; check docker info and rerun." in result.stderr
+    assert "PASSED" not in result.stdout
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_volume_named_in_another_case_is_not_the_bank(tmp_path, shell):
+    # Docker volume names are case-sensitive: sh's grep -Fx and PowerShell's
+    # -ccontains agree.
+    result = _retired(shell, tmp_path, detect="none", volumes=BANK.upper())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASSED" in result.stdout
+
+
+@needs_bash
+def test_sh_the_engine_stage_takes_a_stale_python_record_for_no_daemon(tmp_path):
+    stage = _between(SH, "# ── 4b. daemon engine", "# ── 4c. create volumes", inclusive=False)
+    stage = stage.replace(next(line for line in stage.splitlines() if line.startswith("engine_helper()")), "")
+    body = "\n".join([
+        _between(SH, *RETIRED_SH).split("if [ -z \"$CLIENT_ONLY\" ]", 1)[0],
+        'engine_helper() { case "$1" in detect) echo python ;; prepare) echo /f/e.yml ;; esac; }',
+        f"ENGINE=''\nRUST_BEARER=1\nTRANSPORT=shim\nPSEUDOLIFE_MCP_TOKEN=fixture\nBANK_EXISTED=''\nbank_vol={BANK}",
+        f"env_file='{(tmp_path / 'absent.env').as_posix()}'",
+        "RETIRED_STALE_PYTHON=1",
+        "get_env() { :; }",
+        stage,
+        'echo "RESULT:$COMPOSE_ENGINE:$INSTALLED_ENGINE"',
+    ])
+    result = _run_sh(tmp_path, body)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT:rust:none" in result.stdout
+
+
+@needs_pwsh
+def test_ps_the_engine_stage_takes_a_stale_python_record_for_no_daemon(tmp_path):
+    stage = _between(PS, "# -- 4b. daemon engine", "# -- 4c. create volumes", inclusive=False)
+    definition = stage[stage.index("function Invoke-EngineHelper"):stage.index("$installedEngine =")]
+    retired = _between(PS, *RETIRED_PS)
+    body = "\n".join([
+        retired[:retired.index("$script:retiredStalePython = $false")],
+        "function Invoke-EngineHelper { $global:LASTEXITCODE = 0;"
+        " if ($args[0] -eq 'detect') { return 'python' }; return '/f/e.yml' }",
+        "$Engine = ''\n$rustBearer = $true\n$Transport = 'shim'\n$env:PSEUDOLIFE_MCP_TOKEN = 'fixture'",
+        f"$envFile = '{tmp_path / 'absent.env'}'",
+        f"$bankExisted = $false\n$bankVol = '{BANK}'",
+        "$script:retiredStalePython = $true",
+        "function Get-EnvValue($name) { return $null }",
+        stage.replace(definition, ""),
+        'Write-Output "RESULT:$composeEngine:$installedEngine"',
+    ])
+    result = _run_ps(tmp_path, body)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT:rust:none" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the docker stand-in the native client runs is a shell script")
+@pytest.mark.parametrize("record", ["release-record", "checkout-record"])
+def test_the_real_client_reads_a_stale_python_record_and_the_installs_rust_record_supersedes_it(tmp_path, record):
+    # No stubbed detect: the native client's own engine detect, with no
+    # daemon container, answers python from a leftover record, the retired
+    # daemon block takes that for a host with no daemon, and the release
+    # record a successful install's engine accept writes makes detect answer
+    # rust afterwards, whichever record was left.
+    from tests.native_helper_standin import require_native_binary
+    import json
+    binary = require_native_binary()
+    data = tmp_path / "data"
+    (data / "update-engine").mkdir(parents=True)
+    repo = tmp_path / "repo"
+    (repo / "data" / "update-engine").mkdir(parents=True)
+    release = data / "update-engine" / "docker-compose.release-accepted.json"
+    python_accepted = repo / "data" / "update-engine" / "docker-compose.python-accepted.json"
+    if record == "release-record":
+        release.write_text(json.dumps({"services": {"pseudolife-daemon": {
+            "labels": {"org.pseudolife.engine": "python", "org.pseudolife.release": "0.22.1"}}}}))
+    else:
+        python_accepted.write_text("{}")
+    env_file = tmp_path / "ops.env"
+    env_file.write_text("")
+    docker = tmp_path / "docker-standin"
+    docker.write_text('#!/bin/sh\necho "Error: No such object: pseudolife-mcp-daemon" >&2\nexit 1\n')
+    docker.chmod(0o755)
+    env = {**os.environ, "PSEUDOLIFE_MCP_DATA_DIR": str(data), "PSEUDOLIFE_DOCKER": str(docker), "HOME": str(tmp_path)}
+
+    def detect() -> str:
+        ran = subprocess.run([str(binary), "installer", "engine", "detect", "--repo", str(repo)], capture_output=True,
+                             text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+        assert ran.returncode == 0, ran.stderr
+        return ran.stdout.strip()
+
+    assert detect() == "python"
+    body = (f"native_helper() {{ PSEUDOLIFE_MCP_DATA_DIR='{data}' PSEUDOLIFE_DOCKER='{docker}' '{binary}' installer \"$@\"; }}\n"
+            f"repo='{repo}'\nenv_file='{env_file}'\n" + _between(SH, *RETIRED_SH) + 'echo "STALE:$RETIRED_STALE_PYTHON"')
+    result = _run_sh(tmp_path, body, container="absent")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "STALE:1" in result.stdout and "PASSED" in result.stdout
+    # What engine accept writes at the end of the install (write_overlay).
+    os.utime(python_accepted if python_accepted.exists() else release, (1_000_000_000, 1_000_000_000))
+    release.write_text(json.dumps({"services": {"pseudolife-daemon": {
+        "image": "ghcr.io/example/pseudolife-daemon-rust:0.28.0",
+        "labels": {"org.pseudolife.engine": "rust", "org.pseudolife.release": "0.28.0",
+                   "org.pseudolife.activation": "1"}}}}))
+    assert detect() == "rust"
