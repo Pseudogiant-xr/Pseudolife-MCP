@@ -1675,8 +1675,8 @@ function Get-RetiredLeft {
     return "Nothing was changed."
 }
 function Write-RetiredPythonRefusal {
-    # A running Python daemon (approved text, 1 December 2026).
-    [Console]::Error.WriteLine("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
+    # A running Python daemon (approved text, 1 December 2026, with the maintainer's 0.26.0 and kept-download additions).
+    [Console]::Error.WriteLine("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)")
 }
 function Invoke-RetiredBankCheck {
     # A bank volume no daemon runs: refused, unless it is this installer's own
@@ -1704,7 +1704,7 @@ function Test-RetiredContainer {
     exit 1
 }
 function Write-RetiredBankRefusal([string]$Bank) {
-    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
 }
 $script:retiredStalePython = $false
 if (-not $ClientOnly) {

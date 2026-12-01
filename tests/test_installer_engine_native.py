@@ -28,7 +28,8 @@ RELEASE_LABEL = "org.pseudolife.release"
 CHECKOUT_LABEL = "org.pseudolife.checkout"
 RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with "
            "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; "
-           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
+           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs "
+           "pseudolife-mcp update --clients-only first), then rerun the installer. Nothing was changed.")
 
 
 # A bank volume with no daemon (installed none) is refused before the bearer

@@ -1807,11 +1807,11 @@ retired_left() {  # how a refusal here ends: the verified download stage 2 made 
         printf 'Nothing was changed.'
     fi
 }
-retired_python_refusal() {  # a running Python daemon (approved text, 1 December 2026)
-    echo "This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed." >&2
+retired_python_refusal() {  # a running Python daemon (approved text, 1 December 2026, with the maintainer's 0.26.0 and kept-download additions)
+    echo "This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
 }
 retired_bank_refusal() {  # $1 = the bank volume
-    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
 }
 retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is this installer's own unfinished first install
     retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1

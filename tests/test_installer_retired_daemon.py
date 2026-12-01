@@ -24,7 +24,8 @@ SH = "install-native.sh"
 PS = "install-native.ps1"
 RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with "
            "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; "
-           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
+           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs "
+           "pseudolife-mcp update --clients-only first), then rerun the installer. Nothing was changed.")
 MOVE = ("move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows "
         "$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer.")
 UNHEALTHY = ("This host's daemon is the retired Python daemon and it answers /health but does not report itself "
@@ -36,9 +37,8 @@ BANK = "pseudolife-mcp-bank-pg18"
 
 
 def bank_refusal(volume: str) -> str:
-    return (f"This host holds a bank (volume {volume}) but no daemon runs it, and the installer can no longer start "
-            "the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this "
-            "bank with its own compose file; if it is the retired Python daemon, " + MOVE + " Nothing was changed.")
+    return (f"This host holds a bank (volume {volume}) but no daemon runs it, and the installer cannot check or "
+            "move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, " + MOVE + " Nothing was changed.")
 
 
 def _text(script: str) -> str:
@@ -367,14 +367,17 @@ def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
 # -- stage 7 and the success record ----------------------------------------------
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-@pytest.mark.parametrize("case", ["stopped", "bank"])
+@pytest.mark.parametrize("case", ["running", "stopped", "bank"])
 def test_a_refusal_after_the_download_says_the_download_is_kept(tmp_path, shell, case):
     # Preflight staged the verified client before this block: like every
-    # other refusal after that, it says the download stays for a rerun.
+    # other refusal after that, it says the download stays for a rerun (the
+    # running text too, maintainer ruling 1 December 2026).
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     (downloads / "SHA256SUMS").write_text("x\n", encoding="utf-8")
-    kwargs = {"detect": "python"} if case == "stopped" else {"detect": "none", "volumes": BANK}
+    kwargs = {"running": {"detect": "python", "health": HEALTHY, "volumes": BANK},
+              "stopped": {"detect": "python"},
+              "bank": {"detect": "none", "volumes": BANK}}[case]
     if shell == "bash":
         if BASH is None:
             pytest.skip("needs a working bash")
@@ -387,7 +390,7 @@ def test_a_refusal_after_the_download_says_the_download_is_kept(tmp_path, shell,
         result = _run_ps(tmp_path, body, **kwargs)
     assert result.returncode == 1, result.stdout + result.stderr
     [line] = result.stderr.strip().splitlines()
-    expected = STOPPED if case == "stopped" else bank_refusal(BANK)
+    expected = {"running": RUNNING, "stopped": STOPPED, "bank": bank_refusal(BANK)}[case]
     shown = downloads.as_posix() if shell == "bash" else str(downloads)
     assert line == expected.replace(
         "Nothing was changed.",
