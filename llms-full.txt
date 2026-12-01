@@ -38,10 +38,11 @@ host whose Python daemon runs is refused before anything changes: move it
 to Rust first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`
 (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up
 the bank, moves it and checks it, then rerun the installer. One that
-answers `/health` without reporting itself healthy is refused the same way,
-naming its logs (`docker logs pseudolife-mcp-daemon`), because update moves
-only a healthy daemon. A host whose Python daemon is stopped, and a bank volume no daemon runs, are refused
-too, because the installer no longer starts the retired daemon that checks
+answers `/health` without reporting itself healthy (a 503 included) is
+refused too, told to restore its health first (`docker logs
+pseudolife-mcp-daemon` shows why), because update moves only a healthy
+daemon. A host whose Python daemon is stopped, and a bank volume no daemon
+runs, are refused too, because the installer no longer starts the retired daemon that checks
 and moves a bank: start that daemon with its own compose file, move a
 Python one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`, then
 rerun. A bank volume the installer itself created for an install that never

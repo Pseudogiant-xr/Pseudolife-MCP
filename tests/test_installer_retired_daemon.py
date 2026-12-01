@@ -73,7 +73,8 @@ HEALTHY = '{"status": "ok", "version": "0.22.1", "auth": true}'
 
 
 def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
-            volumes: str = "", client_only: str = "", labels: str = "null") -> subprocess.CompletedProcess:
+            volumes: str = "", client_only: str = "", labels: str = "null",
+            code: int = 200) -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     script = "\n".join([
         "set -euo pipefail",
@@ -88,7 +89,8 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; '
         f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
-         f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; printf '%s' '{health}'; }}"),
+         f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; "
+         f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; printf '%s' '{health}'; }}"),
         body,
         'echo "PASSED"',
     ])
@@ -99,11 +101,13 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
 
 
 def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
-            volumes: str = "", client_only: bool = False, labels: str = "null") -> subprocess.CompletedProcess:
+            volumes: str = "", client_only: bool = False, labels: str = "null",
+            code: int = 200) -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     health_fn = ("function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; throw 'refused' }"
                  if health is None else
                  "function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; "
+                 f"if ({code} -ge 400 -and $args -notcontains '-SkipHttpErrorCheck') {{ throw 'HTTP {code}' }}; "
                  f"return ('{health}' | ConvertFrom-Json) }}")
     vols = ", ".join(f"'{v}'" for v in volumes.split(",") if v) or ""
     script = "\n".join([
@@ -150,7 +154,8 @@ def _retired(shell: str, tmp_path: Path, **kwargs) -> subprocess.CompletedProces
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-@pytest.mark.parametrize("health", [HEALTHY, '{"version":"0.22.1","status":"ok"}'], ids=["ok", "compact"])
+@pytest.mark.parametrize("health", [HEALTHY, '{"version":"0.22.1","status":"ok"}', '{"status": "ok"}'],
+                         ids=["ok", "compact", "no-version"])
 def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_path, shell, health):
     result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -172,14 +177,18 @@ def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tm
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-@pytest.mark.parametrize("health", ['{"status": "degraded", "version": "0.22.1"}', '{"status": "ok"}',
-                                    '{"status": "ok", "version": ""}', '"starting"'],
-                         ids=["not-ok", "no-version", "empty-version", "not-an-object"])
-def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_path, shell, health):
+@pytest.mark.parametrize("health, code", [
+    ('{"status": "degraded", "version": "0.22.1"}', 503),   # what the Python daemon sends when degraded
+    ('{"status": "error"}', 500),
+    ('{"status": "degraded", "version": "0.22.1"}', 200),
+    ('{"status": "OK", "version": "0.22.1"}', 200),           # update compares case-sensitively
+    ('"starting"', 200),
+], ids=["degraded-503", "error-500", "degraded-200", "upper-ok", "not-an-object"])
+def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_path, shell, health, code):
     # pseudolife-mcp update moves a Python daemon only once /health reports
-    # status ok and its version, so an answer without them (a 503 included)
-    # is neither "not running" nor ready to move.
-    result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
+    # status ok, so any other answer, a 503 included, is neither "not
+    # running" nor ready to move.
+    result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK, code=code)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [UNHEALTHY]
