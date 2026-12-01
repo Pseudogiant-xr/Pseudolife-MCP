@@ -496,6 +496,13 @@ fn cause(message: &str) -> &str {
         .trim_end_matches('.')
 }
 
+/// The warning when `choose --engine python` cannot record its choice.
+fn unrecorded_choice(error: &dyn std::fmt::Display) -> String {
+    format!(
+        "WARNING: could not record the Python engine choice ({error}). The Python daemon is retired, so pseudolife-mcp update moves this host to the Rust daemon whether or not the choice is recorded."
+    )
+}
+
 fn activation() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("operating system randomness");
@@ -524,7 +531,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
             repo.display().to_string()
         };
         return Err(refusal(format!(
-            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild. Update it with pseudolife-mcp update --checkout {repo}, or switch it back with pseudolife-mcp update --engine python --checkout {repo} and rerun the installer. Nothing was started."
+            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {repo}. Nothing was started."
         )));
     }
     let found = labels()?;
@@ -947,10 +954,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
             Err(error) => {
                 // The install itself succeeded; only a later update's default
                 // could still move the host.
-                let _ = writeln!(
-                    io::stderr().lock(),
-                    "WARNING: could not record the Python engine choice ({error}); a later pseudolife-mcp update may move this host to the Rust daemon unless it runs with --engine python."
-                );
+                let _ = writeln!(io::stderr().lock(), "{}", unrecorded_choice(&error));
                 "unrecorded".to_owned()
             }
         }]),
@@ -1350,5 +1354,35 @@ mod tests {
             refused.message
         );
         let _ = fs::remove_dir_all(&home);
+    }
+}
+
+/// Each refusal names a route a current checkout still runs (issue #2100).
+#[cfg(test)]
+mod retired_route_tests {
+    use super::*;
+    use crate::cli::update::names_retired_python_step;
+
+    #[test]
+    fn a_checkout_selected_daemon_is_sent_to_its_checkout_only() {
+        let repo = Path::new("fixture-repo");
+        let message = prepare(repo, "rust-checkout", false).unwrap_err().message;
+        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(
+            message.contains(&format!(
+                "pseudolife-mcp update --checkout {}",
+                repo.display()
+            )),
+            "{message}"
+        );
+        assert!(message.ends_with("Nothing was started."), "{message}");
+    }
+
+    #[test]
+    fn an_unrecorded_python_choice_names_no_python_update() {
+        let warning = unrecorded_choice(&"disk full");
+        assert!(warning.contains("(disk full)"), "{warning}");
+        assert!(!names_retired_python_step(&warning), "{warning}");
+        assert!(warning.contains("Rust daemon"), "{warning}");
     }
 }

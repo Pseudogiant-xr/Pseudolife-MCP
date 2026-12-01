@@ -8,6 +8,15 @@ use std::{
 
 pub(super) const PYTHON_IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-daemon";
 pub(crate) const RUST_IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust";
+/// The last release that publishes `PYTHON_IMAGE`: from 0.26.0 the release
+/// workflow builds and pushes only the Rust daemon (`.github/workflows/release.yml`;
+/// `docker manifest inspect` finds 0.25.1 and no 0.26.0 or 0.27.0, checked
+/// 2 December 2026).
+pub(super) const LAST_PYTHON_RELEASE: &str = "0.25.1";
+/// Whether `target` is a release that publishes no Python daemon image.
+fn after_python_images(target: &str) -> bool {
+    version_key(target) > version_key(LAST_PYTHON_RELEASE)
+}
 const IMPORT_VERSION: &str = "0.23.1";
 const IMPORT_SCHEMA: i64 = 59;
 const IMPORT_RECOVERY_LIMIT: usize = 256 * 1024;
@@ -1295,10 +1304,22 @@ impl Update {
     /// The way out for a Python daemon that runs without a bearer: adding
     /// one changes its bearer settings, which only the explicit handover
     /// does, and the clients registered without one need it too.
+    /// The handover keeps the Python daemon, so it names a release that
+    /// publishes the Python image: `target`, or the last one that does.
     fn bearer_handover_hint(&mut self, target: &str) {
         let url = &self.o.daemon_url;
+        let (tag, why) = if after_python_images(target) {
+            (
+                LAST_PYTHON_RELEASE,
+                format!(
+                    ", at {LAST_PYTHON_RELEASE}, the last release that publishes the Python image"
+                ),
+            )
+        } else {
+            (target, String::new())
+        };
         self.step(format!(
-            "this daemon runs without a bearer: set PSEUDOLIFE_MCP_TOKEN in the host env file, run pseudolife-mcp update --reinstall --daemon-only --allow-auth-change --env-file <that file> --tag {target} --daemon-url {url} (the bearer handover, on the Python daemon), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>"
+            "this daemon runs without a bearer: set PSEUDOLIFE_MCP_TOKEN in the host env file, run pseudolife-mcp update --reinstall --daemon-only --allow-auth-change --env-file <that file> --tag {tag} --daemon-url {url} (the bearer handover, on the Python daemon{why}), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>"
         ));
     }
     fn prepare_release(
@@ -1493,6 +1514,10 @@ impl Update {
             } else if choice == "rust" {
                 format!(
                     "restore registry access or select a published Rust daemon with --tag <version> (requested {target})"
+                )
+            } else if after_python_images(target) {
+                format!(
+                    "releases from 0.26.0 publish no Python daemon image; for the bearer handover on the Python daemon, name the last release that publishes it with --tag {LAST_PYTHON_RELEASE}"
                 )
             } else {
                 format!("verify that {target} publishes a Python daemon image and retry")
@@ -3242,6 +3267,52 @@ mod disk_review_tests {
         assert_eq!(
             storage_pg(false, || Ok("selected-pg".into())).unwrap(),
             Some("selected-pg".into())
+        );
+    }
+}
+
+/// The bearer handover keeps the Python daemon, whose image releases from
+/// 0.26.0 no longer publish (issue #2100).
+#[cfg(test)]
+mod retired_image_tests {
+    use super::*;
+
+    #[test]
+    fn the_bearer_handover_hint_names_a_release_that_publishes_the_python_image() {
+        let mut update = Update::new(Options::default());
+        update.bearer_handover_hint("0.27.0");
+        let hint = update.report.steps.last().unwrap().clone();
+        assert!(hint.contains("--allow-auth-change"), "{hint}");
+        assert!(hint.contains("--tag 0.25.1 "), "{hint}");
+        assert!(!hint.contains("0.27.0"), "{hint}");
+        // The near miss: a target that publishes the Python image is kept.
+        let mut update = Update::new(Options::default());
+        update.bearer_handover_hint("0.25.0");
+        let hint = update.report.steps.last().unwrap().clone();
+        assert!(hint.contains("--tag 0.25.0 "), "{hint}");
+    }
+
+    #[test]
+    fn a_failed_python_pull_names_the_last_python_release() {
+        let mut update = Update::new(Options::default());
+        update.command_probe = Some(|args| match args[0].as_str() {
+            "pull" => (1, "manifest unknown".into()),
+            _ => panic!("unexpected docker call {args:?}"),
+        });
+        let message = update
+            .pull_release_image(&format!("{PYTHON_IMAGE}:0.27.0"), "python", "0.27.0")
+            .unwrap_err()
+            .message;
+        assert!(message.contains("--tag 0.25.1"), "{message}");
+        assert!(!message.contains("verify that 0.27.0"), "{message}");
+        // The near miss: a release that published it keeps the old advice.
+        let message = update
+            .pull_release_image(&format!("{PYTHON_IMAGE}:0.25.0"), "python", "0.25.0")
+            .unwrap_err()
+            .message;
+        assert!(
+            message.contains("verify that 0.25.0 publishes a Python daemon image and retry"),
+            "{message}"
         );
     }
 }

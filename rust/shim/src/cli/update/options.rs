@@ -220,7 +220,7 @@ impl Options {
         }
         if self.shadow && (self.engine.is_none() || self.checkout.is_none()) {
             return Err(UpdateError::usage(
-                "--shadow requires --engine rust --checkout <repo> to start, or --engine python --checkout <repo> to remove; nothing was changed",
+                "--shadow needs an engine and a checkout: --engine rust --shadow --checkout <repo> starts a Rust shadow beside a Python daemon, and --engine python --shadow --checkout <repo> removes it, leaving the running daemon as it is; nothing was changed",
             ));
         }
         if self.engine.is_some() && self.unattended {
@@ -398,5 +398,33 @@ mod checkout_handover_tests {
         std::fs::write(valid.env_file.as_ref().unwrap(), "# undeclared\n").unwrap();
         assert!(valid.validate().is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod retired_route_tests {
+    use super::*;
+    use crate::cli::update::names_retired_python_step;
+
+    #[test]
+    fn a_bare_shadow_names_the_start_and_the_removal_that_run() {
+        let message = Options {
+            shadow: true,
+            ..Options::default()
+        }
+        .validate()
+        .unwrap_err()
+        .message;
+        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(
+            message.contains("--engine rust --shadow --checkout <repo>"),
+            "{message}"
+        );
+        // The removal still runs on a current checkout (engine::deploy hands
+        // it to shadow::remove before the retired Python build is refused).
+        assert!(
+            message.contains("--engine python --shadow --checkout <repo>"),
+            "{message}"
+        );
     }
 }

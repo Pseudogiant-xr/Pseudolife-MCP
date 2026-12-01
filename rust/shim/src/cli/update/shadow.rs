@@ -237,8 +237,10 @@ pub(super) fn start(
         ));
     }
     if running["Config"]["Labels"][engine::ENGINE_LABEL] == "rust" {
+        // The shadow compares the Rust daemon with a Python writer; the
+        // Python daemon is retired and a current checkout no longer builds it.
         return Err(UpdateError::usage(
-            "shadow mode needs the Python daemon; run update --engine python --checkout <repo> first",
+            "shadow mode runs a read-only Rust shadow beside a Python daemon, and this host already runs the Rust daemon, so there is nothing to shadow; nothing was changed",
         ));
     }
     let path = ops.join(".env");
@@ -876,5 +878,59 @@ mod cancellation_tests {
         while Instant::now() < deadline {
             std::thread::park_timeout(Duration::from_secs(1));
         }
+    }
+}
+
+#[cfg(test)]
+mod retired_route_tests {
+    use super::*;
+    use crate::cli::update::names_retired_python_step;
+
+    #[test]
+    fn a_rust_host_is_told_it_has_nothing_to_shadow() {
+        let repo = std::env::temp_dir().join(format!("pl-shadow-rust-{}", uuid::Uuid::new_v4()));
+        for path in [
+            "ops/docker-compose.rust-shadow.yml",
+            "ops/Dockerfile.daemon-rust",
+            "ops/sql/shadow_reader_role.sql",
+            "rust/daemon/src/config.rs",
+        ] {
+            let file = repo.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "PSEUDOLIFE_READ_ONLY\n").unwrap();
+        }
+        let mut update = Update::new(Options::default());
+        update.command_probe = Some(|args| panic!("the refusal ran docker: {args:?}"));
+        let tree = seams::Tree {
+            sha: "fixture".into(),
+            dirty: "false".into(),
+            lines: vec![],
+        };
+        let running = json!({"Config":{"Labels":{(engine::ENGINE_LABEL):"rust"}}});
+        let refused = start(
+            &mut update,
+            &repo,
+            &repo.join("ops"),
+            &[],
+            &Environment::new(),
+            &tree,
+            &json!({}),
+            &running,
+            "pg",
+            "user",
+            "db",
+            "token",
+            "0.27.0",
+            100,
+        )
+        .unwrap_err();
+        let _ = fs::remove_dir_all(&repo);
+        let message = refused.message;
+        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(
+            message.contains("already runs the Rust daemon"),
+            "{message}"
+        );
+        assert!(message.ends_with("nothing was changed"), "{message}");
     }
 }
