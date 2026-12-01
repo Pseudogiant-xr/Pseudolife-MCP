@@ -1646,12 +1646,18 @@ if ($ClientOnly) {
 # stopped, and a bank no daemon runs, are refused here, after preflight and
 # before anything on the host changes. pseudolife-mcp update moves a
 # running Python daemon to the Rust daemon.
-# A bank volume this installer created (stage 4c labels it) belongs to an
-# install that stopped before its daemon first ran: a rerun finishes it.
+# A bank volume this installer created (stage 4c labels it), with no
+# deployment recorded in ops/.env (the record follows the daemon's first
+# healthy start), belongs to an install that stopped before its daemon first
+# ran: a rerun finishes it. A recorded one has held a bank, and is refused.
 function Test-InstallerMadeVolume([string]$Volume) {
     $labels = docker volume inspect --format '{{json .Labels}}' $Volume 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $labels) { return $false }
-    try { return ((("$labels" | ConvertFrom-Json).'org.pseudolife.created-by') -ceq 'installer') } catch { return $false }
+    try { $made = ((("$labels" | ConvertFrom-Json).'org.pseudolife.created-by') -ceq 'installer') } catch { return $false }
+    if (-not $made) { return $false }
+    if ((Test-Path -LiteralPath $envFile) -and
+            (Select-String -LiteralPath $envFile -Pattern '^PSEUDOLIFE_INSTALL_IMAGES_HASH=.' -Quiet)) { return $false }
+    return $true
 }
 function Get-RetiredLeft {
     # How a refusal here ends: the verified download stage 2 made is kept, as Stop-NativeInstall says.
@@ -1666,7 +1672,7 @@ function Write-RetiredPythonRefusal {
     [Console]::Error.WriteLine("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
 }
 function Write-RetiredBankRefusal([string]$Bank) {
-    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. $(Get-RetiredLeft)")
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
 }
 if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
@@ -1678,7 +1684,7 @@ if (-not $ClientOnly) {
             if ($retiredHealth.status -eq 'ok') { $retiredVersion = "$($retiredHealth.version)" }
         } catch { $retiredVersion = $null }
         if (-not $retiredVersion) {
-            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. $(Get-RetiredLeft)")
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
         Write-RetiredPythonRefusal

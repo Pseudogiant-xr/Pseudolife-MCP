@@ -1790,10 +1790,13 @@ fi
 # stopped, and a bank no daemon runs, are refused here, after preflight and
 # before anything on the host changes. pseudolife-mcp update moves a
 # running Python daemon to the Rust daemon.
-# A bank volume this installer created (stage 4c labels it) belongs to an
-# install that stopped before its daemon first ran: a rerun finishes it.
-installer_made_volume() {  # $1 = volume; status 0 when it carries the installer's label
-    docker volume inspect --format '{{json .Labels}}' "$1" 2>/dev/null | grep -q '"org.pseudolife.created-by":"installer"'
+# A bank volume this installer created (stage 4c labels it), with no
+# deployment recorded in ops/.env (the record follows the daemon's first
+# healthy start), belongs to an install that stopped before its daemon first
+# ran: a rerun finishes it. A recorded one has held a bank, and is refused.
+installer_made_volume() {  # $1 = volume; status 0 for this installer's unfinished first install
+    docker volume inspect --format '{{json .Labels}}' "$1" 2>/dev/null | grep -q '"org.pseudolife.created-by":"installer"' &&
+        ! grep -q '^PSEUDOLIFE_INSTALL_IMAGES_HASH=.' "$env_file" 2>/dev/null
 }
 retired_left() {  # how a refusal here ends: the verified download stage 2 made is kept, as native_refuse says
     if [ -n "${native_dir:-}" ] && [ -d "$native_dir" ] && [ -n "$(ls -A "$native_dir" 2>/dev/null)" ]; then
@@ -1806,7 +1809,7 @@ retired_python_refusal() {  # a running Python daemon (approved text, 1 December
     echo "This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed." >&2
 }
 retired_bank_refusal() {  # $1 = the bank volume
-    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. $(retired_left)" >&2
+    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
 }
 if [ -z "$CLIENT_ONLY" ]; then
     retired_engine="$(native_helper engine detect --repo "$repo")" || exit 1
@@ -1815,7 +1818,7 @@ if [ -z "$CLIENT_ONLY" ]; then
             if ! retired_health="$(curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)" ||
                     ! printf '%s' "$retired_health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' ||
                     ! printf '%s' "$retired_health" | grep -q '"version"[[:space:]]*:[[:space:]]*"[^"]'; then
-                echo "This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. $(retired_left)" >&2
+                echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi
             retired_python_refusal

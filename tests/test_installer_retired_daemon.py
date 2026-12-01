@@ -24,17 +24,17 @@ PS = "install-native.ps1"
 RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with "
            "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; "
            "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
-STOPPED = ("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it "
-           "to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then "
-           "rerun the installer. Nothing was changed.")
+MOVE = ("move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows "
+        "$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer.")
+STOPPED = ("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose "
+           "file (or docker start pseudolife-mcp-daemon), " + MOVE + " Nothing was changed.")
 BANK = "pseudolife-mcp-bank-pg18"
 
 
 def bank_refusal(volume: str) -> str:
     return (f"This host holds a bank (volume {volume}) but no daemon runs it, and the installer can no longer start "
             "the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this "
-            "bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the "
-            "Rust daemon. Nothing was changed.")
+            "bank with its own compose file; if it is the retired Python daemon, " + MOVE + " Nothing was changed.")
 
 
 def _text(script: str) -> str:
@@ -339,3 +339,32 @@ def test_no_installer_path_keeps_or_switches_a_python_daemon(script):
     for gone in ("# >>> engine switch >>>", "# >>> keep the retired daemon >>>", "SWITCH_ENGINE", "switchEngine",
                  "update --engine", "'--engine', $switch"):
         assert gone not in text, gone
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "unrecorded"])
+def test_a_labelled_bank_with_a_recorded_deployment_is_refused(tmp_path, shell, recorded):
+    # The label outlives the first run: once a deployment was recorded in
+    # ops/.env (after the daemon's first healthy start) the bank has been
+    # used, and only update may move it.
+    env = tmp_path / "repo" / "ops" / ".env"
+    env.parent.mkdir(parents=True)
+    env.write_text("PSEUDOLIFE_INSTALL_IMAGES_HASH=abc123\n" if recorded else "PSEUDOLIFE_INSTALL_EXTRACTOR=sidecar\n",
+                   encoding="utf-8")
+    labels = '{"org.pseudolife.created-by":"installer"}'
+    if shell == "bash":
+        if BASH is None:
+            pytest.skip("needs a working bash")
+        body = f"env_file='{env.as_posix()}'\n" + _between(SH, *RETIRED_SH)
+        result = _run_sh(tmp_path, body, detect="none", volumes=BANK, labels=labels)
+    else:
+        if PWSH is None:
+            pytest.skip("needs PowerShell 7")
+        body = f"$envFile = '{env}'\n" + _between(PS, *RETIRED_PS)
+        result = _run_ps(tmp_path, body, detect="none", volumes=BANK, labels=labels)
+    if recorded:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "PASSED" in result.stdout

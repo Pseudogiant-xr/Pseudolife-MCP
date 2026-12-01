@@ -34,9 +34,11 @@ to Rust first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`
 the bank, moves it and checks it, then rerun the installer. A host whose
 Python daemon is stopped, and a bank volume no daemon runs, are refused
 too, because the installer no longer starts the retired daemon that checks
-and moves a bank: start that daemon with its own compose file, then rerun.
-A bank volume the installer itself created (an install that stopped before
-its daemon first ran) is not refused: a rerun finishes that install.
+and moves a bank: start that daemon with its own compose file, move a
+Python one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`, then
+rerun. A bank volume the installer itself created that has not yet held a
+deployment (an install that stopped before its daemon first ran) is not
+refused: a rerun finishes that install.
 `--engine rust` names the same engine explicitly and switches through
 update (below).
 
@@ -231,8 +233,8 @@ message, then rerun the original installer:
 | No native client for this platform, or none in the checkout's release | Run the installer on a platform releases carry (Linux x86_64 or aarch64, macOS Intel or Apple silicon, Windows x86_64); a machine there can use a daemon elsewhere with `--client-only`. |
 | The downloaded client does not run on this host | On Linux, use glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on macOS, 11 or newer; on Windows, check that nothing (an antivirus or an execution policy) blocks it. |
 | Windows cannot start the client because a system library is missing (`0xC0000135`) | Install the Microsoft Visual C++ Redistributable for x64, or check out a release tag that bundles the Windows C runtime and rerun its installer. |
-| The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. |
-| The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works), then rerun; the installer, or `pseudolife-mcp update`, moves it to the Rust daemon. |
+| The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. |
+| The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works); if it is the retired Python daemon, move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`; then rerun the installer. A bank volume the installer created that never held a deployment is not refused: a rerun finishes that install. |
 | `--tunnel` / `-Tunnel` | Rerun without it, then set up the tunnel with the native commands the refusal prints ([Tunnels](tunnels.md)). |
 
 ## Running under Portainer or another stack manager
