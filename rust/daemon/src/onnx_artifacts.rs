@@ -12,7 +12,7 @@ pub mod provision;
 pub fn validate_reranker_model(model: &str) -> Result<()> {
     if model != provision::RERANKER_MODEL {
         bail!(
-            "unsupported memory.reranker.model_name {model:?}: the native daemon supports only {}; set memory.reranker.model_name to that model, or keep the Python engine for a different reranker",
+            "unsupported memory.reranker.model_name {model:?}: the native daemon supports only {}; set memory.reranker.model_name to that model, or remove the setting to use it",
             provision::RERANKER_MODEL
         );
     }
@@ -228,6 +228,8 @@ mod tests {
             let error = validate_reranker_model(model).unwrap_err().to_string();
             assert!(error.contains("memory.reranker.model_name"), "{error}");
             assert!(error.contains(provision::RERANKER_MODEL), "{error}");
+            assert!(error.contains("or remove the setting"), "{error}");
+            assert!(!error.contains("Python"), "{error}");
         }
     }
 

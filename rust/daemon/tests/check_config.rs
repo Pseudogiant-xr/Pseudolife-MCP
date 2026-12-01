@@ -83,7 +83,8 @@ fn a_non_default_reranker_is_unsupported_with_its_named_error() {
     );
     assert_eq!(code, 3, "{out}{err}");
     assert!(err.contains("memory.reranker.model_name"), "{err}");
-    assert!(err.contains("keep the Python engine"), "{err}");
+    assert!(err.contains("or remove the setting"), "{err}");
+    assert!(!err.contains("Python"), "{err}");
 }
 
 #[test]
