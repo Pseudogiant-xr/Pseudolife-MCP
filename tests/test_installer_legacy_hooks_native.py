@@ -1,7 +1,15 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_legacy_hooks.py
-that the native client path changed, run against the native installer.
+"""Upgrading to the Claude Code plugin removes the hooks an earlier install
+wrote to ~/.claude/settings.json, with consent (the native installer,
+ops/install-native.*, which ops/install.* runs).
 
-test_installer_legacy_hooks.py keeps the default (Python client) installer's tests.
+``install-hook --remove-legacy`` removes exactly the command strings the
+installers shipped, only while the plugin is installed and enabled for every
+project, after a timestamped backup. The installers ask first, or act on
+``--claude-legacy-hooks``. These tests run ops/install-hook-native.sh and
+ops/install-hook.ps1 directly against disposable settings files, and the
+installers' consent block extracted between its markers.
+tests/test_installer_legacy_hooks.py runs ops/install-hook.sh, the manual
+Linux/macOS step the plugin README names.
 """
 from __future__ import annotations
 
@@ -710,6 +718,25 @@ def test_unreadable_settings_are_reported_not_fatal(variant, tmp_path):
     assert line.startswith("[!] Old hooks") and "plugin/README.md" in line
     # The check may have run and only the write failed: say what is known.
     assert "not removed" in line and "not checked" not in line
+
+
+def test_both_installers_expose_the_flag_and_offer_cleanup_only_under_the_plugin():
+    sh = (ROOT / "ops/install-native.sh").read_text(encoding="utf-8")
+    ps1 = (ROOT / "ops/install-native.ps1").read_text(encoding="utf-8")
+    assert "--claude-legacy-hooks ask|remove|keep" in sh.split("# <<< usage <<<")[0]
+    assert "\nCLAUDE_LEGACY_HOOKS=ask\n" in sh
+    assert '--claude-legacy-hooks) CLAUDE_LEGACY_HOOKS="$2"; shift 2 ;;' in sh
+    assert '[ValidateSet("ask", "remove", "keep")]\n    [string]$ClaudeLegacyHooks = "ask"' in ps1
+    # Without the plugin these hooks are the only ones that run, so only the
+    # plugin-owned branch of section 9 may call the cleanup.
+    sh_branch = sh.split('if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ]; then\n        HOOK_CLAUDE=plugin', 1)[1].split("continue", 1)[0]
+    ps_branch = ps1.split('if (($selectedClient -eq "claude") -and $claudePluginInstalled) {\n        $hookState["claude"] = "plugin"', 1)[1].split("continue", 1)[0]
+    assert "cleanup_claude_legacy_hooks" in sh_branch
+    assert "Invoke-ClaudeLegacyHookCleanup" in ps_branch
+    assert sh.count("\n        cleanup_claude_legacy_hooks\n") == 1
+    assert ps1.count("\n        Invoke-ClaudeLegacyHookCleanup\n") == 1
+    assert 'describe_legacy_hooks "$LEGACY_CLAUDE"' in sh.split("# ── 13.")[1]
+    assert "Describe-LegacyHooks $script:legacyClaude" in ps1.split("# -- 13.")[1]
 
 
 def test_the_installers_briefing_command_is_in_the_removable_set():

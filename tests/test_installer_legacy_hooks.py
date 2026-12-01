@@ -1,5 +1,5 @@
 """Upgrading to the Claude Code plugin removes the hooks an earlier install
-wrote to ~/.claude/settings.json, with consent.
+wrote to ~/.claude/settings.json, with consent: ops/install-hook.sh.
 
 Since 2026-09-21 the installers add the pseudolife-memory plugin, and section
 9 stops writing settings.json hooks once the plugin is recorded. Nothing
@@ -9,25 +9,27 @@ every session-start context twice and the discipline line twice per turn.
 installers shipped (never a substring match: that would delete a user's own
 compound command), only while the plugin is installed and enabled for every
 project, after a timestamped backup. The installers ask first, or act on
-``--claude-legacy-hooks``. These tests run install-hook directly against
-disposable settings files, and the installers' consent block extracted
-between its markers.
+``--claude-legacy-hooks``.
+
+The installers now run ops/install-hook-native.sh and ops/install-hook.ps1;
+tests/test_installer_legacy_hooks_native.py runs those, and the installers'
+consent block. ops/install-hook.sh stays as the manual Linux/macOS step the
+plugin README names (``ops/install-hook.sh --remove-legacy``), so these tests
+run it directly against disposable settings files.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
 
 import pytest
 
-from tests.test_installer_existing_upgrade import (
-    _bash_fixture_path, _bash_variants, _between, _fixture_env,
-)
+from tests.installer_fragments import _bash_fixture_path, _bash_variants
+from tests.test_installer_existing_upgrade_native import _fixture_env
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ID = "pseudolife-memory@pseudolife-mcp"
@@ -147,18 +149,12 @@ def _commands(settings: dict) -> list[str]:
 
 
 def _variants():
-    return [("bash", b) for b in _bash_variants()] + [("pwsh", None)]
+    # ops/install-hook.ps1 is run by tests/test_installer_legacy_hooks_native.py.
+    return [("bash", b) for b in _bash_variants()]
 
 
 VARIANTS = _variants()
-IDS = [v[0] if v[1] is None else Path(v[1]).parent.name for v in VARIANTS]
-
-
-def _pwsh() -> str:
-    pwsh = shutil.which("pwsh")
-    if not pwsh:
-        pytest.skip("PowerShell 7 is unavailable")
-    return pwsh
+IDS = [Path(v[1]).parent.name for v in VARIANTS]
 
 
 def _env(variant, tmp_path: Path) -> dict[str, str]:
@@ -179,26 +175,16 @@ def _bash_prelude(bash: str, env: dict[str, str]) -> str:
 def _run_hook(variant, env: dict[str, str], settings: Path | None, *,
               mode: str = "remove", client: str = "claude",
               command: str | None = None) -> subprocess.CompletedProcess[bytes]:
-    kind, bash = variant
-    if kind == "bash":
-        hook = _bash_fixture_path(bash, ROOT / "ops" / "install-hook.sh", env)
-        target = "" if settings is None else _bash_fixture_path(bash, settings, env)
-        args = {"remove": "--remove-legacy", "dry-run": "--remove-legacy --dry-run",
-                "install": ""}[mode]
-        tail = f" '{_q(command)}'" if command else ""
-        script = (_bash_prelude(bash, env)
-                  + f"bash '{_q(hook)}' --client {client} {args} '{_q(target)}'{tail}\n")
-        return subprocess.run([bash], input=script.encode(), capture_output=True,
-                              check=False, timeout=60, env=env)
-    args = [_pwsh(), "-NoProfile", "-NonInteractive", "-File",
-            str(ROOT / "ops" / "install-hook.ps1"), "-Client", client]
-    args += {"remove": ["-RemoveLegacy"], "dry-run": ["-RemoveLegacy", "-DryRun"],
-             "install": []}[mode]
-    if settings is not None:
-        args += ["-SettingsPath", str(settings)]
-    if command:
-        args += ["-Command", command]
-    return subprocess.run(args, capture_output=True, check=False, timeout=60, env=env)
+    _, bash = variant
+    hook = _bash_fixture_path(bash, ROOT / "ops" / "install-hook.sh", env)
+    target = "" if settings is None else _bash_fixture_path(bash, settings, env)
+    args = {"remove": "--remove-legacy", "dry-run": "--remove-legacy --dry-run",
+            "install": ""}[mode]
+    tail = f" '{_q(command)}'" if command else ""
+    script = (_bash_prelude(bash, env)
+              + f"bash '{_q(hook)}' --client {client} {args} '{_q(target)}'{tail}\n")
+    return subprocess.run([bash], input=script.encode(), capture_output=True,
+                          check=False, timeout=60, env=env)
 
 
 def _out(proc) -> str:
@@ -495,8 +481,6 @@ def test_install_writes_the_memory_change_hook_not_the_static_line(
     ups = _ups(written)
     assert [h["command"] for h in ups] == [prompt], ups
     assert "mid-session discipline" not in path.read_text(encoding="utf-8")
-    if variant[0] == "pwsh" and client == "codex":
-        assert ups[0]["commandWindows"] == prompt and ups[0]["timeout"] == 5
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
@@ -544,178 +528,11 @@ def test_install_replaces_the_checkin_echo_only_where_both_commands_are_ours(var
     assert DOCKER_GATED_COORD in [h["command"] for h in starts]
 
 
-# ── installer consent block (section 9) ─────────────────────────────────────
-
-def _run_installer_block(variant, tmp_path: Path, *, flag: str = "ask",
-                         answer: str | None = None,
-                         settings: dict | None = None, record: str | None = "user",
-                         raw: str | None = None):
-    """Run the consent block with the real install-hook. ``answer`` stands
-    in for a terminal reply; None means no terminal (an unattended run)."""
-    kind, bash = variant
-    env = _env(variant, tmp_path)
-    path = _write_home(Path(env["HOME"]),
-                       _upgraded_settings() if settings is None else settings,
-                       record=record)
-    if raw is not None:
-        path.write_text(raw, encoding="utf-8")
-    if kind == "bash":
-        block = _between("ops/install.sh", "# >>> claude legacy hooks >>>",
-                         "# <<< claude legacy hooks <<<")
-        override = "" if answer is None else (
-            "claude_legacy_answer() { printf 'ASKED\\n' >&2; "
-            f"printf '%s' '{_q(answer)}'; }}")
-        repo = _bash_fixture_path(bash, ROOT, env)
-        # The installer's own strict mode: an abort in the block fails here.
-        # One ordered stream, so "listed before asked" is observable.
-        script = f"""set -euo pipefail
-exec 2>&1
-{_bash_prelude(bash, env)}repo='{_q(repo)}'
-CLAUDE_LEGACY_HOOKS='{flag}'
-step() {{ printf 'STEP: %s\\n' "$*"; }}
-{block}
-{override}
-cleanup_claude_legacy_hooks
-printf 'STATE=%s\\n' "$LEGACY_CLAUDE"
-printf 'LINE=%s\\n' "$(describe_legacy_hooks "$LEGACY_CLAUDE")"
-"""
-        proc = subprocess.run([bash], input=script.encode(), capture_output=True,
-                              check=False, timeout=60, env=env)
-    else:
-        pwsh = _pwsh()
-        block = _between("ops/install.ps1", "# >>> claude legacy hooks >>>",
-                         "# <<< claude legacy hooks <<<")
-        override = "" if answer is None else (
-            "function Read-ClaudeLegacyAnswer { Write-Host 'ASKED'; "
-            f"return '{answer}' }}")
-        repo = str(ROOT).replace("'", "''")
-        script = f"""$ErrorActionPreference = 'Stop'
-$repo = '{repo}'
-$interactive = $false
-$ClaudeLegacyHooks = '{flag}'
-function Step($message) {{ Write-Output "STEP: $message" }}
-{block}
-{override}
-Invoke-ClaudeLegacyHookCleanup
-Write-Output "STATE=$($script:legacyClaude)"
-Write-Output ("LINE=" + (Describe-LegacyHooks $script:legacyClaude))
-"""
-        runner = tmp_path / "run-legacy.ps1"
-        runner.write_text(script, encoding="utf-8")
-        proc = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(runner)],
-                              capture_output=True, check=False, timeout=90, env=env)
-    out = _out(proc)
-    assert proc.returncode == 0, out
-    state = next(l[len("STATE="):] for l in out.splitlines() if l.startswith("STATE="))
-    line = next(l[len("LINE="):] for l in out.splitlines() if l.startswith("LINE="))
-    return state, line, out, path
-
-
-def _flag(variant) -> str:
-    return "--claude-legacy-hooks remove" if variant[0] == "bash" else "-ClaudeLegacyHooks remove"
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_remove_flag_removes_without_asking(variant, tmp_path):
-    state, line, out, path = _run_installer_block(variant, tmp_path, flag="remove",
-                                                  answer="n")
-    assert state == "removed"
-    assert "ASKED" not in out
-    assert json.loads(path.read_text(encoding="utf-8")) == _cleaned(_upgraded_settings())
-    backup = _backups(path)[0]
-    assert line.startswith("[x] Old hooks") and backup.name in line
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_keep_flag_keeps_without_asking_and_says_how_to_remove(variant, tmp_path):
-    state, line, out, path = _run_installer_block(variant, tmp_path, flag="keep", answer="y")
-    assert state == "kept"
-    assert "ASKED" not in out
-    assert json.loads(path.read_text(encoding="utf-8")) == _upgraded_settings()
-    assert line.startswith("[!] Old hooks") and _flag(variant) in line
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_unattended_ask_keeps_them_and_names_the_flag(variant, tmp_path):
-    state, line, out, path = _run_installer_block(variant, tmp_path)
-    assert state == "kept"
-    assert json.loads(path.read_text(encoding="utf-8")) == _upgraded_settings()
-    assert _backups(path) == []
-    assert _flag(variant) in out and _flag(variant) in line
-
-
-@pytest.mark.parametrize("answer, removed", [("y", True), ("YES", True), ("", False), ("n", False)],
-                         ids=["y", "YES", "enter", "n"])
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_interactive_ask_needs_an_explicit_yes(variant, answer, removed, tmp_path):
-    state, _, out, path = _run_installer_block(variant, tmp_path, answer=answer)
-    assert "ASKED" in out
-    # The user sees what would go before answering.
-    assert out.index(DOCKER_BRIEFING) < out.index("ASKED")
-    assert state == ("removed" if removed else "kept")
-    after = json.loads(path.read_text(encoding="utf-8"))
-    assert after == (_cleaned(_upgraded_settings()) if removed else _upgraded_settings())
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_nothing_to_remove_asks_nothing_and_adds_no_ladder_line(variant, tmp_path):
-    state, line, out, _ = _run_installer_block(
-        variant, tmp_path, answer="y",
-        settings={"enabledPlugins": {PLUGIN_ID: True},
-                  "hooks": {"SessionStart": [{"hooks": [USER_START]}]}})
-    assert state == "" and line == ""
-    assert "ASKED" not in out
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_inactive_plugin_keeps_the_hooks_and_says_why(variant, tmp_path):
-    settings = _upgraded_settings()
-    settings["enabledPlugins"][PLUGIN_ID] = False
-    state, line, out, path = _run_installer_block(variant, tmp_path, flag="remove",
-                                                  answer="y", settings=settings)
-    assert state == "inactive"
-    assert "ASKED" not in out
-    assert json.loads(path.read_text(encoding="utf-8")) == settings
-    assert line.startswith("[-] Old hooks") and "all projects" in line
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_unreadable_settings_are_reported_not_fatal(variant, tmp_path):
-    state, line, _, path = _run_installer_block(variant, tmp_path, flag="remove",
-                                                raw='{"hooks": {')
-    assert state == "error"
-    assert path.read_text(encoding="utf-8") == '{"hooks": {'
-    assert line.startswith("[!] Old hooks") and "plugin/README.md" in line
-    # The check may have run and only the write failed: say what is known.
-    assert "not removed" in line and "not checked" not in line
-
-
-# ── wiring ──────────────────────────────────────────────────────────────────
-
-def test_both_installers_expose_the_flag_and_offer_cleanup_only_under_the_plugin():
-    sh = (ROOT / "ops/install.sh").read_text(encoding="utf-8")
-    ps1 = (ROOT / "ops/install.ps1").read_text(encoding="utf-8")
-    assert "--claude-legacy-hooks ask|remove|keep" in sh.split("# <<< usage <<<")[0]
-    assert "\nCLAUDE_LEGACY_HOOKS=ask\n" in sh
-    assert '--claude-legacy-hooks) CLAUDE_LEGACY_HOOKS="$2"; shift 2 ;;' in sh
-    assert '[ValidateSet("ask", "remove", "keep")]\n    [string]$ClaudeLegacyHooks = "ask"' in ps1
-    # Without the plugin these hooks are the only ones that run, so only the
-    # plugin-owned branch of section 9 may call the cleanup.
-    sh_branch = sh.split('if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ]; then\n        HOOK_CLAUDE=plugin', 1)[1].split("continue", 1)[0]
-    ps_branch = ps1.split('if (($selectedClient -eq "claude") -and $claudePluginInstalled) {\n        $hookState["claude"] = "plugin"', 1)[1].split("continue", 1)[0]
-    assert "cleanup_claude_legacy_hooks" in sh_branch
-    assert "Invoke-ClaudeLegacyHookCleanup" in ps_branch
-    assert sh.count("\n        cleanup_claude_legacy_hooks\n") == 1
-    assert ps1.count("\n        Invoke-ClaudeLegacyHookCleanup\n") == 1
-    assert 'describe_legacy_hooks "$LEGACY_CLAUDE"' in sh.split("# ── 13.")[1]
-    assert "Describe-LegacyHooks $script:legacyClaude" in ps1.split("# -- 13.")[1]
-
-
 def test_the_installers_briefing_command_is_in_the_removable_set():
     """install-hook carries the installers' briefing command as a literal;
-    changing it in one place without the other would strand every install."""
-    assert _line(r'^briefing_command="(.*)"$', "ops/install.sh") == DOCKER_BRIEFING
-    assert _line(r'^\$briefingCommand = "(.*)"$', "ops/install.ps1") == DOCKER_BRIEFING
-    for rel in ("ops/install-hook.sh", "ops/install-hook.ps1"):
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        assert f'"{DOCKER_BRIEFING}"' in text or f"'{DOCKER_BRIEFING}'" in text, rel
+    changing it in one place without the other would strand every install
+    that removes its hooks with install-hook.sh (the native twin checks the
+    native hook-settings step and install-hook.ps1)."""
+    assert _line(r'^briefing_command="(.*)"$', "ops/install-native.sh") == DOCKER_BRIEFING
+    text = (ROOT / "ops/install-hook.sh").read_text(encoding="utf-8")
+    assert f'"{DOCKER_BRIEFING}"' in text or f"'{DOCKER_BRIEFING}'" in text

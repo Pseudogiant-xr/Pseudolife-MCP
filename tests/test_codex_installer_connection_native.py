@@ -1,8 +1,5 @@
-"""The native installer (ops/install-native.*): the tests of test_codex_installer_connection.py
-that the native client path changed, run against the native installer.
-
-test_codex_installer_connection.py keeps the default (Python client) installer's tests.
-"""
+"""The native Windows installer's (ops/install-native.ps1) stages keep one
+connection through Codex hook and MCP setup."""
 
 import json
 import os
@@ -14,6 +11,7 @@ import subprocess
 import pytest
 
 from tests import native_client_stub as native_stub
+from tests.test_codex_hooks_native import CODEX_STEPS_PS
 
 from tests.client_credentials_fixture import read_token, write_token_file
 
@@ -90,6 +88,7 @@ $env:FAKE_LAUNCHER = '{shim_executable}'
 $env:FAKE_KEEP_LAUNCHER = '1'
 $env:FAKE_NATIVE_EXIT = '{0 if shim_available else 1}'
 {native_stub.POWERSHELL}
+{CODEX_STEPS_PS}
 function codex {{
     if ($args[0] -eq 'mcp' -and $args[1] -eq 'get') {{ $global:LASTEXITCODE=1; return }}
     if ($args -contains '--help') {{ $global:LASTEXITCODE=0; return '--env' }}

@@ -1,7 +1,14 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_test_login.py
-that the native client path changed, run against the native installer.
+"""The native installers set up the test suite's own Postgres login, on request.
 
-test_installer_test_login.py keeps the default (Python client) installer's tests.
+With `--test-login` / `-TestLogin`, an install (and a re-run) runs the native
+client's `pseudolife-mcp test-login create` once the stack is healthy, so the
+checkout's tests log in as a role that cannot open the bank instead of the bank
+owner through ops/.env (2026-10-04). It is off by default: an end user's server
+gets no CREATEDB password login it has no use for (review, 2026-10-04);
+contributors who run the suite against the bundled server opt in. It is
+idempotent, and a failure there leaves the install working: a warning names the
+command to run later. Blocks run extracted from ops/install-native.sh and
+ops/install-native.ps1 with stub commands.
 """
 from __future__ import annotations
 
@@ -14,8 +21,9 @@ import pytest
 from tests.user_path_guard import user_path_unchanged
 
 from tests import installer_sandbox
-from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _stub
+from tests.test_installer_client_only_native import BASH, REMOTE, ROOT, _Shell, _mode, _stub
 from tests.test_installer_client_only_ps_native import _PowerShell, _output
+from tests.test_installer_client_only_ps_native import _block as _ps_block
 
 COMMAND = "test-login create"
 
@@ -30,6 +38,24 @@ def _block(name: str, script: str) -> str:
     return text.split(f"# >>> {name} >>>\n", 1)[1].split(f"# <<< {name} <<<", 1)[0]
 
 
+@pytest.mark.parametrize("script,call,health", [
+    ("install-native.sh", '\n    if [ -n "${TEST_LOGIN:-}" ]; then\n        setup_test_login\n    fi\n',
+     'step "Healthy: http://127.0.0.1:8765/health'),
+    ("install-native.ps1", "\n    if ($TestLogin) { Invoke-TestLoginSetup }\n",
+     'Step "Healthy: http://127.0.0.1:8765/health'),
+])
+def test_it_runs_once_the_local_stack_is_healthy_and_only_when_asked(script, call, health):
+    text = _text(script)
+    assert text.count(call) == 1, f"{script} does not call the setup behind its flag"
+    name = "setup_test_login" if script.endswith(".sh") else "Invoke-TestLoginSetup"
+    calls = [line for line in text.splitlines()
+             if name in line and not line.lstrip().startswith(("#", "function ", f"{name}()"))]
+    assert len(calls) == 1, calls  # no unguarded call anywhere else
+    healthy = text.index(health)
+    called = text.index(call)
+    assert healthy < called < text.index("# >>> client-only claude hook >>>")
+
+
 @BASH
 def test_sh_takes_the_flag_and_documents_it(bash, tmp_path):
     env = installer_sandbox.environment(tmp_path, {k: v for k, v in os.environ.items()
@@ -40,6 +66,36 @@ def test_sh_takes_the_flag_and_documents_it(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     usage = _text("install-native.sh").split("# <<< usage <<<", 1)[0]
     assert "--test-login" in usage
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="pwsh not available")
+def test_ps_takes_the_switch_and_documents_it():
+    script = str(ROOT / "ops" / "install-native.ps1").replace("'", "''")
+    proc = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+         f"(Get-Command '{script}').Parameters['TestLogin'].SwitchParameter"],
+        capture_output=True, text=True, timeout=60)
+    assert proc.stdout.strip() == "True", proc.stdout + proc.stderr
+    header = _text("install-native.ps1").split("param(", 1)[0]
+    assert "-TestLogin" in header
+
+
+@BASH
+def test_sh_client_only_refuses_the_flag(bash, tmp_path):
+    proc = _mode(_Shell(bash, tmp_path), daemon_url=REMOTE, prelude="TEST_LOGIN=1\n")
+    assert proc.returncode == 2
+    assert "--test-login" in proc.stderr
+
+
+def test_ps_client_only_refuses_the_switch(tmp_path):
+    proc = _PowerShell(tmp_path).run(
+        "$PairingCode = ''\n"
+        f"$DaemonUrl = '{REMOTE}'\n$ReadToken = [switch]$false\n$ClientOnly = [switch]$false\n"
+        "$TokenFile = ''\n$Extractor = ''\n$Model = ''\n$ShimPort = 0\n"
+        "$NoToken = [switch]$false\n$Transport = 'shim'\n$TestLogin = [switch]$true\n"
+        + _ps_block("client-only mode"))
+    assert proc.returncode == 2
+    assert "-TestLogin" in _output(proc)
 
 
 def _sh(shell: _Shell, *, shim_exit: int = 0, shim: bool = True):

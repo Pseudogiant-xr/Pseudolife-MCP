@@ -9,14 +9,15 @@ or ask with simple instructions only where it must). An install without a
 terminal skips it with one line naming the command; a tokenless install
 skips it silently (the daemon refuses passkeys, and the board line already
 says why). A failure there leaves the install complete. Blocks run
-extracted from ops/install.sh and ops/install.ps1 with stub commands.
+extracted from ops/install-native.sh and ops/install-native.ps1 with stub
+commands.
 """
 from __future__ import annotations
 
 import pytest
 
-from tests.test_installer_client_only import BASH, ROOT, _Shell, _stub
-from tests.test_installer_client_only_ps import _PowerShell, _output
+from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _stub
+from tests.test_installer_client_only_ps_native import _PowerShell, _output
 
 COMMAND = "pseudolife-mcp maintainer setup"
 
@@ -32,8 +33,8 @@ def _block(name: str, script: str) -> str:
 
 
 @pytest.mark.parametrize("script,call", [
-    ("install.sh", '\nif [ -z "$CLIENT_ONLY" ]; then offer_maintainer_setup; fi\n'),
-    ("install.ps1", "\nif (-not $ClientOnly) { Invoke-MaintainerSetupOffer }\n"),
+    ("install-native.sh", '\nif [ -z "$CLIENT_ONLY" ]; then offer_maintainer_setup; fi\n'),
+    ("install-native.ps1", "\nif (-not $ClientOnly) { Invoke-MaintainerSetupOffer }\n"),
 ])
 def test_it_is_offered_once_after_the_board_line_on_a_daemon_host(script, call):
     text = _text(script)
@@ -46,7 +47,7 @@ def test_it_is_offered_once_after_the_board_line_on_a_daemon_host(script, call):
     assert text.index("# <<< board line <<<") < called < text.index("# >>> update line >>>")
 
 
-# -- install.sh ----------------------------------------------------------------
+# -- install-native.sh ---------------------------------------------------------
 
 def _sh(shell: _Shell, *, tty: bool = True, reply: str = "", token: str = "minted",
         setup_exit: int = 0, shim: bool = True, check_exit: int = 1):
@@ -61,7 +62,7 @@ def _sh(shell: _Shell, *, tty: bool = True, reply: str = "", token: str = "minte
         "ensure_shim() { "
         + ("SHIM_OK=1; SHIM_PATH=fakeshim; }\n" if shim else "SHIM_OK=; SHIM_PATH=; }\n")
         + f"TOKEN_STATE={token}\nboard_file=/fixture/claude-code.token\n"
-        + _block("maintainer setup offer", "install.sh")
+        + _block("maintainer setup offer", "install-native.sh")
         + "\noffer_maintainer_setup\necho DONE\n",
         extra_env={"FAKE_REPLY": reply, "FAKE_SETUP_EXIT": str(setup_exit),
                    "FAKE_CHECK_EXIT": str(check_exit)})
@@ -140,7 +141,7 @@ def test_sh_without_the_shim_it_says_so_and_goes_on(bash, tmp_path):
     assert "DONE" in proc.stdout
 
 
-# -- install.ps1 ---------------------------------------------------------------
+# -- install-native.ps1 --------------------------------------------------------
 
 def _ps(ps: _PowerShell, *, tty: bool = True, reply: str = "", token: str = "minted",
         setup_exit: int = 0, shim: bool = True, check_exit: int = 1):
@@ -156,7 +157,7 @@ def _ps(ps: _PowerShell, *, tty: bool = True, reply: str = "", token: str = "min
         + ("function Install-ShimOnce { $script:shimInstallPath = 'fakeshim'; $true }\n" if shim
            else "function Install-ShimOnce { $script:shimInstallPath = $null; $false }\n")
         + f"$tokenState = '{token}'\n$boardFile = '/fixture/claude-code.token'\n"
-        + _block("maintainer setup offer", "install.ps1")
+        + _block("maintainer setup offer", "install-native.ps1")
         + "\nInvoke-MaintainerSetupOffer\nWrite-Output DONE\n")
 
 

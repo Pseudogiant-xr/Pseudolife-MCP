@@ -1,12 +1,14 @@
-"""``ops/update.ps1`` and ``ops/update.sh`` are flag mappers over
-``ops/update.py`` (pseudolife_memory/update_cli.py): every flag reaches
-the Python deploy, with the checkout set, and the exit code comes back.
-The deploy itself is tested in tests/test_update_cli.py."""
+"""``ops/update.ps1`` and ``ops/update.sh`` are flag mappers over the
+installed native client's ``pseudolife-mcp update --checkout``: every flag
+reaches it, with the checkout set, and the exit code comes back. The native
+update itself is tested under rust/; the wrappers' runtime selection in
+rust/cli_harness/test_update_wrappers_native.py."""
 from __future__ import annotations
 
 import json
 import os
 import shutil
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -17,10 +19,13 @@ from tests.ops_harness import BASH, PWSH
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_FAKE_UPDATE = '''
+_FAKE_NATIVE = '''
 import json, os, sys
+if sys.argv[1:] == ["update", "--native-capability"]:
+    print("pseudolife-mcp native-update-v1")
+    sys.exit(0)
 with open(os.environ["FIXTURE_ARGS"], "w", encoding="utf-8") as handle:
-    json.dump(sys.argv[1:], handle)
+    json.dump(sys.argv[2:], handle)
 sys.exit(int(os.environ.get("FIXTURE_EXIT", "0")))
 '''
 
@@ -31,16 +36,24 @@ def _sandbox(tmp_path: Path) -> Path:
     shutil.copyfile(ROOT / "ops" / "update.ps1", root / "ops" / "update.ps1")
     shutil.copyfile(ROOT / "ops" / "update.sh", root / "ops" / "update.sh")
     (root / "ops" / "update.sh").chmod(0o755)
-    (root / "ops" / "update.py").write_text(_FAKE_UPDATE, encoding="utf-8")
+    driver = tmp_path / "native.py"
+    driver.write_text(_FAKE_NATIVE, encoding="utf-8")
+    if os.name == "nt":
+        (tmp_path / "native.cmd").write_text(f'@echo off\r\n"{sys.executable}" "{driver}" %*\r\nexit /b %errorlevel%\r\n',
+                                             encoding="utf-8", newline="")
+    native = tmp_path / "native"
+    native.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable.replace("\\", "/")) + " "
+                      + shlex.quote(str(driver).replace("\\", "/")) + ' "$@"\n', encoding="utf-8", newline="\n")
+    native.chmod(0o755)
     return root
 
 
-def _env(tmp_path: Path, exit_code: int = 0) -> dict:
+def _env(tmp_path: Path, exit_code: int = 0, shell: str = "bash") -> dict:
     env = os.environ.copy()
     env["FIXTURE_ARGS"] = str(tmp_path / "args.json")
     env["FIXTURE_EXIT"] = str(exit_code)
-    # the wrappers pick python off PATH: the interpreter running the tests, first
-    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    native = tmp_path / ("native.cmd" if shell == "pwsh" and os.name == "nt" else "native")
+    env["PSEUDOLIFE_NATIVE_CLI"] = str(native).replace("\\", "/") if shell == "bash" else str(native)
     return env
 
 
@@ -55,7 +68,7 @@ def test_update_ps1_maps_every_flag_and_returns_the_exit_code(tmp_path, exit_cod
     proc = subprocess.run([PWSH, "-NoProfile", "-File", str(root / "ops" / "update.ps1"), "-Tag", "pre-x", "-NoBackup",
                            "-ForceRollbackTag", "-KeepRollbacks", "5", "-KeepCacheHours", "24", "-NoCachePrune",
                            "-HealthRetries", "2", "-HealthDelayMs", "50", "-All", "-AllowDirty", "-NoTestLogin"],
-                          capture_output=True, text=True, timeout=120, env=_env(tmp_path, exit_code))
+                          capture_output=True, text=True, timeout=120, env=_env(tmp_path, exit_code, "pwsh"))
     assert proc.returncode == exit_code, proc.stderr
     args = _args(tmp_path)
     assert args[:2] == ["--checkout", str(root)]
@@ -69,7 +82,7 @@ def test_update_ps1_maps_every_flag_and_returns_the_exit_code(tmp_path, exit_cod
 def test_update_ps1_defaults(tmp_path):
     root = _sandbox(tmp_path)
     proc = subprocess.run([PWSH, "-NoProfile", "-File", str(root / "ops" / "update.ps1")],
-                          capture_output=True, text=True, timeout=120, env=_env(tmp_path))
+                          capture_output=True, text=True, timeout=120, env=_env(tmp_path, shell="pwsh"))
     assert proc.returncode == 0, proc.stderr
     args = " ".join(_args(tmp_path))
     assert "--keep-rollbacks 2" in args and "--health-retries 30" in args and "--health-delay-ms 1500" in args
@@ -108,16 +121,18 @@ def test_update_sh_rejects_an_unknown_flag_before_running_anything(tmp_path):
 
 # `--clients-only` is a release-mode option of `pseudolife-mcp update`; the
 # wrappers deploy a checkout, so they name the command that updates the
-# clients alone instead of failing on an unknown argument (2026-09-29).
-_CLIENTS_REDIRECT = ("for the clients alone: python ops/update_clients.py installs this checkout's clients; "
-                     "pseudolife-mcp update --clients-only installs the newest release's")
+# clients alone instead of failing on an unknown argument (2026-09-29). The
+# Python ops/update_clients.py route is not named: it installs the retired
+# Python client.
+_CLIENTS_REDIRECT = ("moves this checkout's clients with the daemon; pseudolife-mcp update --clients-only installs "
+                     "the newest release's clients alone")
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh not available")
 def test_update_ps1_redirects_clients_only_before_running_anything(tmp_path):
     root = _sandbox(tmp_path)
     proc = subprocess.run([PWSH, "-NoProfile", "-File", str(root / "ops" / "update.ps1"), "-ClientsOnly"],
-                          capture_output=True, text=True, timeout=120, env=_env(tmp_path))
+                          capture_output=True, text=True, timeout=120, env=_env(tmp_path, shell="pwsh"))
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert _CLIENTS_REDIRECT in proc.stdout + proc.stderr
     assert not (tmp_path / "args.json").exists()

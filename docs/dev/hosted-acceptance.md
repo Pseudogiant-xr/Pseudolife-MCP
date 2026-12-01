@@ -14,13 +14,15 @@ names:
 | --- | --- |
 | `native` (the input's default) | `PSEUDOLIFE_SHIM_ENGINE=native` |
 | `default` | `PSEUDOLIFE_SHIM_ENGINE` unset, as for a user who sets nothing; since 0.26.0 that is the native client |
-| `python` | `PSEUDOLIFE_SHIM_ENGINE=python`, with the host's `PATH` |
 
+There is no `python` choice: the Python client is retired, and the
+installer of every release since then refuses `PSEUDOLIFE_SHIM_ENGINE=python`.
 Every row's scenario expects the release's native client. So on a release
 whose default is still the Python client, a `default` run fails at its
-native-runtime checks, and so does any `python` run. The legacy start
-installs and their rollback stay `python`, and the update hand-off from them
-stays the explicit `native` opt-in, whatever the input says.
+native-runtime checks. The legacy start installs (v0.23.1, v0.24.0) still
+install their own Python client from their own checkout, and their rollback
+stays on it; the update hand-off from them stays the explicit `native`
+opt-in, whatever the input says.
 The release API's asset digests also check `SHA256SUMS` itself. When the
 anonymous API refuses the request, which shared hosted addresses hit, the
 job takes `SHA256SUMS` from the public release download alone. Every
@@ -127,8 +129,9 @@ kind and engine, and the requested client as `client_engine_requested`. The
 clean-install receipt, the Linux `default-install.json` and the Mac
 `peer-setup.json` owner install also carry `client_engine`: the requested
 client, whether `PSEUDOLIFE_SHIM_ENGINE` was set, the installer's own lines
-about its choice in fixed words (the native client announced, a fallback to
-the Python client, a recorded Python choice), and that installed client.
+about its choice in fixed words (the native client announced; an older
+candidate's fallback to the Python client or recorded Python choice), and
+that installed client.
 `peer-setup.json` records every setup step and the free disk around the
 build. A failed setup or product step also keeps a `failure`
 entry with its step, exit status, error class and its last output lines.

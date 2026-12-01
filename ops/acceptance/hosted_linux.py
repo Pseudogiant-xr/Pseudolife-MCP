@@ -20,9 +20,10 @@ from traceback import extract_tb
 
 from . import hosted, matrix
 from .hosted import (
-    CLIENT, DAEMON_URL, DAEMONS, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile, Receipt,
-    Result, Unavailable, client_engine, codex_probe, command, engine_env, explain, get, installer, native_path,
-    prepare_codex, published_release, read_tail, registered_session, require, session, sha256, write_json,
+    CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
+    Receipt, Result, Unavailable, client_engine, codex_probe, command, engine_env, explain, get, installer,
+    native_path, prepare_codex, published_release, read_tail, registered_session, require, session, sha256,
+    write_json,
 )
 
 
@@ -56,9 +57,11 @@ BASELINE_MESSAGES = (
     (b"owner-only", "The installer reported an owner-only path requirement. <details redacted>"),
     (b"no native client is published", "The installer reported that no native client was published for the platform."),
     (b"Native client install (PSEUDOLIFE_SHIM_ENGINE=native)", "Native client install selected."),
-    # The banner since the native client became the default (0.26.0), and
-    # the default's hand-back to the Python client.
+    # The banner since the native client became the default (0.26.0), the
+    # one since the Python client retired, and an older candidate's (up to
+    # 0.27.x) hand-back to the Python client.
     (b"Native client install (the default client;", "Native client install selected."),
+    (b"Native client install.", "Native client install selected."),
     (b"the native client cannot serve this machine", "The installer fell back to the Python client. <details redacted>"),
     (b"records an earlier PSEUDOLIFE_SHIM_ENGINE=python install", "The installer kept a recorded Python client choice."),
     (b"Python client chosen: recorded", "The installer recorded a Python client choice."),
@@ -119,7 +122,8 @@ def installer_env(profile, overrides=None, engine=None):
     """The installer's environment for `engine`, the run's selected engine when None.
 
     The native and default engines run with Python and pip off the PATH, so
-    a default that needs Python cannot pass; python adds the host's PATH.
+    a default that needs Python cannot pass; LEGACY_ENGINE, for a legacy
+    starting release's own installer, adds the host's PATH.
     """
     engine = hosted.known_engine(engine)
     env = engine_env(profile.env | (overrides or {}), engine)
@@ -421,7 +425,7 @@ def stock_peer(row, release, path, scratch):
     repo = release.checkout(scratch / "peer-checkout")
     profile = Profile(scratch / "peer-home", path, codex_started=False)
     legacy = row.scenario == "upgrade-and-rollback"
-    installer_engine = "python" if legacy else None
+    installer_engine = LEGACY_ENGINE if legacy else None
     installer_label = "bash ops/install.sh <stock v0.24.0 Docker install>" if legacy else f"{installer()} <stock Docker>"
     try:
         result = install(repo, profile, DOCKER_FLAGS, engine=installer_engine, timeout=600)
@@ -618,7 +622,7 @@ def upgrade(receipt, release, repo, path, peer, scratch):
         require(checkout.code == 0, "The previous published installer could be checked out.")
         profile = Profile(scratch / f"legacy-{tag}", path)
         flags = ["--daemon-url", peer.url, "--token-file", str(peer.token_file)]
-        result = live_install(peer, previous, profile, flags, engine="python", overrides=LEGACY_PYTHON)
+        result = live_install(peer, previous, profile, flags, engine=LEGACY_ENGINE, overrides=LEGACY_PYTHON)
         receipt.fixture_notes.append(LEGACY_PYTHON_NOTE)
         receipt.observe("Published legacy installer <client-only>", result, result.code == 0,
                         "The previous release installed its Python client.", template=next(templates))
@@ -670,11 +674,9 @@ def upgrade(receipt, release, repo, path, peer, scratch):
         receipt.steps[-1]["changed_files"] = changed_files(after, again)
         receipt.steps[-1]["changed_codex_settings"] = changed_settings(config_after, config_again)
         require(quiet, SECOND_RERUN_ASSERTION)
-        result = live_install(peer, repo, profile, flags, engine="python", overrides=LEGACY_PYTHON)
-        restored = profile.fingerprint()
-        receipt.observe("PSEUDOLIFE_SHIM_ENGINE=python bash ops/install.sh <rollback>", result,
-                        result.code == 0 and restored != again and not profile.native_marker(release),
-                        "The documented installer rollback replaced the native runtime.", template=next(templates))
+        # No installer rollback to the Python client follows: the installers
+        # retired it (maintainer ruling, 1 December 2026) and refuse
+        # PSEUDOLIFE_SHIM_ENGINE=python. The reruns must leave a working client.
         first_session(receipt, profile, repo)
 
 

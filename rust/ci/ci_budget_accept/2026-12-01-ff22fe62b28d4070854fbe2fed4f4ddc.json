@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "5ddbf983d1686f13",
+  "fingerprint": "8aede56c27fd69d8",
+  "reason": "W152 (#2093): the lane adds tests/test_installer_retired_daemon.py, the native-CI coverage of the installers' retired-daemon refusals; the file ran 70 tests in 23.5 s serially on the Windows dev VM and in seconds on a Linux dev box, so its macOS cost is well under a minute"
+}

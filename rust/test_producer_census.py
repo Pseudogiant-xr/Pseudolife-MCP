@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 _spec = importlib.util.spec_from_file_location("producer_census", Path(__file__).with_name("producer_census.py"))
 census = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(census)
@@ -198,9 +200,21 @@ def test_installer_arguments_stop_at_the_next_command():
 
 
 def test_real_installer_pair_keeps_json_switch_after_command_substitution():
-    text = (census.ROOT / "ops/install.sh").read_text(encoding="utf-8-sig")
-    pairs = [call for call in census.installer_cli_calls(text, "ops/install.sh") if call["name"] == "pair"]
+    # ops/install.sh is only the client-engine dispatch now; the native
+    # installer carries the real `pair_report=$(... "$SHIM_PATH" pair ... --json)`.
+    text = (census.ROOT / "ops/install-native.sh").read_text(encoding="utf-8-sig")
+    pairs = [call for call in census.installer_cli_calls(text, "ops/install-native.sh") if call["name"] == "pair"]
     assert pairs and all(call["shape"]["parameters"].get("--json") == {"literal": True} for call in pairs)
+
+
+@pytest.mark.parametrize("path", ["ops/install-native.sh", "ops/install-native.ps1"])
+def test_the_census_scans_the_native_installers_calls(path):
+    # The installers' CLI calls live in the native installers: the census
+    # scan must read them there, or a regenerated census drops them.
+    pairs = [call for call in census.scan_files(census.ROOT, [path])
+             if call["kind"] == "cli" and call["name"] == "pair"
+             and call["shape"]["parameters"].get("--json") == {"literal": True}]
+    assert pairs, path
 
 
 def test_documented_optional_switches_keep_bracketed_names():

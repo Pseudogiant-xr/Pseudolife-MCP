@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "96d840276bcc04df",
+  "fingerprint": "55b924e8e1c77ca9",
+  "reason": "W152 (#2093): the lane adds tests/test_installer_retired_daemon.py, the native-CI coverage of the installers' retired-daemon refusals (bash and PowerShell probe cases); on the Windows dev VM the file ran 70 tests in 23.5 s serially (42 s with interpreter start), against a lane of many minutes"
+}

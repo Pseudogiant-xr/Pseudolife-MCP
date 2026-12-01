@@ -1116,7 +1116,7 @@ def test_plain_checkout_allows_a_forwarded_health_endpoint(tmp_path):
 
 
 @pytest.mark.parametrize("missing", ["missing_sums", "missing_bundle", "missing_checksum"])
-def test_release_without_native_bundle_names_python_or_new_release(tmp_path, missing):
+def test_release_without_native_bundle_names_a_release_that_ships_one(tmp_path, missing):
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
@@ -1126,7 +1126,9 @@ def test_release_without_native_bundle_names_python_or_new_release(tmp_path, mis
         state_path.write_text(json.dumps(state))
         result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--reinstall", "--json"])
         assert result.returncode == 2, result.stdout + result.stderr
-        assert "Python updater" in result.stdout and "--tag" in result.stdout
+        # The retired Python updater is no longer offered (1 December 2026).
+        assert "--tag a release that ships pseudolife-compose-" in result.stdout, result.stdout
+        assert "Python updater" not in result.stdout
         assert stages(json.loads(state_path.read_text())) == []
 
 
@@ -1615,9 +1617,9 @@ def test_a_registered_tunnel_service_keeps_the_python_client_and_changes_nothing
         result = run_arm(repo, env, binary, args)
         assert result.returncode == 2, result.stdout + result.stderr
         out = result.stdout + result.stderr
-        assert "this machine stays on the Python client" in out, out
+        assert "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" in out, out
         assert "pseudolife-mcp tunnel run" in out, out
-        assert "The native client has no tunnel service command to manage that registration after the move." in out, out
+        assert "the native client has no tunnel service command to manage that registration." in out, out
         assert ("cannot run " "a tunnel yet") not in out, out
         assert f"systemd user unit {unit}" in out, out
         assert "Nothing was changed" in out, out
@@ -1701,22 +1703,22 @@ def test_a_client_machine_with_a_tunnel_service_stays_on_the_python_client(tmp_p
                                 capture_output=True, text=True, timeout=60)
         assert result.returncode == 2, result.stdout + result.stderr
         out = result.stdout + result.stderr
-        assert "this machine stays on the Python client" in out, out
-        assert "rerun the same command with PSEUDOLIFE_SHIM_ENGINE=python in front of it" in out, out
-        assert "without PSEUDOLIFE_SHIM_ENGINE=native" not in out, out
-        assert f"pseudolife-mcp tunnel service remove --profile dot), then rerun it. Registered: systemd user unit {unit}" in out, out
+        assert "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" in out, out
+        assert "first remove the autostart, then rerun it with PSEUDOLIFE_SHIM_ENGINE=native in front of it;" in out, out
+        assert "PSEUDOLIFE_SHIM_ENGINE=python" not in out, out
+        assert f"pseudolife-mcp tunnel service remove --profile dot). Registered: systemd user unit {unit}" in out, out
         assert launcher.read_bytes() == before
         assert not Path(env["PSEUDOLIFE_SHIM_RUNTIMES"]).exists()
         # The same machine with the unit removed moves on past the guard.
         unit.unlink()
         moved = subprocess.run([binary, "update", "--clients-only", "--tag", "0.21.1"], env=env, cwd=tmp_path,
                                capture_output=True, text=True, timeout=60)
-        assert "stays on the Python client" not in moved.stdout + moved.stderr, moved.stdout + moved.stderr
+        assert "this machine runs the Python client and a tunnel is registered to start by itself through it" not in moved.stdout + moved.stderr, moved.stdout + moved.stderr
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the systemd user unit is the Linux registration")
 def test_runtime_install_refuses_the_move_before_reading_its_archive(tmp_path):
-    # What both native installers run; they keep the Python client on exit 3.
+    # What both native installers run; they refuse on exit 3.
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
@@ -1727,14 +1729,15 @@ def test_runtime_install_refuses_the_move_before_reading_its_archive(tmp_path):
         probe = subprocess.run([binary, "runtime", "install", "--check"], env=env, cwd=tmp_path,
                                capture_output=True, text=True, timeout=60)
         assert probe.returncode == 3, probe.stdout + probe.stderr
-        assert "The native client has no tunnel service command to manage that registration after the move." in probe.stderr
+        assert "the native client has no tunnel service command to manage that registration." in probe.stderr
         missing = tmp_path / "never-read"
         result = subprocess.run([binary, "runtime", "install", "--archive", str(missing / "a.tar.gz"),
                                  "--sha256sums", str(missing / "SHA256SUMS"), "--version", "0.21.1"],
                                 env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60)
         assert result.returncode == 3, result.stdout + result.stderr
-        assert "runtime install refused: this machine stays on the Python client" in result.stderr
-        assert "rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it" in result.stderr
+        assert "runtime install refused: this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" in result.stderr
+        assert "first remove the autostart, then rerun the installer;" in result.stderr
+        assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr
         assert launcher.read_bytes() == before
         assert not Path(env["PSEUDOLIFE_SHIM_RUNTIMES"]).exists()
 
@@ -1788,9 +1791,8 @@ def test_an_unattended_update_with_a_tunnel_service_updates_the_daemon_alone(tmp
         assert not Path(env["PSEUDOLIFE_SHIM_RUNTIMES"]).exists(), "no shim runtime was installed"
         assert "updating the client side" not in out, out
         assert '"shim"' not in result.stdout and '"plugin"' not in result.stdout, result.stdout
-        warning = "this machine stays on the Python client: a tunnel is registered to start by itself"
+        warning = "this machine runs the Python client and a tunnel is registered to start by itself through it, so this unattended run updates the daemon alone and leaves the client as it is"
         assert warning in out, out
-        assert "This unattended run updates the daemon alone" in out, out
         assert "clients not moved: a tunnel autostart service keeps this machine on the Python client" in out, out
         assert "Start a new session to run on the new shim runtime" not in out, out
         log = (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log").read_text()

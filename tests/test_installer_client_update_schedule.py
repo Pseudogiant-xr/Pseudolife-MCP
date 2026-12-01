@@ -11,7 +11,9 @@ user did not choose by running the installer): answerable by
 with one line naming the command when nothing can ask, quiet when the job
 already exists, a refusal from --schedule reported without failing the
 install, and never offered on a daemon host. Blocks run extracted from
-ops/install.sh and ops/install.ps1 with stub commands; nothing is registered.
+ops/install-native.sh and ops/install-native.ps1 with stub commands; nothing
+is registered. The job is the native client's (`update --schedule`,
+rust/shim/src/cli/update/unattended/schedule.rs).
 """
 from __future__ import annotations
 
@@ -19,10 +21,9 @@ import re
 
 import pytest
 
-from pseudolife_memory import unattended_update
-from tests.test_installer_client_only import BASH, ROOT, _mode, _q, _Shell, _stub
-from tests.test_installer_client_only_ps import _PowerShell, _output
-from tests.test_installer_client_only_ps import _q as _psq
+from tests.test_installer_client_only_native import BASH, ROOT, _mode, _q, _Shell, _stub
+from tests.test_installer_client_only_ps_native import _PowerShell, _output
+from tests.test_installer_client_only_ps_native import _q as _psq
 
 URL = "http://100.64.0.2:8765"
 OTHER = "http://100.64.0.9:8765"
@@ -41,6 +42,19 @@ def _block(name: str, script: str) -> str:
     return text.split(f"# >>> {name} >>>\n", 1)[1].split(f"# <<< {name} <<<", 1)[0]
 
 
+def _rust_const(path: str, name: str) -> str:
+    """A string constant of the native client, as its source declares it."""
+    source = (ROOT / path).read_text(encoding="utf-8")
+    [value] = re.findall(rf'^(?:pub(?:\([a-z]+\))? )?const {name}: &str = "([^"]+)";$', source, re.M)
+    return value
+
+
+SCHEDULE_RS = "rust/shim/src/cli/update/unattended/schedule.rs"
+CLIENT_TASK_NAME = _rust_const(SCHEDULE_RS, "CLIENT_TASK")
+CLIENT_UNIT_NAME = _rust_const(SCHEDULE_RS, "CLIENT_UNIT")
+DAEMON_CONTAINER = _rust_const("rust/shim/src/cli/update/mod.rs", "DAEMON_CONTAINER")
+
+
 def _schedule_command(time: str = DEFAULT, url: str = URL) -> str:
     return f"update --schedule {time} --daemon-url {url}"
 
@@ -48,8 +62,8 @@ def _schedule_command(time: str = DEFAULT, url: str = URL) -> str:
 # -- where it is offered -------------------------------------------------------
 
 @pytest.mark.parametrize("script,call", [
-    ("install.sh", '\nif [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi\n'),
-    ("install.ps1", "\nif ($ClientOnly) { Invoke-ClientUpdateScheduleOffer }\n"),
+    ("install-native.sh", '\nif [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi\n'),
+    ("install-native.ps1", "\nif ($ClientOnly) { Invoke-ClientUpdateScheduleOffer }\n"),
 ])
 def test_it_is_offered_once_on_a_client_only_install_before_the_update_line(script, call):
     text = _text(script)
@@ -64,24 +78,23 @@ def test_it_is_offered_once_on_a_client_only_install_before_the_update_line(scri
 
 
 def test_the_job_names_are_the_schedulers_own():
-    """The installers look for the job --schedule registers, by its names,
-    and for the daemon container that sends --schedule down the daemon
-    host's path instead."""
-    from pseudolife_memory.update_cli import DAEMON_CONTAINER
-    assert f'"{unattended_update.CLIENT_TASK_NAME}"' in _block(BLOCK, "install.ps1")
-    assert f"CLIENT_SCHEDULE_UNIT={unattended_update.CLIENT_UNIT_NAME} " in _block(BLOCK, "install.sh")
-    assert f'$ClientScheduleContainer = "{DAEMON_CONTAINER}"' in _block(BLOCK, "install.ps1")
-    assert f"CLIENT_SCHEDULE_CONTAINER={DAEMON_CONTAINER} " in _block(BLOCK, "install.sh")
+    """The installers look for the job the native client's --schedule
+    registers, by its names, and for the daemon container that sends
+    --schedule down the daemon host's path instead."""
+    assert f'"{CLIENT_TASK_NAME}"' in _block(BLOCK, "install-native.ps1")
+    assert f"CLIENT_SCHEDULE_UNIT={CLIENT_UNIT_NAME} " in _block(BLOCK, "install-native.sh")
+    assert f'$ClientScheduleContainer = "{DAEMON_CONTAINER}"' in _block(BLOCK, "install-native.ps1")
+    assert f"CLIENT_SCHEDULE_CONTAINER={DAEMON_CONTAINER} " in _block(BLOCK, "install-native.sh")
 
 
 def test_both_installers_offer_the_same_default_time():
-    assert f"CLIENT_SCHEDULE_DEFAULT={DEFAULT}\n" in _block(BLOCK, "install.sh")
-    assert f'$ClientScheduleDefault = "{DEFAULT}"\n' in _block(BLOCK, "install.ps1")
+    assert f"CLIENT_SCHEDULE_DEFAULT={DEFAULT}\n" in _block(BLOCK, "install-native.sh")
+    assert f'$ClientScheduleDefault = "{DEFAULT}"\n' in _block(BLOCK, "install-native.ps1")
 
 
 def test_the_help_and_the_guides_name_the_offer():
-    assert "--client-update-schedule ask|yes|no|HH:MM" in _block("usage", "install.sh")
-    assert "-ClientUpdateSchedule ask|yes|no|HH:MM" in _text("install.ps1").split("param(", 1)[0]
+    assert "--client-update-schedule ask|yes|no|HH:MM" in _block("usage", "install-native.sh")
+    assert "-ClientUpdateSchedule ask|yes|no|HH:MM" in _text("install-native.ps1").split("param(", 1)[0]
     config = (ROOT / "docs" / "guide" / "configuration.md").read_text(encoding="utf-8")
     assert "does not offer the schedule yet" not in config
     assert "--client-update-schedule" in " ".join(config.split())
@@ -89,7 +102,7 @@ def test_the_help_and_the_guides_name_the_offer():
     assert "--client-update-schedule" in remote and "-ClientUpdateSchedule" in remote
 
 
-# -- install.sh ----------------------------------------------------------------
+# -- install-native.sh ---------------------------------------------------------
 
 def _sh(shell: _Shell, *, mode: str = "ask", tty: bool = True, reply: str = "",
         platform: str = "Linux", manager: bool = True, enabled: bool = True,
@@ -133,8 +146,8 @@ def _sh(shell: _Shell, *, mode: str = "ask", tty: bool = True, reply: str = "",
         + (f"SHIM_OK=1; SHIM_PATH='{shim_path}'; }}\n" if shim else "SHIM_OK=; SHIM_PATH=; }\n")
         + f"SHIM_MANAGER_KIND='{kind}'\n"
         + f"CLIENT_ONLY=1\nCLIENT_DAEMON_URL='{url}'\nCLIENT_UPDATE_SCHEDULE='{mode}'\n"
-        + _block("update line", "install.sh")
-        + _block(BLOCK, "install.sh")
+        + _block("update line", "install-native.sh")
+        + _block(BLOCK, "install-native.sh")
         + "\noffer_client_update_schedule\necho \"STATE=${CLIENT_SCHEDULE_STATE:-}\"\n"
         + "print_update_line\necho DONE\n",
         strict="set -euo pipefail",
@@ -270,18 +283,6 @@ def test_sh_unit_files_without_an_enabled_timer_are_offered_again(bash, tmp_path
 
 
 @BASH
-@pytest.mark.parametrize("kind", ["pipx", "pip", ""])
-def test_sh_a_shim_outside_a_runtime_is_not_offered_a_job_it_cannot_take(bash, tmp_path, kind):
-    """--schedule takes the client path only from a shim runtime."""
-    shell = _Shell(bash, tmp_path)
-    proc = _sh(shell, mode="yes", kind=kind)
-    assert proc.returncode == 0, proc.stderr
-    assert _shim_calls(shell) == [] and "[y/N]" not in proc.stdout
-    [line] = _lines_with(proc.stdout, "not installed as a shim runtime")
-    assert "re-run the installer" in line and "STATE=skipped" in proc.stdout
-
-
-@BASH
 @pytest.mark.parametrize("mode", ["ask", "yes"])
 def test_sh_a_local_daemon_container_is_never_given_the_daemon_job(bash, tmp_path, mode):
     """With pseudolife-mcp-daemon here, even stopped, --schedule would
@@ -389,7 +390,7 @@ def test_sh_the_mode_check_holds_with_the_variable_unset(bash, tmp_path):
                                       ("24:00", False), ("4:3", False), ("soon", False), ("", False)])
 def test_sh_the_flag_value_is_checked_up_front(bash, tmp_path, value, ok):
     shell = _Shell(bash, tmp_path)
-    proc = shell.run(f"CLIENT_UPDATE_SCHEDULE='{_q(value)}'\n" + _block(FLAG_BLOCK, "install.sh")
+    proc = shell.run(f"CLIENT_UPDATE_SCHEDULE='{_q(value)}'\n" + _block(FLAG_BLOCK, "install-native.sh")
                      + "\necho PASSED\n")
     if ok:
         assert proc.returncode == 0 and "PASSED" in proc.stdout, proc.stderr
@@ -398,7 +399,7 @@ def test_sh_the_flag_value_is_checked_up_front(bash, tmp_path, value, ok):
         assert "--client-update-schedule" in proc.stderr and "HH:MM" in proc.stderr
 
 
-# -- install.ps1 ---------------------------------------------------------------
+# -- install-native.ps1 --------------------------------------------------------
 
 _XML = ("<?xml version=\"1.0\"?><Task><Triggers><CalendarTrigger>"
         "<StartBoundary>2026-10-31T{time}:00</StartBoundary><Enabled>true</Enabled></CalendarTrigger>"
@@ -436,8 +437,8 @@ def _ps(ps: _PowerShell, *, mode: str = "ask", tty: bool = True, reply: str = ""
         + ("function Install-ShimOnce { $script:shimInstallPath = 'fakeshim'; $true }\n" if shim
            else "function Install-ShimOnce { $script:shimInstallPath = $null; $false }\n")
         + f"$ClientOnly = [switch]$true\n$clientDaemonUrl = '{url}'\n$ClientUpdateSchedule = '{mode}'\n"
-        + _block("update line", "install.ps1")
-        + _block(BLOCK, "install.ps1")
+        + _block("update line", "install-native.ps1")
+        + _block(BLOCK, "install-native.ps1")
         + "\nInvoke-ClientUpdateScheduleOffer\nWrite-Output \"STATE=$($script:clientScheduleState)\"\n"
         + "Write-UpdateLine -ShimPath 'fakeshim' -ClientOnly -Scheduled:($script:clientScheduleState -eq 'scheduled')\n"
         + "Write-Output DONE\n",
@@ -514,7 +515,7 @@ def test_ps_a_job_in_place_is_left_alone_in_one_line(tmp_path, mode, tty):
     assert proc.returncode == 0, out
     assert _ps_calls(ps) == [] and "[y/N]" not in out
     assert _ps_calls(ps, "schtasks|") == [
-        f"schtasks|/Query /TN {unattended_update.CLIENT_TASK_NAME} /XML"]
+        f"schtasks|/Query /TN {CLIENT_TASK_NAME} /XML"]
     [line] = _lines_with(out, "already scheduled")
     assert line.endswith("; nothing changed.") and "05:10" in line and "STATE=scheduled" in out
 
@@ -538,17 +539,6 @@ def test_ps_a_disabled_task_is_said_so_and_offered_again(tmp_path):
     assert _ps_calls(ps) == [f"fakeshim|{_schedule_command()}"]
     assert "already scheduled" not in out and _lines_with(out, "is disabled")
     assert "STATE=scheduled" in out
-
-
-@pytest.mark.parametrize("kind", ["pipx", "pip", ""])
-def test_ps_a_shim_outside_a_runtime_is_not_offered_a_job_it_cannot_take(tmp_path, kind):
-    ps = _PowerShell(tmp_path)
-    proc = _ps(ps, mode="yes", kind=kind)
-    out = _output(proc)
-    assert proc.returncode == 0, out
-    assert _ps_calls(ps) == [] and "[y/N]" not in out
-    [line] = _lines_with(out, "not installed as a shim runtime")
-    assert "re-run the installer" in line and "STATE=skipped" in out
 
 
 @pytest.mark.parametrize("mode", ["ask", "yes"])
@@ -617,7 +607,7 @@ def _ps_mode(ps: _PowerShell, value: str | None, daemon_url: str):
         f"$DaemonUrl = '{daemon_url}'\n$ReadToken = [switch]$false\n$ClientOnly = [switch]$false\n"
         "$TokenFile = ''\n$Extractor = ''\n$Model = ''\n$ShimPort = 0\n$NoToken = [switch]$false\n"
         "$Transport = 'shim'\n"
-        + _block("client-only mode", "install.ps1") + "\nWrite-Output PASSED\n")
+        + _block("client-only mode", "install-native.ps1") + "\nWrite-Output PASSED\n")
 
 
 @pytest.mark.parametrize("value", ["yes", "06:15"])
@@ -644,7 +634,7 @@ def test_ps_near_misses_pass_the_mode_check(tmp_path, value, daemon_url):
                                       ("soon", False), ("", False)])
 def test_ps_the_flag_value_is_checked_up_front(tmp_path, value, ok):
     ps = _PowerShell(tmp_path)
-    proc = ps.run(f"$ClientUpdateSchedule = '{_psq(value)}'\n" + _block(FLAG_BLOCK, "install.ps1")
+    proc = ps.run(f"$ClientUpdateSchedule = '{_psq(value)}'\n" + _block(FLAG_BLOCK, "install-native.ps1")
                   + "\nWrite-Output PASSED\n")
     out = _output(proc)
     if ok:
@@ -655,5 +645,5 @@ def test_ps_the_flag_value_is_checked_up_front(tmp_path, value, ok):
 
 
 def test_the_ps1_parameter_defaults_to_ask():
-    params = _text("install.ps1").split("param(", 1)[1].split("\n)", 1)[0]
+    params = _text("install-native.ps1").split("param(", 1)[1].split("\n)", 1)[0]
     assert re.search(r'\[string\]\$ClientUpdateSchedule = "ask"', params), params

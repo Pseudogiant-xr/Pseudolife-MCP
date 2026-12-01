@@ -65,17 +65,21 @@ needs_client = pytest.mark.skipif(
 STUB = r'''#!/bin/sh
 printf '%s\n' "$*" >>"$NATIVE_CALLS"
 case "$1" in
-    version) [ -z "$STUB_HANG_VERSION" ] || sleep 600; echo "pseudolife-mcp 9.8.7" ;;
+    version) [ -z "$STUB_HANG_VERSION" ] || sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
     runtime)
         if [ "$2" = install ] && [ "$3" = --check ]; then
+            if [ -n "$STUB_TUNNEL_TEXT" ]; then
+                printf '%s\n' "$STUB_TUNNEL_TEXT" >&2
+                exit "${STUB_TUNNEL_EXIT:-3}"
+            fi
             if [ -n "$STUB_REFUSE_TUNNEL" ]; then
-                echo "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself" >&2
+                echo "runtime install refused: this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved" >&2
                 exit 3
             fi
             exit 0
         fi
         if [ -n "$STUB_REFUSE_TUNNEL_LATE" ]; then
-            echo "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself" >&2
+            printf '%s\n' "${STUB_LATE_TEXT:-runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself}" >&2
             exit 3
         fi
         mkdir -p "$(dirname "$PSEUDOLIFE_SHIM_LAUNCHER")"
@@ -230,8 +234,7 @@ def test_fresh_install_and_rerun_use_the_verified_archive(tmp_path):
      "with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C "
      "runtime and rerun that tag's installer with its matching archive."),
     (1, "version probe failed\nmore detail", "the downloaded client does not run on this host "
-     "(exit code 1, version probe failed). Check that nothing (an antivirus or an execution policy) blocks it, and rerun."
-     " Or set $env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."),
+     "(exit code 1, version probe failed). Check that nothing (an antivirus or an execution policy) blocks it, and rerun."),
 ])
 def test_windows_version_probe_reports_its_exit_and_keeps_only_the_download(tmp_path, code, output, diagnostic):
     control = tmp_path / "host-control"
@@ -300,7 +303,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
         'version' { @{ Code = 0; Out = 'pseudolife-mcp 9.8.7' } }
         'installer --capability' { @{ Code = 0; Out = "pseudolife-mcp installer-protocol $NativeInstallerProtocol" } }
         'runtime install --check' {
-            @{ Code = 3; Err = 'runtime install refused: this machine stays on the Python client' }
+            @{ Code = 3; Err = 'runtime install refused: this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved' }
         }
         default { throw "Unexpected probe $Arguments" }
     }
@@ -309,31 +312,58 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     result = _run("stub", tmp_path, body, extra_env={"STUB_REFUSE_TUNNEL": "1"})
     assert result.returncode == 1, result.stderr + result.stdout
     assert "INSTALLED" not in result.stdout
-    assert "runtime install refused: this machine stays on the Python client" in result.stderr
+    assert "runtime install refused: this machine runs the Python client" in result.stderr
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert (
-        "a tunnel is registered to start by itself through this machine's Python client. "
-        "The native client has no tunnel service command to manage that registration after the move."
-    ) in result.stderr
-    assert "pseudolife-mcp tunnel run" in result.stderr
+        "cannot be installed: a tunnel is registered to start by itself through this machine's Python client, "
+        "and the native client has no tunnel service command to take that registration over. "
+        "Remove the autostart with the command the line above names, then rerun the installer. "
+        "Removing it means the tunnel no longer starts on its own; run it in the foreground with "
+        "pseudolife-mcp tunnel run."
+    ) in line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line
     assert ("cannot run " "a tunnel yet") not in result.stderr
-    assert "the tunnel will no longer start on its own" in result.stderr
     # The verified download is kept for the rerun; nothing else changed.
     assert "Nothing else was changed: the download in" in result.stderr
     assert not (tmp_path / "home" / "runtimes").exists()
 
 
+LATE_TUNNEL = ("a tunnel is registered to start by itself through this machine's Python client, and the native "
+               "client has no tunnel service command to take that registration over")
+
+
 @pytest.mark.skipif(WINDOWS, reason="the refusing stand-in is a shell script; on Windows the fixture is a real client")
-def test_a_refused_move_keeps_the_python_client_and_says_so(tmp_path):
-    # Should runtime install itself refuse after the preflight passed, the
-    # installer keeps the Python client and says so (issue #1632).
-    body = 'if (Install-ShimOnce) { Write-Host "OK" } else { Write-Host "KEPT changing=$($script:nativeHostChanging)" }'
+def test_a_late_tunnel_refusal_before_any_change_stops_and_says_nothing_changed(tmp_path):
+    # runtime install itself refuses after the preflight passed (its check
+    # timed out, or the release has none), and nothing had changed yet.
+    body = 'if (Install-ShimOnce) { Write-Host "OK" } else { Write-Host "GONE ON" }'
     result = _run("stub", tmp_path, body, extra_env={"STUB_REFUSE_TUNNEL_LATE": "1"})
-    assert result.returncode == 0, result.stderr + result.stdout
-    out = result.stdout + result.stderr
-    assert "KEPT changing=" in result.stdout and "changing=True" not in result.stdout, out
-    assert "this machine keeps the Python client" in out, out
-    assert "rerun the installer, which reuses" not in out, out
+    assert result.returncode == 1, result.stderr + result.stdout
+    assert "OK" not in result.stdout.splitlines() and "GONE ON" not in result.stdout
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
+    assert line.startswith(f"The native pseudolife-mcp client cannot be installed: {LATE_TUNNEL}. Remove the autostart "
+                           "with the command the line above names, then rerun the installer. Removing it means the "
+                           "tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel "
+                           "run. Nothing else was changed: the download in "), line
+    assert "keeps the Python client" not in result.stdout + result.stderr
+    assert "stopped part way" not in result.stderr
     assert not (tmp_path / "home" / "runtimes").exists()
+
+
+@pytest.mark.skipif(WINDOWS, reason="the refusing stand-in is a shell script; on Windows the fixture is a real client")
+def test_a_late_tunnel_refusal_after_a_change_stops_part_way_and_says_so(tmp_path):
+    body = ('$script:nativeHostChanging = $true\n'
+            'if (Install-ShimOnce) { Write-Host "OK" } else { Write-Host "GONE ON" }')
+    result = _run("stub", tmp_path, body, extra_env={"STUB_REFUSE_TUNNEL_LATE": "1"})
+    assert result.returncode == 1, result.stderr + result.stdout
+    assert "GONE ON" not in result.stdout
+    part = [text for text in result.stderr.splitlines() if "stopped part way" in text]
+    assert part == [f"The install stopped part way: {LATE_TUNNEL}, so the native client was not installed. Remove the "
+                    "autostart with the command the line above names (the tunnel then no longer starts on its own; "
+                    "run it in the foreground with pseudolife-mcp tunnel run). Then rerun the installer to finish; the "
+                    "steps it already completed are kept."], result.stderr
+    assert "cannot be installed" not in result.stderr, "no claim that nothing changed"
+    assert "keeps the Python client" not in result.stdout + result.stderr
 
 
 @needs_client
@@ -419,10 +449,9 @@ def test_a_release_older_than_this_installer_is_refused_before_anything_changes(
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert f"the native client {VERSION} predates this installer" in line
     assert "installer --capability" in line and f"installer-protocol {LEVEL} or newer" in line
-    # The route that works today: the Python client, then update moves it.
-    assert "rerunning the installer after $env:PSEUDOLIFE_SHIM_ENGINE = 'python'" in line
-    assert "without PSEUDOLIFE_SHIM_ENGINE" not in line
-    assert "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only" in line
+    # The one fix: the newest release's checkout, in PowerShell.
+    assert f"Check out the newest release and rerun its installer: {PS_NEWEST_RELEASE}" in line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "Python" not in line
     assert "release_assets" not in line and "PSEUDOLIFE_NATIVE_ARCHIVE_URL" not in line
     # What a refusal after the download leaves: the verified download only.
     assert "Nothing else was changed" in line and "kept for a rerun" in line
@@ -647,11 +676,11 @@ def test_a_checksum_line_in_no_standard_form_is_refused(tmp_path, separator):
     assert f"lists {_asset('stub')} 0 times, not once" in result.stderr
 
 
-def test_a_line_naming_the_archive_in_no_standard_form_refuses_even_when_defaulted(tmp_path):
+def test_a_line_naming_the_archive_in_no_standard_form_is_not_a_missing_platform(tmp_path):
     # A listing for this platform that cannot be read is not a release
-    # without this platform: no hand-back to the Python client.
+    # without this platform: its own cause, not that one.
     _rewrite_sums(tmp_path, " ", "stub")
-    body = "$global:PseudolifeClientDefaulted = $true\nInitialize-NativeClient; Write-Host STAGED\n"
+    body = "Initialize-NativeClient; Write-Host STAGED\n"
     result = _run("stub", tmp_path, body, release=False)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
@@ -675,57 +704,79 @@ def test_the_probe_deadline_is_read_as_a_decimal_number_of_seconds(tmp_path, val
         assert not named, result.stdout + result.stderr
 
 
-@pytest.mark.skipif(WINDOWS, reason="the v0.24.0 stand-in is a shell script; on Windows the fixture is a real client")
-def test_the_refusal_says_how_to_set_the_python_client_in_powershell(tmp_path):
-    result = _run("stub", tmp_path, 'Initialize-NativeClient; Write-Host STAGED', extra_env={"STUB_V0240": "1"})
-    assert result.returncode == 1
+PS_NEWEST_RELEASE = "git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)"
+
+
+def test_an_unpublished_release_refuses_naming_the_newest_release(tmp_path):
+    # The canonical release not published yet (issue #1994): a refusal, and
+    # nothing is fetched past the missing SHA256SUMS.
+    body = ("function Get-NativeAsset([string]$Base, [string]$Name, [string]$Destination) { 'missing' }\n"
+            "Initialize-NativeClient; Write-Host STAGED\n")
+    result = _run("stub", tmp_path, body, release=False, extra_env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": ""})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
-    assert "$env:PSEUDOLIFE_SHIM_ENGINE = 'python'" in line
-    assert "Remove-Item Env:PSEUDOLIFE_SHIM_ENGINE" not in line
+    assert "has no SHA256SUMS at https://github.com/" in line and "not published yet" in line
+    assert f"Check out the newest published release and rerun its installer: {PS_NEWEST_RELEASE} (if that" in line
+    assert "Python" not in line and "PSEUDOLIFE_SHIM_ENGINE" not in line
 
 
-PS_FALLBACK_CAUSES = [
-    ("platform", "function Get-NativeTarget { $null }\n", {}, "no native client is published for this platform"),
-    ("old-release", "", {"STUB_V0240": "1"}, f"the native client {VERSION} predates this installer"),
-    ("tunnel", "", {"STUB_REFUSE_TUNNEL": "1"}, "a tunnel is registered to start by itself"),
+def test_the_powershell_newest_release_command_is_the_one_printed():
+    source = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    assert f'$NativeNewestRelease = "{PS_NEWEST_RELEASE}"' in source
+
+
+def _run_fix() -> str:
+    target = native_client_stub.host_target() or "x86_64-unknown-linux-gnu"
+    if "apple" in target:
+        return "The macOS client needs macOS 11 or newer."
+    return "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system."
+
+
+# Every case the native client cannot serve refuses, with the cause and fix
+# it had before and no Python route (maintainer rulings, 30 November and
+# 1 December 2026: the Python client is retired), and changes nothing.
+PS_REFUSED_CAUSES = [
+    ("platform", "function Get-NativeTarget { $null }\n", {}, {}, "no native client is published for this platform",
+     "Run this installer on one of those (a machine there can use a daemon elsewhere with -ClientOnly)."),
+    ("no-archive", "", {}, {"omit": True}, f"release v{VERSION} publishes no native client for ",
+     "Run this installer on a platform the release carries."),
+    ("does-not-run", "", {"STUB_BROKEN": "1"}, {}, "the downloaded client does not run on this host", _run_fix()),
+    ("old-release", "", {"STUB_V0240": "1"}, {}, f"the native client {VERSION} predates this installer",
+     "Check out the newest release and rerun its installer: "),
+    ("tunnel", "", {"STUB_REFUSE_TUNNEL": "1"}, {}, "a tunnel is registered to start by itself",
+     "Remove the autostart with the command the line above names, then rerun the installer."),
 ]
 
 
 @pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
-@pytest.mark.parametrize("case, prefix, env, cause", PS_FALLBACK_CAUSES, ids=[c[0] for c in PS_FALLBACK_CAUSES])
-def test_a_defaulted_powershell_run_hands_back_through_the_global(tmp_path, case, prefix, env, cause):
+@pytest.mark.parametrize("case, prefix, env, release, cause, fix", PS_REFUSED_CAUSES,
+                         ids=[c[0] for c in PS_REFUSED_CAUSES])
+def test_a_machine_the_native_client_cannot_serve_is_refused_naming_no_python_route(tmp_path, case, prefix, env,
+                                                                                    release, cause, fix):
+    # The global the Python-client wrapper once set, so a hand-back would show.
     body = (prefix + "$global:PseudolifeClientDefaulted = $true\n"
             "try { Initialize-NativeClient; Write-Host STAGED } finally {\n"
             "  Write-Host \"HANDBACK=$($global:PseudolifeClientFallback)\" }\n")
-    result = _run("stub", tmp_path, body, extra_env=env)
-    assert result.returncode == 0, result.stdout + result.stderr
+    result = _run("stub", tmp_path, body, extra_env=env, **release)
+    assert result.returncode == 1, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
-    assert "cannot be installed" not in result.stderr
-    [line] = [text for text in result.stdout.splitlines() if text.startswith("HANDBACK=")]
-    assert line.startswith(f"HANDBACK=the native client cannot serve this machine ({cause}"), line
-    assert line.endswith("chooses the Python client for later runs too"), line
+    assert not [text for text in result.stdout.splitlines() if text.startswith("HANDBACK=") and text != "HANDBACK="]
+    [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
+    assert line.startswith(f"The native pseudolife-mcp client cannot be installed: {cause}"), line
+    assert fix in line, line
+    assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "Python client instead" not in line, line
+    assert re.search(r"Nothing else was changed: (the download|SHA256SUMS) in ", line) or line.endswith(
+        "Nothing was changed."), line
+    assert not (tmp_path / "home" / "runtimes").exists()
 
 
 @pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
-@pytest.mark.parametrize("defaulted, said", [("$true", True), ("$false", False)])
-def test_a_powershell_refusal_names_the_python_route_only_when_defaulted(tmp_path, defaulted, said):
-    body = (f"$global:PseudolifeClientDefaulted = {defaulted}\n"
-            "Stop-NativeInstall 'a cause' 'A fix.'\n")
-    result = _run("stub", tmp_path, body, release=False)
+def test_no_powershell_refusal_names_the_python_route(tmp_path):
+    result = _run("stub", tmp_path, "Stop-NativeInstall 'a cause' 'A fix.'\n", release=False)
     assert result.returncode == 1, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
-    assert line.startswith("The native pseudolife-mcp client cannot be installed: a cause. A fix. Nothing was changed.")
-    assert line.endswith(
-        " To install the Python client instead, rerun after $env:PSEUDOLIFE_SHIM_ENGINE = 'python'.") is said
-
-
-@pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
-def test_a_powershell_hand_back_never_follows_a_host_change(tmp_path):
-    body = ("$global:PseudolifeClientDefaulted = $true\n$script:nativeHostChanging = $true\n"
-            "Stop-NativeOrFallBack 'a cause' 'A fix.'\n")
-    result = _run("stub", tmp_path, body, release=False)
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "The install stopped part way: a cause. A fix." in result.stderr
+    assert line == "The native pseudolife-mcp client cannot be installed: a cause. A fix. Nothing was changed."
 
 
 def test_a_mismatched_archive_refusal_names_only_what_is_kept(tmp_path):
@@ -801,3 +852,63 @@ def test_the_staging_folder_is_gone_when_the_installer_returns_to_an_open_sessio
     assert "THREW" in output and re.search(r"FIRST=[0-9]+ LEFT=0", output), output
     assert re.search(r"SECOND=[1-9][0-9]* LEFT=0", output), output
     assert "SUBSCRIBERS=0" in output, output
+
+
+# What the published 0.27.0 client's runtime install --check prints (its
+# tunnel_guard wording, before this installer stopped offering the Python
+# client): a refusal, and a made-by-hand note on a run that goes on.
+V0270_REFUSAL = (
+    "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself. "
+    "Nothing was changed; to stay on it, rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in "
+    "place of any PSEUDOLIFE_SHIM_ENGINE=native. The native client has no tunnel service command to manage that "
+    "registration after the move. To move to the native client, first remove the autostart with the service manager: "
+    "systemctl --user disable --now pseudolife-tunnel-dot.service && rm /home/u/.config/systemd/user/"
+    "pseudolife-tunnel-dot.service && systemctl --user daemon-reload && rm /home/u/.pseudolife-mcp/tunnel/"
+    "pseudolife-tunnel-dot.service-owner (or, while this machine runs the Python client, with pseudolife-mcp tunnel "
+    "service remove --profile dot), then rerun the installer. Registered: systemd user unit /home/u/.config/systemd/"
+    "user/pseudolife-tunnel-dot.service. Removing autostart means the tunnel will no longer start on its own.")
+V0270_REFUSAL_WINDOWS = V0270_REFUSAL.replace(
+    "with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any PSEUDOLIFE_SHIM_ENGINE=native.",
+    "after $env:PSEUDOLIFE_SHIM_ENGINE='python' in PowerShell, without setting it to native again.")
+V0270_NOTE = (
+    "warning: systemd user unit /home/u/.config/systemd/user/my-tunnel.service looks like a tunnel service made by "
+    "hand. It starts this machine's launcher with tunnel run. Disable it with: systemctl --user disable --now "
+    "my-tunnel.service ; /home/u/.config/systemd/user/my-tunnel.service can then be deleted. (or keep the Python "
+    "client: rerun the installer with PSEUDOLIFE_SHIM_ENGINE=python in front of it, in place of any "
+    "PSEUDOLIFE_SHIM_ENGINE=native)")
+
+
+@pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
+@pytest.mark.parametrize("text", [V0270_REFUSAL, V0270_REFUSAL_WINDOWS], ids=["unix", "windows"])
+def test_a_v0270_tunnel_refusal_is_relayed_without_its_python_route(tmp_path, text):
+    result = _run("stub", tmp_path, "Initialize-NativeClient; Write-Host STAGED", extra_env={"STUB_TUNNEL_TEXT": text})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
+    assert "PSEUDOLIFE_SHIM_ENGINE='python'" not in result.stderr
+    assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
+    assert ("Nothing was changed. The native client has no tunnel service command to manage that registration after "
+            "the move. To move to the native client, first remove the autostart with the service manager: systemctl "
+            "--user disable --now pseudolife-tunnel-dot.service && rm /home/u/.config/systemd/user/"
+            "pseudolife-tunnel-dot.service") in result.stderr
+    assert "(or, while this machine runs the Python client, with pseudolife-mcp tunnel service remove" in result.stderr
+    assert "Remove the autostart with the command the line above names" in result.stderr
+
+
+@pytest.mark.skipif(WINDOWS, reason="the stand-ins are shell scripts; on Windows the fixture is a real client")
+def test_a_v0270_hand_made_note_is_relayed_without_its_python_route(tmp_path):
+    result = _run("stub", tmp_path, "Initialize-NativeClient; Write-Host STAGED",
+                  extra_env={"STUB_TUNNEL_TEXT": V0270_NOTE, "STUB_TUNNEL_EXIT": "0"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "STAGED" in result.stdout
+    assert "Disable it with: systemctl --user disable --now my-tunnel.service" in result.stderr
+    assert "keep the Python client" not in result.stderr and "PSEUDOLIFE_SHIM_ENGINE" not in result.stderr
+
+
+@pytest.mark.skipif(WINDOWS, reason="the refusing stand-in is a shell script; on Windows the fixture is a real client")
+def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
+    body = 'if (Install-ShimOnce) { Write-Host "OK" } else { Write-Host "GONE ON" }'
+    result = _run("stub", tmp_path, body, extra_env={"STUB_REFUSE_TUNNEL_LATE": "1", "STUB_LATE_TEXT": V0270_REFUSAL})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
+    assert "pseudolife-tunnel-dot.service-owner" in result.stderr, result.stderr
+    assert "cannot be installed" in result.stderr

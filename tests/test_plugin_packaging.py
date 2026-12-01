@@ -68,7 +68,7 @@ def test_every_marketplace_add_uses_the_https_url():
     CHANGELOG.md and dated design specs are history and keep what they said."""
     paths = [ROOT / "README.md", ROOT / "plugin" / "README.md",
              ROOT / "llms.txt", ROOT / "llms-full.txt",
-             ROOT / "ops" / "install.sh", ROOT / "ops" / "install.ps1"]
+             ROOT / "ops" / "install-native.sh", ROOT / "ops" / "install-native.ps1"]
     for folder in ("docs/guide", "docs/i18n", "examples"):
         paths += sorted((ROOT / folder).rglob("*.md"))
     seen = 0
@@ -82,8 +82,8 @@ def test_every_marketplace_add_uses_the_https_url():
             assert source == MARKETPLACE_URL, (
                 f"{path.relative_to(ROOT)}: `marketplace add {source}` — use {MARKETPLACE_URL}")
     assert seen >= 8, "regex sanity: the README, plugin README, guides and i18n doors carry it"
-    assert f'CLAUDE_PLUGIN_MARKETPLACE_SOURCE="{MARKETPLACE_URL}"' in _read("ops/install.sh")
-    assert f'$claudePluginMarketplaceSource = "{MARKETPLACE_URL}"' in _read("ops/install.ps1")
+    assert f'CLAUDE_PLUGIN_MARKETPLACE_SOURCE="{MARKETPLACE_URL}"' in _read("ops/install-native.sh")
+    assert f'$claudePluginMarketplaceSource = "{MARKETPLACE_URL}"' in _read("ops/install-native.ps1")
 
 
 def test_plugin_manifest_carries_no_version():
