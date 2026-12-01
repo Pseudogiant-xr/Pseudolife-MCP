@@ -112,7 +112,7 @@ elif a[:1]==["run"] and any(m in a for m in ("--probe-access","--list-root-owned
 elif a[:1]==["run"]:
  if "check-config" in a:
   code=s.get("check_config",0)
-  out={3:"unsupported memory.reranker.model_name 'BAAI/bge-reranker-base': the native daemon supports only cross-encoder/ms-marco-MiniLM-L-6-v2; set memory.reranker.model_name to that model, or keep the Python engine for a different reranker",2:"storage resolution refused: the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"}.get(code,"the native daemon supports the configuration in /data/config.yaml")
+  out={3:"unsupported memory.reranker.model_name 'BAAI/bge-reranker-base': the native daemon supports only cross-encoder/ms-marco-MiniLM-L-6-v2; set memory.reranker.model_name to that model, or remove the setting to use it",2:"storage resolution refused: the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"}.get(code,"the native daemon supports the configuration in /data/config.yaml")
  elif "provision" in a:
   code=s.get("provision_exit",int(s["failure"]=="provision"))
   if code and "provision_stderr" in s:
