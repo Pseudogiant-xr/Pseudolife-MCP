@@ -1811,7 +1811,7 @@ retired_python_refusal() {  # a running Python daemon (approved text, 1 December
     echo "This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
 }
 retired_bank_refusal() {  # $1 = the bank volume
-    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
 }
 retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is this installer's own unfinished first install
     retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1
@@ -1854,13 +1854,13 @@ if [ -z "$CLIENT_ONLY" ]; then
                 # -q first: a user's .curlrc (include, say) must not change what
                 # the probe reads.
                 if ! retired_health="$(curl -q -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
-                    echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+                    echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
                     exit 1
                 fi
                 retired_code="${retired_health##*$'\n'}"
                 retired_status="$(native_helper json-field status <<< "${retired_health%$'\n'*}" 2>/dev/null)" || retired_status=""
                 if [[ ! $retired_code =~ ^2[0-9][0-9]$ ]] || [ "$retired_status" != ok ]; then
-                    echo "This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
+                    echo "This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)" >&2
                     exit 1
                 fi
                 retired_python_refusal

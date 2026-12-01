@@ -27,7 +27,8 @@ RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust
            "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs "
            "pseudolife-mcp update --clients-only first), then rerun the installer. Nothing was changed.")
 MOVE = ("move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows "
-        "$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer.")
+        "$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs "
+        "pseudolife-mcp update --clients-only first), then rerun the installer.")
 UNHEALTHY = ("This host's daemon is the retired Python daemon and it answers /health but does not report itself "
              "healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs "
              "pseudolife-mcp-daemon shows why), " + MOVE + " Nothing was changed.")
