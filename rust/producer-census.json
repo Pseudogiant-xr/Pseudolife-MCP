@@ -30,7 +30,7 @@
     "docs/guide/coordination-recovery.md": "04425509736ec7e40beb4bc46e7810d32ee0a68d791a969b77876c945ab5cb79",
     "docs/guide/dreaming.md": "7c13ee1248bf9723375cbf36f889e3a8dbaae381521832cc854924f4c9e94ca3",
     "docs/guide/episodes.md": "4fdfffca96007ae9eef78593966eda734b7b216efb4132509bb9263aa08e05c7",
-    "docs/guide/install-and-move.md": "7d2a29f11568591faa8684becbea360c5f8e6e90668badf132e064c5ea7db9ba",
+    "docs/guide/install-and-move.md": "6991983f6cb721ee827bc8f626072133ebe0529d6de4afa507ff629a789f80c6",
     "docs/guide/memory-model.md": "b6a3b5aa9c1b93a9ead8933640213d6c3ac8e1801744d1d627401ee8a47230aa",
     "docs/guide/providers.md": "80908bae7623897f09956d1ef2c84f5df51cbc04d439e972a5583b41e829c782",
     "docs/guide/remote-bank.md": "2ca90b69c16e484a08eec680dbeddd199f20a465b6ff3422b00e437997dfd8eb",
@@ -268,8 +268,8 @@
     "ops/install-hook-native.sh": "8f3e0fb1daf173b0e2951b41e1cf0803093f1f54844996f9bdcb4c46b516e826",
     "ops/install-hook.ps1": "5e5fcf3bc35b2a3ed5d8d32016af472ef4a3ff203b94fb5dcb68d4809688b5ef",
     "ops/install-hook.sh": "c5942d45d9fff70b854ee2e97531fc7b594450df59b00f2a2bbcea33fadaea7c",
-    "ops/install-native.ps1": "6bce86c16d2057ccf7a9dce51408303dc3764ebda927aaa5c6eaed3da3aa84c2",
-    "ops/install-native.sh": "a7f3eba473333d3dcde73bbc5ccfc086dbfbabe3635c2ef52210cef5d97fb60b",
+    "ops/install-native.ps1": "36c9e75f58295fc45e3a1bddb7c5ee342da79a7099e9ea6cb17def48e798d636",
+    "ops/install-native.sh": "e1b4fb26895033a307da0ac135d954ba50b398e1b5f67f0a60d89d40f769515b",
     "ops/install-shim-autostart.ps1": "42b8cf6c848277b373306c91ec5a84b228697d2488fadc3a39861d41e32e111d",
     "ops/install-shim-autostart.sh": "58f514bbf278e6484b4b2a547c5a108107b7d8b507c00c7bd9938a24dd078bd4",
     "ops/install-worktree-retention.ps1": "1ff8d9a77f2cca9a19e38c89d85959a2d4ce03400e73eda3b8c79f1dabf52d29",
@@ -792,7 +792,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:481",
+          "location": "docs/guide/install-and-move.md:483",
           "shape": {
             "argv_source": "backup --out \"$HOME/pseudolife-backups\"",
             "channel": "argv",
@@ -2659,7 +2659,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:389",
+          "location": "docs/guide/install-and-move.md:391",
           "shape": {
             "argv_source": "connect http://127.0.0.1:8765 \\",
             "channel": "argv",
@@ -3271,7 +3271,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:423",
+          "location": "docs/guide/install-and-move.md:425",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -5294,7 +5294,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:326",
+          "location": "docs/guide/install-and-move.md:328",
           "shape": {
             "argv_source": "invite",
             "channel": "argv",
@@ -8847,7 +8847,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:230",
+          "location": "docs/guide/install-and-move.md:232",
           "shape": {
             "argv_source": "tunnel run",
             "channel": "argv",
@@ -9267,7 +9267,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:432",
+          "location": "docs/guide/install-and-move.md:434",
           "shape": {
             "argv_source": "update --env-file \"$HOME/pseudolife-stack/.env\"",
             "channel": "argv",
@@ -9284,7 +9284,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:453",
+          "location": "docs/guide/install-and-move.md:455",
           "shape": {
             "argv_source": "update --env-file \"$HOME/pseudolife-stack/.env\"",
             "channel": "argv",
@@ -9301,7 +9301,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:466",
+          "location": "docs/guide/install-and-move.md:468",
           "shape": {
             "argv_source": "update --clients-only --tag <that-version>",
             "channel": "argv",
@@ -9509,12 +9509,16 @@
           "evidence": "static",
           "location": "ops/install-native.ps1:1707",
           "shape": {
-            "argv_source": "update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "argv_source": "update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "channel": "argv",
             "complete": false,
-            "expression": "(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "expression": "(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -9522,12 +9526,16 @@
           "evidence": "static",
           "location": "ops/install-native.ps1:1735",
           "shape": {
-            "argv_source": "update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "argv_source": "update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "channel": "argv",
             "complete": false,
-            "expression": "(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "expression": "(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -9535,12 +9543,16 @@
           "evidence": "static",
           "location": "ops/install-native.ps1:1741",
           "shape": {
-            "argv_source": "update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "argv_source": "update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "channel": "argv",
             "complete": false,
-            "expression": "cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)\")",
+            "expression": "cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)\")",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -9697,12 +9709,16 @@
           "evidence": "static",
           "location": "ops/install-native.sh:1814",
           "shape": {
-            "argv_source": "update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "argv_source": "update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "channel": "argv",
             "complete": false,
-            "expression": "(on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "expression": "(on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -9710,12 +9726,16 @@
           "evidence": "static",
           "location": "ops/install-native.sh:1857",
           "shape": {
-            "argv_source": "update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "argv_source": "update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "channel": "argv",
             "complete": false,
-            "expression": "(on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "expression": "(on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -9723,12 +9743,16 @@
           "evidence": "static",
           "location": "ops/install-native.sh:1863",
           "shape": {
-            "argv_source": "update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "argv_source": "update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "channel": "argv",
             "complete": false,
-            "expression": "cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)\" >&2",
+            "expression": "cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \\$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(retired_left)\" >&2",
             "omitted_optional": null,
-            "parameters": {}
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
           }
         },
         {
@@ -11192,7 +11216,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:100",
+          "location": "docs/guide/install-and-move.md:102",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11203,28 +11227,13 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:147",
+          "location": "docs/guide/install-and-move.md:149",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
             "complete": true,
             "omitted_optional": null,
             "parameters": {}
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:148",
-          "shape": {
-            "argv_source": "update --clients-only",
-            "channel": "argv",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "--clients-only": {
-                "literal": true
-              }
-            }
           }
         },
         {
@@ -11244,7 +11253,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:151",
+          "location": "docs/guide/install-and-move.md:152",
           "shape": {
             "argv_source": "update --clients-only",
             "channel": "argv",
@@ -11259,7 +11268,22 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:226",
+          "location": "docs/guide/install-and-move.md:153",
+          "shape": {
+            "argv_source": "update --clients-only",
+            "channel": "argv",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/install-and-move.md:228",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11270,7 +11294,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:236",
+          "location": "docs/guide/install-and-move.md:238",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11281,7 +11305,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:237",
+          "location": "docs/guide/install-and-move.md:239",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11292,7 +11316,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:251",
+          "location": "docs/guide/install-and-move.md:253",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11314,7 +11338,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:320",
+          "location": "docs/guide/install-and-move.md:322",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11325,7 +11349,22 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:41",
+          "location": "docs/guide/install-and-move.md:34",
+          "shape": {
+            "argv_source": "update --clients-only",
+            "channel": "argv",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/install-and-move.md:42",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11336,7 +11375,22 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:47",
+          "location": "docs/guide/install-and-move.md:44",
+          "shape": {
+            "argv_source": "update --clients-only",
+            "channel": "argv",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "--clients-only": {
+                "literal": true
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/install-and-move.md:49",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11347,7 +11401,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:60",
+          "location": "docs/guide/install-and-move.md:62",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11358,7 +11412,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:71",
+          "location": "docs/guide/install-and-move.md:73",
           "shape": {
             "argv_source": "update --clients-only && pseudolife-mcp update",
             "channel": "argv",
@@ -11373,7 +11427,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:74",
+          "location": "docs/guide/install-and-move.md:76",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11384,7 +11438,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:91",
+          "location": "docs/guide/install-and-move.md:93",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11395,7 +11449,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:97",
+          "location": "docs/guide/install-and-move.md:99",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -29412,7 +29466,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:223",
+          "location": "docs/guide/install-and-move.md:225",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29425,7 +29479,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:284",
+          "location": "docs/guide/install-and-move.md:286",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33581,7 +33635,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:399",
+          "location": "docs/guide/install-and-move.md:401",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33851,7 +33905,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:397",
+          "location": "docs/guide/install-and-move.md:399",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33864,7 +33918,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:408",
+          "location": "docs/guide/install-and-move.md:410",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33877,7 +33931,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:415",
+          "location": "docs/guide/install-and-move.md:417",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35598,7 +35652,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:398",
+          "location": "docs/guide/install-and-move.md:400",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35611,7 +35665,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:410",
+          "location": "docs/guide/install-and-move.md:412",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35824,7 +35878,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:416",
+          "location": "docs/guide/install-and-move.md:418",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36404,7 +36458,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:464",
+          "location": "docs/guide/install-and-move.md:466",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36417,7 +36471,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:469",
+          "location": "docs/guide/install-and-move.md:471",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36520,7 +36574,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:310",
+          "location": "docs/guide/install-and-move.md:312",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43895,7 +43949,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:329",
+          "location": "docs/guide/install-and-move.md:331",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46744,7 +46798,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:309",
+          "location": "docs/guide/install-and-move.md:311",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -47079,7 +47133,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:329",
+          "location": "docs/guide/install-and-move.md:331",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52750,7 +52804,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:223",
+          "location": "docs/guide/install-and-move.md:225",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52763,7 +52817,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:284",
+          "location": "docs/guide/install-and-move.md:286",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -72486,7 +72540,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/install-and-move.md:486",
+      "location": "docs/guide/install-and-move.md:488",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file <dump.sql.gz> --state-archive <state.tgz>",
@@ -82706,7 +82760,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/install-and-move.md:343",
+      "location": "docs/guide/install-and-move.md:345",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82720,7 +82774,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/install-and-move.md:35",
+      "location": "docs/guide/install-and-move.md:36",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82734,7 +82788,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/install-and-move.md:365",
+      "location": "docs/guide/install-and-move.md:367",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82748,7 +82802,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/install-and-move.md:465",
+      "location": "docs/guide/install-and-move.md:467",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87591,7 +87645,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:120",
+      "location": "docs/guide/install-and-move.md:122",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87607,7 +87661,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:124",
+      "location": "docs/guide/install-and-move.md:126",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87623,7 +87677,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:151",
+      "location": "docs/guide/install-and-move.md:153",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87639,7 +87693,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:231",
+      "location": "docs/guide/install-and-move.md:233",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87655,7 +87709,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:232",
+      "location": "docs/guide/install-and-move.md:234",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87671,7 +87725,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:236",
+      "location": "docs/guide/install-and-move.md:238",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87687,7 +87741,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:237",
+      "location": "docs/guide/install-and-move.md:239",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -87735,7 +87789,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:354",
+      "location": "docs/guide/install-and-move.md:356",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -87751,7 +87805,23 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/install-and-move.md:41",
+      "location": "docs/guide/install-and-move.md:42",
+      "name": "PSEUDOLIFE_SHIM_ENGINE",
+      "shape": {
+        "channel": "environment",
+        "complete": true,
+        "parameters": {
+          "value": {
+            "literal": "native"
+          }
+        }
+      },
+      "usage": "assignment"
+    },
+    {
+      "evidence": "documented",
+      "kind": "environment",
+      "location": "docs/guide/install-and-move.md:43",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -95805,149 +95875,149 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:223",
+      "location": "docs/guide/install-and-move.md:225",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:223",
+      "location": "docs/guide/install-and-move.md:225",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_STATE_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:273",
+      "location": "docs/guide/install-and-move.md:275",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:284",
+      "location": "docs/guide/install-and-move.md:286",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:284",
+      "location": "docs/guide/install-and-move.md:286",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_STATE_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:329",
+      "location": "docs/guide/install-and-move.md:331",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:329",
+      "location": "docs/guide/install-and-move.md:331",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:343",
+      "location": "docs/guide/install-and-move.md:345",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:343",
+      "location": "docs/guide/install-and-move.md:345",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:35",
+      "location": "docs/guide/install-and-move.md:36",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:365",
+      "location": "docs/guide/install-and-move.md:367",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:397",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:398",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/install-and-move.md:399",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:408",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:410",
+      "location": "docs/guide/install-and-move.md:400",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:415",
+      "location": "docs/guide/install-and-move.md:401",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:410",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:432",
+      "location": "docs/guide/install-and-move.md:412",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:417",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:434",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:453",
+      "location": "docs/guide/install-and-move.md:455",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:464",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:465",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/install-and-move.md:466",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:467",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:468",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:469",
+      "location": "docs/guide/install-and-move.md:471",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:481",
+      "location": "docs/guide/install-and-move.md:483",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:backup"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:486",
+      "location": "docs/guide/install-and-move.md:488",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:restore"
     },
