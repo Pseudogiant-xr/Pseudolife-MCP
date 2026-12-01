@@ -151,8 +151,14 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
         // The Python daemon is retired, and a current checkout no longer
         // builds it (`retired_python_build`): Rust is the one engine to name.
         let repo = repo.as_deref().unwrap_or(Path::new("<repo>"));
+        // A tree this run accepted dirty is refused dirty again without it.
+        let dirty = if u.o.allow_dirty {
+            " --allow-dirty"
+        } else {
+            ""
+        };
         return Err(UpdateError::usage(format!(
-            "this checkout's engine selection disagrees with the host; run pseudolife-mcp update --engine rust --checkout {} to activate the Rust daemon from this checkout and record that selection; nothing was changed",
+            "this checkout's engine selection disagrees with the host; run pseudolife-mcp update --engine rust --checkout {}{dirty} to activate the Rust daemon from this checkout and record that selection; nothing was changed",
             seams::quote(&repo.to_string_lossy())
         )));
     }
@@ -178,6 +184,17 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
         let repo = labels[CHECKOUT_LABEL]
             .as_str()
             .map_or_else(|| "<repo>".to_owned(), seams::quote);
+        // A bearer handover keeps its env file: the checkout form names the
+        // checkout's own (`Options::validate`).
+        if u.o.allow_auth_change {
+            let env_file = labels[CHECKOUT_LABEL].as_str().map_or_else(
+                || "<repo>/ops/.env".to_owned(),
+                |checkout| seams::quote(&Path::new(checkout).join("ops/.env").to_string_lossy()),
+            );
+            return Err(UpdateError::usage(format!(
+                "this host selected a checkout engine: its Rust daemon updates only from that checkout, so its bearer handover is the checkout one. Put the new bearer settings in that checkout's ops/.env and run pseudolife-mcp update --checkout {repo} --daemon-only --allow-auth-change --env-file {env_file}, without --tag, --reinstall or --allow-downgrade; nothing was changed"
+            )));
+        }
         return Err(UpdateError::usage(format!(
             "this host selected a checkout engine: its Rust daemon updates only from that checkout, and --tag, --reinstall, --allow-downgrade and --env-file are release-mode options. Run pseudolife-mcp update --checkout {repo} without them; nothing was changed"
         )));
@@ -1749,7 +1766,7 @@ mod retired_route_tests {
         }
     }
 
-    fn update(options: Options) -> Update {
+    fn probed(options: Options) -> Update {
         let mut update = Update::new(options);
         update.command_probe = Some(|args| match args[0].as_str() {
             "compose" => (0, "fixture-container\n".into()),
@@ -1764,7 +1781,7 @@ mod retired_route_tests {
         // Rust activation.
         let checkout = Checkout::selecting("rust");
         LABELS.with(|labels| *labels.borrow_mut() = "{}".into());
-        let mut update = update(Options {
+        let mut update = probed(Options {
             checkout: Some(checkout.0.clone()),
             allow_dirty: true,
             ..Options::default()
@@ -1777,6 +1794,8 @@ mod retired_route_tests {
         );
         assert!(!names_retired_python_step(&message), "{message}");
         assert!(message.contains("--engine rust --checkout '"), "{message}");
+        // This run accepted a dirty tree; the named run needs the same.
+        assert!(message.contains("' --allow-dirty to activate"), "{message}");
         assert!(message.ends_with("nothing was changed"), "{message}");
     }
 
@@ -1788,12 +1807,12 @@ mod retired_route_tests {
             CHECKOUT_LABEL:repo});
         LABELS.with(|cell| *cell.borrow_mut() = labels.to_string());
         // The near miss: with no release-mode option it updates from there.
-        let mut kept = update(Options::default());
+        let mut kept = probed(Options::default());
         assert_eq!(
             selected_checkout(&mut kept).unwrap(),
             Some(PathBuf::from(&repo))
         );
-        let mut update = update(Options {
+        let mut update = probed(Options {
             tag: Some("0.27.0".into()),
             ..Options::default()
         });
@@ -1812,5 +1831,23 @@ mod retired_route_tests {
             "{message}"
         );
         assert!(message.ends_with("nothing was changed"), "{message}");
+        // A release-style bearer handover is named in its checkout form,
+        // which keeps the env file (the checkout's own).
+        let mut handover = probed(Options {
+            allow_auth_change: true,
+            env_file: Some(PathBuf::from("fixture.env")),
+            daemon_only: true,
+            ..Options::default()
+        });
+        let message = selected_checkout(&mut handover).unwrap_err().message;
+        assert!(!names_retired_python_step(&message), "{message}");
+        let env_file = seams::quote(&Path::new(&repo).join("ops/.env").to_string_lossy());
+        assert!(
+            message.contains(&format!(
+                "pseudolife-mcp update --checkout {} --daemon-only --allow-auth-change --env-file {env_file}",
+                seams::quote(&repo)
+            )),
+            "{message}"
+        );
     }
 }

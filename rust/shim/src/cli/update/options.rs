@@ -213,7 +213,9 @@ impl Options {
         // release update keeps or moves a host to Rust. A checkout deploy, a
         // contributor tool, builds Python only from a checkout older than the
         // image's retirement (30 November 2026), which still has its build.
-        if self.engine.as_deref() == Some("python") && self.checkout.is_none() {
+        // `--engine python --shadow` is the shadow removal, so a missing
+        // --checkout gets the shadow refusal below, which names it whole.
+        if self.engine.as_deref() == Some("python") && self.checkout.is_none() && !self.shadow {
             return Err(UpdateError::usage(
                 "--engine python is retired for release updates: the Python daemon gets no more fixes, so pseudolife-mcp update keeps or moves this host to the Rust daemon. Drop --engine python. Nothing was changed",
             ));
@@ -425,6 +427,30 @@ mod retired_route_tests {
         assert!(
             message.contains("--engine python --shadow --checkout <repo>"),
             "{message}"
+        );
+        // The removal without its checkout gets the same text, not the
+        // release-mode "drop --engine python", which would lose the removal.
+        let removal = Options {
+            shadow: true,
+            engine: Some("python".into()),
+            ..Options::default()
+        }
+        .validate()
+        .unwrap_err()
+        .message;
+        assert_eq!(removal, message);
+        // The near miss: --engine python alone in release mode is still
+        // refused as retired.
+        let release = Options {
+            engine: Some("python".into()),
+            ..Options::default()
+        }
+        .validate()
+        .unwrap_err()
+        .message;
+        assert!(
+            release.starts_with("--engine python is retired"),
+            "{release}"
         );
     }
 }

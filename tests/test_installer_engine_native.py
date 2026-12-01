@@ -679,7 +679,8 @@ def test_the_engine_step_never_rebuilds_a_checkout_mode_daemon(tmp_path):
     proc, calls = _engine_step(tmp_path, binary, None, "prepare", "--engine", "rust-checkout", repo=repo)
     assert proc.returncode == 1, proc.stderr
     assert proc.stdout == ""
-    assert f"pseudolife-mcp update --checkout {repo}" in proc.stderr and "Nothing was started" in proc.stderr
+    # Quoted as the shell needs it (the fixture path holds no quote).
+    assert f"pseudolife-mcp update --checkout '{repo}'" in proc.stderr and "Nothing was started" in proc.stderr
     assert calls == []
 
 

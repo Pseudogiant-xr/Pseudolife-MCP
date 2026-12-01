@@ -530,8 +530,9 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         } else {
             repo.display().to_string()
         };
+        let repo = crate::cli::update::seams::quote(&repo);
         return Err(refusal(format!(
-            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {repo}. Nothing was started."
+            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {repo}, or name the checkout that deployed it if that is another one. Nothing was started."
         )));
     }
     let found = labels()?;
@@ -1370,8 +1371,8 @@ mod retired_route_tests {
         assert!(!names_retired_python_step(&message), "{message}");
         assert!(
             message.contains(&format!(
-                "pseudolife-mcp update --checkout {}",
-                repo.display()
+                "pseudolife-mcp update --checkout {}, or name the checkout that deployed it",
+                crate::cli::update::seams::quote("fixture-repo")
             )),
             "{message}"
         );

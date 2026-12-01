@@ -849,7 +849,7 @@
           "stdin": null,
           "exit": 1,
           "stdout": "",
-          "stderr": "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {HOME}/repo. Nothing was started.\n"
+          "stderr": "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout '{HOME}/repo', or name the checkout that deployed it if that is another one. Nothing was started.\n"
         },
         {
           "argv": [
