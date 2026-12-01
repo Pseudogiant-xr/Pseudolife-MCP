@@ -276,8 +276,10 @@ fn every_other_daemon_host_passes_the_architecture_check() {
     }
     assert_eq!(release::unsupported_daemon_host("linux", "x86_64"), None);
     // The architecture shown is the one detected.
-    assert!(release::unsupported_daemon_host("linux", "arm64")
-        .is_some_and(|text| text.contains("this host's Docker engine is Linux arm64.")));
+    assert!(
+        release::unsupported_daemon_host("linux", "arm64")
+            .is_some_and(|text| text.contains("this host's Docker engine is Linux arm64."))
+    );
     assert_eq!(release::unsupported_daemon_host("macos", "aarch64"), None);
     assert_eq!(release::unsupported_daemon_host("windows", "aarch64"), None);
     assert!(release::unsupported_daemon_host("linux", "aarch64").is_some());
@@ -1991,7 +1993,8 @@ fn private_scratch_resolves_a_symlinked_temporary_folder() {
 /// with or without an interpreter after it, and no other option is.
 #[test]
 fn the_retired_python_runtime_option_is_refused() {
-    let retired = |args: &[&str]| retired_option(&args.iter().map(OsString::from).collect::<Vec<_>>());
+    let retired =
+        |args: &[&str]| retired_option(&args.iter().map(OsString::from).collect::<Vec<_>>());
     let refusal = "--python-runtime is retired: the Python updater gets no more releases. Run pseudolife-mcp update without it. Nothing was changed.";
     for args in [
         &["--python-runtime", "/usr/bin/python3"][..],
