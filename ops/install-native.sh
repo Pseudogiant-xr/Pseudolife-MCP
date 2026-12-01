@@ -1817,16 +1817,17 @@ if [ -z "$CLIENT_ONLY" ]; then
     retired_engine="$(native_helper engine detect --repo "$repo")" || exit 1
     case "$retired_engine" in
         python)
-            # No answer: stopped. A healthy answer (status ok, which
-            # pseudolife-mcp update needs before it moves the daemon): the
-            # approved refusal. Any other answer, a 503 included (so no -f):
-            # it runs but update cannot move it until it is healthy.
-            if ! retired_health="$(curl -sS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)"; then
+            # No answer: stopped. A healthy answer (HTTP 2xx and a top-level
+            # status ok, which pseudolife-mcp update needs before it moves the
+            # daemon): the approved refusal. Any other answer, a 503 included
+            # (so no -f): it runs but update cannot move it until it is healthy.
+            if ! retired_health="$(curl -sS --max-time 3 -w '\n%{http_code}' http://127.0.0.1:8765/health 2>/dev/null)"; then
                 echo "This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi
-            retired_ok='"status"[[:space:]]*:[[:space:]]*"ok"'
-            if ! [[ $retired_health =~ $retired_ok ]]; then
+            retired_code="${retired_health##*$'\n'}"
+            retired_status="$(native_helper json-field status <<< "${retired_health%$'\n'*}" 2>/dev/null)" || retired_status=""
+            if [[ ! $retired_code =~ ^2[0-9][0-9]$ ]] || [ "$retired_status" != ok ]; then
                 echo "This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi

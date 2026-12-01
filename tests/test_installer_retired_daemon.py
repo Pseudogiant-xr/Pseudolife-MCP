@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -68,6 +69,12 @@ PWSH = shutil.which("pwsh")
 needs_bash = pytest.mark.skipif(BASH is None, reason="needs a working bash")
 needs_pwsh = pytest.mark.skipif(PWSH is None, reason="needs PowerShell 7")
 
+PYTHON = Path(sys.executable).as_posix()
+# What `installer json-field status` prints: a top-level string field, else "".
+JSON_FIELD = ("'import json,sys; t=sys.stdin.read()\n"
+              "try: v=json.loads(t)\nexcept ValueError: v=None\n"
+              "s=v.get(\"status\") if isinstance(v,dict) else None\n"
+              "print(s if isinstance(s,str) else \"\")'")
 LABELLED = '{"org.pseudolife.created-by":"installer"}'
 HEALTHY = '{"status": "ok", "version": "0.22.1", "auth": true}'
 
@@ -84,13 +91,15 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         "env_file=/fixture/repo/ops/.env",
         'step() { echo "==> $*"; }',
         'native_helper() { printf "helper|%s\\n" "$*" >>"$CALLS"; case "$1 ${2:-}" in '
-        f'"engine detect") echo {detect} ;; "volume-names "*) printf "%s\\n" {BANK} pseudolife-mcp-state ;; esac; }}',
+        f'"engine detect") echo {detect} ;; "volume-names "*) printf "%s\\n" {BANK} pseudolife-mcp-state ;; '
+        f'"json-field status") "{PYTHON}" -I -c {JSON_FIELD} ;; esac; }}',
         'docker() { printf "docker|%s\\n" "$*" >>"$CALLS"; case "$1 ${2:-}" in '
         f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; '
         f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
          f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; "
-         f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; printf '%s' '{health}'; }}"),
+         f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; printf '%s' '{health}'; "
+         f"case \" $* \" in *' -w '*) printf '\\n%s' {code} ;; esac; }}"),
         body,
         'echo "PASSED"',
     ])
@@ -107,6 +116,8 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
     health_fn = ("function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; throw 'refused' }"
                  if health is None else
                  "function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; "
+                 "$i = [array]::IndexOf($args, '-StatusCodeVariable'); "
+                 f"if ($i -ge 0) {{ Set-Variable -Name $args[$i + 1] -Value {code} -Scope 1 }}; "
                  f"if ({code} -ge 400 -and $args -notcontains '-SkipHttpErrorCheck') {{ throw 'HTTP {code}' }}; "
                  f"return ('{health}' | ConvertFrom-Json) }}")
     vols = ", ".join(f"'{v}'" for v in volumes.split(",") if v) or ""
@@ -183,7 +194,9 @@ def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tm
     ('{"status": "degraded", "version": "0.22.1"}', 200),
     ('{"status": "OK", "version": "0.22.1"}', 200),           # update compares case-sensitively
     ('"starting"', 200),
-], ids=["degraded-503", "error-500", "degraded-200", "upper-ok", "not-an-object"])
+    ('{"status": "ok", "version": "0.22.1"}', 503),           # update requires a 2xx answer
+    ('{"status": "degraded", "db": {"status": "ok"}}', 200),  # only the top-level status counts
+], ids=["degraded-503", "error-500", "degraded-200", "upper-ok", "not-an-object", "ok-body-503", "nested-ok"])
 def test_a_python_daemon_that_answers_unhealthy_is_told_to_restore_it_first(tmp_path, shell, health, code):
     # pseudolife-mcp update moves a Python daemon only once /health reports
     # status ok, so any other answer, a 503 included, is neither "not

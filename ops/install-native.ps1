@@ -1685,15 +1685,16 @@ if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
     if ($retiredEngine -eq 'python') {
-        # No answer: stopped. A healthy answer (status ok, which
+        # No answer: stopped. A healthy answer (HTTP 2xx and status ok, which
         # pseudolife-mcp update needs before it moves the daemon): the
         # approved refusal. Any other answer, a 503 included (so
         # -SkipHttpErrorCheck): it runs but update cannot move it until it is
         # healthy.
         $retiredHealth = $null
+        $retiredCode = 0
         $retiredRuns = $false
         try {
-            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
             $retiredRuns = $true
         } catch { $retiredRuns = $false }
         if (-not $retiredRuns) {
@@ -1701,7 +1702,7 @@ if (-not $ClientOnly) {
             exit 1
         }
         $retiredStatus = try { "$($retiredHealth.status)" } catch { '' }
-        if ($retiredStatus -cne 'ok') {
+        if ($retiredCode -lt 200 -or $retiredCode -ge 300 -or $retiredStatus -cne 'ok') {
             [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
