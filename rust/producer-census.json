@@ -218,14 +218,14 @@
     "evals/claude_shim.py": "66326ead3e956cc2063a8f6f6ebb2447901cae7e7d1154c796b9e68082362191",
     "evals/codex_shim.py": "6276e27963530046a54e600d35681d6288bafdcb4380b9f91ad377ae30a61a2b",
     "examples/.mcp.json": "f18025ee2238d455f8ea46b606d6191b8d896314e6851247e93ad10ede06d829",
-    "examples/CLAUDE.memory.md": "608f6691e4ce902427f8b4ea071d761d618a7d0803a131161a33889a3f4173b5",
+    "examples/CLAUDE.memory.md": "1ccb3d4b9f57ce34401df6bbba8c265fc962d64ada8bc2c87155107e38ed9679",
     "examples/commands/dream.md": "a3482ef8ab9589d36e4b2368e3416e0497f51eaef83e0a29e2eff777af3c2129",
     "examples/hook-instructions.md": "96356a8fbfc27a3123f5dd9aacde2421ed2c14c40b31ac12c2a6b23f05c5b87e",
     "frontend/dist/assets/Geist-LICENSE.txt": "930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137",
     "frontend/dist/assets/index-CWP6PB_i.js": "81fe776d09744f879e49be51971799d8d290ab831186e98e20a7da378c360cf5",
     "frontend/dist/index.html": "11d0a84baee68201fd461ff99c696434fc76c276a5ef6155bd8292ddb25761c9",
     "frontend/dist/theme.js": "f2399e3aaa94b61d639937aab791511ef83efb27276330b82324a21be9eea17e",
-    "ops/.env.example": "73d104216b354104ed86ff407b95258c93641857f0838078ee9ce2762972b218",
+    "ops/.env.example": "ced09951c5a72a427b1ca571a865a7792a2f6faa58e124d049dbb30e8b60a66e",
     "ops/Dockerfile.daemon-rust": "d634f893b04dbc95425bc88cc2757ed222d37c5f1ae5142c3f69580b7b3825a2",
     "ops/Dockerfile.extractor": "8317327c2642ee630e1ec4bfb341af2865e3ada4b90130a6797b198ddc254ee1",
     "ops/Dockerfile.mirror-runner": "b71046c9947e25a2c63cb95c6675621e2f3b6ba935853f73b283c89efa304342",
@@ -15589,7 +15589,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:128",
+          "location": "ops/.env.example:133",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15960,7 +15960,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:128",
+          "location": "ops/.env.example:133",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19412,7 +19412,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:57",
+          "location": "ops/.env.example:63",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19542,7 +19542,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:57",
+          "location": "ops/.env.example:63",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -30122,7 +30122,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:158",
+          "location": "ops/.env.example:163",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30158,7 +30158,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:157",
+          "location": "ops/.env.example:162",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -30198,7 +30198,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:160",
+          "location": "ops/.env.example:165",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30247,7 +30247,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:154",
+          "location": "ops/.env.example:159",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -30286,7 +30286,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:155",
+          "location": "ops/.env.example:160",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -30338,7 +30338,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:156",
+          "location": "ops/.env.example:161",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -30378,7 +30378,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:159",
+          "location": "ops/.env.example:164",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32600,7 +32600,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:165",
+          "location": "ops/.env.example:170",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32636,7 +32636,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:163",
+          "location": "ops/.env.example:168",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32675,7 +32675,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:164",
+          "location": "ops/.env.example:169",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32715,7 +32715,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:167",
+          "location": "ops/.env.example:172",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32751,7 +32751,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:161",
+          "location": "ops/.env.example:166",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32790,7 +32790,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:162",
+          "location": "ops/.env.example:167",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32830,7 +32830,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:166",
+          "location": "ops/.env.example:171",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32980,7 +32980,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:55",
+          "location": "ops/.env.example:61",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -33737,7 +33737,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:112",
+          "location": "ops/.env.example:117",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33750,7 +33750,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:123",
+          "location": "ops/.env.example:128",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34319,7 +34319,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:110",
+          "location": "ops/.env.example:115",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34701,7 +34701,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:122",
+          "location": "ops/.env.example:127",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34903,7 +34903,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:127",
+          "location": "ops/.env.example:132",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35191,7 +35191,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:120",
+          "location": "ops/.env.example:125",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35457,7 +35457,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:121",
+          "location": "ops/.env.example:126",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35652,7 +35652,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:114",
+          "location": "ops/.env.example:119",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35988,7 +35988,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:111",
+          "location": "ops/.env.example:116",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36216,7 +36216,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:171",
+          "location": "ops/.env.example:176",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36282,7 +36282,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:113",
+          "location": "ops/.env.example:118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36332,7 +36332,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:46",
+          "location": "ops/.env.example:52",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36345,7 +36345,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:62",
+          "location": "ops/.env.example:67",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36445,7 +36445,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:173",
+          "location": "ops/.env.example:178",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36530,6 +36530,24 @@
             "parameters": {}
           },
           "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "ops/.env.example:37",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "<release version, e.g. 0.27.0>",
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "<release version, e.g. 0.27.0>",
+                "placeholder": true
+              }
+            }
+          },
+          "usage": "assignment-example"
         },
         {
           "dynamic": "unresolved",
@@ -36636,21 +36654,6 @@
             }
           },
           "usage": "assignment"
-        },
-        {
-          "evidence": "documented",
-          "location": "ops/.env.example:31",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "literal": "latest"
-              }
-            }
-          },
-          "usage": "assignment-example"
         },
         {
           "evidence": "static",
@@ -36894,7 +36897,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:135",
+          "location": "ops/.env.example:140",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36954,7 +36957,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:136",
+          "location": "ops/.env.example:141",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -37378,7 +37381,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:83",
+          "location": "ops/.env.example:88",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44210,7 +44213,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:64",
+          "location": "ops/.env.example:69",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44223,7 +44226,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:79",
+          "location": "ops/.env.example:84",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45209,7 +45212,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:91",
+          "location": "ops/.env.example:96",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47394,7 +47397,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:75",
+          "location": "ops/.env.example:101",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47407,7 +47410,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:96",
+          "location": "ops/.env.example:80",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -50745,7 +50748,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:78",
+          "location": "ops/.env.example:83",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51105,7 +51108,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:73",
+          "location": "ops/.env.example:78",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55301,7 +55304,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:76",
+          "location": "ops/.env.example:81",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55314,7 +55317,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/.env.example:89",
+          "location": "ops/.env.example:94",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55671,7 +55674,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/.env.example:66",
+          "location": "ops/.env.example:71",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -77590,7 +77593,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/.env.example:137",
+      "location": "ops/.env.example:142",
       "name": "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
       "shape": {
         "channel": "environment",
@@ -107073,171 +107076,177 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:112",
+      "location": "ops/.env.example:101",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/.env.example:117",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:123",
+      "location": "ops/.env.example:128",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:127",
+      "location": "ops/.env.example:132",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:128",
+      "location": "ops/.env.example:133",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:128",
+      "location": "ops/.env.example:133",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.judge_url"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:135",
+      "location": "ops/.env.example:140",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_JUDGE_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:136",
+      "location": "ops/.env.example:141",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_JUDGE_SECOND_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:137",
+      "location": "ops/.env.example:142",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_JUDGE_THIRD_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:158",
+      "location": "ops/.env.example:163",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CLAUDE_SHIM_CLI"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:159",
+      "location": "ops/.env.example:164",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CLAUDE_SHIM_PYTHON"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:160",
+      "location": "ops/.env.example:165",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CLAUDE_SHIM_LOG"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:165",
+      "location": "ops/.env.example:170",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_SHIM_CLI"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:166",
+      "location": "ops/.env.example:171",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_SHIM_PYTHON"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:167",
+      "location": "ops/.env.example:172",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_SHIM_LOG"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:171",
+      "location": "ops/.env.example:176",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:46",
+      "location": "ops/.env.example:37",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/.env.example:52",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_EMBEDDING_CPU_DTYPE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:57",
+      "location": "ops/.env.example:63",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:EmbeddingConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:57",
+      "location": "ops/.env.example:63",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:EmbeddingConfig.cpu_dtype"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:62",
+      "location": "ops/.env.example:67",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_EMBEDDING_CPU_DTYPE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:64",
+      "location": "ops/.env.example:69",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:75",
+      "location": "ops/.env.example:80",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:76",
+      "location": "ops/.env.example:81",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/.env.example:78",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/.env.example:79",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/.env.example:83",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/.env.example:84",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/.env.example:88",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MALLOC_TRIM_SECONDS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:89",
+      "location": "ops/.env.example:94",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/.env.example:91",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "ops/.env.example:96",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
