@@ -212,9 +212,10 @@ authenticates clients through a map therefore finds them off the board until
 they are listed. On the default setting, a shim whose bearer is unlisted
 leaves coordination off at startup without an error, and memory keeps
 working; with `PSEUDOLIFE_AGENT_COORDINATION=1` it shows a
-coordination-unavailable hint instead. For Codex,
-`ops/setup-codex-coordination.py --check` names this cause
-([Codex CLI and desktop](#codex-cli-and-desktop)). Mailbox operations
+coordination-unavailable hint instead. `pseudolife-mcp doctor` names this
+cause in its `board` line (`off - this token's principal is not in
+coordination.allowed_principals; ...`;
+[Codex CLI and desktop](#codex-cli-and-desktop)). Mailbox operations
 require PostgreSQL, configured
 bearer authentication and a registered adapter's private instance credential.
 Two sessions sharing a principal still need distinct adapter identities. A
@@ -455,13 +456,9 @@ comes from the `X-PL-Board` header on `GET /api/hook/coordination-start`
 `principal_not_allowed` or `coordination_requires_postgres`).
 
 To keep an open-loopback install with the board dormant, pass `--no-token`
-(`-NoToken`). `--transport http` mints no token either, nor does a
-Python-client install (`PSEUDOLIFE_SHIM_ENGINE=python`, or the installer's
-fallback where the native client cannot serve the machine) on a host that
-cannot install the shim (no Python >= 3.10 that can make a virtualenv, and no
-pipx), since its registrations fall back to HTTP. The native client, the
-installers' default, needs no Python to mint one. None of these removes a
-token that is already configured.
+(`-NoToken`). `--transport http` mints no token either. The native client,
+the only client the installers install, needs no Python to mint one. None of
+these removes a token that is already configured.
 
 ### Coordination diagnostic quickstart
 
@@ -1422,52 +1419,39 @@ at once or when the parent makes its first call later; peers see
 `parent_agent_id` on the child. A subagent does not send board mail: its
 parent does ([Delivery and recovery](#delivery-and-recovery)).
 
-For an existing Codex stdio registration, run the following from a checkout using
-the Python environment where Pseudolife is installed:
-
-```sh
-python ops/setup-codex-coordination.py --credentials
-python ops/setup-codex-coordination.py --check
-```
-
-The check is read-only. Coordination is on by default, so a registration
-without `PSEUDOLIFE_AGENT_COORDINATION` reports `ready (default-on)` when the
-daemon serves the board to its bearer, the same question the shim asks at
-startup. Nothing more is needed then. When it reports `needs-configuration`
-because the daemon refuses the bearer's principal, its `reason` says so
-(below). The report also names the wake path the shim would take with this
-registration, read the way the shim reads the switches and `pseudolife-mcp
-doctor` reports them: `wake` is `live` (the [app-server
-bridge](#optional-codex-live-delivery)), `doorbell` (the [Codex
-doorbell](#codex-doorbell), on by default since 2026-09-28, so a ready
-registration with a `codex` CLI reports it) or `pull-only`, and
-`wake_reason` says why: the switch that turned it off
+For an existing Codex stdio registration, rerun the installer as you
+installed it, with Codex among its clients: its Codex step
+(`pseudolife-mcp installer codex-credentials`) moves the registration onto
+a private token file, and a rerun that finds it current changes nothing. To
+check it, run `pseudolife-mcp doctor --host codex`; it reads the switches
+the way the shim does. Coordination is on by default, so a
+registration without `PSEUDOLIFE_AGENT_COORDINATION` needs nothing more when
+doctor's `board` line reads `on - token present, principal allowed`, the
+same question the shim asks at startup. Otherwise the line gives the
+daemon's reason (below). Doctor's `wake.codex.doorbell` says whether the
+[Codex doorbell](#codex-doorbell) rings (on by default since 2026-09-28), or
+`off` with the cause: the switch that turned it off
 (`PSEUDOLIFE_AGENT_COORDINATION=0`, `PSEUDOLIFE_CODEX_DOORBELL=0`), `no codex
-CLI`, `no bearer token`, `PSEUDOLIFE_WRITER_ID is not codex`, a fixed
-`PSEUDOLIFE_AGENT_STATE`, a server disabled in Codex, or the board question
-the daemon answered no to.
+CLI`, `no bearer token`, `PSEUDOLIFE_WRITER_ID is not codex`, or coordination
+disabled on the daemon.
 
-`python ops/setup-codex-coordination.py --enable` is only for pinning explicit
-mode (`PSEUDOLIFE_AGENT_COORDINATION=1`), after which the check reports
-`ready (explicit)`. In explicit mode the shim skips the startup question and
-keeps the adapter's own diagnostics. Enable also sets `PSEUDOLIFE_WRITER_ID=codex`
-and `PSEUDOLIFE_MCP_NO_SPAWN=1`. It leaves `PSEUDOLIFE_AGENT_WAKE` as it is:
-unset means no live delivery (the doorbell still rings by default), and a
-live-delivery opt-in survives a re-run. Enable
-requires a configured bearer and an enabled daemon that allows its principal;
-it does not change the daemon's authentication or allowlist. The token must be
-in the MCP registration's `env`, or explicitly forwarded through `env_vars`.
-Setup preserves the command and unrelated settings, backs up the configuration
-privately, and uses Codex's versioned configuration writer. Reconnect the MCP
-server after changing its environment.
+Explicit mode (`PSEUDOLIFE_AGENT_COORDINATION=1` in the registration's
+`env`) skips the shim's startup question and keeps the adapter's own
+diagnostics. No command pins it any more: the Python helper that did is
+retired, so set it in the Pseudolife server's `env` in Codex's
+configuration yourself and reconnect the MCP server. It needs a configured
+bearer and an enabled daemon that allows its principal; it does not change
+the daemon's authentication or allowlist. The token must be in the MCP
+registration's `env`, or explicitly forwarded through `env_vars`.
 
 A Codex bearer from a `PSEUDOLIFE_MCP_TOKENS` map (principal `codex`, say) is
 off the board until an operator lists it: without `allowed_principals` only
 `default` is admitted. On the default setting the shim's startup question
 then leaves coordination off with no error, and memory keeps working. In
 explicit mode each task instead gets a hint that identity attachment "was
-refused by authentication or access policy". In either mode the check reports
-`principal not allowed on the board (add 'codex' to coordination.allowed_principals in config.yaml)`.
+refused by authentication or access policy". In either mode `pseudolife-mcp
+doctor`'s `board` line says `off - this token's principal is not in
+coordination.allowed_principals`, with the fix.
 Add the principal the map gives that bearer, keeping `default` if the
 singular token should stay on the board, and restart the daemon:
 
@@ -3640,83 +3624,68 @@ daemon, no Postgres — an escape hatch), and `pseudolife-mcp briefing`
 
 ### Where the shim lives: side-by-side runtimes behind one launcher
 
-The installers put the shim into its own **runtime** and register one
-**launcher** path with every client (`pseudolife_memory/runtimes.py`;
-`python ops/shim_runtime.py` from a checkout):
+The installers put the native client into its own **runtime** and register
+one **launcher** path with every client:
 
 | | Windows | Linux / macOS |
 |---|---|---|
 | runtimes | `%LOCALAPPDATA%\pseudolife-mcp\runtimes\NNNNNN\` | `$XDG_DATA_HOME/pseudolife-mcp/runtimes/NNNNNN/` (`~/.local/share/...`) |
 | launcher | `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` (its directory goes on the user `PATH`) | `$XDG_DATA_HOME/pseudolife-mcp/bin/pseudolife-mcp`, linked from `~/.local/bin/pseudolife-mcp` |
 
-A Python client's runtime is a plain virtualenv holding the package (`pip install
---no-deps`) and the shim's own dependencies — not torch, chromadb or the
-embedder, which a stdio shim never loads (`serve` and `embedded` need a
-full install). `runtime.json` inside it (version, source, commit) is
-written last, so a directory without it is an install that did not
-finish; the launcher starts the highest-numbered complete runtime (for the
-Python client, on Windows a console-script executable of the kind pip
-writes, on POSIX a `/bin/sh` script that `exec`s it; the native client's
-launcher is described in [The native client](#the-native-client)). Installing a new version — the
-installer, `ops/update.ps1 -All` / `update.sh --all`, or `python
-ops/shim_runtime.py install --source <checkout or requirement>` — builds a
-new runtime beside the old ones and never touches a file a running session
-has open: sessions keep the runtime they started with, the next session
-start takes the new one, and an old runtime is removed (by the same step,
-or `shim_runtime.py prune`) only once no process runs from it (the
-update doing the removing included) and no registration names it. A registration that still names a runtime, pipx or
-virtualenv path directly is moved to the launcher in place, the file
-backed up first and its permission bits kept (`shim_runtime.py migrate`); a
-mode argument such as `channel` stays. A registration that would spawn its
-own daemon (no `PSEUDOLIFE_MCP_NO_SPAWN=1` and a loopback daemon URL — the
-pip and lite tiers) is never moved onto a shim runtime, which cannot serve.
-The same steps make `pseudolife-mcp` typed in a terminal reach the
-launcher (`shim_runtime.py expose` runs that step alone). On POSIX
+Each runtime is a numbered directory holding the one `pseudolife-mcp`
+binary. `runtime.json` inside it (`"kind": "native"`, the version and its
+source) is written last, so a directory without it is an install that did
+not finish; the launcher starts the highest-numbered complete runtime.
+Installing a new version (the installer, `pseudolife-mcp update`, or
+`ops/update.ps1 -All` / `update.sh --all` from a checkout, which builds the
+checkout's client with `cargo`) adds a new runtime beside the old ones and
+never touches a file a running session has open: sessions keep the runtime
+they started with, and the next session start takes the new one. The
+update's shim step removes an older native runtime only once no process runs
+from it and no registration names it; a Python client's old virtualenv
+runtimes are left on disk. The native client has no command to list or
+prune runtimes by hand. A registration that still names a Python runtime,
+pipx or `pip --user` path is moved to the launcher in place, the file backed
+up first (`pseudolife-mcp installer migrate-registrations` runs that step
+alone); an editable checkout install, a registration that would spawn its
+own daemon, and one the installer cannot verify are named and left alone.
+
+The installer also makes `pseudolife-mcp` typed in a terminal reach the
+launcher (`pseudolife-mcp installer expose` runs that step alone). On POSIX
 `~/.local/bin/pseudolife-mcp` becomes a symlink to the launcher: a free
-name is linked; an older pipx link into `venvs/pseudolife-mcp`, or a
-pip --user console script of this package, is moved aside as
-`pseudolife-mcp.<kind>-<stamp>` (never deleted; `pipx uninstall` removes a
-moved pipx link with its venv and leaves the new link, which resolves
-outside every pipx venv); anything else is left as it is and named. When
-`~/.local/bin` is not on `PATH` the step prints the one-line fix
-(`export PATH="$HOME/.local/bin:$PATH"` in your shell profile) and edits no
-profile; when an earlier `PATH` entry still wins, it names that entry. On
-Windows the launcher directory is prepended to the user `PATH`
-(`HKCU\Environment`, never the machine `PATH`) and a settings-change
-broadcast reaches consoles opened afterwards. A terminal that was already
-open keeps its old `PATH`, so the step says to open a new one when this
-one still runs another copy. An older pipx `pseudolife-mcp.exe` further
-down `PATH` is left in place; `pipx uninstall pseudolife-mcp` removes it
-once no session runs it. `pseudolife-mcp doctor` reports
-`path_resolution`: what the name resolves to, the launcher, and a warning
-when they differ. Set `PSEUDOLIFE_SHIM_PYTHON` to choose the interpreter
-the runtimes are created from; `PSEUDOLIFE_SHIM_RUNTIMES` and
-`PSEUDOLIFE_SHIM_LAUNCHER` (together) move both paths, and then no `PATH`
-is changed unless `PSEUDOLIFE_SHIM_USER_BIN` names the directory to link
-from (on POSIX it also moves the default `~/.local/bin`). A host whose Python cannot make a virtualenv falls back to the
-earlier pipx / `pip install --user` install, which does need every session
-closed to upgrade.
+name is linked; the old Python client's entry there is moved aside as
+`pseudolife-mcp.python-<stamp>` (never deleted), unless a registration left
+alone still runs it; anything else is left as it is and named. The update's
+shim step links only a free name. When `~/.local/bin` is not on `PATH` the
+installer says to add it in your shell profile and edits no profile. On Windows the installer puts the launcher
+directory first on the user `PATH` (`HKCU\Environment`, never the machine
+`PATH`), and a settings-change broadcast reaches consoles opened
+afterwards. A terminal that was already open keeps its old `PATH`, so open
+a new one. An older pipx `pseudolife-mcp.exe` further down `PATH` is left
+in place; `pipx uninstall pseudolife-mcp` removes it once no session runs
+it. `pseudolife-mcp doctor` reports `path_resolution`: what the name
+resolves to, the launcher, and a warning when they differ.
+`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER` (together) move
+both paths, and then no `PATH` is changed unless `PSEUDOLIFE_SHIM_USER_BIN`
+names the directory to link from (on POSIX it also moves the default
+`~/.local/bin`).
 
-The installers install the native `pseudolife-mcp` client by default. They
-hand their arguments to `ops/install-native.sh` / `ops\install-native.ps1`.
-Those scripts download the native client from the release the checkout
-names, verify it against that release's `SHA256SUMS`, and move each client's
-registration to the native launcher (`docs/dev/native-runtimes.md`,
-"Installers"). When the native client cannot serve the machine, the
-installer installs the Python client described above instead. It says why in
-one line before it changes anything. That covers no client for the platform,
-a checkout whose release is not published yet, one that does not run there,
-a checkout whose release predates the installer, and a tunnel the Python
-client registered to start by itself.
-
-With `PSEUDOLIFE_SHIM_ENGINE=native` each of those is a refusal instead, as
-it is on a machine already on the native client. With
-`PSEUDOLIFE_SHIM_ENGINE=python` (`$env:PSEUDOLIFE_SHIM_ENGINE = 'python'`
-before `.\ops\install.ps1 ...`) the installer installs the Python client, and
-a machine on the native client returns to it. It records that choice in
-`~/.pseudolife-mcp/client-engine`, which later installer runs without the
-variable honour until a run with `PSEUDOLIFE_SHIM_ENGINE=native`. Any other
-value is refused before anything changes.
+The installers install only the native client. They hand their arguments
+to `ops/install-native.sh` / `ops\install-native.ps1`. Those scripts
+download the native client from the release the checkout names, verify it
+against that release's `SHA256SUMS`, and move each client's registration
+to the native launcher (`docs/dev/native-runtimes.md`, "Installers"). When
+the native client cannot serve the machine, the installer refuses before it
+changes anything and names the cause and its fix: no client for the
+platform or the release, a client that does not run there, a missing Visual
+C++ runtime on Windows, a checkout whose release is not published yet or
+predates the installer, and a tunnel the Python client registered to start
+by itself ([Installer refusals](install-and-move.md#installer-refusals)).
+The Python client is retired: `PSEUDOLIFE_SHIM_ENGINE=python` is refused
+(exit 2), and so is a Python choice an earlier install recorded in
+`~/.pseudolife-mcp/client-engine` (exit 1) until a run with
+`PSEUDOLIFE_SHIM_ENGINE=native` moves the machine and removes the record.
+Any other value is refused before anything changes.
 
 ### The native client
 
@@ -3725,28 +3694,23 @@ program with no Python. Its runtime is a numbered directory holding that
 binary (`runtime.json` says `"kind": "native"`) behind the same launcher,
 so the registrations and the `PATH` entry above stay as they are.
 
-**The native client is the default.** A person's `pseudolife-mcp update` on
-a Python client moves the machine to the native client. A native client
-update keeps the native client. An update that runs without a person never
-moves a machine: the scheduled `update --unattended` and the shim's own
-session-start client update keep the client they find. The installer can
-switch a machine back to Python as described below.
+**The native client is the only client.** The installers install nothing
+else, and a native client update keeps the native client. The Python client
+is retired: it gets no more releases, and neither the installers nor the
+native updater move a machine back to it.
 
-**Moving a machine.** Run the update as usual:
+**Moving a machine still on the Python client.** At a terminal, run the
+update as usual:
 
 ```bash
 pseudolife-mcp update                # from a 0.23.x to 0.25.x Python client
-pseudolife-mcp update --clients-only # already on this release's Python client
+pseudolife-mcp update --clients-only # already on the newest Python release
 ```
 
-From a 0.23.x to 0.25.x Python client, a release-mode `update` (or
-`--clients-only`) installs the new release's Python runtime, and the client
-steps continue in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)).
-That code downloads the release's `SHA256SUMS` and its native archive for
-this platform from the GitHub release. It checks the archive against its
-digest and runs the binary to confirm it is that release. By default it
-also asks the binary whether the Python client registered a tunnel to start
-by itself. Only then does anything change. It prints
+The frozen Python updater downloads the release's `SHA256SUMS` and its
+native archive for this platform, checks the archive against its digest and
+runs the binary to confirm it is that release before anything changes. It
+then prints
 
 ```text
 ==> moving this machine to the native client: native <version> (<target>) runs the client steps
@@ -3757,71 +3721,35 @@ moves each registration to the launcher (backing each file up beside
 itself), and runs the plugin and Codex steps. Running sessions keep the
 runtime they started with, and new sessions start on the native client.
 Native archives are built for Linux x86_64 and arm64 (glibc), macOS Intel
-and Apple silicon, and Windows x64.
+and Apple silicon, and Windows x64. `--clients-only` moves a machine only
+from a shim runtime behind the Python launcher (as the installers set it
+up), and with no option other than `--daemon-url`, `--allow-downgrade` or
+`--tag <this version>`.
 
-A machine already on this release's Python client moves the same way with
-`update --clients-only`. That works only from a shim runtime behind the
-Python launcher (as the installers install it), and with no other option
-than `--daemon-url`, `--allow-downgrade` or `--tag <this version>`. Anything
-else (a plain `update`, `--reinstall`, `--json`) keeps the Python client
-without a note. The native updater then picks the release as an update
-would.
+The Python updater keeps the Python client, saying why in one line, when:
 
-The update keeps the Python client, finishes the client steps with it and
-says why in one line in each of these cases:
-
-- **An unattended update.** The scheduled run (`update --unattended`) and
-  the shim's session-start client update (`--result-file`) keep the client,
-  even with `PSEUDOLIFE_SHIM_ENGINE=native` set. The update reads its
-  starting command's own arguments, as the updater parses them, and a
-  command it cannot read counts as unattended too. It says that this update
-  ran unattended (or its starting command could not be read) and names
-  `pseudolife-mcp update --clients-only` as the command that moves the
-  machine.
-- **A recorded Python choice.** `~/.pseudolife-mcp/client-engine` records
-  an installer run with `PSEUDOLIFE_SHIM_ENGINE=python`, or exists and cannot
-  be read. The line names the file and the move command,
+- **The update runs without a person** (the scheduled `update
+  --unattended`, or the shim's session-start client update): run
+  `pseudolife-mcp update --clients-only` at a terminal.
+- **A Python choice is recorded** in `~/.pseudolife-mcp/client-engine` (or
+  that file cannot be read), or `PSEUDOLIFE_SHIM_ENGINE=python` is set: run
   `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only` (in
   PowerShell, `$env:PSEUDOLIFE_SHIM_ENGINE='native'; pseudolife-mcp update
-  --clients-only`). An update with that setting removes the record once it
-  has moved the launcher.
-- **When it cannot move.** Nothing about the move has changed:
-  `==> the native client was not installed (<cause>); the Python client was
-  kept and this run's own code finishes the client steps`. The causes are no
-  archive for this platform, a download or digest failure, a binary that
-  does not run here, or a tunnel the Python client registered to start by
-  itself. For the tunnel, the line names the update command above, which
-  prints how to remove that autostart and changes nothing while it is
-  registered.
-- **`PSEUDOLIFE_SHIM_ENGINE=python`.** It says
-  `==> PSEUDOLIFE_SHIM_ENGINE=python keeps the Python client; this run's own
-  code finishes the client steps`.
-- **If the native client steps start and fail**, the native part ends with
-  `==> the native client steps ended with exit <code> (see above); while
-  this machine still runs the Python client, an update with
-  PSEUDOLIFE_SHIM_ENGINE=python keeps it`, and its exit code is the run's.
-- **Not moved:** a pip, pipx or lite install, which `update` upgrades in
-  place (a lite bank moves to Docker instead:
-  [Move a lite bank to Docker](#move-a-lite-bank-to-docker)); a checkout's environment and a checkout deploy; an update started
-  from 0.22.0 or earlier, which has no client hand-off; and a machine
-  already on the native client.
-- **Going back to the Python client.** The native updater does not read
-  `PSEUDOLIFE_SHIM_ENGINE`. Rerun the installer with
-  `PSEUDOLIFE_SHIM_ENGINE=python` set, from a checkout of the release tag
-  (`git checkout v<version>`; the installer builds the Python client from
-  the checkout). On the daemon's host, rerun it as you installed it
-  (`PSEUDOLIFE_SHIM_ENGINE=python ops/install.sh`; Windows:
-  `$env:PSEUDOLIFE_SHIM_ENGINE='python'; .\ops\install.ps1`). On a
-  client-only machine, rerun it client-only against your daemon:
-  `PSEUDOLIFE_SHIM_ENGINE=python ops/install.sh --client-only --daemon-url
-  <url> --token-file <file>` (Windows: `.\ops\install.ps1 -ClientOnly
-  -DaemonUrl <url> -TokenFile <file>` after setting the variable). It needs
-  a daemon that answers and a Python 3.10 or newer that can make a
-  virtualenv, and it prints `native or unverified launcher replaced with
-  Python: <launcher>`. The registrations name the launcher, so they follow
-  it back. The installer records that choice, so later installer runs and
-  updates keep the Python client until `PSEUDOLIFE_SHIM_ENGINE=native` asks
-  again.
+  --clients-only`), which removes the record once it has moved the
+  launcher, or rerun the installer with that setting.
+- **The native client cannot serve the machine** (no archive for the
+  platform, a download or digest failure, a binary that does not run here,
+  or a tunnel the Python client registered to start by itself): fix the
+  cause the line names, then rerun. For the tunnel, `PSEUDOLIFE_SHIM_ENGINE=native
+  pseudolife-mcp update --clients-only` prints how to remove that autostart
+  and changes nothing while it is registered.
+
+If the native client steps start and fail, the run ends with their exit
+code. Not moved: a pip, pipx or lite install, which `update` upgrades in
+place (a lite bank moves to Docker instead:
+[Move a lite bank to Docker](#move-a-lite-bank-to-docker)); a checkout's
+environment; and an update started from 0.22.0 or earlier, which has no
+client hand-off.
 
 **What the native client refuses.** Each refusal names the way forward:
 
@@ -4116,7 +4044,7 @@ its own and an update never replaces a folder a session is using:
 - Before the refresh, a marketplace still recorded with the `github` source
   the installers used up to 0.16.1 is moved to
   `https://github.com/Pseudogiant-xr/Pseudolife-MCP.git` (the installers do
-  the same on a rerun, through `ops/plugin_marketplace.py`). The step copies
+  the same on a rerun, through `pseudolife-mcp installer plugin-marketplace`). The step copies
   `settings.json`, `known_marketplaces.json` and `installed_plugins.json`
   to `plugins/backup-<time>-marketplace-https/`. It changes only the
   `pseudolife-mcp` entry's source under `extraKnownMarketplaces` (Claude
@@ -4859,17 +4787,23 @@ one is the daemon's job.
 
 ## Updating: `pseudolife-mcp update`
 
-The installed shim carries the update: the Python client's
-`pseudolife_memory/update_cli.py`, or the native client's own updater
-([The native client](#the-native-client)). `ops/update.ps1` and
-`ops/update.sh` are thin wrappers for a checkout, which run the Python
-updater unless given `--native` (`-Native`) or `PSEUDOLIFE_NATIVE_UPDATE=1`,
-or when no Python 3.10 or newer is found. It needs no checkout.
+The installed shim carries the update: the native client's own updater,
+or on a machine still on the Python client its frozen
+`pseudolife_memory/update_cli.py` ([The native client](#the-native-client)).
+It needs no checkout. `ops/update.ps1` and `ops/update.sh` are thin wrappers
+for a checkout that always run the installed native client's
+`pseudolife-mcp update --checkout <repo>`; without a native client that runs
+checkout deploys they refuse (exit 1), naming the installer, and change
+nothing. `--native` (`-Native`) and `PSEUDOLIFE_NATIVE_UPDATE` change nothing
+now. `--python-runtime`, which asked for the Python updater, is refused
+(exit 2) before anything runs.
 
 **The first update from 0.15.0 or earlier** has no such command (that
 shim answers "unknown mode", and that daemon never checks for a release,
-so nothing announces it): from a checkout, `git pull`, then
-`ops/update.sh --all` or `ops/update.ps1 -All`; for a pipx or pip install,
+so nothing announces it): from a checkout, `git pull`, then rerun the
+installer as you installed it, which installs the native client
+(`ops/update.sh` / `ops/update.ps1` refuse until it is there); for a pipx or
+pip install,
 `pipx install --force "pseudolife-mcp==<version>"` or
 `pip install --upgrade "pseudolife-mcp==<version>"`; a lite install moves
 its bank instead ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)),

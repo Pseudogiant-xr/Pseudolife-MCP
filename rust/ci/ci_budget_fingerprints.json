@@ -3,12 +3,11 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "1d966384daf041e8",
-      "lock-resolve": "9202b1100550c092",
+      "guards": "21bad79ac36aa839",
       "scope": "690678d14e188358",
       "test": "3b84579847f935d8",
-      "test-lite-macos": "5ddbf983d1686f13",
-      "test-lite-windows": "96d840276bcc04df"
+      "test-lite-macos": "8aede56c27fd69d8",
+      "test-lite-windows": "55b924e8e1c77ca9"
     },
     "python-freeze.yml": {
       "python-freeze": "966b18bec375a6a2"

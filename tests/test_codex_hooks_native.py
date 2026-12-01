@@ -1,7 +1,8 @@
-"""The native installer (ops/install-native.*): the tests of test_codex_hooks.py
-that the native client path changed, run against the native installer.
+"""The native installer's (ops/install-native.*) Codex hook, instruction and
+connection stages, run sliced in disposable homes.
 
-test_codex_hooks.py keeps the default (Python client) installer's tests.
+test_codex_hooks.py keeps the hook-script and install-hook tests, which no
+installer stage runs.
 """
 import json
 import hmac
@@ -27,6 +28,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 HOOK_PROCESS_TIMEOUT = 180
+
+# The native client's two Codex steps (`installer codex-credentials` and
+# `codex-runtime-defaults`), answered by each test's fake at
+# <repo>/ops/setup-codex-coordination.py (`--credentials` /
+# `--runtime-defaults`, the flags of the helper those steps replaced); every
+# other step goes to the stand-in. Included after the stub's snippet, so it
+# replaces the stub's own native_helper / Invoke-NativeHelper.
+_PYTHON = Path(sys.executable).as_posix()
+_STANDIN = (ROOT / "tests" / "native_helper_standin.py").as_posix()
+CODEX_STEPS_SH = f'''
+native_helper() {{
+    case "$1" in
+        codex-credentials|codex-runtime-defaults)
+            local flag="--${{1#codex-}}"; shift
+            "{_PYTHON}" "$repo/ops/setup-codex-coordination.py" "$flag" "$@" ;;
+        *) {native_stub.STANDIN_ENV_SH}"{_PYTHON}" "{_STANDIN}" "$repo" "$@" ;;
+    esac
+}}
+'''
+CODEX_STEPS_PS = f'''
+function Invoke-NativeHelper {{
+{native_stub._BINARY_PS}    if ($args[0] -in @('codex-credentials', 'codex-runtime-defaults')) {{
+        $call = @("$repo/ops/setup-codex-coordination.py", ('--' + $args[0].Substring(6))) + @($args | Select-Object -Skip 1)
+    }} else {{
+        $call = @("{_STANDIN}", $repo) + $args
+    }}
+    if ($MyInvocation.ExpectingInput) {{ $input | & "{_PYTHON}" @call }}
+    else {{ & "{_PYTHON}" @call }}
+}}
+'''
 
 
 def _fake_shim_bin(tmp_path: Path) -> Path:
@@ -279,6 +310,7 @@ def test_bash_fresh_codex_stages_bind_file_url_and_preserve_ambient_env(
         "PSEUDOLIFE_MCP_DAEMON_URL) printf http://127.0.0.1:9876 ;; esac; }\n"
         + (native_stub.NATIVE_FROM_SHIM_BIN_SH
            if shim_available else native_stub.NATIVE_UNAVAILABLE_SH)
+        + CODEX_STEPS_SH
         +
         "codex() {\n"
         "  if [ \"$1 $2\" = 'mcp get' ]; then return 1; fi\n"
@@ -436,6 +468,7 @@ function Get-EnvValue($name) {{
 }}
 function Read-Host {{ throw 'unexpected prompt' }}
 {native_stub.NATIVE_FROM_SHIM_BIN_PS}
+{CODEX_STEPS_PS}
 function codex {{
     if ($args[0] -eq 'mcp' -and $args[1] -eq 'get') {{ $global:LASTEXITCODE=1; return }}
     if ($args -contains '--help') {{ $global:LASTEXITCODE=0; return '--env' }}
@@ -558,7 +591,7 @@ print(json.dumps(result))
             "INSTRUCTIONS=auto\nCLAUDE_MD=''\nAGENTS_FILE=''\nTRANSPORT=shim\n"
             "step() { :; }\n"
             "get_env() { if [ \"$1\" = PSEUDOLIFE_MCP_DAEMON_URL ]; then printf '%s' \"$FIXTURE_INSTALLER_URL\"; fi; }\n"
-            + native_stub.NATIVE_FROM_SHIM_BIN_SH +
+            + native_stub.NATIVE_FROM_SHIM_BIN_SH + CODEX_STEPS_SH +
             "codex() {\n"
             " if [ \"$1 $2\" = 'mcp get' ]; then return 1; fi\n"
             " if [ \"$1 $2 $3\" = 'mcp add --help' ]; then [ \"$FIXTURE_ENV_SUPPORTED\" = 1 ] && echo --env; return 0; fi\n"
@@ -584,6 +617,7 @@ function Get-EnvValue($name) {{
 }}
 function Read-Host {{ throw 'unexpected prompt' }}
 {native_stub.NATIVE_FROM_SHIM_BIN_PS}
+{CODEX_STEPS_PS}
 function codex {{
     if ($args[0] -eq 'mcp' -and $args[1] -eq 'get') {{ $global:LASTEXITCODE=1; return }}
     if ($args -contains '--help') {{
@@ -788,7 +822,7 @@ print(json.dumps(result))
             " [ \"$1\" = PSEUDOLIFE_MCP_DAEMON_URL ] && printf '%s' \"$FIXTURE_INSTALLER_URL\"\n"
             " [ \"$1\" = PSEUDOLIFE_MCP_TOKEN ] && printf '%s' \"$FIXTURE_INSTALLER_TOKEN\"\n"
             " return 0\n}\n"
-            + native_stub.NATIVE_FROM_SHIM_BIN_SH +
+            + native_stub.NATIVE_FROM_SHIM_BIN_SH + CODEX_STEPS_SH +
             "codex() {\n"
             " if [ \"$1 $2\" = 'mcp get' ]; then return 1; fi\n"
             " if [ \"$1 $2 $3\" = 'mcp add --help' ]; then echo --env; return 0; fi\n"
@@ -815,6 +849,7 @@ function Get-EnvValue($name) {{
 }}
 function Read-Host {{ throw 'unexpected prompt' }}
 {native_stub.NATIVE_FROM_SHIM_BIN_PS}
+{CODEX_STEPS_PS}
 function codex {{
     if ($args[0] -eq 'mcp' -and $args[1] -eq 'get') {{ $global:LASTEXITCODE=1; return }}
     if ($args -contains '--help') {{ $global:LASTEXITCODE=0; return '--env' }}
@@ -894,7 +929,7 @@ def run_installer_stages(tmp_path, shell, repo, env, source, trust, instructions
                 "  throw 'fixture launch failure'\n"
                 "}\n")
         else:
-            helper = native_stub.HELPER_PS
+            helper = native_stub.HELPER_PS + CODEX_STEPS_PS
         script = tmp_path / "stages.ps1"
         script.write_text(
             "$ErrorActionPreference = 'Stop'\n"
@@ -920,7 +955,7 @@ def run_installer_stages(tmp_path, shell, repo, env, source, trust, instructions
         f"CLIENTS=codex\nCODEX_HOOKS={source}\nCODEX_HOOK_TRUST={trust}\nINSTRUCTIONS={instructions}\n"
         "CLAUDE_MD=''\nAGENTS_FILE=''\nstep() { echo \"$*\"; }\n"
         "get_env() { return 0; }\n"
-        + ("native_helper() { return 1; }\n" if helper_fails else native_stub.HELPER_SH)
+        + ("native_helper() { return 1; }\n" if helper_fails else native_stub.HELPER_SH + CODEX_STEPS_SH)
         + parts[1] + '\nprintf "RESULT:%s:%s\\n" "$HOOK_CODEX" "$INSTR_CODEX"\n',
         encoding="utf-8")
     result = subprocess.run([bash, script.as_posix()], env=env, capture_output=True,

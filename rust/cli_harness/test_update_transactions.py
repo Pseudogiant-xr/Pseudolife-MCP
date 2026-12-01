@@ -44,19 +44,36 @@ def _relocated_binary(source, destination):
         destination.unlink(missing_ok=True)
 
 
-def _fallback_fixture(tmp_path, source):
-    """Use explicit legacy delegation to exercise the shipped process boundary."""
+def _command_fixture(tmp_path, source):
+    """The shipped process boundary every update command crosses (run_cli):
+    the first command `update --clients-only` runs, `docker inspect` of the
+    daemon, is ``source`` (PSEUDOLIFE_DOCKER names it); any later command
+    fails at once. It once rode the retired --python-runtime updater."""
     binary = _native_binary()
     if not binary:
         pytest.skip("native candidate required")
-    package = tmp_path / "pseudolife_memory"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "cli.py").write_text(source, encoding="utf-8")
+    script = tmp_path / "first_command.py"
+    script.write_text("import pathlib\n"
+                      "with pathlib.Path(__file__).with_name('invocations').open('a') as _log:\n"
+                      "    _log.write('call\\n')\n"
+                      "_first = pathlib.Path(__file__).with_name('first-command-ran')\n"
+                      "if _first.exists():\n"
+                      "    raise SystemExit(1)\n"
+                      "_first.touch()\n" + source, encoding="utf-8")
+    if os.name == "nt":
+        docker = tmp_path / "docker.cmd"
+        docker.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\nexit /b %errorlevel%\r\n',
+                          encoding="utf-8", newline="")
+    else:
+        import shlex
+        docker = tmp_path / "docker"
+        docker.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} \"$@\"\n",
+                          encoding="utf-8", newline="\n")
+        docker.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PSEUDOLIFE_")}
-    env.update(PYTHONPATH=str(tmp_path), HOME=str(tmp_path), USERPROFILE=str(tmp_path),
-               PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
-    argv = [binary, "update", "--python-runtime", sys.executable]
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"),
+               PSEUDOLIFE_DOCKER=str(docker))
+    argv = [binary, "update", "--clients-only"]
     if os.name == "posix":
         # Background shells may ignore INT/HUP. Establish the fixture's own
         # dispositions in a fresh process without a threaded preexec_fn hook.
@@ -92,7 +109,7 @@ deadline = time.monotonic() + 60
 while not (root / "stop").exists() and time.monotonic() < deadline:
     time.sleep(.02)
 ''', encoding="utf-8")
-    proc = _fallback_fixture(tmp_path, '''import pathlib, signal, subprocess, sys, time
+    proc = _command_fixture(tmp_path, '''import pathlib, signal, subprocess, sys, time
 root = pathlib.Path.cwd()
 child = subprocess.Popen([sys.executable, str(root / "child.py")])
 def stop(signum, frame):
@@ -111,7 +128,9 @@ child.wait(timeout=10)
         proc.wait(timeout=15)
         assert (tmp_path / "child-signal").exists(), "updater abandoned its child group"
         assert int((tmp_path / "child-signal").read_text()) == getattr(signal, signal_name)
-        assert proc.returncode in (-getattr(signal, signal_name), 128 + getattr(signal, signal_name))
+        assert proc.returncode != 0
+        # Interrupted, the update runs no further command.
+        assert (tmp_path / "invocations").read_text().splitlines() == ["call"]
         status = Path("/proc") / (tmp_path / "ready").read_text() / "stat"
         assert not status.exists() or status.read_text().split(")", 1)[1].split()[0] == "Z"
     finally:
@@ -140,7 +159,7 @@ signal.signal(signal.SIGINT, stop)
 while not (root / "stop").exists():
     time.sleep(.02)
 """, encoding="utf-8")
-    proc = _fallback_fixture(tmp_path, """import pathlib, signal, subprocess, sys
+    proc = _command_fixture(tmp_path, """import pathlib, signal, subprocess, sys
 signal.signal(signal.SIGINT, lambda *_: None)
 child = subprocess.Popen([sys.executable, str(pathlib.Path.cwd() / "child.py")])
 child.wait()
@@ -152,7 +171,8 @@ child.wait()
         proc.send_signal(signal.SIGINT)
         proc.wait(timeout=15)
         assert (tmp_path / "signal-2").exists(), "second interrupt never reached the owned group"
-        assert proc.returncode in (-signal.SIGINT, 128 + signal.SIGINT)
+        assert proc.returncode != 0
+        assert (tmp_path / "invocations").read_text().splitlines() == ["call"]
     finally:
         (tmp_path / "stop").touch()
         if proc.poll() is None:
@@ -164,7 +184,7 @@ child.wait()
 def test_native_update_suspends_and_resumes_owned_command(tmp_path):
     import signal
 
-    proc = _fallback_fixture(tmp_path, """import os, pathlib, signal, time
+    proc = _command_fixture(tmp_path, """import os, pathlib, signal, time
 root = pathlib.Path.cwd()
 def suspend(signum, frame):
     (root / "suspended").touch()
@@ -191,7 +211,8 @@ while not (root / "stop").exists():
         proc.send_signal(signal.SIGCONT)
         _await_file(tmp_path / "resumed", proc)
         (tmp_path / "stop").touch()
-        assert proc.wait(timeout=15) == 0
+        # The update goes on past its resumed command and ends by itself.
+        proc.wait(timeout=15)
     finally:
         (tmp_path / "stop").touch()
         proc.send_signal(signal.SIGCONT) if proc.poll() is None else None
@@ -202,7 +223,7 @@ while not (root / "stop").exists():
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Object completion")
 def test_native_update_does_not_wait_for_successful_background_helpers(tmp_path):
-    proc = _fallback_fixture(tmp_path, '''import pathlib, subprocess, sys, time
+    proc = _command_fixture(tmp_path, '''import pathlib, subprocess, sys, time
 source = """import pathlib, time
 root = pathlib.Path.cwd()
 (root / 'helper-ready').touch()
@@ -221,7 +242,8 @@ raise SystemExit(7)
 ''')
     try:
         _await_file(tmp_path / "ready", proc)
-        assert proc.wait(timeout=10) == 7
+        # The update ends without waiting for its command's helper.
+        proc.wait(timeout=10)
         before = (tmp_path / "heartbeat").read_text()
         deadline = time.monotonic() + 5
         while (tmp_path / "heartbeat").read_text() == before and time.monotonic() < deadline:
@@ -244,7 +266,7 @@ def test_native_update_preserves_git_fsmonitor(tmp_path):
     subprocess.run([git, "init", "-q", str(tmp_path)], env=env, check=True, timeout=15)
     subprocess.run([git, "-C", str(tmp_path), "config", "core.fsmonitor", "true"],
                    env=env, check=True, timeout=15)
-    proc = _fallback_fixture(tmp_path, f'''import os, pathlib, subprocess
+    proc = _command_fixture(tmp_path, f'''import os, pathlib, subprocess
 env = {{k:v for k,v in os.environ.items() if not k.startswith('GIT_')}}
 env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
 subprocess.run([{git!r}, 'status', '--porcelain'], env=env, check=True, timeout=15)
@@ -252,7 +274,7 @@ pathlib.Path('ready').touch()
 ''')
     try:
         _await_file(tmp_path / "ready", proc)
-        assert proc.wait(timeout=10) == 0
+        proc.wait(timeout=10)
         status = subprocess.run([git, "-C", str(tmp_path), "fsmonitor--daemon", "status"],
                                 env=env, capture_output=True, timeout=15)
         assert status.returncode == 0, "completed git status lost its fsmonitor daemon"
@@ -697,6 +719,61 @@ def test_missing_checkout_rust_overlay_is_refused_before_any_tag(tmp_path, nativ
         after = json.loads(state_path.read_text())
         assert stages({"calls": after["calls"][before:]}) == []
         assert after["images"] == images and selection.read_bytes() == accepted
+
+
+RETIRED_PYTHON = "this checkout cannot build the Python daemon"
+
+
+@pytest.mark.parametrize("checkout", ["no-build", "stale-build"])
+def test_retired_python_checkout_deploy_is_refused_before_any_change(tmp_path, checkout):
+    """A checkout without the retired Python image's build cannot rebuild a
+    Python daemon: `up --build` would build nothing and could report the old
+    image as deployed. Refused before the backup, the rollback tag or a
+    build, naming the move to Rust. `stale-build`: the resolved config (say,
+    from an override) still names ops/Dockerfile.daemon, which is gone."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY to the built native CLI")
+    with host(tmp_path, "", "checkout", python_build=checkout == "stale-build") as (repo, env, state_path):
+        if checkout == "stale-build":
+            (repo / "ops/Dockerfile.daemon").unlink()
+        images = dict(json.loads(state_path.read_text())["images"])
+        result = run_arm(repo, env, binary, ["--checkout", str(repo), "--no-test-login", "--no-cache-prune",
+                                           "--json", "--health-retries", "1", "--health-delay-ms", "0",
+                                           "--rollback-tag", "pre-fixture"])
+        assert result.returncode == 2, result.stdout + result.stderr
+        steps = "\n".join(json.loads(result.stdout)["steps"])
+        assert RETIRED_PYTHON in steps and "nothing was changed" in steps, steps
+        assert "pseudolife-mcp update --engine rust --checkout" in steps and str(repo) in steps, steps
+        state = json.loads(state_path.read_text())
+        assert stages(state) == [] and state["images"] == images
+
+
+def test_switch_to_the_retired_python_engine_is_refused_before_any_change(tmp_path):
+    """--engine python on a checkout without ops/Dockerfile.daemon is refused
+    before the rollback tag or a build; the Rust daemon it runs stays. The
+    near miss: the same checkout's Rust activation still deploys."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY to the built native CLI")
+    with host(tmp_path, "", "engine", python_build=False) as (repo, env, state_path):
+        common = ["--checkout", str(repo), "--no-test-login", "--no-cache-prune", "--json",
+                  "--health-retries", "1", "--health-delay-ms", "0"]
+        first = run_arm(repo, env, binary, [*common, "--engine", "rust", "--rollback-tag", "pre-rust"])
+        assert first.returncode == 0, first.stdout + first.stderr
+        state = json.loads(state_path.read_text())
+        assert stages(state) == ["tag", "build", "backup", "up"]
+        before, images = len(state["calls"]), dict(state["images"])
+        selection = repo / "data/update-engine/docker-compose.engine.json"
+        accepted = selection.read_bytes()
+        back = run_arm(repo, env, binary, [*common, "--engine", "python", "--rollback-tag", "pre-python"])
+        assert back.returncode == 2, back.stdout + back.stderr
+        steps = "\n".join(json.loads(back.stdout)["steps"])
+        assert RETIRED_PYTHON in steps and "nothing was changed" in steps, steps
+        after = json.loads(state_path.read_text())
+        assert stages({"calls": after["calls"][before:]}) == []
+        assert after["images"] == images and selection.read_bytes() == accepted
+        assert after["running"]["Config"]["Labels"]["org.pseudolife.engine"] == "rust"
 
 
 @pytest.mark.parametrize("target", ["rust", "python"])
@@ -1300,7 +1377,8 @@ def test_explicit_rust_refuses_an_unsupported_configuration_before_the_backup(tm
 @pytest.mark.parametrize("engine", ["python-host", "rust-host"])
 def test_release_refuses_engine_python_before_any_change(tmp_path, native, engine):
     # Maintainer, 27 November 2026: no release update leaves or puts a host on
-    # the retired Python daemon. A checkout deploy still takes --engine python.
+    # the retired Python daemon. Only a checkout that still has the Python
+    # build takes --engine python (test_switch_to_the_retired_python_engine_*).
     binary = _native_binary()
     if native and not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
@@ -1313,7 +1391,9 @@ def test_release_refuses_engine_python_before_any_change(tmp_path, native, engin
                          ["--engine", "python", "--tag", "0.21.1", "--daemon-only", "--json"])
         assert result.returncode == 2, result.stdout + result.stderr
         assert "--engine python is retired for release updates" in result.stdout + result.stderr
-        assert "--checkout <repo>" in result.stdout + result.stderr
+        # No checkout detour: a current checkout cannot build Python either.
+        assert "Drop --engine python. Nothing was changed" in result.stdout + result.stderr
+        assert "--checkout <repo>" not in result.stdout + result.stderr
         assert json.loads(state_path.read_text())["calls"] == []
         assert not (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine/engine-choice.json").exists()
 
@@ -1783,3 +1863,32 @@ def test_resume_refuses_a_different_bank_at_the_same_bridge(tmp_path):
         result = run_arm(repo, env, binary, [*args, "--health-retries", "1"])
         assert "cannot verify the legacy import recovery record" in result.stdout, result.stdout
         assert "backup" not in stages(json.loads(state_path.read_text()))
+
+
+def test_the_retired_python_runtime_option_is_refused_before_anything_runs(tmp_path):
+    # --python-runtime ran `<interpreter> -m pseudolife_memory.cli update`;
+    # the Python updater is retired (maintainer ruling, 1 December 2026).
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("native candidate required")
+    # A stand-in interpreter that only records being run.
+    ran = tmp_path / "interpreter-ran"
+    if os.name == "nt":
+        interpreter = tmp_path / "interpreter.cmd"
+        interpreter.write_text(f'@echo off\r\ntype nul > "{ran}"\r\n', encoding="utf-8", newline="")
+    else:
+        interpreter = tmp_path / "interpreter"
+        interpreter.write_text(f"#!/bin/sh\ntouch '{ran}'\n", encoding="utf-8", newline="\n")
+        interpreter.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PSEUDOLIFE_")}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"),
+               PSEUDOLIFE_DOCKER=str(tmp_path / "no-docker"))
+    for argv in (["--python-runtime", str(interpreter)], ["--clients-only", "--python-runtime"]):
+        result = subprocess.run([binary, "update", *argv], cwd=tmp_path, env=env, capture_output=True, text=True,
+                                timeout=60)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert result.stderr == ("--python-runtime is retired: the Python updater gets no more releases. Run "
+                                 "pseudolife-mcp update without it. Nothing was changed.\n")
+        assert result.stdout == ""
+    assert not ran.exists()
+    assert not (tmp_path / "data").exists()

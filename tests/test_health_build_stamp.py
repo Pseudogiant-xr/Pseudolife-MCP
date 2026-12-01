@@ -3,7 +3,7 @@
 The 2026-09-23 fresh-eyes review could not answer "what commit is
 deployed": ``/health`` carried the package version, which only moves with
 a release, and the main checkout sat two merges behind the deployed image.
-The daemon image now bakes ``PSEUDOLIFE_BUILD_GIT_SHA``,
+``ops/Dockerfile.daemon-rust`` bakes ``PSEUDOLIFE_BUILD_GIT_SHA``,
 ``PSEUDOLIFE_BUILD_DIRTY`` and ``PSEUDOLIFE_BUILD_TIME`` from build args
 that the update scripts fill from the checkout, and ``/health`` reports
 them as ``build: {git_sha, dirty, built_at}`` (the daemon's side is
@@ -20,7 +20,7 @@ from pathlib import Path
 # --- The image carries the stamp ------------------------------------------
 
 _REPO = Path(__file__).resolve().parents[1]
-_DOCKERFILE = (_REPO / "ops" / "Dockerfile.daemon").read_text(encoding="utf-8")
+_DOCKERFILE = (_REPO / "ops" / "Dockerfile.daemon-rust").read_text(encoding="utf-8")
 _ARGS = {"GIT_SHA": "PSEUDOLIFE_BUILD_GIT_SHA",
          "GIT_DIRTY": "PSEUDOLIFE_BUILD_DIRTY",
          "BUILD_TIME": "PSEUDOLIFE_BUILD_TIME"}
@@ -54,7 +54,7 @@ def test_the_stamp_is_declared_after_every_run():
 
 
 def test_compose_passes_the_update_scripts_stamp_to_the_build():
-    compose = (_REPO / "ops" / "docker-compose.yml").read_text(encoding="utf-8")
+    compose = (_REPO / "ops" / "docker-compose.rust-daemon.yml").read_text(encoding="utf-8")
     for arg, env in _ARGS.items():
         assert re.search(rf"^\s+{arg}: \$\{{{env}:-unknown\}}\s*$", compose,
                          re.MULTILINE), arg
@@ -70,10 +70,11 @@ def test_release_images_are_stamped_too():
 
 def test_the_build_source_is_baked_in_and_set_by_each_builder():
     text = " ".join(_instructions())
-    assert re.search(r"\bARG BUILD_SOURCE=unknown\b", text)
+    assert re.search(r"\bARG BUILD_SOURCE=checkout\b", text)
     assert re.search(r"\bPSEUDOLIFE_BUILD_SOURCE=\$BUILD_SOURCE\b", text)
-    compose = _REPO / "ops" / "docker-compose.yml"
-    assert re.search(r"^\s+BUILD_SOURCE: checkout\s*$", compose.read_text(encoding="utf-8"),
-                     re.MULTILINE), compose
+    for compose in (_REPO / "ops" / "docker-compose.rust-daemon.yml",
+                    _REPO / "ops" / "docker-compose.rust-shadow.yml"):
+        assert re.search(r"^\s+BUILD_SOURCE: checkout\s*$", compose.read_text(encoding="utf-8"),
+                         re.MULTILINE), compose
     workflow = (_REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "BUILD_SOURCE=release" in workflow

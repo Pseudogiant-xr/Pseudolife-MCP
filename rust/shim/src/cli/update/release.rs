@@ -79,7 +79,7 @@ pub(super) fn verified_compose(
         .collect();
     if matches.is_empty() {
         return Err(UpdateError::usage(
-            "this release does not publish checksums for its native Compose bundle; use the Python updater, or --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
+            "this release does not publish checksums for its native Compose bundle; --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
         ));
     }
     if matches.len() != 1
@@ -763,7 +763,7 @@ impl Update {
             Ok(())
         };
         verify().err().unwrap_or_else(|| UpdateError::usage(
-            "this release does not publish the native Compose bundle and checksums; use the Python updater, or --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
+            "this release does not publish the native Compose bundle and checksums; --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
         ))
     }
     fn release_compose(&self, target: &str) -> Result<PathBuf> {
@@ -1186,6 +1186,7 @@ impl Update {
             self.clients(None, &format!("pseudolife-mcp=={target}"), before.as_ref());
             return Ok(());
         }
+        self.refuse_unsupported_daemon_host()?;
         let labels = engine::host_labels(self, DAEMON_CONTAINER);
         let selected = if labels[engine::ENGINE_LABEL].as_str() == Some("rust") {
             "rust"
@@ -1266,6 +1267,30 @@ impl Update {
             self.bearer_handover_hint(&target);
         }
         result
+    }
+    /// Refuses, before anything is pulled or changed, a release update of the
+    /// daemon on a host its published images cannot run (issue #1872).
+    fn refuse_unsupported_daemon_host(&self) -> Result<()> {
+        #[cfg(test)]
+        let (os, own_arch) = self
+            .platform_probe
+            .unwrap_or((std::env::consts::OS, std::env::consts::ARCH));
+        #[cfg(not(test))]
+        let (os, own_arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        // The Docker engine that would pull the images decides (a
+        // DOCKER_HOST may name an x86_64 engine elsewhere); this build's own
+        // architecture stands in only when the engine cannot be asked.
+        let (code, out) = self.docker_call(&["info", "--format", "{{.Architecture}}"]);
+        let engine = out.trim();
+        let arch = if code == 0 && !engine.is_empty() && !engine.contains(char::is_whitespace) {
+            engine
+        } else {
+            own_arch
+        };
+        match unsupported_daemon_host(os, arch) {
+            Some(refusal) => Err(UpdateError::new(refusal)),
+            None => Ok(()),
+        }
     }
     /// The way out for a Python daemon that runs without a bearer: adding
     /// one changes its bearer settings, which only the explicit handover
@@ -2181,6 +2206,29 @@ impl Update {
                     "cannot resolve the project's Compose configuration; restore its files and retry; nothing was deployed",
                 )
             })?;
+        // This path rebuilds the Python daemon. Since its image retired (with
+        // ops/Dockerfile.daemon) the checkout's Compose files give the daemon
+        // no build, and `up --build` would build nothing and report the
+        // running image as deployed. The signal is exactly that: a resolved
+        // daemon service without a build, or whose local build names a
+        // Dockerfile that is gone (a stale override). An older checkout
+        // still builds; a remote context or an inline Dockerfile is not
+        // checked here.
+        let service = &config["services"][DAEMON_SERVICE];
+        let build = &service["build"];
+        let recipe_gone = build["dockerfile_inline"].is_null()
+            && build["context"]
+                .as_str()
+                .map(Path::new)
+                .is_some_and(|context| {
+                    context.is_dir()
+                        && !context
+                            .join(build["dockerfile"].as_str().unwrap_or("Dockerfile"))
+                            .is_file()
+                });
+        if service.is_object() && (build.is_null() || recipe_gone) {
+            return Err(engine::retired_python_build(&repo));
+        }
         // A checkout can name a different Compose project. Never read a global
         // daemon or back up a different bank while recreating this project.
         let daemon = engine::container(self, &compose, Some(&env), DAEMON_SERVICE)?;
@@ -2592,6 +2640,18 @@ fn config_check_args(config: &Value, volume_exists: impl Fn(&str) -> bool) -> Ve
 /// The engine a Docker host that never chose one gets (G2). A host chose when
 /// it runs Rust or recorded an accepted selection (`--engine python` leaves one).
 pub(super) const DEFAULT_ENGINE: &str = "rust";
+/// The daemon and PostgreSQL images are published for linux/amd64 only, so
+/// an arm64 Linux host cannot run the daemon (issue #1872; the maintainer
+/// left arm64 daemon hosts unsupported on 23 November 2026). The refusal for
+/// such a host, or nothing for any other: `os` is this build's (macOS and
+/// Windows are not this case) and `arch` the Docker engine's. Updating this
+/// machine's client alone (`--clients-only`) never reaches this check.
+pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
+    (os == "linux" && matches!(arch, "aarch64" | "arm64")).then(|| {
+        format!("this host cannot run the daemon: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host's Docker engine is Linux {arch}. Run the daemon on an x86_64 Linux host and connect this machine to it as a client (docs/guide/install-and-move.md); pseudolife-mcp update --clients-only still updates this machine's client. Nothing was changed")
+    })
+}
+
 /// Why a scheduled run holds on a Python host.
 pub(super) const PYTHON_RETIRED_HOLD: &str = "The Python daemon is retired, and moving this host to the Rust daemon needs an attended update: run pseudolife-mcp update in a terminal.";
 

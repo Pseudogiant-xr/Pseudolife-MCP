@@ -1,7 +1,9 @@
-"""The native installer (ops/install-native.*): the tests of test_client_install_ux.py
-that the native client path changed, run against the native installer.
+"""The native installer (ops/install-native.*, which ops/install.* runs): the
+installer UX guards whose wording the native client changed, and runs of the
+installer's stages.
 
-test_client_install_ux.py keeps the default (Python client) installer's tests.
+tests/test_client_install_ux.py holds the guards that read the same text in
+the native installer as they did in the Python-client one.
 """
 
 import os

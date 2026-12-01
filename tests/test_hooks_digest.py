@@ -51,7 +51,7 @@ def test_the_digest_covers_every_hook_script_the_plugin_ships():
 
 
 def test_daemon_image_ships_the_hook_scripts_and_points_at_them():
-    dockerfile = (ROOT / "ops/Dockerfile.daemon").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
     assert "COPY plugin/hooks /app/plugin/hooks" in dockerfile
     assert "PSEUDOLIFE_PLUGIN_DIR=/app/plugin" in dockerfile
 

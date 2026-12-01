@@ -1,4 +1,11 @@
-"""Claude and Codex installer UX guards."""
+"""Claude and Codex installer UX guards.
+
+The installers are ops/install-native.sh and ops/install-native.ps1 (ops/install.*
+runs them with the same arguments), checked here with the native preflights,
+the hook installers and the shim autostart scripts.
+tests/test_client_install_ux_native.py holds the guards whose wording the
+native client changed and the whole-installer runs.
+"""
 
 import os
 import re
@@ -18,8 +25,8 @@ def _read(rel: str) -> str:
 
 
 def test_one_shot_installers_support_both_clients() -> None:
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
     for text in (ps, sh):
         assert "claude" in text
         assert "codex" in text
@@ -28,21 +35,6 @@ def test_one_shot_installers_support_both_clients() -> None:
         assert "codex mcp add" in text
         assert "docker exec pseudolife-mcp-daemon pseudolife-mcp briefing --hook-json" in text
         assert "PSEUDOLIFE_WRITER_ID" in text
-
-
-def test_installers_wire_codex_via_shim_by_default() -> None:
-    """Shim transport applies to BOTH clients (2026-07-19): a Codex session
-    spawns its own shim process and gets tier-1 per-session identity instead
-    of inheriting the Claude hook's machine-scoped tier-3 pointer
-    (configuration.md#session-identity, cross-client paragraph). The HTTP
-    one-liner stays as the no-shim-tooling fallback."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
-    for text in (ps, sh):
-        assert any("codex mcp add pseudolife-memory" in line
-                   and "PSEUDOLIFE_MCP_NO_SPAWN=1" in line
-                   for line in text.splitlines())
-        assert "codex mcp add pseudolife-memory --url" in text
 
 
 def test_docker_tier_shim_registrations_disable_the_spawn_fallback() -> None:
@@ -54,22 +46,24 @@ def test_docker_tier_shim_registrations_disable_the_spawn_fallback() -> None:
     fresh registrations carry the guard through the probed env flag, the
     generic snippet embeds it, and pre-existing registrations get an
     in-place repair guidance that preserves custom configuration."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
-    for text in (ps, sh):
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
+    for text, gemini in ((ps, "gemini mcp add"), (sh, "register_client gemini shim-env")):
         assert "Edit the existing registration in place" in text
         assert "preserve its command, arguments, daemon URL, token file" in text
         assert "mcp remove pseudolife-memory" not in text
         # Gemini registrations and the generic snippet carry the guard too.
-        assert ("gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini "
+        assert (f"{gemini} -s user -e PSEUDOLIFE_WRITER_ID=gemini "
                 "-e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory ") in text
         assert '"PSEUDOLIFE_MCP_NO_SPAWN": "1"' in text
     # Fresh registrations set the guard through the probed env flag — the
-    # spellings differ per script (the .sh quotes its variable).
-    assert ('claude mcp add --scope user pseudolife-memory "$env_flag" '
+    # spellings differ per script (the .sh quotes its variable and registers
+    # through register_client, which runs `"$provider" mcp add "$@"`).
+    assert '    if "$provider" mcp add "$@"; then' in sh.split("register_client() {", 1)[1].split("\n}", 1)[0]
+    assert ('register_client claude shim-env --scope user pseudolife-memory "$env_flag" '
             "PSEUDOLIFE_WRITER_ID=claude-code PSEUDOLIFE_MCP_NO_SPAWN=1 "
             '-- "$SHIM_PATH"') in sh
-    assert ('codex mcp add pseudolife-memory "$env_flag" '
+    assert ('register_client codex shim-env pseudolife-memory "$env_flag" '
             'PSEUDOLIFE_WRITER_ID=codex "$env_flag" '
             'PSEUDOLIFE_MCP_NO_SPAWN=1 -- "$SHIM_PATH"') in sh
     assert ("claude mcp add --scope user pseudolife-memory $envFlag "
@@ -125,23 +119,6 @@ def test_hook_installers_wire_user_prompt_submit_for_both_clients() -> None:
     assert 'if ($Client -in "claude", "codex")' in ps
 
 
-def test_installers_offer_dreamer_model_choice() -> None:
-    """Claude-shim installs prompt for the dreamer model (2026-08-04): all
-    current Anthropic tiers are offered, Opus is the recommended default
-    (dreamer-choice-verdict.json; Opus 5.5 since 2026-09-29, on
-    ladder-opus55-paired-verdict-threshold.json), and the choice reaches the
-    autostart script instead of being hardcoded there."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
-    for text in (ps, sh):
-        for model in ("claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
-                      "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5",
-                      "claude-fable-5-1", "claude-fable-5"):
-            assert model in text, f"missing model option: {model}"
-    assert "-Model $Model" in ps          # choice forwarded to autostart
-    assert '--model "$MODEL"' in sh
-
-
 def test_shim_autostart_scripts_accept_model_and_run_live_shim() -> None:
     ps = _read("ops/install-shim-autostart.ps1")
     sh = _read("ops/install-shim-autostart.sh")
@@ -155,7 +132,7 @@ def test_shim_autostart_scripts_accept_model_and_run_live_shim() -> None:
     # (sonnet_shim.py was renamed; a unit pointing at it fails at start).
     assert "claude_shim.py" in sh
     assert "sonnet_shim.py" not in sh
-    assert "sonnet_shim.py" not in _read("ops/install.sh")
+    assert "sonnet_shim.py" not in _read("ops/install-native.sh")
 
 
 def test_installers_offer_codex_extractor_modes() -> None:
@@ -165,8 +142,8 @@ def test_installers_offer_codex_extractor_modes() -> None:
     dreamer-model prompt. Terra is the non-interactive default (the shim's
     own default; nothing is quality-measured yet, and the menus must say so
     rather than borrow the Claude modes' 'recommended')."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
     for text in (ps, sh):
         for needle in ("openai-only", "openai-fallback", "gpt-5.6-sol",
                        "gpt-5.6-terra", "gpt-5.6-luna", "unmeasured"):
@@ -203,24 +180,6 @@ def test_codex_shim_autostart_scripts_mirror_the_claude_pair() -> None:
     assert "--cli" in sh
 
 
-def test_installer_env_block_covers_codex_modes() -> None:
-    """openai-fallback / openai-only write the same env-triple shapes as the
-    claude pair (fallback => auto + sidecar pair; only => primary), and the
-    installer-managed override marker keeps recognizing files written by
-    earlier installs (the '(sonnet-only)' and '(shim-only extractor)' texts)
-    while writing the generalized marker."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
-    for text in (ps, sh):
-        assert "managed override (sidecar disabled)" in text
-        assert "managed override (shim-only extractor)" in text  # legacy accepted
-        assert "managed override (sonnet-only)" in text     # legacy accepted
-    # codex modes reach the autostart stage with the codex script, not the
-    # claude one.
-    assert "install-codex-shim-autostart.ps1" in ps
-    assert "install-codex-shim-autostart.sh" in sh
-
-
 def test_mode_switch_tears_down_the_sibling_shim_autostart() -> None:
     """Re-running with a different -Extractor is the documented way to switch
     modes, so a cross-family switch (codex -> sonnet, any -> sidecar) must
@@ -228,8 +187,8 @@ def test_mode_switch_tears_down_the_sibling_shim_autostart() -> None:
     burning real ChatGPT-tier CLI calls at every /health refresh, forever,
     on a machine whose owner believes it is turned off (2026-08-31 review
     finding)."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
     assert '"Pseudolife Codex Shim"' in ps
     assert '"Pseudolife Claude Shim"' in ps
     assert '"Pseudolife Sonnet Shim"' in ps       # pre-rename installs too
@@ -243,8 +202,8 @@ def test_shim_modes_fail_fast_on_a_missing_cli() -> None:
     `-Extractor openai-fallback -Client claude` used to sail through
     preflight and die at stage 8 with the stack already up (2026-08-31
     review finding; symmetric fix for the claude modes)."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
     for text in (ps, sh):
         assert "needed by extractor mode" in text
 
@@ -254,13 +213,13 @@ def test_preflight_codex_check_knows_the_official_installer_layout() -> None:
     (codex.exe lives in %LOCALAPPDATA%\\OpenAI\\Codex\\bin\\<hash>\\, off
     PATH — verified live 2026-08-31), so preflight would FAIL a machine with
     a working Codex. The check must accept that layout too."""
-    ps = _read("ops/preflight.ps1")
+    ps = _read("ops/preflight-native.ps1")
     assert "OpenAI\\Codex\\bin" in ps
 
 
 def test_preflight_checks_the_selected_client_only() -> None:
-    ps = _read("ops/preflight.ps1")
-    sh = _read("ops/preflight.sh")
+    ps = _read("ops/preflight-native.ps1")
+    sh = _read("ops/preflight-native.sh")
     for text in (ps, sh):
         assert "claude" in text
         assert "codex" in text
@@ -273,8 +232,8 @@ def test_installers_accept_multi_provider_client_lists() -> None:
     """--client / -Client take a comma- or space-separated provider list
     (claude codex gemini generic), with `both` and `all` kept as aliases so
     every documented invocation keeps working."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
     for text in (sh, ps):
         assert "gemini" in text
         assert "generic" in text
@@ -287,10 +246,10 @@ def test_installers_accept_multi_provider_client_lists() -> None:
 def test_preflight_accepts_provider_lists_and_checks_gemini() -> None:
     """Preflight takes the same provider-list grammar as the installers and
     probes the gemini CLI (with its install hint) when selected. The .ps1
-    must not keep a 3-value ValidateSet on -Client — install.ps1 passing
+    must not keep a 3-value ValidateSet on -Client — install-native.ps1 passing
     "claude,gemini" would die at the parameter binder."""
-    sh = _read("ops/preflight.sh")
-    ps = _read("ops/preflight.ps1")
+    sh = _read("ops/preflight-native.sh")
+    ps = _read("ops/preflight-native.ps1")
     for text in (sh, ps):
         assert "gemini" in text
         assert "npm install -g @google/gemini-cli" in text
@@ -298,25 +257,17 @@ def test_preflight_accepts_provider_lists_and_checks_gemini() -> None:
     assert '[ValidateSet("claude", "codex", "both")]' not in ps
 
 
-def test_preflight_checks_pipx_on_both_platforms() -> None:
-    """pipx is the preferred shim installer on every platform; only the .sh
-    preflight used to mention it (the PEP 668 rationale is Linux-specific but
-    the recommendation is not)."""
-    assert "pipx" in _read("ops/preflight.sh")
-    assert "pipx" in _read("ops/preflight.ps1")
-
-
 def test_preflight_checks_buildx_on_both_platforms() -> None:
     """Both installers build the images with compose, and the Dockerfiles'
     RUN --mount caches need BuildKit; the .sh check runs against a stub
     docker in test_installer_client_only.py."""
-    assert "docker buildx version" in _read("ops/preflight.sh")
-    assert "docker buildx version" in _read("ops/preflight.ps1")
+    assert "docker buildx version" in _read("ops/preflight-native.sh")
+    assert "docker buildx version" in _read("ops/preflight-native.ps1")
 
 
 @pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None,
                     reason="runs ops/preflight*.sh under a POSIX bash")
-@pytest.mark.parametrize("script", ["ops/preflight.sh", "ops/preflight-native.sh"])
+@pytest.mark.parametrize("script", ["ops/preflight-native.sh"])
 def test_docker_group_advice_says_it_is_root_equivalent(tmp_path, script) -> None:
     """A user the docker socket refuses is still told the group command, and
     told plainly that the docker group is root-equivalent (how Docker works,
@@ -356,11 +307,13 @@ def test_installers_wire_gemini_via_shim_and_http() -> None:
     """Gemini CLI is first-class: stdio shim with a per-provider writer id
     (user scope — gemini defaults to project scope) and an HTTP fallback.
     Flag spellings verified live against gemini CLI 0.57.0 (2026-08-29)."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
-    for text in (sh, ps):
-        assert "gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory " in text
-        assert "gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp" in text
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
+    # The .sh registers through register_client (`"$provider" mcp add "$@"`).
+    for text, stdio, http in ((sh, "register_client gemini shim-env", "register_client gemini http"),
+                              (ps, "gemini mcp add", "gemini mcp add")):
+        assert f"{stdio} -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory " in text
+        assert f"{http} -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp" in text
         assert "gemini mcp list" in text  # idempotency: there is no `gemini mcp get`
 
 
@@ -369,8 +322,8 @@ def test_installers_pass_writer_id_and_refuse_flagless_registration() -> None:
     forwards PSEUDOLIFE_WRITER_ID as X-PL-Writer). Env-flag support is
     probed, never assumed: without the flag, Docker-tier stdio setup must
     refuse registration rather than omit the no-spawn guard."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
     for text in (sh, ps):
         for writer in ("PSEUDOLIFE_WRITER_ID=claude-code",
                        "PSEUDOLIFE_WRITER_ID=codex",
@@ -379,45 +332,16 @@ def test_installers_pass_writer_id_and_refuse_flagless_registration() -> None:
         # The probed-flag pattern and its explicit refusal.
         assert "mcp add --help" in text
         assert "has no env flag; the stdio registration was skipped" in text
-    assert 'claude mcp add --scope user pseudolife-memory -- "$SHIM_PATH"' not in sh
-    assert 'codex mcp add pseudolife-memory -- "$SHIM_PATH"' not in sh
+    assert 'pseudolife-memory -- "$SHIM_PATH"' not in sh
     assert ("claude mcp add --scope user pseudolife-memory -- "
             "$script:shimInstallPath") not in ps
     assert "codex mcp add pseudolife-memory -- $script:shimInstallPath" not in ps
 
 
-def test_codex_installers_bootstrap_and_register_rotatable_credentials() -> None:
-    for rel in ("ops/install.sh", "ops/install.ps1"):
-        text = _read(rel)
-        assert "setup-codex-coordination.py" in text, rel
-        assert "--credentials" in text, rel
-        assert "PSEUDOLIFE_MCP_TOKEN_FILE" in text, rel
-
-
-def test_codex_installers_apply_runtime_defaults_only_after_fresh_registration() -> None:
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
-    for rel, text in (("ops/install.sh", sh), ("ops/install.ps1", ps)):
-        assert "--runtime-defaults" in text, rel
-        assert "startup_timeout_sec = 240" not in text, rel
-        assert "tool_timeout_sec = 180" not in text, rel
-        assert "runtime defaults were not confirmed" in text, rel
-    assert sh.count("configure_codex_runtime_defaults") == 3
-    assert ps.count("Set-CodexRuntimeDefaults") == 3
-    assert "configure_codex_runtime_defaults" not in sh.split(
-        'if existing_codex=$(codex mcp get pseudolife-memory', 1)[1].split(
-            'elif [ "$TRANSPORT" = "shim" ]', 1)[0]
-    assert "Set-CodexRuntimeDefaults" not in ps.split(
-        '$existingCodex = codex mcp get pseudolife-memory', 1)[1].split(
-            '} elseif (($Transport -eq "shim")', 1)[0]
-    assert "MCP_CODEX=failed" in sh
-    assert '$mcpState["codex"] = "failed"' in ps
-
-
 def test_installers_support_codex_hook_on_windows() -> None:
     """Current runtimes support Windows; the installer must say so."""
-    ps = _read("ops/install.ps1")
-    sh = _read("ops/install.sh")
+    ps = _read("ops/install-native.ps1")
+    sh = _read("ops/install-native.sh")
     assert "Current Codex runtimes enable hooks by default, including Windows" in ps
     assert "$IsWindows" not in sh
 
@@ -435,21 +359,21 @@ def test_generic_provider_prints_pasteable_mcp_config() -> None:
     and HTTP shapes), synced across both installers, and only ever appends
     the standing block with consent (a prompted or flag-passed path)."""
     sh_block = "\n".join(_heredoc_payload(
-        _marker_block(_read("ops/install.sh"), "generic-snippets")))
+        _marker_block(_read("ops/install-native.sh"), "generic-snippets")))
     ps_block = "\n".join(_heredoc_payload(
-        _marker_block(_read("ops/install.ps1"), "generic-snippets")))
+        _marker_block(_read("ops/install-native.ps1"), "generic-snippets")))
     assert sh_block == ps_block
     assert '"mcpServers"' in sh_block
     assert '"pseudolife-memory"' in sh_block
     assert "http://127.0.0.1:8765/mcp" in sh_block
-    for rel in ("ops/install.sh", "ops/install.ps1"):
+    for rel in ("ops/install-native.sh", "ops/install-native.ps1"):
         assert "Append the standing memory block to which file?" in _read(rel), rel
     # Idempotency: the presence check lives inside the single append choke
     # point — the generic prompt resolves its target path only after the
     # loop-top check already ran against an empty --agents-file, so a
     # re-run would otherwise double-append (review finding, 2026-08-29).
-    sh_append = _read("ops/install.sh").split("append_block() {", 1)[1].split("\n}", 1)[0]
-    ps_append = _read("ops/install.ps1").split("function Add-MemoryBlock(", 1)[1].split("\n}", 1)[0]
+    sh_append = _read("ops/install-native.sh").split("append_block() {", 1)[1].split("\n}", 1)[0]
+    ps_append = _read("ops/install-native.ps1").split("function Add-MemoryBlock(", 1)[1].split("\n}", 1)[0]
     assert "pseudolife-memory" in sh_append
     assert "pseudolife-memory" in ps_append
 
@@ -459,7 +383,7 @@ def test_installers_report_a_per_provider_wiring_ladder() -> None:
     was deliberately skipped ([-]), what is unavailable ([!]) — including
     the universal MCP instructions field, so hook-less providers see what
     they still get."""
-    for rel in ("ops/install.sh", "ops/install.ps1"):
+    for rel in ("ops/install-native.sh", "ops/install-native.ps1"):
         text = _read(rel)
         assert "MCP transport" in text, rel
         assert "[x] Server instructions" in text, rel
@@ -468,8 +392,8 @@ def test_installers_report_a_per_provider_wiring_ladder() -> None:
         assert "[!]" in text, rel
     # A failed registration must not render as wired (the .ps1 computes the
     # transport marker from the exit-checked state; the .sh aborts loudly).
-    assert "Get-McpMarker" in _read("ops/install.ps1")
-    assert '"failed"' in _read("ops/install.ps1")
+    assert "Get-McpMarker" in _read("ops/install-native.ps1")
+    assert '"failed"' in _read("ops/install-native.ps1")
 
 
 def test_providers_guide_matches_installer_matrix() -> None:
@@ -488,25 +412,27 @@ def test_providers_guide_matches_installer_matrix() -> None:
 def test_update_scripts_carry_the_shared_header_style() -> None:
     """The deploy's step lines keep the literal `==>` prefix for log greps
     (the output is tee'd into deploy logs) and carry no escape bytes; the
-    wrappers print no banner. The steps are printed by the Python deploy
-    the wrappers hand over to."""
-    deploy = _read("pseudolife_memory/update_cli.py")
-    assert '"==> ' in deploy and "\x1b" not in deploy
-    for path in ("ops/update.sh", "ops/update.ps1"):
+    wrappers print no banner. The steps are printed by the native client's
+    update the wrappers hand over to."""
+    deploy = _read("rust/shim/src/cli/update/mod.rs")
+    assert 'format!("==> {text}\\n")' in deploy and "\x1b" not in deploy
+    for path, handover in (("ops/update.sh", 'exec "$native_cli" update "${args[@]}"'),
+                           ("ops/update.ps1", "& $nativeCli update @updateArgs")):
         text = _read(path)
         assert "\x1b" not in text
         assert "# >>> banner >>>" not in text
-        assert "update.py" in text
+        assert handover in text, path
 
 
 def test_installer_ps1_parses() -> None:
     """The literal here-strings require their closing '@ at column 0 — a
     parse failure there is invisible to text-only guards. Skipped where
-    pwsh is unavailable."""
+    pwsh is unavailable. The *-native.ps1 scripts are parsed by
+    tests/test_installer_client_engine.py::test_the_native_powershell_scripts_parse."""
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("pwsh not available")
-    for rel in ("ops/install.ps1", "ops/preflight.ps1", "ops/install-hook.ps1"):
+    for rel in ("ops/install.ps1", "ops/install-hook.ps1"):
         path = str(ROOT / rel).replace("'", "''")
         script = ("$e=$null;"
                   "[System.Management.Automation.Language.Parser]::ParseFile("
@@ -518,12 +444,12 @@ def test_installer_ps1_parses() -> None:
 
 
 def test_installer_banner_is_synced_and_pure_ascii() -> None:
-    """The ASCII banner is duplicated across install.sh and install.ps1 and
+    """The ASCII banner is duplicated across install-native.sh and install-native.ps1 and
     must stay byte-identical (marker-block sync, like the discipline line).
     Pure printable ASCII only: the tracked-tree control-byte guard bans raw
     ESC, and Unicode box drawing renders as mojibake on legacy consoles."""
-    sh = _heredoc_payload(_marker_block(_read("ops/install.sh"), "banner"))
-    ps = _heredoc_payload(_marker_block(_read("ops/install.ps1"), "banner"))
+    sh = _heredoc_payload(_marker_block(_read("ops/install-native.sh"), "banner"))
+    ps = _heredoc_payload(_marker_block(_read("ops/install-native.ps1"), "banner"))
     assert sh == ps
     assert len(sh) >= 8
     assert "P S E U D O" in "\n".join(sh)
@@ -538,8 +464,8 @@ def test_installers_suppress_art_when_not_a_tty_or_no_color() -> None:
     NO_COLOR and an opt-out flag, the bash side gates on a real TTY, and
     color arrives via escape sequences built at runtime — never a literal
     ESC byte in the file (tracked-tree control-byte guard)."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
     for text in (sh, ps):
         assert "NO_COLOR" in text
         assert "\x1b" not in text
@@ -550,11 +476,11 @@ def test_installers_suppress_art_when_not_a_tty_or_no_color() -> None:
 
 def test_capability_matrix_is_synced_across_installers() -> None:
     """The provider capability matrix shown at selection time is duplicated
-    across install.sh and install.ps1 and must stay byte-identical."""
+    across install-native.sh and install-native.ps1 and must stay byte-identical."""
     sh = _heredoc_payload(
-        _marker_block(_read("ops/install.sh"), "capability-matrix"))
+        _marker_block(_read("ops/install-native.sh"), "capability-matrix"))
     ps = _heredoc_payload(
-        _marker_block(_read("ops/install.ps1"), "capability-matrix"))
+        _marker_block(_read("ops/install-native.ps1"), "capability-matrix"))
     assert sh == ps
     joined = "\n".join(sh)
     for label in ("Claude Code", "OpenAI Codex", "Gemini CLI", "Other agent"):
@@ -569,28 +495,9 @@ def test_capability_matrix_is_synced_across_installers() -> None:
 def test_capability_matrix_states_codex_hook_limits() -> None:
     """The matrix separates supported runtime behavior from hook trust."""
     joined = "\n".join(_heredoc_payload(
-        _marker_block(_read("ops/install.sh"), "capability-matrix")))
+        _marker_block(_read("ops/install-native.sh"), "capability-matrix")))
     assert "enable hooks by default, including Windows" in joined
     assert "Review and trust" in joined
-
-
-def test_install_sh_shim_failure_falls_back_instead_of_aborting() -> None:
-    """A failed shim install must leave SHIM_OK unset so the HTTP fallback
-    fires — not kill the run via errexit (issue #176). On PEP 668 distros
-    (Ubuntu 24.04, Debian 12, Fedora 40, Arch) ``pip install --user`` exits 1
-    with externally-managed-environment; a bare call under ``set -e`` aborted
-    the installer after the multi-GB image build with no remediation text.
-    install.ps1 already exit-checks both paths; this pins install.sh to the
-    same contract."""
-    sh = _read("ops/install.sh")
-    # Every install command is the condition of an `if`, so errexit is
-    # suspended and failure reaches the fallback branch instead of aborting.
-    assert 'if pipx install --force "$repo"; then' in sh
-    assert 'if python3 -m pip install --user --upgrade "$repo"; then' in sh
-    assert 'if python -m pip install --user --upgrade "$repo"; then' in sh
-    # The failure-mode hint names the PEP 668 cause and the recovery paths.
-    assert "externally-managed" in sh
-    assert "pipx" in _read("ops/preflight.sh")
 
 
 def test_elevated_autostart_steps_warn_against_elevating_inside_claude_desktop() -> None:
@@ -619,7 +526,7 @@ def test_elevated_autostart_steps_warn_against_elevating_inside_claude_desktop()
     message = _read("ops/scheduled_task_lock.ps1").split("function Format-TaskLock", 1)[1]
     assert "Run as administrator from the Start menu" in message
     # The installers' registration steps and retry hints ask for a normal window.
-    for rel in ("ops/install.ps1", "ops/install-native.ps1"):
+    for rel in ("ops/install-native.ps1",):
         text = _read(rel)
         block = text.split("# >>> shim autostart >>>", 1)[1].split("# <<< shim autostart <<<", 1)[0]
         assert "no elevation needed" in block, rel
@@ -673,7 +580,7 @@ def test_shim_autostart_installer_replaces_the_running_tree_and_verifies_the_bin
     assert before.index("Get-UnprovenPortHolder $Port $recorded 'claude'") < before.index("Unregister-ScheduledTask")
     assert "which this run cannot prove is the $Kind shim" in _read("ops/scheduled_task_lock.ps1")
     assert before.index(register) < before.index("is still held by pid")
-    assert "registration or start failed" in _read("ops/install.ps1")
+    assert "registration or start failed" in _read("ops/install-native.ps1")
     # (b) affirmative verification after the start: listener poll, the two
     # startup log lines, a throw on timeout, and the success line only after.
     assert "Get-NetTCPConnection" in ps          # the listener probe itself
@@ -713,80 +620,18 @@ def test_shim_autostart_scripts_pick_an_interpreter_that_imports_the_package() -
         assert "Registered + started" in ps and "$PythonExe" in ps.split("Registered + started", 1)[1], rel
 
 
-def test_installers_register_the_shim_autostart_after_installing_the_shim() -> None:
-    """The MCP shim install (pipx, or pip --user) is what puts the package
-    where an interpreter imports it on a host without a checkout venv, so the
-    autostart registration must run after it, or the picker builds a venv of
-    its own that the installer then duplicates a few steps later."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
-    assert sh.index("ensure_shim() {") < sh.index("CLI shim autostart (Claude / Codex modes)")
-    assert ps.index("function Install-ShimOnce") < ps.index("CLI shim autostart (Claude / Codex modes)")
-    # And it sits OUTSIDE every stage range the installer tests execute
-    # (stages 9 through the '12. health' header, and stage 11's loop up to
-    # that header): a test that reached it would call the real systemctl
-    # or Task Scheduler and could disable a live shim on the machine running
-    # the suite. Before the health wait, so an unhealthy daemon still leaves
-    # the autostart registered.
-    for text, health, wait in (
-            (sh, "\n# ── 12. health", 'step "Waiting for the daemon to report healthy..."'),
-            (ps, "\n# -- 12. health", 'Step "Waiting for the daemon to report healthy..."')):
-        start = text.index("# >>> shim autostart >>>")
-        assert text.count("# >>> shim autostart >>>") == 1
-        assert text.index(health) < start < text.index("# <<< shim autostart <<<") < text.index(wait)
-    # The failure hint names the interpreter refusal beside the systemd one.
-    assert "imports pseudolife_memory" in sh.split("CLI shim autostart (Claude / Codex modes)", 1)[1]
-
-
 def test_a_mode_switch_says_which_shim_autostart_it_removed_and_why() -> None:
     """Choosing a mode removes the other family's shim autostart (pinned
     above); the 2026-09-29 Debian install did that without a line the
     operator could read. The removal now names the unit, the family and the
     extractor mode that made it redundant."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
+    sh = _read("ops/install-native.sh")
+    ps = _read("ops/install-native.ps1")
     for text in (sh, ps):
         removal = text.split("A mode switch must tear down the OTHER family", 1)[1]
         removal = removal.split("Registering the", 1)[0]
         assert "does not use it" in removal
         assert "$EXTRACTOR" in removal or "$Extractor" in removal
-
-
-def test_installers_wire_claude_desktop_through_the_shared_register_script() -> None:
-    """Claude Desktop has no `mcp add` CLI and launches MCP servers with a
-    sanitized environment (no PATH extras, no user env vars), so its entry
-    is merged into claude_desktop_config.json by ops/register_claude_desktop.py
-    — one implementation both installers call — with the shim's ABSOLUTE
-    path and, for a token-gated daemon, a token FILE path: never a token
-    value, never a reliance on the OS environment (2026-09-19 incident:
-    four days of 401s behind "unhandled errors in a TaskGroup")."""
-    sh = _read("ops/install.sh")
-    ps = _read("ops/install.ps1")
-    for text, rel in ((sh, "install.sh"), (ps, "install.ps1")):
-        assert "register_claude_desktop.py" in text, rel
-        assert "--writer-id" in text and "--token-file" in text, rel
-        assert "Claude Desktop" in text, rel          # menu + ladder
-        assert "fully quit" in text, rel              # the relaunch step
-        assert "sanitized environment" in text, rel   # the why, in the script
-        # The token VALUE reaches the registrar only by env-var NAME, so it
-        # never appears on a command line or in the config file.
-        assert "--token-from-env PSEUDOLIFE_DESKTOP_TOKEN_SOURCE" in text.replace(
-            '", "', " ").replace('"', ""), rel
-        assert "--token " not in text and '"--token"' not in text, rel
-        assert "PSEUDOLIFE_MCP_TOKEN=" not in text.split("claude-desktop", 1)[1].split(
-            "generic", 1)[0].replace("PSEUDOLIFE_MCP_TOKEN=<token>", ""), rel
-    # Provider validation admits it, in both spellings of the list.
-    assert 'claude|claude-desktop|codex|gemini|generic) expanded="$expanded $tok"' in sh
-    assert '{ $_ -in "claude", "claude-desktop", "codex", "gemini", "generic" }' in ps
-    # Preflight accepts it (install.* passes the list straight through).
-    for rel in ("ops/preflight.sh", "ops/preflight.ps1"):
-        assert "claude-desktop" in _read(rel), rel
-    # The synced capability matrix names it.
-    matrix = "\n".join(_heredoc_payload(_marker_block(sh, "capability-matrix")))
-    assert "Claude Desktop" in matrix
-    # A single-client Desktop install gets its own daemon-side writer id.
-    assert "claude-desktop) WRITER_ID=claude-desktop" in sh
-    assert '"claude-desktop" { "claude-desktop" }' in ps
 
 
 # -- the closing update line (2026-09-29 first-update findings) ----------------
@@ -801,7 +646,7 @@ def _update_line_bash(tmp_path: Path, *, on_path: bool, client_only: bool,
     launcher.parent.mkdir(parents=True, exist_ok=True)
     launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     launcher.chmod(0o755)
-    block = "\n".join(_marker_block(_read("ops/install.sh"), "update line"))
+    block = "\n".join(_marker_block(_read("ops/install-native.sh"), "update line"))
     win = str(launcher).replace("'", "'\\''")
     script = f"""set -eu
 SHIM_PATH="$(cygpath -u '{win}' 2>/dev/null || printf '%s' '{win}')"
@@ -843,7 +688,7 @@ def _update_line_ps1(tmp_path: Path, *, on_path: bool, client_only: bool,
     launcher.parent.mkdir(parents=True, exist_ok=True)
     launcher.write_bytes(b"MZ")
     launcher.chmod(0o755)
-    block = "\n".join(_marker_block(_read("ops/install.ps1"), "update line"))
+    block = "\n".join(_marker_block(_read("ops/install-native.ps1"), "update line"))
     path = str(launcher).replace("'", "''")
     env = {**os.environ, "PATH": (str(launcher.parent) + os.pathsep if on_path else "") + os.environ.get("PATH", "")}
     if not on_path:
@@ -924,23 +769,5 @@ def test_install_ps1_prints_no_pairing_hint_without_a_raw_remote_token(tmp_path:
 
 
 def test_the_client_only_notes_point_at_the_update_command() -> None:
-    notes = "\n".join(_heredoc_payload(_marker_block(_read("ops/install.sh"), "client-only notes")))
+    notes = "\n".join(_heredoc_payload(_marker_block(_read("ops/install-native.sh"), "client-only notes")))
     assert "--clients-only" in notes
-
-def test_install_ps1_puts_the_launcher_on_the_user_path_and_says_so_in_the_summary() -> None:
-    """Once the shim runtime installs, the launcher directory goes first on
-    the user PATH (ops/shim_runtime.py expose, HKCU only), so `pseudolife-mcp`
-    in a new terminal is the launcher rather than an older pipx copy
-    (2026-09-29); the outcome is repeated in the summary, before the board
-    line, marked [!] when the step failed."""
-    ps = _read("ops/install.ps1")
-    install_shim = ps[ps.index("function Install-ShimOnce"):]
-    install_shim = install_shim[:install_shim.index("\nfunction ")]
-    assert '(Join-Path $repo "ops\\shim_runtime.py") --json expose' in install_shim
-    assert install_shim.index("--json expose") < install_shim.index("$script:shimInstallResult = $true")
-    summary = ps[ps.index('if ($script:shimPathNotes.Count -gt 0) {'):]
-    assert summary.index("Launcher on PATH") < summary.index("# >>> board line >>>")
-    assert '$pathMarker = if ($script:shimPathState -eq "failed") { "[!]" } else { "[x]" }' in summary
-    # the machine PATH is never written, here or in the module the step runs
-    assert "'Machine'" not in ps and '"Machine"' not in ps
-    assert "HKEY_LOCAL_MACHINE" not in _read("pseudolife_memory/runtimes.py")

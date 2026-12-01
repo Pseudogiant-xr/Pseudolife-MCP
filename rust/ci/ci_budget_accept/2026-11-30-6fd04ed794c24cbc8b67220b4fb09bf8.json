@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "96d840276bcc04df",
+  "fingerprint": "b4f262f707efd0ee",
+  "reason": "W152 (#2093): the lane drops the Python-path installer files deleted with the Python-client installer body (claude_profile, client_only and client_only_ps node IDs, reruns, engine, py_launcher_ps, unattended, resources); their cases moved into the _native files the lane already ran, which grew (engine_native, reruns_native, resources_native, unattended_native), where each runs against the native installer; on the Windows dev VM the changed installer, wrapper and refusal files ran 230 tests in 362 s"
+}

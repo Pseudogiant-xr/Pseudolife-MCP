@@ -92,8 +92,8 @@ artifact: [Benchmarks](docs/guide/benchmarks.md).
 The installer is the recommended route. It sets up a Docker bank with the
 dream extractor you choose (the bundled local sidecar by default) and wires
 your coding agents through the native `pseudolife-mcp` client, which needs no
-host Python (it installs the Python client instead, saying why, where the
-native one cannot serve the machine):
+host Python (where it cannot serve the machine, the installer refuses before
+it changes anything and names the fix):
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -295,10 +295,9 @@ An `ask` firewall rule or client-update schedule is skipped with the
 finishing command. On Linux, `--firewall-rule yes` authorizes that rule;
 client-only `--client-update-schedule yes|HH:MM` opts into its timer.
 The Console is not opened; the summary prints `pseudolife-mcp console`.
-Guided tunnel setup (`--tunnel` / `-Tunnel`) needs the Python client
-(`PSEUDOLIFE_SHIM_ENGINE=python`), which skips it in unattended mode and prints
-the finishing command; without that setting the installer refuses the switch
-before changing the host. See [native tunnel setup](docs/guide/install-and-move.md#native-client).
+The installer has no guided tunnel setup: `--tunnel` / `-Tunnel` is refused
+before the host changes, and the refusal prints the native tunnel commands to
+run after the install. See [Tunnels](docs/guide/tunnels.md).
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -307,7 +306,7 @@ Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 <summary>Manual install (the steps the installer automates)</summary>
 
 ```bash
-ops/preflight.sh --client codex    # or ops\preflight.ps1 -Client codex
+ops/preflight-native.sh --client codex    # or ops\preflight-native.ps1 -Client codex
 # Start Postgres and the Rust daemon from the prebuilt images: follow the
 # fresh-host steps of "Running under Portainer or another stack manager"
 # (docs/guide/install-and-move.md). They create the two volumes, an .env
@@ -531,15 +530,16 @@ flattening YAML loses that context. For a stack manager, use the
 The whole stack — Postgres **and** the memory daemon — runs in Docker.
 The daemon needs no host Python or torch installation. The installer installs
 the [native client](docs/guide/install-and-move.md#native-client), which needs
-no host Python either, and falls back to the Python client where the native
-one cannot serve the machine. Set `PSEUDOLIFE_SHIM_ENGINE=python` to install
-the Python client. This choice is independent of the daemon engine.
+no host Python either. It is the only client the installer installs: where
+the native client cannot serve the machine the installer refuses, naming the
+fix, and `PSEUDOLIFE_SHIM_ENGINE=python` is refused because the Python client
+is retired. The client is independent of the daemon engine.
 A new install runs the Rust daemon, a small image (about 0.3 GB,
 measured 2026-11-10) that
 downloads its pinned models once (about 2.4 GB) into their own volume.
 The Python daemon is retired: the installer never installs it, refuses
-`--engine python` (Windows: `-Engine python`), and moves a host still on
-it to Rust through `pseudolife-mcp update`
+`--engine python` (Windows: `-Engine python`), and refuses a host still
+on it, naming `pseudolife-mcp update`, which moves it to Rust
 ([Daemon engine](docs/guide/install-and-move.md)). The daemon runs
 identically on Windows / macOS / Linux. Requires only Docker (with the compose v2 and
 buildx plugins, which Docker Desktop bundles); besides the Rust daemon and
@@ -637,8 +637,9 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 **The first update from 0.15.0 or earlier** has no such command (that shim
 answers "unknown mode", and that daemon never announces a release): from a
-checkout, `git pull`, then `ops/update.sh --all` or `ops/update.ps1 -All`;
-for a pipx or pip install, `pipx install --force "pseudolife-mcp==<version>"`
+checkout, `git pull`, then rerun the installer as you installed it, which
+installs the native client (`ops/update.sh` / `ops/update.ps1` refuse until
+it is there); for a pipx or pip install, `pipx install --force "pseudolife-mcp==<version>"`
 or `pip install --upgrade "pseudolife-mcp==<version>"`. A lite install does
 not take this path: the lite tier is retired, so move its bank with
 [Move a lite bank to
@@ -733,9 +734,10 @@ or the extractor:
 ./ops/update.sh         # Linux / macOS
 ```
 
-Both are thin wrappers over the same Python deploy `pseudolife-mcp update`
-runs (`ops/update.py` → `pseudolife_memory/update_cli.py`), so there is
-one implementation. It backs up the bank (`pg_dump` + a state-volume tar), tags a rollback
+Both are thin wrappers over the installed native client's
+`pseudolife-mcp update --checkout <this checkout>`, so there is one
+implementation; without a native client that runs checkout deploys they
+refuse, naming the installer, and change nothing. It backs up the bank (`pg_dump` + a state-volume tar), tags a rollback
 image (when a previous one exists — it says so loudly when there isn't),
 rebuilds + recreates **only** the daemon, and waits for `/health`.
 It never runs `down -v`. (Host-process install: just restart the daemon —
@@ -774,16 +776,16 @@ on Windows, `~/.local/share/pseudolife-mcp/runtimes/NNNNNN` elsewhere) and
 every client registers one **launcher** path
 (`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` /
 `~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`) that starts the newest
-complete runtime. The installer and the update step also make
-`pseudolife-mcp` typed in a terminal reach the launcher. On Linux and macOS
-`~/.local/bin/pseudolife-mcp` becomes a link to it; an older pipx or
-pip --user entry there is moved aside as `pseudolife-mcp.<kind>-<stamp>`
-(never deleted), and anything else there is left alone and named. When
-`~/.local/bin` is not on `PATH`, the step prints the line to add to your
-shell profile: `export PATH="$HOME/.local/bin:$PATH"`. On Windows the
-launcher directory goes first on your user `PATH`, ahead of pipx's and
-pip's copies; open a new terminal for the name to reach the launcher,
-because a terminal that was already open keeps its old `PATH`.
+complete runtime. The installer also makes `pseudolife-mcp` typed in a
+terminal reach the launcher. On Linux and macOS
+`~/.local/bin/pseudolife-mcp` becomes a link to it; the old Python
+client's entry there is moved aside as `pseudolife-mcp.python-<stamp>`
+(never deleted), and anything else there is left alone and named (the
+update step links only a free name). When `~/.local/bin` is not on `PATH`,
+the installer says to add it in your shell profile. On Windows the
+installer puts the launcher directory first on your user `PATH`, ahead of
+pipx's and pip's copies; open a new terminal for the name to reach the
+launcher, because a terminal that was already open keeps its old `PATH`.
 `pseudolife-mcp doctor` reports what the name resolves to
 (`path_resolution`) and warns when that is not the launcher; the
 launcher's full path always works.
@@ -802,8 +804,8 @@ Codex's hook copy matches the checkout (that refresh is a consent step:
 `python ops/setup-codex-hooks.py`). It ends with a ladder of what moved
 and which clients need a restart; a client-side step that fails is
 reported, never a failed deploy. The same helper runs on its own:
-`python ops/update_clients.py`, and `python ops/shim_runtime.py` manages
-the runtimes by hand (`install`, `list`, `prune`, `migrate`). Custom
+`python ops/update_clients.py`. The native client has no command to list or
+prune runtimes by hand: the update's shim step removes unused ones. Custom
 registrations are preserved and named; upgrade those in their own
 interpreter. A daemon-side credential change with an old shim leaves the
 two out of step: the Claude Desktop registrar refuses a shim that cannot

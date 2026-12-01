@@ -3,9 +3,9 @@
 #   garbles the first key of ops/.env and can break settings.json parsing —
 #   run this under pwsh 7+ (winget install Microsoft.PowerShell).
 # The native client's installer: ops\install.ps1 runs it, with the same
-# parameters, by default (the native client is the default client) and when
-# PSEUDOLIFE_SHIM_ENGINE=native asks for it; PSEUDOLIFE_SHIM_ENGINE=python or
-# a recorded Python choice takes the Python client's path instead.
+# parameters. The native client is the only client the installers install:
+# the Python client is retired, and ops\install.ps1 refuses
+# PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python choice.
 # Prompt, rerun and refusal behaviour follow docs/dev/install-ux.md; read it
 # before changing what this script asks or prints.
 # One-shot idempotent installer for the Pseudolife-MCP stack (issue #13
@@ -154,7 +154,7 @@ param(
     [string]$PairingCode = "",
     # Client-only: the daily client update task (see the header).
     [string]$ClientUpdateSchedule = "ask",
-    # Guided Secure MCP Tunnel setup needs the Python client.
+    # Refused: the native client has no guided tunnel setup.
     [switch]$Tunnel,
     # Also give the test suite its own Postgres login (see the header).
     [switch]$TestLogin,
@@ -166,7 +166,6 @@ if ($Tunnel) {
     [Console]::Error.WriteLine('The native client has no guided tunnel setup yet. Nothing was changed. Rerun without -Tunnel.')
     [Console]::Error.WriteLine('After install, prepare a native tunnel profile with pseudolife-mcp tunnel setup --daemon-url "<daemon-url>" --token-file "<owner-only token file>" --accept-access.')
     [Console]::Error.WriteLine('Save its ID with pseudolife-mcp tunnel setup --tunnel-id "<tunnel-id>", import the key with pseudolife-mcp tunnel setup --read-key, then run pseudolife-mcp tunnel run in a terminal you keep open. See docs/guide/tunnels.md.')
-    [Console]::Error.WriteLine("For guided setup with the Python client, run `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' and rerun .\ops\install.ps1 -Tunnel with your other install options.")
     exit 1
 }
 $ErrorActionPreference = "Stop"
@@ -189,7 +188,7 @@ if (-not $interactive -or $script:installerRerun) {
     Write-Host "Unattended install: no prompts; documented defaults apply (explicit flags override)."
 }
 # <<< unattended mode <<<
-Write-Host "Native client install (the default client; PSEUDOLIFE_SHIM_ENGINE=python installs the Python client instead)."
+Write-Host "Native client install."
 # >>> client update schedule flag >>>
 if ("$ClientUpdateSchedule" -notmatch '^(ask|yes|no|([01]?[0-9]|2[0-3]):[0-5][0-9])$') {
     Write-Host "invalid -ClientUpdateSchedule '$ClientUpdateSchedule' (ask|yes|no, or a time of day as HH:MM)"
@@ -365,7 +364,6 @@ $script:nativeProbed = $false
 # changed" (the try/finally at the end). nativeInstalledAt names the native
 # client once it is installed.
 $script:nativeHostChanging = $false
-$script:nativeKeptPython = $false
 $script:nativeInstalledAt = $null
 $script:nativePartWaySaid = $false
 $script:nativeRunDone = $false
@@ -394,6 +392,12 @@ function Get-NativeTarget {
     }
     return $null
 }
+function Get-DaemonHostPlatform {
+    # "Linux <architecture>" on Linux, as .NET names it (X64, Arm64), for the
+    # daemon's architecture check, else $null; no program is run for it.
+    if ($IsLinux) { return "Linux $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" }
+    return $null
+}
 function Stop-NativeInstall([string]$Cause, [string]$Fix) {
     Remove-NativeStage
     if ($script:nativeHostChanging) {
@@ -411,34 +415,16 @@ function Stop-NativeInstall([string]$Cause, [string]$Fix) {
                 $script:nativeSums -and (Test-Path -LiteralPath $script:nativeSums)) { $kept = "SHA256SUMS" }
         $left = " Nothing else was changed: $kept in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
     }
-    $pythonRoute = ""
-    if ($global:PseudolifeClientDefaulted -eq $true) {
-        $pythonRoute = " To install the Python client instead, rerun after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python'."
-    }
-    [Console]::Error.WriteLine("The native pseudolife-mcp client cannot be installed: $Cause. $Fix$left$pythonRoute")
+    [Console]::Error.WriteLine("The native pseudolife-mcp client cannot be installed: $Cause. $Fix$left")
     exit 1
 }
-function Stop-NativeOrFallBack([string]$Cause, [string]$Fix) {
-    # A refusal, unless ops\install.ps1 chose the native client by default:
-    # before anything on the host changed, the line goes to the global it
-    # reads and it carries on with the Python client. An explicit
-    # PSEUDOLIFE_SHIM_ENGINE=native, or a step after the first host change,
-    # refuses as before.
-    # Never where the native client is installed already: a rerun must not
-    # swap a working native client for the Python one.
-    if (($global:PseudolifeClientDefaulted -eq $true) -and -not $script:nativeHostChanging -and
-            -not (Get-NativeInstalledLauncher)) {
-        Remove-NativeStage
-        $kept = ""
-        if ($script:nativeDownloads -and (Test-Path -LiteralPath $script:nativeDownloads) -and
-                @(Get-ChildItem -LiteralPath $script:nativeDownloads -Force -ErrorAction SilentlyContinue).Count) {
-            $kept = "; what it downloaded stays in $($script:nativeDownloads) for a later run"
-        }
-        $global:PseudolifeClientFallback = "the native client cannot serve this machine ($Cause), so this install uses the Python client$kept; `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' makes this a refusal, and `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' chooses the Python client for later runs too"
-        exit 0
-    }
-    Stop-NativeInstall $Cause $Fix
-}
+# The one command that checks out the newest release tag, printed as the fix
+# when this checkout's release cannot serve this installer (issue #1994).
+$NativeNewestRelease = "git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname | Select-Object -First 1)"
+# A tunnel registered to start by itself through this machine's Python
+# client (issue #1632) stops the install, before the host changes or, when
+# runtime install itself refuses later, part way.
+$NativeTunnelCause = "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over"
 function Remove-NativeStage {
     # This run's staging directory; the verified download is kept.
     if ($script:nativeStageDir -and (Test-Path -LiteralPath $script:nativeStageDir)) {
@@ -495,7 +481,7 @@ function Initialize-NativeClient {
         if ($env:PSEUDOLIFE_NATIVE_TARGET) {
             Stop-NativeInstall "PSEUDOLIFE_NATIVE_TARGET names $($env:PSEUDOLIFE_NATIVE_TARGET), which no release publishes" "Set it to one of x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc, or unset it."
         }
-        Stop-NativeOrFallBack "no native client is published for this platform ($env:PROCESSOR_ARCHITECTURE); releases carry Windows x86_64, Linux x86_64 and aarch64, and macOS Intel and Apple silicon" "Run this installer on one of those (a machine there can use a daemon elsewhere with -ClientOnly), or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall "no native client is published for this platform ($env:PROCESSOR_ARCHITECTURE); releases carry Windows x86_64, Linux x86_64 and aarch64, and macOS Intel and Apple silicon" "Run this installer on one of those (a machine there can use a daemon elsewhere with -ClientOnly)."
     }
     $isZip = $target -like "*windows*"
     $name = "pseudolife-mcp-$($script:nativeVersion)-$target." + $(if ($isZip) { "zip" } else { "tar.gz" })
@@ -516,7 +502,7 @@ function Initialize-NativeClient {
     if (($sumsFetch -eq "missing") -and -not $env:PSEUDOLIFE_NATIVE_ARCHIVE_URL) {
         # This checkout's release is not published yet (a version cut before
         # its assets), or predates the native client.
-        Stop-NativeOrFallBack "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Update this checkout to a published release (git pull, or git checkout of a newer tag) and rerun."
+        Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (it is not published yet, or predates the native client)" "Check out the newest published release and rerun its installer: $NativeNewestRelease (if that checks out v$($script:nativeVersion) itself, its release is still being published: rerun in a few minutes, or check out the tag before it)."
     }
     if ($sumsFetch -eq "missing") {
         Stop-NativeInstall "release v$($script:nativeVersion) has no SHA256SUMS at $base (releases before the native client carry none)" "Update this checkout to a newer release (git pull, or git checkout of a newer tag) and rerun."
@@ -539,7 +525,7 @@ function Initialize-NativeClient {
         Stop-NativeInstall "SHA256SUMS of release v$($script:nativeVersion) lists $name 0 times, not once (a line names it in no standard checksum form)" "Rerun later; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
     }
     if ($lines.Count -eq 0) {
-        Stop-NativeOrFallBack "release v$($script:nativeVersion) publishes no native client for $target (its SHA256SUMS lists no $name)" "Run this installer on a platform the release carries, or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall "release v$($script:nativeVersion) publishes no native client for $target (its SHA256SUMS lists no $name)" "Run this installer on a platform the release carries."
     }
     if ($lines.Count -ne 1) {
         Stop-NativeInstall "SHA256SUMS of release v$($script:nativeVersion) lists $name $($lines.Count) times, not once" "Rerun later; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
@@ -588,7 +574,7 @@ function Initialize-NativeClient {
     } catch { $says = $_.Exception.Message; $ran = $false }
     if (-not $ran) {
         if ($target -like "*windows*" -and $answer.Code -eq -1073741515) {
-            Stop-NativeOrFallBack "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
+            Stop-NativeInstall "Windows could not start the downloaded client because a system library is missing (exit code -1073741515, 0xC0000135)" "Install the Microsoft Visual C++ Redistributable for x64 before rerunning with this archive. To install without the Redistributable, check out a release tag that bundles the Windows C runtime and rerun that tag's installer with its matching archive."
         }
         $runFix = if ($target -like "*windows*") { "Check that nothing (an antivirus or an execution policy) blocks it, and rerun." } elseif ($target -like "*linux*") { "The Linux client needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); run this installer on such a system." } else { "The macOS client needs macOS 11 or newer." }
         $detail = ($says -split "`n", 2)[0].Trim()
@@ -597,7 +583,7 @@ function Initialize-NativeClient {
         }
         $cause = "the downloaded client does not run on this host"
         if ($detail) { $cause += " ($detail)" }
-        Stop-NativeOrFallBack $cause "$runFix Or set `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' for the Python client."
+        Stop-NativeInstall $cause $runFix
     }
     # The installer steps this script runs belong to the staged release
     # (ops/install-native.sh, NATIVE_INSTALLER_PROTOCOL, says why): exactly
@@ -614,11 +600,11 @@ function Initialize-NativeClient {
         if (($probe.Code -eq 0) -and ($answer.Count -eq 1) -and ($answer[0] -cmatch '^pseudolife-mcp installer-protocol (0|[1-9][0-9]{0,8})$')) { $level = [int]$Matches[1] }
     } catch { $level = -1 }
     if ($level -lt $NativeInstallerProtocol) {
-        Stop-NativeOrFallBack "the native client $($script:nativeVersion) predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NativeInstallerProtocol or newer, so it lacks installer steps this checkout runs" "Install the Python client by rerunning the installer after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python', then move this machine with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'; pseudolife-mcp update --clients-only); this native installer itself works from a checkout of a release that carries it."
+        Stop-NativeInstall "the native client $($script:nativeVersion) predates this installer: it does not answer installer --capability with pseudolife-mcp installer-protocol $NativeInstallerProtocol or newer, so it lacks installer steps this checkout runs (a checkout of master can be ahead of the newest release)" "Check out the newest release and rerun its installer: $NativeNewestRelease"
     }
     # A tunnel registered to start by itself through this machine's Python
-    # client keeps it on that client (issue #1632): refused here, before the
-    # host changes. A release without the check answers a usage error, and
+    # client (issue #1632) is refused here, before the host changes, naming
+    # its removal; the Python client is not installed for it. A release without the check answers a usage error, and
     # one that does not answer in time is not waited for; runtime install
     # itself refuses the same move later.
     $check = $null
@@ -627,9 +613,14 @@ function Initialize-NativeClient {
         [Console]::Error.WriteLine("  the tunnel-service check did not answer in $NativeProbeSeconds s; runtime install checks again later")
     } elseif ($check) {
         $says = "$($check.Err)$($check.Out)".Trim()
+        # A release up to 0.27.0 still tells the user to stay on the Python
+        # client by rerunning with PSEUDOLIFE_SHIM_ENGINE=python, which this
+        # installer no longer offers; that sentence goes, its removal
+        # commands stay. Text from a newer release has neither.
+        $says = $says -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
-            Stop-NativeOrFallBack "a tunnel is registered to start by itself through this machine's Python client. The native client has no tunnel service command to manage that registration after the move. It can run the tunnel in the foreground with pseudolife-mcp tunnel run" "Rerun the installer after `$env:PSEUDOLIFE_SHIM_ENGINE = 'python' to keep the Python client. To move to the native client, remove the autostart as the line above says, then rerun. Removing autostart means the tunnel will no longer start on its own."
+            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
         } elseif (($check.Code -eq 0) -and $says) {
             [Console]::Error.WriteLine($says)
         }
@@ -683,16 +674,35 @@ function Install-NativeClient {
     $script:nativeHostChanging = $true
     # A failed install keeps the staged copy: the installer steps after this
     # one still run it (Invoke-NativeHelper), and the script's end removes it.
+    # Its own messages are relayed after it ends, without a release up to
+    # 0.27.0's advice to stay on the Python client (as for its --check above).
+    # Its stderr redirected must not become a terminating error under Stop
+    # (PowerShell before 7.2 wraps it as one).
+    $installErr = $null
+    $savedPreference = $ErrorActionPreference
     try {
-        $launcher = & $script:nativeStaged runtime install --archive $script:nativeArchive --sha256sums $script:nativeSums --version $script:nativeVersion | Select-Object -Last 1
-    } catch { return $null }
-    $installExit = $LASTEXITCODE
+        $installErr = [System.IO.Path]::GetTempFileName()
+        $ErrorActionPreference = 'Continue'
+        $launcher = & $script:nativeStaged runtime install --archive $script:nativeArchive --sha256sums $script:nativeSums --version $script:nativeVersion 2> $installErr | Select-Object -Last 1
+        $installExit = $LASTEXITCODE
+    } catch { return $null } finally {
+        $ErrorActionPreference = $savedPreference
+        $said = if ($installErr) { Get-Content -LiteralPath $installErr -Raw -ErrorAction SilentlyContinue }
+        if ($installErr) { Remove-Item -LiteralPath $installErr -Force -ErrorAction SilentlyContinue }
+        if ($said) {
+            [Console]::Error.WriteLine(($said.TrimEnd() -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''))
+        }
+    }
     if ($installExit -eq 3) {
-        # Refused before it changed anything (a tunnel registered to start by
-        # itself runs this machine's Python client; its line is above).
+        # runtime install refused before it changed anything (a tunnel
+        # registered to start by itself runs this machine's Python client; its
+        # line is above): the install stops, part way when an earlier step
+        # changed the host.
         $script:nativeHostChanging = $changingBefore
-        $script:nativeKeptPython = $true
-        return $null
+        if ($script:nativeHostChanging) {
+            Stop-NativeInstall "$NativeTunnelCause, so the native client was not installed" "Remove the autostart with the command the line above names (the tunnel then no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run)."
+        }
+        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
     }
     if (($installExit -ne 0) -or (-not $launcher)) { return $null }
     $launcher = "$launcher".Trim()
@@ -707,7 +717,7 @@ function Install-NativeClient {
             Remove-Item -LiteralPath $engineRecord -Force
             Write-Host "  The recorded Python client choice ($engineRecord) is removed: later installer runs and updates keep the native client."
         } catch {
-            [Console]::Error.WriteLine("WARNING: the recorded Python client choice $engineRecord could not be removed ($($_.Exception.Message)), so a later installer run without PSEUDOLIFE_SHIM_ENGINE=native installs the Python client; delete that file.")
+            [Console]::Error.WriteLine("WARNING: the recorded Python client choice $engineRecord could not be removed ($($_.Exception.Message)), so a later installer run without PSEUDOLIFE_SHIM_ENGINE=native is refused; delete that file.")
         }
     }
     # The installer steps now run the launcher just installed: the same
@@ -1371,7 +1381,7 @@ if (-not $ClientOnly -and "$ClientUpdateSchedule" -notin "", "ask", "no") {
 # ignores case; the helper and update do not.
 $Engine = "$Engine".ToLowerInvariant()
 if ($Engine -eq 'python') {
-    [Console]::Error.WriteLine("-Engine python is retired: the Python daemon gets no more fixes, so this installer runs the Rust daemon and moves a host still on Python to it. Drop -Engine python. Nothing was changed.")
+    [Console]::Error.WriteLine("-Engine python is retired: the Python daemon gets no more fixes, so this installer runs only the Rust daemon; pseudolife-mcp update moves a host still on Python to it. Drop -Engine python. Nothing was changed.")
     exit 2
 }
 if ($Engine -and $ClientOnly) {
@@ -1387,6 +1397,23 @@ if ($Engine -eq 'rust' -and -not $rustBearer) {
     exit 2
 }
 # <<< engine flag <<<
+# >>> daemon architecture >>>
+# The daemon and PostgreSQL images are published for linux/amd64 only, so an
+# arm64 Linux host cannot run the daemon (issue #1872): refused here, after
+# every client-only inference and before anything on the host changes. A
+# client-only install there (the native client runs on arm64) goes on.
+$daemonPlatform = Get-DaemonHostPlatform
+if (-not $ClientOnly -and ($daemonPlatform -ceq "Linux Arm64")) {
+    # A rerun stages the client before this check; its download stays.
+    $archLeft = "Nothing was changed."
+    if ($script:nativeStaged -and $script:nativeDownloads) {
+        $archLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+    }
+    [Console]::Error.WriteLine("This installer cannot run the daemon on this host: the published daemon and PostgreSQL images are built for Linux x86_64 (amd64) only, and this host is $daemonPlatform. Install the daemon on an x86_64 Linux host, then connect this machine to it with ops/install.ps1 -ClientOnly -DaemonUrl http://<daemon-host>:8765 -PairingCode <code> (the code from pseudolife-mcp invite <name> on the daemon's host). $archLeft")
+    if (Get-Command Remove-NativeStage -CommandType Function -ErrorAction SilentlyContinue) { Remove-NativeStage }
+    exit 1
+}
+# <<< daemon architecture <<<
 # -- 1. provider selection (before preflight, so it checks what you picked) ------
 # The official Windows CLI may be installed outside PATH. Keep its forwarding
 # command in this script's scope so discovery, preflight and registration use
@@ -1619,6 +1646,109 @@ if ($ClientOnly) {
     if ($LASTEXITCODE -ne 0) { throw "Preflight failed - fix the line(s) above and re-run." }
 }
 
+# >>> retired daemon >>>
+# The installer no longer starts or moves the retired Python daemon
+# (maintainer rulings, 1 December 2026): a host it serves, running or
+# stopped, and a bank no daemon runs, are refused here, after preflight and
+# before anything on the host changes. pseudolife-mcp update moves a
+# running Python daemon to the Rust daemon.
+# A bank volume this installer created (stage 4c labels it), with no
+# deployment recorded in ops/.env (the record is a successful install's last
+# step), belongs to this installer's own install that never finished: a
+# rerun finishes it. A recorded one belongs to a finished install, and is
+# refused.
+function Test-InstallerMadeVolume([string]$Volume) {
+    $labels = docker volume inspect --format '{{json .Labels}}' $Volume 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $labels) { return $false }
+    try { $made = ((("$labels" | ConvertFrom-Json).'org.pseudolife.created-by') -ceq 'installer') } catch { return $false }
+    if (-not $made) { return $false }
+    if ((Test-Path -LiteralPath $envFile) -and
+            (Select-String -LiteralPath $envFile -Pattern '^PSEUDOLIFE_INSTALL_IMAGES_HASH=.' -Quiet)) { return $false }
+    return $true
+}
+function Get-RetiredLeft {
+    # How a refusal here ends: the verified download stage 2 made is kept, as Stop-NativeInstall says.
+    if ($script:nativeDownloads -and (Test-Path -LiteralPath $script:nativeDownloads) -and
+            @(Get-ChildItem -LiteralPath $script:nativeDownloads -Force -ErrorAction SilentlyContinue).Count) {
+        return "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+    }
+    return "Nothing was changed."
+}
+function Write-RetiredPythonRefusal {
+    # A running Python daemon (approved text, 1 December 2026, with the maintainer's 0.26.0 and kept-download additions).
+    [Console]::Error.WriteLine("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first; a native client older than 0.26.0 runs pseudolife-mcp update --clients-only first), then rerun the installer. $(Get-RetiredLeft)")
+}
+function Invoke-RetiredBankCheck {
+    # A bank volume no daemon runs: refused, unless it is this installer's own
+    # unfinished first install. -ccontains, as sh's grep -Fx: volume names
+    # are case-sensitive.
+    $retiredVolumes = @(Invoke-NativeHelper volume-names --repo $repo --env-file $envFile)
+    if ($LASTEXITCODE -ne 0 -or $retiredVolumes.Count -ne 2) { throw "Could not resolve Docker volumes; check ops/.env with ops/preflight-native.ps1 and rerun." }
+    $retiredBank = "$($retiredVolumes[0])"
+    $retiredExisting = @(docker volume ls --format '{{.Name}}')
+    if ($LASTEXITCODE -ne 0) { throw "Could not list Docker volumes; check docker info and rerun." }
+    if ($retiredBank -and ($retiredExisting -ccontains $retiredBank) -and -not (Test-InstallerMadeVolume $retiredBank)) {
+        Write-RetiredBankRefusal $retiredBank
+        exit 1
+    }
+}
+function Test-RetiredContainer {
+    # $true when the daemon container exists, $false when docker says there
+    # is none; any other failure refuses, as the engine helper does.
+    # Continue: before 7.2 redirected native stderr is an error under Stop.
+    $ErrorActionPreference = 'Continue'
+    $said = docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1
+    if ($LASTEXITCODE -eq 0) { return $true }
+    if ("$said" -match '(?i)no such') { return $false }
+    [Console]::Error.WriteLine("Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started.")
+    exit 1
+}
+function Write-RetiredBankRefusal([string]$Bank) {
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer cannot check or move a bank that no daemon runs. Start the daemon that last ran this bank with its own compose file; if it is the retired Python daemon, move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+}
+$script:retiredStalePython = $false
+if (-not $ClientOnly) {
+    $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    if ($retiredEngine -eq 'python' -and -not (Test-RetiredContainer)) {
+        # Only a Python record is left (docker compose down, or the container
+        # removed): no daemon to move. A bank no daemon runs is refused as
+        # below; without one this installs as a fresh host does, and the
+        # install's engine accept writes the Rust record that supersedes the
+        # stale one.
+        Invoke-RetiredBankCheck
+        $script:retiredStalePython = $true
+    } elseif ($retiredEngine -eq 'python') {
+        # No answer: stopped. A healthy answer (HTTP 2xx and status ok, which
+        # pseudolife-mcp update needs before it moves the daemon): the
+        # approved refusal. Any other answer, a 503 included (so
+        # -SkipHttpErrorCheck): it runs but update cannot move it until it is
+        # healthy.
+        $retiredHealth = $null
+        $retiredCode = 0
+        $retiredRuns = $false
+        try {
+            $retiredHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3 -SkipHttpErrorCheck -StatusCodeVariable retiredCode
+            $retiredRuns = $true
+        } catch { $retiredRuns = $false }
+        if (-not $retiredRuns) {
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running. Start it with its own compose file (or docker start pseudolife-mcp-daemon), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+            exit 1
+        }
+        # A top-level object whose status is a string, as update reads it.
+        $retiredStatus = if ($retiredHealth -is [pscustomobject] -and $retiredHealth.status -is [string]) { $retiredHealth.status } else { '' }
+        if ($retiredCode -lt 200 -or $retiredCode -ge 300 -or $retiredStatus -cne 'ok') {
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it answers /health but does not report itself healthy, so pseudolife-mcp update cannot move it yet. Restore its health (docker logs pseudolife-mcp-daemon shows why), move it to the Rust daemon with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. $(Get-RetiredLeft)")
+            exit 1
+        }
+        Write-RetiredPythonRefusal
+        exit 1
+    } elseif ($retiredEngine -eq 'none') {
+        Invoke-RetiredBankCheck
+    }
+}
+# <<< retired daemon <<<
+
 # -- 3. extractor choice (explicit, no default) ---------------------------------
 # A client-only install has none: the remote daemon runs its own extractor.
 $extractorRequested = $restoredExtractorRequested -or ([bool]$Extractor -and -not $restoredExtractor)
@@ -1812,16 +1942,6 @@ if (-not $ClientOnly) {
 # <<< volumes <<<
 
 # -- 4b. daemon engine -----------------------------------------------------------
-# >>> bearer refusal ways >>>
-# How the bearer refusals (stage 4b and stage 5b) end. The Python daemon is
-# retired, so no refusal offers it; where a host still on Python moves to
-# Rust after the install, the refusal says that move needs the token too:
-# pseudolife-mcp update makes it and verifies the Rust daemon with it.
-function Get-BearerRefusalWays {
-    if ($switchEngine -ne 'rust') { return @{ Switch = '' } }
-    return @{ Switch = " This host moves to the Rust daemon after the install, and that move needs the token too." }
-}
-# <<< bearer refusal ways <<<
 # >>> daemon engine >>>
 # The bearer stage 5b will have: one already set, or one it mints for the
 # shim transport. Rust is verified with an authenticated read.
@@ -1831,9 +1951,11 @@ function Test-RustTokenExpected {
             (Get-EnvValue "PSEUDOLIFE_MCP_TOKEN") -or (Get-EnvValue "PSEUDOLIFE_MCP_TOKENS")) { return $true }
     return ($Transport -eq 'shim')
 }
-# The engine already installed is kept; a new install takes -Engine (default
-# rust since G2, python without a bearer or an available Rust image). Naming the other engine on an existing bank switches it after the
-# install through pseudolife-mcp update (backup, rollback tag, health gate).
+# The Python daemon is retired (maintainer, 27 November 2026): an install
+# runs Rust. A host still on Python, and a bank no daemon runs, are refused
+# (the retired daemon block, and here again); pseudolife-mcp update moves
+# them, checking the bank's schema and counters first. Without a bearer to
+# come the install refuses.
 # Rust pulls the release's image and provisions its models into their own
 # volume here, before any container starts, so a refusal starts nothing.
 function Invoke-EngineHelper {
@@ -1841,30 +1963,32 @@ function Invoke-EngineHelper {
 }
 $installedEngine = ""
 $composeEngine = ""
-$switchEngine = ""
 $engineFiles = @()
 if (-not $ClientOnly) {
     $installedEngine = "$(Invoke-EngineHelper detect --repo $repo)".Trim()
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # A stale Python record with no container (the retired daemon block) is a
+    # host with no daemon.
+    if ($installedEngine -eq 'python' -and $script:retiredStalePython) { $installedEngine = 'none' }
     if ($installedEngine -eq 'none') {
         # An existing bank reaches Rust only through update, which checks its
-        # schema and counters first.
-        if ($bankExisted) { $composeEngine = 'python'; $switchEngine = 'rust' }
-        else { $composeEngine = 'rust' }
+        # schema and counters first, and that needs its daemon running.
+        if ($bankExisted -and -not (Test-InstallerMadeVolume $bankVol)) { Write-RetiredBankRefusal $bankVol; exit 1 }
+        $composeEngine = 'rust'
     } elseif ($installedEngine -eq 'rust-unaccepted') {
         # This checkout's own unfinished Rust install: redo it.
         $composeEngine = 'rust'
     } elseif ($installedEngine -eq 'python') {
-        # A host still on the retired Python daemon moves after the install.
-        $composeEngine = 'python'; $switchEngine = 'rust'
+        # A host still on the retired Python daemon: refused, as above.
+        Write-RetiredPythonRefusal
+        exit 1
     } else {
         $composeEngine = $installedEngine
     }
     # Assigned, not `= if (...)`: an if-expression unrolls a one-item array to a string.
     $defaultArgs = @()
-    # Before anything is pulled: Rust now or after the install, with no
-    # bearer to come, refuses here.
-    if (($composeEngine -eq 'rust' -or $switchEngine -eq 'rust') -and -not (Test-RustTokenExpected)) {
+    # Before anything is pulled: Rust with no bearer to come refuses here.
+    if ($composeEngine -eq 'rust' -and -not (Test-RustTokenExpected)) {
         # Another release's unfinished Rust container is refused by prepare
         # whatever the token, so its refusal comes first: no fix below passes it.
         # A client without the step (a usage error, exit 2) leaves it to prepare.
@@ -1872,8 +1996,7 @@ if (-not $ClientOnly) {
             Invoke-EngineHelper foreign --repo $repo | Out-Null
             if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { exit 1 }
         }
-        $ways = Get-BearerRefusalWays
-        [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install cannot mint one (-NoToken, or -Transport http with no token, given now or recorded in ops/.env by an earlier run): rerun with -NoToken:`$false -Transport shim, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun with -NoToken:`$false.$($ways.Switch) Nothing was pulled or started.")
+        [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install cannot mint one (-NoToken, or -Transport http with no token, given now or recorded in ops/.env by an earlier run): rerun with -NoToken:`$false -Transport shim, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun with -NoToken:`$false. Nothing was pulled or started.")
         exit 2
     }
     # An unavailable Rust image or models refuse here with the helper's own
@@ -1886,8 +2009,7 @@ if (-not $ClientOnly) {
         [Console]::Error.WriteLine("The native client's engine step prepared no Rust daemon overlay, so this install would start the retired Python daemon; rerun the installer (it refreshes the native client). Nothing was started.")
         exit 1
     }
-    if ($switchEngine) { Step "Daemon engine: $($composeEngine -replace '-checkout$', '') for now; switching to $switchEngine after the install" }
-    elseif ($installedEngine -in 'none', 'rust-unaccepted') { Step "Daemon engine: $($composeEngine -replace '-checkout$', '')" }
+    if ($installedEngine -in 'none', 'rust-unaccepted') { Step "Daemon engine: $($composeEngine -replace '-checkout$', '')" }
     else { Step "Daemon engine unchanged: $($composeEngine -replace '-checkout$', '')" }
 }
 # <<< daemon engine <<<
@@ -1898,7 +2020,7 @@ if (-not $ClientOnly) {
     foreach ($volume in @($bankVol, $stateVol)) {
         if ($existingVolumes -notcontains $volume) {
             $script:nativeHostChanging = $true
-            docker volume create $volume | Out-Null
+            docker volume create --label org.pseudolife.created-by=installer $volume | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Could not create volume $volume; fix Docker access and rerun." }
             $volumesChanged = $true
         }
@@ -2046,10 +2168,8 @@ if ($ClientOnly) {
 # The default Rust daemon is verified with an authenticated read, so it
 # follows the bearer this stage actually produced, not the one stage 4b
 # predicted (a mint can still fail).
-if (($composeEngine -eq 'rust' -or $switchEngine -eq 'rust') -and $tokenState -notin 'minted', 'present') {
-    # As at stage 4b (the bearer refusal ways).
-    $ways = Get-BearerRefusalWays
-    [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install has none ($tokenState): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without -NoToken and -Transport http so the installer mints one.$($ways.Switch) Nothing was started; any Rust image and models already downloaded stay for the rerun.")
+if ($composeEngine -eq 'rust' -and $tokenState -notin 'minted', 'present') {
+    [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install has none ($tokenState): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without -NoToken and -Transport http so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun.")
     exit 2
 }
 # <<< engine token <<<
@@ -2376,9 +2496,6 @@ function Install-ShimOnce {
         $script:shimInstallPath = $launcher
         $script:shimManagerKind = "runtime"
         $script:shimInstallResult = $true
-    } elseif ($script:nativeKeptPython) {
-        Write-Warning "The native client was not installed (the reason is above); this machine keeps the Python client, and its client registrations are left as they are."
-        $script:shimInstallResult = $false
     } else {
         Write-Warning "The native client could not be installed from $($script:nativeArchive) (see above); rerun the installer, which reuses the verified download."
         $script:shimInstallResult = $false
@@ -4159,32 +4276,6 @@ if (-not $ClientOnly) {
     $composeSnapshotJson | Invoke-InstallerState @recordArgs | Out-Null
 }
 # <<< record successful deployment <<<
-# >>> engine switch >>>
-# After the record: the switch recreates the daemon, which the record checks.
-if ($switchEngine) {
-    $switchVersion = $null
-    try { $switchVersion = (Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 3).version } catch { }
-    $switchArgs = @('update', '--engine', $switchEngine, '--daemon-only')
-    # (A checkout-mode Rust host never gets here: stage 4b refuses it.)
-    if ($switchVersion) { $switchArgs += @('--tag', "$switchVersion") }
-    else {
-        # Without --tag, update would move to the newest release instead.
-        [Console]::Error.WriteLine("The installed daemon (still the retired Python daemon) was kept: its version could not be read from http://127.0.0.1:8765/health, so the switch to $switchEngine did not run. Run: pseudolife-mcp update --engine $switchEngine --daemon-only --tag <the daemon's version>")
-        exit 1
-    }
-    if (-not (Install-ShimOnce) -or -not $script:shimInstallPath) {
-        [Console]::Error.WriteLine("The installed daemon (still the retired Python daemon) was kept; switching it to $switchEngine needs the pseudolife-mcp shim, which is unavailable (see above). Run: pseudolife-mcp $($switchArgs -join ' ')")
-        exit 1
-    }
-    Step "Switching the daemon to $switchEngine (backup, rollback tag and health gate)..."
-    # Stdin closed: update's own questions take their defaults, never hang.
-    $null | & $script:shimInstallPath @switchArgs
-    if ($LASTEXITCODE -ne 0) {
-        [Console]::Error.WriteLine("The switch to $switchEngine failed, so this host still runs the retired Python daemon; its output above says what changed and how to roll back. Retry with: $($script:shimInstallPath) $($switchArgs -join ' ')")
-        exit 1
-    }
-}
-# <<< engine switch <<<
 if (-not $ClientOnly) { Invoke-MaintainerSetupOffer }
 if (-not $ClientOnly) { Invoke-ConsoleSignin }
 # >>> update line >>>

@@ -45,7 +45,7 @@
 # Ordinary pull requests (2026-10-21): a PR merges through
 # an integration batch (docs/dev/merge-batches.md), whose own PR from an
 # integrate/* branch runs every lane, so a push to any other PR branch runs
-# only the fast lanes: scope, guards, lock-resolve and frontend. Since
+# only the fast lanes: scope, guards and frontend. Since
 # 2026-10-29 that includes a PR changing CI or dependency inputs (workflows,
 # pyproject.toml, a lock file, the Rust toolchain pin): only batches spend
 # the heavy lanes (maintainer decision), and the batch runs the edited
@@ -349,44 +349,16 @@ jobs:
           tests/test_extractor_model_lists.py tests/test_integrate_script.py
           tests/test_integrate_snapshot_admission.py
           tests/test_harness_database_turn.py tests/test_harness_database_turn_native.py tests/test_harness_selection.py
-          tests/test_pdfium_pin.py tests/test_prune_worktrees.py
+          tests/test_prune_worktrees.py
           tests/test_runner_cleanup.py tests/test_rust_release_image.py
-          tests/test_installer_engine.py tests/test_suite_classes.py
+          tests/test_installer_engine_native.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
           tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_codex_hook_native_golden.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
           tests/test_scheduled_task_lock.py tests/test_fixture_guards_package_absent.py
           tests/test_suite_lock.py tests/test_ci_windows_lanes.py
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
-
-  lock-resolve:
-    # Replays the daemon image's constrained install (ops/Dockerfile.daemon
-    # step 2) as a pip dry run, so a lock whose pins contradict each other
-    # goes red on its pull request instead of in the image build. No other
-    # job resolves ops/requirements.lock.txt (the tests that read it match
-    # single pins): Dependabot's #875 (aiohttp 3.14.4, which needs
-    # yarl>=1.25.1, against a lock pinning yarl 1.24.2) was green everywhere
-    # else. Runs on every event, never scoped by the diff, since it is cheap
-    # (the resolve step took 74 s on a hosted runner, run 39450066156 on
-    # 2026-10-21) and a path filter would be one more way to skip it. Its one
-    # skip is a master push whose merged batch passed it on the same tree;
-    # a failed scope still runs it. It gates a merge only
-    # once the ruleset requires it (docs/specs/2026-10-19-merge-queue.md).
-    # The Python must be the image's (tests/test_check_lock_resolves.py pins
-    # it to the FROM line).
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.docs != 'docs' && needs.scope.outputs.push_passed != 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'lock-resolve') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: The lock resolves the way the daemon image installs it
-        run: python ops/check_lock_resolves.py
+          tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
 
   test:
     needs: scope
@@ -720,10 +692,11 @@ jobs:
         # - test_suite_lock (picks): the only CI coverage of the msvcrt lock
         #   backend, crash release and the native-Windows full-run refusal,
         #   and of ops/wsl-suite.ps1 forwarding a held lease's marker.
-        # - test_client_install_ux, test_installer_plugin, test_codex_hooks
-        #   (picks): a smoke of install.ps1 and the native Windows hooks; the
-        #   full installer and hook matrix runs nightly.
-        # - test_installer_client_update_schedule: install.ps1's offer of the
+        # - test_client_install_ux, test_installer_plugin_native,
+        #   test_codex_hooks (picks): a smoke of install-native.ps1 and the
+        #   native Windows hooks; the full installer and hook matrix runs
+        #   nightly.
+        # - test_installer_client_update_schedule: install-native.ps1's offer of the
         #   daily client update task (Task Scheduler, schtasks) on a
         #   client-only install, Windows-only installer code.
         # - test_schema_version: schema pins, cheap and platform-sensitive.
@@ -745,13 +718,9 @@ jobs:
           python -m pytest -ra --durations=30
           --junitxml=ci-results/test-lite-windows.xml
           tests/test_schema_version.py
-          tests/test_installer_claude_profile.py
           tests/test_installer_claude_profile_native.py
-          tests/test_installer_client_only.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
           tests/test_installer_client_only_native.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
-          tests/test_installer_client_only_ps.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
           tests/test_installer_client_only_ps_native.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
-          tests/test_installer_client_only_ps.py::test_powershell_fixture_roundtrips_unicode_stdio
           tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
           tests/test_shim_python.py
           tests/test_shim_cutover.py
@@ -762,16 +731,12 @@ jobs:
           tests/test_selfhosted_windows_scripts.py
           tests/test_windowless_children.py
           tests/test_scheduled_task_lock.py
-          tests/test_installer_reruns.py
           tests/test_installer_reruns_native.py
-          tests/test_installer_engine.py
           tests/test_installer_engine_native.py
-          tests/test_installer_py_launcher_ps.py
+          tests/test_installer_retired_daemon.py
           tests/test_installer_py_launcher_ps_native.py
-          tests/test_installer_unattended.py
           tests/test_installer_unattended_native.py
           tests/test_installer_client_update_schedule.py
-          tests/test_installer_resources.py
           tests/test_installer_resources_native.py
           tests/test_installer_clone_authority.py
           tests/test_installer_lite.py
@@ -841,7 +806,6 @@ jobs:
           tests/test_client_install_ux.py::test_installer_ps1_parses
           tests/test_client_install_ux.py::test_install_ps1_update_line_names_the_launcher_until_path_finds_it
           tests/test_client_install_ux.py::test_installers_support_codex_hook_on_windows
-          tests/test_installer_plugin.py::test_fresh_machine_gets_marketplace_and_plugin
           tests/test_installer_plugin_native.py::test_fresh_machine_gets_marketplace_and_plugin
           tests/test_codex_hooks.py::test_native_hook_rejects_broadened_managed_connection_acl
           tests/test_codex_hooks.py::test_plugin_native_windows_prompt_context
@@ -965,7 +929,7 @@ jobs:
         # listing on macOS.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -1104,12 +1068,10 @@ jobs:
           tests/test_regression_gate_defaults.py
           tests/test_ops_update_wrappers.py
           tests/test_register_claude_desktop.py
-          tests/test_installer_shim_upgrade.py
           tests/test_installer_native_client.py
           tests/test_installer_native_goldens.py
           tests/test_installer_sandbox.py
           tests/test_installer_no_python.py
-          tests/test_installer_existing_upgrade.py
           tests/test_installer_existing_upgrade_native.py
           tests/test_installer_bank_question_native.py
           tests/test_installer_board_token_native.py
@@ -1129,9 +1091,7 @@ jobs:
           --deselect tests/test_client_install_ux.py::test_installer_ps1_parses
           --deselect tests/test_client_install_ux.py::test_install_ps1_update_line_names_the_launcher_until_path_finds_it
           --deselect tests/test_client_install_ux.py::test_installers_support_codex_hook_on_windows
-          tests/test_installer_plugin.py
           tests/test_installer_plugin_native.py
-          --deselect tests/test_installer_plugin.py::test_fresh_machine_gets_marketplace_and_plugin
           --deselect tests/test_installer_plugin_native.py::test_fresh_machine_gets_marketplace_and_plugin
           tests/test_suite_lock.py
           --deselect tests/test_suite_lock.py::test_contention_errors_read_as_busy

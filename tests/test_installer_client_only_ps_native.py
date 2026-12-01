@@ -1,7 +1,10 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_client_only_ps.py
-that the native client path changed, run against the native installer.
+"""Executable contracts for ops/install-native.ps1's client-only mode.
 
-test_installer_client_only_ps.py keeps the default (Python client) installer's tests.
+The PowerShell twin of tests/test_installer_client_only_native.py:
+``-ClientOnly -DaemonUrl <url> -TokenFile <path>``, a ``-PairingCode``, or a
+``-DaemonUrl`` whose host is not loopback wires this machine's clients to a
+daemon elsewhere. Blocks run extracted from ops/install-native.ps1 by pwsh
+in a disposable home, and whole-script runs use a fake native release.
 """
 from __future__ import annotations
 
@@ -19,13 +22,14 @@ import pytest
 
 from rust.ci import release_version
 
+from tests.native_helper_standin import skip_if_a_step_was_not_built
 from tests import installer_sandbox
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token, write_token_file
 from tests.installer_fragments import _between
 from tests.test_installer_client_only_native import (
-    CODE_FORMS, CODEX_HOOK_APPROVAL, CODEX_HOOK_REPORTS, CODEX_PENDING_CASES, COMPLETION_CASES, DENIED_CREDENTIAL,
+    WRITE_TOKEN_PY, CODE_FORMS, CODEX_HOOK_APPROVAL, CODEX_HOOK_REPORTS, CODEX_PENDING_CASES, COMPLETION_CASES, DENIED_CREDENTIAL,
     NOT_CODES, _pair_report)
 from tests.user_path_guard import user_path_unchanged
 from tests.test_installer_existing_upgrade_native import _fixture_env
@@ -47,9 +51,6 @@ HEALTH_ON = '{"status": "ok", "version": "0.0.0", "auth": true}'
 
 
 HEALTH_OPEN = '{"status": "ok", "version": "0.0.0", "auth": false}'
-
-
-HELPER = ROOT / "ops" / "client_credentials.py"
 
 
 PAIRING_CODE = "7KQ2-MX4P-9TZC"
@@ -128,9 +129,43 @@ class _PowerShell:
         stdin = {"input": stdin_text} if stdin_text is not None else {
             "stdin": subprocess.DEVNULL}
         installer_sandbox.require(env, self.tmp)
-        return subprocess.run(
+        return skip_if_a_step_was_not_built(subprocess.run(
             [self.pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
-            capture_output=True, text=True, encoding="utf-8", timeout=120, env=env, check=False, **stdin)
+            capture_output=True, text=True, encoding="utf-8", timeout=120, env=env, check=False, **stdin))
+
+
+def test_the_new_parameters_are_declared_and_documented():
+    text = (ROOT / INSTALL).read_text(encoding="utf-8")
+    params = text.split("param(", 1)[1].split("\n)\n", 1)[0]
+    assert "[string]$DaemonUrl" in params
+    assert "[string]$TokenFile" in params
+    assert "[switch]$ClientOnly" in params
+    assert "[switch]$ReadToken" in params
+    assert '[string]$PairingCode = ""' in params
+    header = text.split("param(", 1)[0]
+    for flag in ("-DaemonUrl", "-TokenFile", "-ClientOnly", "-ReadToken", "-PairingCode"):
+        assert re.search(rf"(?m)^#\s+.*{flag}\b", header), flag
+    # One token file is one principal: the examples wire one client per run.
+    assert "one principal" in header
+    lines = header.splitlines()
+    examples = [lines[i] + lines[i + 1] for i, line in enumerate(lines[:-1])
+                if "-DaemonUrl http" in line]
+    assert examples
+    for example in examples:
+        assert re.search(r"-Client [a-z-]+(\s|$)", example), example
+        assert not re.search(r"-Client \S*,", example), example
+
+
+def test_the_refusals_lead_with_pairing():
+    """With no token file, or an empty one, the refusal names the pairing
+    code first and the token as the fallback, as the help text does."""
+    messages = re.findall(
+        r"client-only install: [^\n]*(?:never mints|missing or empty)[^\n]*",
+        _block("client-only preflight"))
+    assert len(messages) == 2, messages
+    for message in messages:
+        assert "-PairingCode" in message, message
+        assert message.index("-PairingCode") < message.index("-ReadToken"), message
 
 
 @pytest.mark.parametrize("direction", ["input", "output", "ascii"])
@@ -463,6 +498,20 @@ def test_a_symlinked_token_file_is_refused(tmp_path, target):
     assert not any(call.startswith("Invoke-RestMethod|") for call in ps.logged())
 
 
+def test_a_token_file_with_a_byte_order_mark_is_refused(tmp_path):
+    """U+FEFF is neither whitespace nor a control character, so the client
+    would send it as part of the bearer and every call would be refused."""
+    ps = _PowerShell(tmp_path)
+    token = _token(ps)
+    # Rewritten in place: still the owner-only file, now with a leading mark.
+    token.write_bytes(b"\xef\xbb\xbf" + FIXTURE_TOKEN.encode("utf-8") + b"\n")
+    proc = _preflight(ps, token_file=str(token))
+    assert proc.returncode == 1
+    assert "byte-order mark" in _output(proc)
+    assert FIXTURE_TOKEN not in _output(proc)
+    assert not any(call.startswith("Invoke-RestMethod|") for call in ps.logged())
+
+
 def test_the_banner_says_when_the_environment_implied_client_only(tmp_path):
     ps = _PowerShell(tmp_path)
     token = _token(ps)
@@ -631,7 +680,7 @@ PS_PAIR_SHIM = """function global:fake-shim {{
             if ($env:FAKE_PAIR_PLAIN) {{
                 Set-Content -LiteralPath $file -Value $env:FAKE_PAIR_TOKEN
             }} else {{
-                $null = $env:FAKE_PAIR_TOKEN | & '{python}' '{helper}' write-token-file --path $file
+                $null = $env:FAKE_PAIR_TOKEN | & '{python}' -c $env:FIXTURE_WRITE_TOKEN '{root}' $file
             }}
         }}
         $global:LASTEXITCODE = [int]$env:FAKE_PAIR_EXIT
@@ -650,14 +699,15 @@ def _pair_env(*, pair_exit: int = 0, report: str | None = None,
               plain: bool = False) -> dict[str, str]:
     return {"FAKE_PAIR_EXIT": str(pair_exit), "FAKE_PAIR_TOKEN": PAIRED_TOKEN,
             "FAKE_PAIR_PLAIN": "1" if plain else "",
-            "FAKE_PAIR_REPORT": report if report is not None else _pair_report("paired", pair_exit)}
+            "FAKE_PAIR_REPORT": report if report is not None else _pair_report("paired", pair_exit),
+            "FIXTURE_WRITE_TOKEN": WRITE_TOKEN_PY}
 
 
 def _pairing_step(ps: _PowerShell, *, shim_ok: bool = True, connect: bool = True) -> str:
     ensure = ("function Install-ShimOnce { $script:shimInstallPath = 'fake-shim'; return $true }\n"
               if shim_ok else
               "function Install-ShimOnce { $script:shimInstallPath = $null; return $false }\n")
-    body = (PS_PAIR_SHIM.format(calls=_q(ps.calls), python=_q(sys.executable), helper=_q(HELPER))
+    body = (PS_PAIR_SHIM.format(calls=_q(ps.calls), python=_q(sys.executable), root=_q(ROOT))
             + ensure + _block("client-only pair") + "Invoke-ClientOnlyPair\n"
             "Write-Output \"PAIRED=$TokenFile|$(if ($PairingCode) { 'held' })\"\n")
     if connect:
@@ -1325,7 +1375,7 @@ def _copy_repo(tmp_path: Path) -> Path:
     # (the scheduled-task owner helpers) on every run. The installer only
     # runs from a checkout, where the file is always beside it.
     for rel in ("ops/install-native.ps1", "ops/install-hook.ps1", "ops/scheduled_task_lock.ps1",
-                "ops/client_credentials.py", "ops/.env.example", "examples/CLAUDE.memory.md",
+                "ops/.env.example", "examples/CLAUDE.memory.md",
                 "rust/shim/Cargo.toml"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, repo / rel)
@@ -1370,7 +1420,7 @@ def _whole_client_only_run(tmp_path, daemon_server, *, connect_report: str = FRE
     release_env = native_stub.write_release(
         tmp_path / "release", version,
         verify + "if [ \"$1\" = installer ] && [ \"$2\" != migrate-registrations ]; then\n"
-        f"  shift; exec '{sys.executable}' '{standin}' '{ROOT}' \"$@\"\nfi\n"
+        f"  shift; {native_stub.STANDIN_ENV_SH}exec '{sys.executable}' '{standin}' '{ROOT}' \"$@\"\nfi\n"
         f"printf 'shim|%s\\n' \"$*\" >>'{ps.calls}'\n"
         "if [ \"$1\" = connect ]; then\n"
         f"  case \" $* \" in *' --client gemini '*) echo '{FRESH_CONNECT}'; exit 3 ;; esac\n"
@@ -1412,6 +1462,7 @@ def _whole_client_only_run(tmp_path, daemon_server, *, connect_report: str = FRE
              "-NoArt"],
             capture_output=True, text=True, timeout=300, env=env, root=tmp_path, check=False,
             stdin=subprocess.DEVNULL)
+    skip_if_a_step_was_not_built(proc)
     return env, installed, proc, ps, repo, shim, token
 
 

@@ -10,7 +10,6 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[1]
 _PROVISIONER = _REPO / "ops" / "provision_embedding_models.py"
-_DOCKERFILE = _REPO / "ops" / "Dockerfile.daemon"
 
 
 def _load_provisioner(*, native_windows: bool = False):
@@ -119,18 +118,3 @@ def test_provisioner_missing_artifact_fails_before_onnx_constructor(
             hf_download=lambda **kwargs: str(missing),
         )
     assert calls == [{}, {}]
-
-
-def test_dockerfile_executes_the_checked_provisioner() -> None:
-    dockerfile = _DOCKERFILE.read_text(encoding="utf-8")
-    copy = "COPY ops/provision_embedding_models.py /app/"
-    run = "python /app/provision_embedding_models.py"
-    source_copy = "COPY pseudolife_memory /app/pseudolife_memory"
-    assert copy in dockerfile
-    assert run in dockerfile
-    assert (
-        dockerfile.index(copy)
-        < dockerfile.index(run)
-        < dockerfile.index(source_copy)
-    )
-    assert "SentenceTransformer('all-MiniLM-L6-v2', backend='onnx'" not in dockerfile

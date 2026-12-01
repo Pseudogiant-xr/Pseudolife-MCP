@@ -19,7 +19,7 @@ from rust.ci.parity_scope import RUST_PLAN_DOCS
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = "refs/heads/master"
 CI_JOBS = ("guards", "test", "test-lite-windows", "test-lite-macos",
-           "test-windows-nightly", "lock-resolve", "frontend")
+           "test-windows-nightly", "frontend")
 RUST_JOBS = ("rust", "candidate", "candidate-harness", "fixtures", "daemon-image")
 RUST_CHECKS = ("Rust / ubuntu-latest", "Rust / windows-latest")
 
@@ -277,7 +277,7 @@ def test_master_push_lanes(repo, tmp_path, monkeypatch, case, expected):
     full, rust = docs_scope.rust_scope(env)
     rust_outputs = {"full": str(full).lower(), "rust": str(rust).lower()}
 
-    fast = {"lock-resolve", "frontend"}
+    fast = {"frontend"}
     python_checks = {"test", "test-lite-windows", "test-lite-macos"}
     rust_only = case in ("rust-only-push", "rust-plan-api-failure")
     ci_expected = {"guards"} if expected == "docs" else fast | ({"guards"} if rust_only else python_checks)
@@ -296,7 +296,7 @@ def test_rust_only_batch_pull_request_keeps_its_reader_guards(repo, tmp_path):
     env = {"EVENT_NAME": "pull_request", "HEAD_REF": "integrate/fixture"}
     ci, _ = ci_outputs(root, tmp_path, env, before)
     assert ci == {"python": "false", "rust_only": "true"}
-    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "lock-resolve", "frontend"}
+    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "frontend"}
 
 
 def test_scheduled_scope_keeps_the_full_lanes(repo, tmp_path):
@@ -447,7 +447,7 @@ def test_unreadable_reader_selection_keeps_legacy_pr_lanes(repo, tmp_path, monke
     monkeypatch.setattr(docs_scope, "doc_tests", refuse)
     ci, decision = ci_outputs(root, tmp_path, env, before)
     assert decision == "unknown"
-    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "lock-resolve", "frontend"}
+    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "frontend"}
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

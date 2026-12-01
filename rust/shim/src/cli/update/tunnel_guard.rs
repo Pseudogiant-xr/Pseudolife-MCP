@@ -378,7 +378,7 @@ pub(crate) fn decide(
         .handmade
         .iter()
         .filter(|r| r.command.as_deref().is_some_and(|c| runs_tunnel(c, layout)))
-        .map(|r| made_by_hand(r, native, mover));
+        .map(made_by_hand);
     if native {
         // Already moved: refusing changes nothing, so say how to remove it.
         return Decision::Proceed(
@@ -1036,7 +1036,7 @@ fn registered_note(service: &Registered, home: &Path) -> String {
 /// A service made by hand is warned about, never refused: only a definition
 /// carrying the owner marker is this product's exact signal. What the user
 /// wrote is disabled, not deleted.
-fn made_by_hand(service: &Registered, native: bool, mover: Mover) -> String {
+fn made_by_hand(service: &Registered) -> String {
     let delete = match &service.file {
         Some(file) => format!(
             "; {} can then be deleted",
@@ -1044,20 +1044,8 @@ fn made_by_hand(service: &Registered, native: bool, mover: Mover) -> String {
         ),
         None => "; the task can then be deleted too".to_owned(),
     };
-    let after = if native {
-        String::new()
-    } else if mover == Mover::Installer {
-        format!(
-            " (or keep the Python client: rerun the installer {})",
-            python_first(matches!(service.kind, Kind::Task))
-        )
-    } else {
-        format!(
-            " This run moves the client now; to go back to the Python client see {NATIVE_CLIENT_DOCS}"
-        )
-    };
     format!(
-        "{} looks like a tunnel service made by hand. It starts this machine's launcher with tunnel run. The native client can run a tunnel in the foreground and has no tunnel service command. {}Disable it with: {} {delete}.{after}",
+        "{} looks like a tunnel service made by hand. It starts this machine's launcher with tunnel run. The native client can run a tunnel in the foreground and has no tunnel service command. {}Disable it with: {} {delete}.",
         service.place,
         service.root_note(),
         service.disable_native()
@@ -1094,54 +1082,48 @@ fn refusal(found: &[Registered], windows: bool, mover: Mover, home: &Path) -> St
         .map(Registered::removal)
         .collect::<Vec<_>>()
         .join("; ");
-    // Each way out holds whichever client a release installs by default:
-    // PSEUDOLIFE_SHIM_ENGINE=python keeps the Python client and =native moves
-    // the machine, while an unset variable means the release's default.
-    let python = python_first(windows);
+    // The Python client is retired, so no refusal offers staying on it: each
+    // names the move. The installed Python updater moves a machine with a
+    // recorded Python choice only with PSEUDOLIFE_SHIM_ENGINE=native, so the
+    // update commands keep it.
     let move_now = if windows {
         format!("in PowerShell with `$env:{ENGINE}='native'; pseudolife-mcp update --clients-only`")
     } else {
         format!("with `{ENGINE}=native pseudolife-mcp update --clients-only`")
     };
+    let rerun_update = if windows {
+        format!("rerun it after $env:{ENGINE}='native' in PowerShell")
+    } else {
+        format!("rerun it with {ENGINE}=native in front of it")
+    };
     // Cause and fix first: a 0.23.x hand-off parent keeps 400 characters.
-    let (stay, again) = match mover {
+    let (head, again) = match mover {
         Mover::Update => (
-            format!("Nothing was changed; to stay on it, rerun the same command {python} (on the daemon's host --daemon-only updates the daemon alone)"),
-            "rerun it".to_owned(),
+            "so the client was not moved. Nothing was changed (on the daemon's host --daemon-only updates the daemon alone)",
+            rerun_update,
         ),
         Mover::Checkout => (
-            "Nothing was changed; to stay on it, rerun ops/update.sh or ops/update.ps1 without --native, PSEUDOLIFE_NATIVE_UPDATE and PSEUDOLIFE_NATIVE_CLI (or pseudolife-mcp update --checkout without --all, which leaves the clients alone)".to_owned(),
+            "so the client was not moved. Nothing was changed",
             "rerun it".to_owned(),
         ),
         // An unattended run never names a later unattended run as the way
         // to move: a person moves the machine.
         Mover::Unattended => (
-            "Nothing was changed; this unattended run leaves the client as it is".to_owned(),
+            "so the client was not moved. Nothing was changed; this unattended run leaves the client as it is",
             format!("move it {move_now}"),
         ),
         Mover::UnattendedDaemon => (
-            "This unattended run updates the daemon alone and leaves this machine's client as it is".to_owned(),
+            "so this unattended run updates the daemon alone and leaves the client as it is",
             format!("move it {move_now}"),
         ),
         Mover::Installer => (
-            format!("Nothing was changed; to stay on it, rerun the installer {python}"),
+            "so the client was not moved. Nothing was changed",
             "rerun the installer".to_owned(),
         ),
     };
     format!(
-        "this machine stays on the Python client: a tunnel is registered to start by itself. {stay}. The native client has no tunnel service command to manage that registration after the move. To move to the native client, first remove the autostart with the service manager: {native_removes} (or, while this machine runs the Python client, with {removes}), then {again}. Registered: {places}. Removing autostart means the tunnel will no longer start on its own. Run it in the foreground with pseudolife-mcp tunnel run. The native client has no automatic or background start"
+        "this machine runs the Python client and a tunnel is registered to start by itself through it, {head}. To move this machine to the native client, first remove the autostart, then {again}; the native client has no tunnel service command to manage that registration. Remove it with the service manager: {native_removes} (or, while this machine runs the Python client, with {removes}). Registered: {places}. Removing autostart means the tunnel will no longer start on its own. Run it in the foreground with pseudolife-mcp tunnel run. The native client has no automatic or background start"
     )
-}
-
-/// How to rerun a command with the Python client selected, in the shell the
-/// platform's commands are printed for. The command being rerun may set
-/// =native itself (the documented move command does), which would win.
-fn python_first(windows: bool) -> String {
-    if windows {
-        format!("after $env:{ENGINE}='python' in PowerShell, without setting it to native again")
-    } else {
-        format!("with {ENGINE}=python in front of it, in place of any {ENGINE}=native")
-    }
 }
 
 #[cfg(test)]

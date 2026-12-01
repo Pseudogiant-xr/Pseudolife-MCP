@@ -1,6 +1,6 @@
 """CLI-CONNECT: ``pseudolife-mcp connect`` for the JSON-file clients.
 
-Canonical argv (the producers: ``ops/install.sh`` / ``ops/install.ps1``'s
+Canonical argv (the producers: ``ops/install-native.sh`` / ``ops/install-native.ps1``'s
 client-only connect block, ``docs/guide/remote-bank.md``, ``move_cli``):
 ``connect <url> [--token-file P] [--read-token] [--client NAMES] [--dry-run]
 [--yes] [--json]``, the URL first, each option at most once with its value

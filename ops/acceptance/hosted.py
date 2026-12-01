@@ -44,14 +44,20 @@ OUTCOMES = ("pass", "fail", "not yet run")
 ENGINE_VARIABLE = "PSEUDOLIFE_SHIM_ENGINE"
 # The client a run asks the candidate's installer for. `default` leaves the
 # variable unset, as a user who sets nothing does; since 0.26.0 that is the
-# native client. The legacy fixtures and their rollback stay `python`, and
-# the update hand-offs (`<native-opt-in>`) stay `native`, whatever is chosen.
-ENGINES = ("native", "default", "python")
+# native client. A run cannot ask for the Python client: the installers retired
+# it (maintainer ruling, 1 December 2026) and refuse PSEUDOLIFE_SHIM_ENGINE=python.
+ENGINES = ("native", "default")
 ENGINE = "native"
+# The legacy starting releases (v0.23.1, v0.24.0) install their own Python
+# client from their own checkout with this engine; it is never a run's choice.
+# The update hand-offs (`<native-opt-in>`) stay `native`, whatever is chosen.
+LEGACY_ENGINE = "python"
 CLIENT_ENGINES = ("native", "other", "none")
-# What the installer printed about its choice, in fixed words.
+# What the installer printed about its choice, in fixed words. The fallback
+# and record lines detect an older candidate's behaviour (up to 0.27.x).
 ENGINE_LINES = (
     (b"Native client install (", "The installer announced the native client."),
+    (b"Native client install.", "The installer announced the native client."),
     (b"the native client cannot serve this machine", "The installer fell back to the Python client."),
     (b"records an earlier PSEUDOLIFE_SHIM_ENGINE=python install", "The installer kept a recorded Python client choice."),
     (b"Python client chosen: recorded", "The installer recorded a Python client choice."),
@@ -75,16 +81,23 @@ REDACTOR = runner_redactor()
 
 
 def known_engine(engine=None):
-    """`engine`, or the run's when it is None; an unknown or empty one is refused."""
+    """`engine`, or the run's when it is None; an unknown or empty one is refused.
+
+    LEGACY_ENGINE is known only when named, for a legacy starting release's
+    own installer.
+    """
     engine = ENGINE if engine is None else engine
-    if engine not in ENGINES:
+    if engine not in (*ENGINES, LEGACY_ENGINE):
         raise ValueError(f"unknown installer engine {engine!r}")
     return engine
 
 
 def select_engine(engine):
+    """Make `engine` the run's; only a dispatch choice (ENGINES) can be."""
     global ENGINE
-    ENGINE = known_engine(engine)
+    if engine not in ENGINES:
+        raise ValueError(f"unknown installer engine {engine!r}")
+    ENGINE = engine
 
 
 def engine_env(env, engine=None):

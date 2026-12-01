@@ -1,7 +1,8 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_board_token.py
-that the native client path changed, run against the native installer.
+"""The agent board's bearer token in the native installer (ops/install-native.sh):
+the token minted into ops/.env, the client token files and registrations that
+carry it, and the board line in the final summary.
 
-test_installer_board_token.py keeps the default (Python client) installer's tests.
+Blocks run extracted from ops/install-native.sh in a disposable home.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import subprocess
 
 import pytest
 
+from tests.native_helper_standin import skip_if_a_step_was_not_built
 from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token
@@ -54,8 +56,8 @@ class _Shell:
             + native_stub.HELPER_SH
             + "step() { printf 'STEP: %s\\n' \"$*\"; }\n"
         )
-        return subprocess.run([self.bash], input=prelude + body, capture_output=True,
-                              text=True, timeout=120, env=self.env, check=False)
+        return skip_if_a_step_was_not_built(subprocess.run([self.bash], input=prelude + body, capture_output=True,
+                              text=True, timeout=120, env=self.env, check=False))
 
 
 def _mint(shell: _Shell, env_file: Path, *, no_token: str = "", transport: str = "shim",
@@ -121,6 +123,15 @@ def test_an_existing_token_is_reported_present_whatever_else_holds(bash, tmp_pat
                  extra=getter + extra)
     assert proc.returncode == 0, proc.stderr
     assert "TOKEN_STATE=present" in proc.stdout
+
+
+def test_installers_document_the_no_token_opt_out():
+    sh = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    assert "--no-token) NO_TOKEN=1; shift ;;" in sh
+    assert re.search(r"#\s+--no-token\s", sh)
+    assert "[switch]$NoToken" in ps
+    assert re.search(r"-NoToken\s", ps)
 
 
 @BASH

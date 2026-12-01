@@ -225,13 +225,13 @@ class = "active dependency"
 reason = "Hosted workflows install the checkout or depend on its metadata."
 
 [[rules]]
-globs = ["ops/Dockerfile.daemon", "ops/Dockerfile.daemon-*"]
+globs = ["ops/Dockerfile.daemon-*"]
 kinds = ["command", "docker-copy", "metadata", "path"]
 class = "active dependency"
 reason = "Image build and launch instructions still copy or run Python package inputs."
 
 [[rules]]
-globs = ["pyproject.toml", "setup.py", "server.json", ".github/dependabot.yml"]
+globs = ["pyproject.toml", "setup.py", "server.json"]
 kinds = ["metadata"]
 class = "active dependency"
 reason = "Packaging configuration declares the local package, managed dependencies or published artifact."

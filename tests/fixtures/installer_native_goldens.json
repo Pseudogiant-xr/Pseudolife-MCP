@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded from the Python helpers by tests/test_installer_native_goldens.py; replayed against the native steps by rust/shim/tests/cli_installer_goldens.rs.",
+  "comment": "Recorded from the Python helpers the native installer steps replaced (now gone); replayed against the native steps by rust/shim/tests/cli_installer_goldens.rs, and the cases the sliced tests' stand-in answers itself against it by tests/test_installer_native_goldens.py. A change that moves an answer on purpose edits the case here in the same change.",
   "cases": [
     {
       "name": "state-choices-claude-shim-crlf",

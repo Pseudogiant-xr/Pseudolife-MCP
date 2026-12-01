@@ -214,23 +214,26 @@ def test_the_scan_finds_examples_in_every_prompt_family():
     assert any(_shingles(n) for n in _notes(c["daemon SYSTEM_PROMPT"]))
 
 
-_LAUNCHERS = ("install-shim-autostart.ps1", "install-shim-autostart.sh", "shim_autostart.py",
-              "install.ps1", "install.sh")
+# The installers launch the native extractor shim, whose default prompt is
+# set in rust/shim/src/extractor_shim/config.rs; they name it in a comment.
+_LAUNCHERS = ("ops/install-shim-autostart.ps1", "ops/install-shim-autostart.sh",
+              "ops/shim_autostart.py", "ops/install-native.ps1", "ops/install-native.sh",
+              "rust/shim/src/extractor_shim/config.rs")
 
 
 def test_the_deployed_shim_default_is_a_scanned_carrier():
     """The maintainer's install extracts through the CLI shim, whose
     ``--system-prompt-file`` REPLACES the shipped prompt. Every launcher
-    hardcodes its own default (four of them, per platform and install
-    path), so each is read: whatever any of them names must be in scope
-    or the guard misses production on that platform."""
+    hardcodes its own default (per platform and install path, and the
+    native shim's own), so each is read: whatever any of them names must be
+    in scope or the guard misses production on that platform."""
     for launcher in _LAUNCHERS:
-        text = (_REPO / "ops" / launcher).read_text(encoding="utf-8")
+        text = (_REPO / launcher).read_text(encoding="utf-8")
         named = set(re.findall(r"sonnet_extractor_v\d+\.md", text))
-        assert named, f"ops/{launcher} names no shim prompt file"
+        assert named, f"{launcher} names no shim prompt file"
         missing = sorted(named - set(_carriers()))
         assert missing == [], (
-            f"ops/{launcher} defaults to a prompt not under evals/prompts: {missing}")
+            f"{launcher} defaults to a prompt not under evals/prompts: {missing}")
 
 
 def test_every_allowlisted_example_is_really_in_its_carrier():

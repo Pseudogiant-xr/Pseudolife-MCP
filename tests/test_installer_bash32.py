@@ -489,7 +489,8 @@ def bash32_problems(text: str) -> list[str]:
 
 def test_the_installer_shell_files_are_found():
     names = {path.name for path in INSTALLER_SHELL_FILES}
-    assert {"install.sh", "install-native.sh", "install-hook.sh", "preflight.sh"} <= names
+    assert {"install.sh", "install-native.sh", "install-hook.sh", "install-hook-native.sh",
+            "preflight-native.sh"} <= names
 
 
 @pytest.mark.parametrize("path", INSTALLER_SHELL_FILES, ids=lambda p: p.name)

@@ -692,7 +692,7 @@ def _remove_shim_task(installer: str) -> str:
     return text[start:end]
 
 
-@pytest.mark.parametrize("installer", ["install.ps1", "install-native.ps1"])
+@pytest.mark.parametrize("installer", ["install-native.ps1"])
 def test_a_mode_switch_leaves_a_locked_task_alone_and_says_how_to_remove_it(installer: str) -> None:
     function = _remove_shim_task(installer)
     assert '. (Join-Path $PSScriptRoot "scheduled_task_lock.ps1")' in _read(ROOT / "ops" / installer)
@@ -740,14 +740,6 @@ def test_a_mode_switch_leaves_a_locked_task_alone_and_says_how_to_remove_it(inst
 def test_the_installers_print_only_the_line_of_a_lock_refusal() -> None:
     """A refusal leaves the locked task's shim serving; the installers must
     not call it a failure or suggest starting a second shim on its port."""
-    install = _read(ROOT / "ops" / "install.ps1")
-    block = install.split("# >>> shim autostart >>>", 1)[1].split("# <<< shim autostart <<<", 1)[0]
-    for kind in ("Claude", "Codex"):
-        locked = block.index(f"""if ($_.FullyQualifiedErrorId -like 'PseudolifeTaskLocked*') {{
-            Write-Warning "{kind} shim autostart: $($_.Exception.Message)"
-        }} else {{""")
-        rest = block[locked:]
-        assert rest.index("} else {") < rest.index("Or start it manually")
     native = _read(ROOT / "ops" / "install-native.ps1")
     block = native.split("# >>> shim autostart >>>", 1)[1].split("# <<< shim autostart <<<", 1)[0]
     assert block.index("if ($autostartCode -eq 3) {") < block.index("} elseif ($autostartCode -ne 0) {")
@@ -793,7 +785,7 @@ def test_no_product_text_asks_for_elevation_to_register_these_tasks() -> None:
     elevated shell registered, and an S4U principal."""
     banned = re.compile(r"needs an ELEVATED|admin pwsh|usually elevation|from an elevated PowerShell fresh|"
                         r"run --unschedule again from an elevated|or an elevated PowerShell on Windows", re.I)
-    for rel in ("ops/install.ps1", "ops/install-native.ps1", "ops/install-shim-autostart.ps1",
+    for rel in ("ops/install-native.ps1", "ops/install-shim-autostart.ps1",
                 "ops/install-codex-shim-autostart.ps1", "ops/install-autostart.ps1", "ops/shim_autostart.py",
                 "rust/shim/src/extractor_shim/autostart.rs", "rust/shim/src/extractor_shim/autostart.ps1",
                 "rust/shim/src/cli/update/unattended/schedule.rs",

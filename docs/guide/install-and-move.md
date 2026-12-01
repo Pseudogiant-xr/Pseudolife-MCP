@@ -12,22 +12,37 @@ Never hand-write or flatten a compose file to install or move a bank.
 
 ## Daemon engine
 
+The daemon runs on a Linux x86_64 (amd64) Docker host, or through x64
+Docker Desktop running Linux containers on Windows or an Intel Mac: its
+images are published for linux/amd64 only. The installers refuse an arm64 Linux host
+as a daemon host before changing anything; such a machine connects to a
+daemon elsewhere with a client-only install.
+
 A new Docker install runs the Rust daemon, from the image the checkout's
 release publishes: it checks free disk space, pulls that image and
 downloads the pinned models (about 2.4 GB, once, into their own
 `pseudolife_rust_models` volume, which stays out of every backup) before
 any container starts, and records the selection once the daemon reports ready at that
 release. The Python daemon is retired, so no install takes it: without a
-bearer token (`--no-token`, `--transport http` with no token set, or a
-Python-client install on a host that cannot install the shim and so mints
-none), or when the release publishes no Rust image or its models cannot
-be downloaded, the install refuses with the cause and its fix and starts
+bearer token (`--no-token`, or `--transport http` with no token set), or
+when the release publishes no Rust image or its models cannot be
+downloaded, the install refuses with the cause and its fix and starts
 nothing, and `--engine python` (Windows: `-Engine python`) is refused. A
-bank that already exists, or a host still on the Python daemon, comes up
-as it is and is then moved to Rust by `pseudolife-mcp update`, which
-checks the bank first; `--engine rust` names the same engine explicitly
-and switches through update
-(below).
+host whose Python daemon runs is refused before anything changes: move it
+to Rust first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`
+(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up
+the bank, moves it and checks it, then rerun the installer. One that
+answers `/health` without reporting itself healthy (a 503 included) is
+refused too, told to restore its health first (`docker logs
+pseudolife-mcp-daemon` shows why), because update moves only a healthy
+daemon. A host whose Python daemon is stopped, and a bank volume no daemon
+runs, are refused too, because the installer no longer starts the retired daemon that checks
+and moves a bank: start that daemon with its own compose file, move a
+Python one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`, then
+rerun. A bank volume the installer itself created for an install that never
+finished (ops/.env records no finished install) is not refused: a rerun
+finishes that install.
+`--engine rust` names the same engine explicitly.
 
 A release-mode `pseudolife-mcp update` moves a Docker host still on the
 Python daemon to the Rust daemon: the Python daemon is retired and gets no
@@ -55,19 +70,20 @@ older than 0.26.0 does not move a host that chose the Python daemon to
 with nothing changed. Run
 `pseudolife-mcp update --clients-only && pseudolife-mcp update` there; the
 first command installs a 0.26.0 or later updater, and the second moves the host.
-A machine that keeps the Python client (`PSEUDOLIFE_SHIM_ENGINE=python`, a
-tunnel the Python client registered to start by itself, or no native
-client for the platform) keeps the frozen Python updater, which stays on
-a recorded Python choice; run `pseudolife-mcp update --engine rust` there.
+A machine still on the Python client runs the frozen Python updater, which
+stays on a recorded Python daemon choice; run `pseudolife-mcp update
+--engine rust` there, or move the machine to the native client first
+([Native client](#native-client)).
 When the native updater deploys a Rust daemon over a legacy
 bank, it first runs the archived Python 0.23.1 daemon to finish the
 import. This applies to banks below schema 57, with counters still in
 `weights.pt`, or with an unfinished Chroma import. The archived image is
 available only for Linux amd64, including x64 Docker Desktop running
-Linux containers. On a host using Linux arm64 images, the native updater
-refuses before taking a backup. Restore a verified backup on a Linux
-amd64 Docker host, complete the update there, then move the migrated
-bank back. The Python updater uses its own import path.
+Linux containers. A Linux arm64 host cannot run the daemon at all (the
+published images are amd64 only), so the native updater refuses there
+before taking a backup. Restore a verified backup on a Linux amd64 Docker
+host, run the daemon and complete the update there, and connect the arm64
+machine to it as a client. The Python updater uses its own import path.
 
 A scheduled (`--unattended`) update on a Python host always holds and
 posts one notice, also when the host is already at the newest release,
@@ -79,20 +95,18 @@ a terminal to resume it.
 A rerun keeps the engine already installed, also after `docker compose
 down`. A Rust daemon stays on the release it was installed or last updated
 to: move it with `pseudolife-mcp update`, not by pulling the checkout and
-rerunning. Naming the other engine on an existing install, or `--engine
-rust` for a bank that already exists, finishes the install on the current
-engine and then switches through `pseudolife-mcp update --engine <engine>`.
-That update backs up the bank, tags a rollback, and accepts the new daemon
-only after it passes its health check; if it fails, it prints the commands
-that restore the previous one. The first rerun after such a switch
-recreates the daemon once to match. A Rust daemon selected by checkout-mode
+rerunning. The installer switches no engine: on a host still on the
+Python daemon it refuses, `--engine rust` included, and names
+`pseudolife-mcp update`, which backs up the bank, tags a rollback, and
+accepts the Rust daemon only after it passes its health check; if it
+fails, it prints the commands that restore the previous one. A Rust daemon selected by checkout-mode
 `update --checkout` is left to that command: the installer refuses and
 names it. `--engine` applies only to a Docker install, so a client-only
 install refuses it.
 
 ## Native client
 
-The installers install the native client by default. It runs its setup and
+The installers install only the native client. It runs its setup and
 client-registration steps without host Python. It checks the platform archive
 against `SHA256SUMS` and confirms that the client supports the installer's
 setup commands before making changes. Use the installer and native archive
@@ -101,27 +115,26 @@ client moves it to the native client, also with `--yes` or redirected input.
 The client choice is independent of `--engine`, which selects the Docker
 daemon.
 
-When the native client cannot serve the machine, the installer installs the
-Python client instead. It says why in one line before it changes anything,
-and keeps any verified download for a later run. That happens in these cases:
-- no client is published for the platform;
-- the checkout's release is not published yet;
-- the client does not run there (an older C library, for example);
-- the checkout's release predates this installer;
-- the Python client registered a tunnel to start by itself.
+The Python client is retired, and the installer never installs it. It
+refuses, changing nothing, when:
+- `PSEUDOLIFE_SHIM_ENGINE=python` is set (exit 2): unset it, or set it to
+  `native`, and rerun;
+- an earlier install recorded a Python client choice in
+  `~/.pseudolife-mcp/client-engine` (exit 1): rerun with
+  `PSEUDOLIFE_SHIM_ENGINE=native` (`$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`
+  in PowerShell), which moves the machine to the native client and removes
+  the record.
 
-`PSEUDOLIFE_SHIM_ENGINE=native` makes each of these a refusal instead, and so
-does a machine already on the native client, which a rerun never swaps for
-the Python one. A release whose `SHA256SUMS` names this platform's archive
-in a broken line also refuses, because that release does carry the
-platform.
-
-To install the Python client on purpose, set `PSEUDOLIFE_SHIM_ENGINE=python`
-for the installer (`$env:PSEUDOLIFE_SHIM_ENGINE = 'python'` in PowerShell).
-The installer records that choice in `~/.pseudolife-mcp/client-engine`, and
-later installer runs without the variable keep the Python client. A run with
-`PSEUDOLIFE_SHIM_ENGINE=native` installs the native client and removes the
-record.
+Where the native client cannot serve the machine, the installer refuses
+before it changes anything, naming the cause and the one fix and keeping
+any verified download for a later run. The cases are in
+[Installer refusals](#installer-refusals): no client for the platform or the
+release, a client that does not run there, a missing Visual C++ runtime on
+Windows, a checkout ahead of its release or a release not yet published, and
+a tunnel the Python client registered to start by itself. If that tunnel
+refusal comes only after an earlier step changed the host, the install stops
+part way and says so: the steps it completed are kept, and a rerun finishes
+once the autostart is removed.
 
 The Windows x64 native client bundles its C runtime starting with 0.25.1.
 If an older archive fails to start because a system library is missing
@@ -130,31 +143,27 @@ Microsoft Visual C++ Redistributable for x64 to keep using that archive.
 Starting with 0.25.1, the native installers and the native updater's
 hand-off probe identify this loader error when they detect it.
 
-On an installer-managed Python client from 0.23.0 or later,
-`pseudolife-mcp update` moves the machine to the native client, also
-`update --clients-only` on this release's Python client. If your client
-predates 0.23.0, update it on Python first, then run `pseudolife-mcp update
---clients-only`. The updater checks the release archive and keeps the Python
-client, saying why, when it cannot move this installation. It also keeps
-the Python client when the update runs without a person, when
-`PSEUDOLIFE_SHIM_ENGINE=python` is set, or when an installer run recorded
-that choice. Running sessions keep their runtime. New sessions use the
-selected client through the existing launcher. Pip, pipx and lite installs
-update in place; a lite bank moves to Docker instead (above). See [The native client](configuration.md#the-native-client)
-for the supported platforms, tunnel limits and the route back to Python.
+On a machine still on an installer-managed Python client from 0.23.0 or
+later, the frozen Python updater moves it: `pseudolife-mcp update` at a
+terminal, or `pseudolife-mcp update --clients-only` on the newest Python
+release (an older client updates on Python first, then runs
+`pseudolife-mcp update --clients-only`). With a recorded Python choice,
+run `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`, or
+rerun the installer with that setting. Running sessions keep their runtime.
+New sessions use the native client through the existing launcher. Pip, pipx
+and lite installs update in place; a lite bank moves to Docker instead
+(above). See [The native client](configuration.md#the-native-client) for
+the supported platforms and tunnel limits.
 
-If the Python client registered a tunnel to start automatically, the
-installer keeps the Python client and prints how to remove that registration.
-With `PSEUDOLIFE_SHIM_ENGINE=native` it stops in preflight instead. Keep the
-Python client to retain autostart. On the native client, tunnels run in the
-foreground. See [the tunnel guide](tunnels.md#autostart-and-private-storage)
+On the native client, tunnels run in the foreground. A tunnel the Python
+client registered to start by itself blocks the move until that autostart is
+removed; see [the tunnel guide](tunnels.md#autostart-and-private-storage)
 before moving a host that serves a tunnel.
 
-The installer's guided tunnel setup (`--tunnel` or `-Tunnel`) is available
-with the Python client (`PSEUDOLIFE_SHIM_ENGINE=python`). Without that
-variable, the installer exits with status 1 before changing the host. For the
-native client, rerun without the switch and follow the [explicit profile and
-key setup](tunnels.md).
+The installer has no guided tunnel setup. `--tunnel` (`-Tunnel`) is refused
+with exit 1 before the host changes; the refusal prints the native profile
+and key commands to run after the install, and the [tunnel guide](tunnels.md)
+describes them.
 
 When the native installer sets up Codex with a daemon token (the local
 install's own or a supplied file), it waits up to three minutes for an
@@ -216,6 +225,17 @@ message, then rerun the original installer:
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
+| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
+| The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
+| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, rerun the installer, then run the tunnel in the foreground with `pseudolife-mcp tunnel run`. |
+| `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
+| A Python client choice recorded in `~/.pseudolife-mcp/client-engine` | Rerun with `PSEUDOLIFE_SHIM_ENGINE=native` (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`); that run moves the machine to the native client and removes the record. |
+| No native client for this platform, or none in the checkout's release | Run the installer on a platform releases carry (Linux x86_64 or aarch64, macOS Intel or Apple silicon, Windows x86_64); a machine there can use a daemon elsewhere with `--client-only`. |
+| The downloaded client does not run on this host | On Linux, use glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on macOS, 11 or newer; on Windows, check that nothing (an antivirus or an execution policy) blocks it. |
+| Windows cannot start the client because a system library is missing (`0xC0000135`) | Install the Microsoft Visual C++ Redistributable for x64, or check out a release tag that bundles the Windows C runtime and rerun its installer. |
+| The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. |
+| The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works); if it is the retired Python daemon, move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`; then rerun the installer. A bank volume the installer created that never held a deployment is not refused: a rerun finishes that install. |
+| `--tunnel` / `-Tunnel` | Rerun without it, then set up the tunnel with the native commands the refusal prints ([Tunnels](tunnels.md)). |
 
 ## Running under Portainer or another stack manager
 

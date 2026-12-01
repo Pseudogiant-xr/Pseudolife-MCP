@@ -1506,9 +1506,10 @@ def test_the_plugins_directory_defaults_to_the_home_claude_folder(cli, monkeypat
 
 
 def test_the_installer_helper_reports_in_one_line(cli, tmp_path, capsys):
-    """ops/plugin_marketplace.py (the installers' step) prints one line for a
-    marketplace it moved or found current, nothing when none is recorded,
-    and exits 1 only on a failure."""
+    """``marketplace_main`` prints one line for a marketplace it moved or
+    found current, nothing when none is recorded, and exits 1 only on a
+    failure. The installers' native ``installer plugin-marketplace`` step
+    answers alike (helpers.rs marketplace_lines_follow_python_marketplace_main)."""
     assert uc.marketplace_main() == 0 and capsys.readouterr().out == ""
     _plugin_fixture(cli, tmp_path, differ=False, source=GITHUB_SOURCE)
     assert uc.marketplace_main() == 0
@@ -1521,17 +1522,6 @@ def test_the_installer_helper_reports_in_one_line(cli, tmp_path, capsys):
     (cli.home / "settings.json").write_text("{", encoding="utf-8")
     assert uc.marketplace_main() == 1
     assert "not valid JSON" in capsys.readouterr().out
-
-
-def test_the_installer_helper_runs_from_a_bare_checkout(tmp_path):
-    """The installers run it with whatever Python 3.10+ the host has, before
-    any shim is installed: stdlib only, from the checkout."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_PLUGIN_CACHE_DIR"}
-    env.update({"CLAUDE_CONFIG_DIR": str(tmp_path), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)})
-    proc = subprocess.run([sys.executable, "-I", str(ROOT / "ops" / "plugin_marketplace.py")],
-                          capture_output=True, text=True, timeout=60, env=env, check=False)
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout == ""
 
 
 @pytest.mark.parametrize("declared", [None, {"source": "git", "url": "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git"}],
@@ -1880,18 +1870,6 @@ def test_helper_does_not_import_the_installed_package(tmp_path):
                           capture_output=True, text=True, timeout=60, cwd=str(tmp_path), env=env)
     assert proc.returncode == 0, proc.stderr
     assert "Codex hooks" in proc.stdout and "plugin-managed" in proc.stdout
-
-
-def test_update_scripts_offer_all_and_hand_it_to_the_python_deploy():
-    """The wrappers map -All / --all onto the one Python deploy
-    (pseudolife_memory/update_cli.py via ops/update.py), which runs this
-    module's steps after the daemon is healthy."""
-    sh = (ROOT / "ops/update.sh").read_text(encoding="utf-8")
-    ps1 = (ROOT / "ops/update.ps1").read_text(encoding="utf-8")
-    assert "--all)" in sh and "args+=(--all)" in sh and 'ops/update.py' in sh
-    assert "[switch]$All" in ps1 and '$updateArgs += "--all"' in ps1 and '"update.py"' in ps1
-    deploy = (ROOT / "pseudolife_memory/update_cli.py").read_text(encoding="utf-8")
-    assert deploy.index("client_updates.run_steps") > deploy.index("def wait_health")
 
 
 @pytest.mark.parametrize("state", ['"not a table"', "[1, 2]"])

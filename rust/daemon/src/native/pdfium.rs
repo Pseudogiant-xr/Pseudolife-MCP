@@ -7,8 +7,8 @@
 //! itself never downloads it. PDF ingest loads only a library whose recorded
 //! pins and own sha256 match this build.
 //!
-//! The pin moves together with the Python oracle's `pypdfium2`
-//! (`ops/requirements.lock.txt`), whose wheels bundle the same builds.
+//! `oracle_pypdfium2` records the pypdfium2 release whose wheels bundle the
+//! same build, which the retired Python daemon image locked.
 
 use std::collections::BTreeMap;
 use std::fs;

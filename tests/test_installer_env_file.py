@@ -1,5 +1,5 @@
-"""Executable contracts for how ``ops/install.sh`` and ``ops/update.sh`` read
-``ops/.env``.
+"""Executable contracts for how ``ops/install-native.sh`` (the installer
+``ops/install.sh`` runs) and ``ops/update.sh`` read ``ops/.env``.
 
 An ``ops/.env`` copied from a Windows host arrives with CRLF line endings.
 Docker Compose tolerates that; the installer's own reads did not: a volume
@@ -18,7 +18,7 @@ import stat
 
 import pytest
 
-from tests.test_installer_client_only import BASH, ROOT, _Shell
+from tests.test_installer_client_only_native import BASH, ROOT, _Shell
 
 CRLF = b"PSEUDOLIFE_BANK_VOLUME=custom-bank\r\nPSEUDOLIFE_STATE_VOLUME=custom-state\r\n"
 LF = CRLF.replace(b"\r\n", b"\n")
@@ -51,7 +51,7 @@ def _mode(path: Path) -> int:
 def _install(shell: _Shell, env: Path, *blocks: str, client_only: str = ""):
     return shell.run(f"env_file='{shell.path(env)}'\nCLIENT_ONLY='{client_only}'\n"
                      + "resolve_installer_volumes() { get_env PSEUDOLIFE_BANK_VOLUME; get_env PSEUDOLIFE_STATE_VOLUME; }\n"
-                     + "".join(_block("install.sh", b) for b in blocks))
+                     + "".join(_block("install-native.sh", b) for b in blocks))
 
 
 def _raw_calls(shell: _Shell) -> bytes:
@@ -74,8 +74,8 @@ def test_install_rewrites_a_crlf_env_file_before_reading_volume_names(bash, tmp_
         assert _mode(env) == 0o600 and _mode(backup) == 0o600
     [note] = [line for line in proc.stdout.splitlines() if "LF line endings" in line]
     assert note.startswith("STEP: ") and backup.name in note
-    assert b"docker|volume create custom-bank\n" in _raw_calls(shell)
-    assert b"docker|volume create custom-state\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-bank\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-state\n" in _raw_calls(shell)
     assert b"\r" not in _raw_calls(shell)
 
 
@@ -90,7 +90,7 @@ def test_install_leaves_an_lf_env_file_alone(bash, tmp_path):
     assert env.stat().st_mtime_ns == before
     assert list(env.parent.glob(".env.crlf-*")) == []
     assert "LF line endings" not in proc.stdout
-    assert "docker|volume create custom-bank" in shell.logged()
+    assert "docker|volume create --label org.pseudolife.created-by=installer custom-bank" in shell.logged()
 
 
 @CRLF_VISIBLE
@@ -135,7 +135,7 @@ def test_a_value_read_from_a_crlf_env_file_carries_no_cr_even_unrewritten(bash, 
     env = _env_file(tmp_path, CRLF)
     proc = _install(shell, env, "volumes", "create volumes")
     assert proc.returncode == 0, proc.stderr
-    assert b"docker|volume create custom-bank\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-bank\n" in _raw_calls(shell)
     assert b"\r" not in _raw_calls(shell)
 
 
@@ -158,5 +158,5 @@ def test_update_rewrites_a_crlf_env_file_the_same_way(bash, tmp_path):
 
 def test_both_scripts_carry_the_same_rewrite() -> None:
     """One implementation, twice: a fix in one script must not drift from the other."""
-    assert _block("install.sh", "env line endings").replace(
+    assert _block("install-native.sh", "env line endings").replace(
         '[ -n "$CLIENT_ONLY" ] || ', "") == _block("update.sh", "env line endings")

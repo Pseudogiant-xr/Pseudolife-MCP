@@ -1,8 +1,5 @@
-"""The native installer (ops/install-native.*): the tests of test_installer_claude_profile.py
-that the native client path changed, run against the native installer.
-
-test_installer_claude_profile.py keeps the default (Python client) installer's tests.
-"""
+"""Installer notices explain Claude's per-profile MCP registration scope
+(the native installer, ops/install-native.*)."""
 import os
 from pathlib import Path
 import shutil
@@ -27,11 +24,10 @@ def test_registration_notice_names_only_the_selected_profile(tmp_path, shell, pr
     if executable is None:
         pytest.skip(f"{shell} not installed")
     suffix = "sh" if shell == "bash" else "ps1"
-    source = (ROOT / f"ops/install.{suffix}").read_text(encoding="utf-8")
+    source = (ROOT / f"ops/install-native.{suffix}").read_text(encoding="utf-8")
     begin, end = "# >>> claude profile scope >>>", "# <<< claude profile scope <<<"
-    # The old installer has no notice; execute its empty epilogue to observe
-    # the missing user-facing result before adding the marked block.
-    block = source.split(begin, 1)[1].split(end, 1)[0] if begin in source else ""
+    assert begin in source and end in source, f"ops/install-native.{suffix} lost its profile scope block"
+    block = source.split(begin, 1)[1].split(end, 1)[0]
     home = tmp_path / "home"
     selected = home / ".claude-b"
     env = dict(os.environ, HOME=home.as_posix(), USERPROFILE=home.as_posix())

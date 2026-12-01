@@ -147,7 +147,7 @@ successful `version` probe cover different risks.
 | Scenario | Windows x64 | Linux x64/arm64 | macOS Intel/Apple Silicon |
 |---|---|---|---|
 | Clean install with Python and pip absent from the executable search path | Real archive, installer, registration, first MCP session | Both supported archives; supported Docker host for a local bank | Both archives; compile/version alone is insufficient |
-| Upgrade from 0.23.x and from 0.24 Python; opt-in, native rerun, rollback | Old runtime remains readable; ownership, locale and long paths | Existing registrations, umask/group ownership, links | Existing registrations, user paths and scheduling |
+| Upgrade from 0.23.x and from 0.24 Python; opt-in, native rerun (the rollback to the Python client is retired) | Old runtime remains readable; ownership, locale and long paths | Existing registrations, umask/group ownership, links | Existing registrations, user paths and scheduling |
 | Ordinary native use | Board registration/wake, connect, doctor, Console, tunnel, update | Same, with ordinary browser and user-service paths | Same; exercise browser and launchd paths natively |
 | Bank recovery | Backup/restore and failure recovery on a supported disposable Docker host | Backup/restore, move interruption/rollback, old-bank upgrade route | Client-to-Docker operation; document actual host/target coverage |
 | Failure and retry | Corrupt/missing archive, cancellation, locked files, interrupted refresh | Same plus child cleanup and interrupted publication | Same plus native cancellation and launch failure |

@@ -10,16 +10,16 @@ tokenless install prints nothing (its Console needs no sign-in). A failure
 there leaves the install complete with one warning naming the command. It
 runs after the passkey offer, so a link made after that setup names the
 Console's HTTPS address. A client-only install names the command in its
-notes. Blocks run extracted from ops/install.sh and ops/install.ps1 with
-stub commands.
+notes. Blocks run extracted from ops/install-native.sh and
+ops/install-native.ps1 with stub commands.
 """
 from __future__ import annotations
 
 import pytest
 
-from tests.test_client_install_ux import _heredoc_payload, _marker_block
-from tests.test_installer_client_only import BASH, ROOT, _Shell, _stub
-from tests.test_installer_client_only_ps import _PowerShell, _output
+from tests.installer_fragments import _heredoc_payload, _marker_block
+from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _stub
+from tests.test_installer_client_only_ps_native import _PowerShell, _output
 
 COMMAND = "pseudolife-mcp console"
 # The installers print no lead line: `console` says what it did itself.
@@ -38,9 +38,9 @@ def _block(name: str, script: str) -> str:
 
 
 @pytest.mark.parametrize("script,offer,call", [
-    ("install.sh", '\nif [ -z "$CLIENT_ONLY" ]; then offer_maintainer_setup; fi\n',
+    ("install-native.sh", '\nif [ -z "$CLIENT_ONLY" ]; then offer_maintainer_setup; fi\n',
      '\nif [ -z "$CLIENT_ONLY" ]; then open_console_signin; fi\n'),
-    ("install.ps1", "\nif (-not $ClientOnly) { Invoke-MaintainerSetupOffer }\n",
+    ("install-native.ps1", "\nif (-not $ClientOnly) { Invoke-MaintainerSetupOffer }\n",
      "\nif (-not $ClientOnly) { Invoke-ConsoleSignin }\n"),
 ])
 def test_it_runs_once_after_the_passkey_offer_on_a_daemon_host(script, offer, call):
@@ -58,10 +58,11 @@ def test_it_runs_once_after_the_passkey_offer_on_a_daemon_host(script, offer, ca
     assert text.index("# >>> console sign-in >>>") < text.index(call)
 
 
-# -- install.sh ----------------------------------------------------------------
+# -- install-native.sh ---------------------------------------------------------
 
 def _sh(shell: _Shell, *, tty: bool = True, token: str = "minted",
-        console_exit: int = 0, shim: bool = True, board: bool = True):
+        console_exit: int = 0, shim: bool = True, board: bool = True, flag: bool = False):
+    """``flag``: also print the warning flag the completion summary reads."""
     _stub(shell.bin / "fakeshim",
           "printf 'shim|%s|%s\\n' \"$*\" \"${PSEUDOLIFE_MCP_TOKEN_FILE:-}\" >>\"$CALL_LOG\"\n"
           "exit \"$FAKE_CONSOLE_EXIT\"\n")
@@ -72,8 +73,10 @@ def _sh(shell: _Shell, *, tty: bool = True, token: str = "minted",
         + ("SHIM_OK=1; SHIM_PATH=fakeshim; }\n" if shim else "SHIM_OK=; SHIM_PATH=; }\n")
         + f"TOKEN_STATE={token}\n"
         + ("board_file=/fixture/claude-code.token\n" if board else "")
-        + _block("console sign-in", "install.sh")
-        + "\nopen_console_signin\necho \"BLOCK-EXIT $?\"\necho DONE\n",
+        + _block("console sign-in", "install-native.sh")
+        + "\nopen_console_signin\necho \"BLOCK-EXIT $?\"\n"
+        + ("printf 'FLAG=%s\\n' \"${CONSOLE_SIGNIN_WARNING:-}\"\n" if flag else "")
+        + "echo DONE\n",
         extra_env={"FAKE_CONSOLE_EXIT": str(console_exit)})
 
 
@@ -84,10 +87,11 @@ def _shim_calls(shell: _Shell) -> list[str]:
 @BASH
 def test_sh_interactive_opens_the_console_with_the_board_token(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
-    proc = _sh(shell)
+    proc = _sh(shell, flag=True)
     assert proc.returncode == 0, proc.stderr
     assert _shim_calls(shell) == ["shim|console --unless-signed-in|/fixture/claude-code.token"]
     assert "BLOCK-EXIT 0" in proc.stdout
+    assert "FLAG=" in proc.stdout.splitlines()
     # opening a browser is not a persistent change: nothing is asked
     assert "UNEXPECTED-QUESTION" not in proc.stdout and "[y/N]" not in proc.stdout
     assert proc.stderr == ""
@@ -125,25 +129,28 @@ def test_sh_a_tokenless_install_says_nothing(bash, tmp_path, token):
 @pytest.mark.parametrize("console_exit", [3, 4])
 def test_sh_a_failed_console_warns_once_and_the_install_completes(bash, tmp_path, console_exit):
     shell = _Shell(bash, tmp_path)
-    proc = _sh(shell, console_exit=console_exit)
+    proc = _sh(shell, console_exit=console_exit, flag=True)
     assert proc.returncode == 0, proc.stderr
     warnings = [line for line in proc.stderr.splitlines() if "WARNING" in line]
     assert len(warnings) == 1 and COMMAND in warnings[0] and f"exited {console_exit}" in warnings[0]
     assert "BLOCK-EXIT 0" in proc.stdout and "DONE" in proc.stdout
+    # the completion summary repeats it
+    assert "FLAG=1" in proc.stdout.splitlines()
 
 
 @BASH
 def test_sh_without_the_shim_it_says_so_and_goes_on(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
-    proc = _sh(shell, shim=False)
+    proc = _sh(shell, shim=False, flag=True)
     assert proc.returncode == 0, proc.stderr
     assert _shim_calls(shell) == []
     warnings = [line for line in proc.stderr.splitlines() if "WARNING" in line]
     assert len(warnings) == 1 and COMMAND in warnings[0]
     assert "BLOCK-EXIT 0" in proc.stdout and "DONE" in proc.stdout
+    assert "FLAG=1" in proc.stdout.splitlines()
 
 
-# -- install.ps1 ---------------------------------------------------------------
+# -- install-native.ps1 --------------------------------------------------------
 
 def _ps(ps: _PowerShell, *, tty: bool = True, token: str = "minted",
         console_exit: int = 0, shim: bool = True, board: bool = True):
@@ -159,9 +166,11 @@ def _ps(ps: _PowerShell, *, tty: bool = True, token: str = "minted",
            else "function Install-ShimOnce { $script:shimInstallPath = $null; $false }\n")
         + f"$tokenState = '{token}'\n"
         + ("$boardFile = '/fixture/claude-code.token'\n" if board else "$boardFile = $null\n")
-        + _block("console sign-in", "install.ps1")
+        + _block("console sign-in", "install-native.ps1")
         + "\nInvoke-ConsoleSignin\n"
-        + "Write-Output ('after|' + $env:PSEUDOLIFE_MCP_TOKEN_FILE)\nWrite-Output DONE\n")
+        + "Write-Output ('after|' + $env:PSEUDOLIFE_MCP_TOKEN_FILE)\n"
+        # The warning flag the completion summary reads.
+        + "Write-Output \"FLAG=$($script:consoleSigninWarning)\"\nWrite-Output DONE\n")
 
 
 def test_ps_interactive_opens_the_console_with_the_board_token(tmp_path):
@@ -171,7 +180,7 @@ def test_ps_interactive_opens_the_console_with_the_board_token(tmp_path):
     assert ps.logged() == ["fakeshim|console --unless-signed-in", "token|/fixture/claude-code.token"]
     assert "DONE" in proc.stdout
     assert "UNEXPECTED-QUESTION" not in _output(proc) and "[y/N]" not in _output(proc)
-    assert "WARNING" not in _output(proc)
+    assert "WARNING" not in _output(proc) and "FLAG=" in proc.stdout.splitlines()
     # the board token file is set for the one call only
     assert "after|" in proc.stdout.splitlines()
 
@@ -209,6 +218,8 @@ def test_ps_a_failed_console_warns_once_and_the_install_completes(tmp_path, cons
     warnings = [line for line in _output(proc).splitlines() if "WARNING" in line]
     assert len(warnings) == 1 and COMMAND in warnings[0] and f"exited {console_exit}" in warnings[0]
     assert "DONE" in proc.stdout
+    # the completion summary repeats it
+    assert "FLAG=True" in proc.stdout.splitlines()
 
 
 def test_ps_without_the_shim_it_says_so_and_goes_on(tmp_path):
@@ -218,12 +229,12 @@ def test_ps_without_the_shim_it_says_so_and_goes_on(tmp_path):
     assert ps.logged() == []
     warnings = [line for line in _output(proc).splitlines() if "WARNING" in line]
     assert len(warnings) == 1 and COMMAND in warnings[0]
-    assert "DONE" in proc.stdout
+    assert "DONE" in proc.stdout and "FLAG=True" in proc.stdout.splitlines()
 
 
 # -- client-only install -------------------------------------------------------
 
-@pytest.mark.parametrize("script", ["install.sh", "install.ps1"])
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 def test_the_client_only_notes_name_the_console_command(script):
     notes = " ".join(" ".join(_heredoc_payload(
         _marker_block(_text(script), "client-only notes"))).split())
@@ -231,8 +242,8 @@ def test_the_client_only_notes_name_the_console_command(script):
 
 
 @pytest.mark.parametrize("script,call", [
-    ("install.sh", '\nif [ -n "$CLIENT_ONLY" ]; then show_client_only_notes; echo ""; fi\n'),
-    ("install.ps1", '\nif ($ClientOnly) { Show-ClientOnlyNotes; Write-Host "" }\n'),
+    ("install-native.sh", '\nif [ -n "$CLIENT_ONLY" ]; then show_client_only_notes; echo ""; fi\n'),
+    ("install-native.ps1", '\nif ($ClientOnly) { Show-ClientOnlyNotes; Write-Host "" }\n'),
 ])
 def test_a_client_only_install_shows_the_notes_and_runs_no_console(script, call):
     text = _text(script)
@@ -245,7 +256,7 @@ def test_a_client_only_install_shows_the_notes_and_runs_no_console(script, call)
 
 
 
-@pytest.mark.parametrize("script", ["install.sh", "install.ps1"])
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 def test_a_rerun_or_a_passkey_setup_opens_no_second_tab(script):
     # `console --unless-signed-in` answers in one line when a browser is
     # already signed in (an earlier install, or the passkey setup above);
