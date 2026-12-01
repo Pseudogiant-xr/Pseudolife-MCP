@@ -2,7 +2,7 @@
 
 Two kinds of content live here. **`guide/` is user-facing documentation** —
 the deep material behind the top-level [README](../README.md) (which stays
-the short front door and PyPI description). Everything else is internal
+the short front door). Everything else is internal
 design history.
 
 | Directory | What's in it |

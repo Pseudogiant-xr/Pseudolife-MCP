@@ -17,7 +17,9 @@ found there in the Rust code under `rust/` instead.
 ## Dev setup
 
 Python 3.10+ and a Postgres with pgvector (the bundled compose stack provides
-one). The daemon and tests are CPU-only by contract — no CUDA needed.
+one). The daemon and tests are CPU-only by contract — no CUDA needed. Work
+under `rust/` needs the toolchain in `rust/rust-toolchain.toml`; see
+[rust/DEV.md](rust/DEV.md).
 
 ```bash
 python -m venv .venv
@@ -217,15 +219,12 @@ changes no Python, so CI skips the three Python suite lanes (`test`,
 instead (the tracked-tree and release-doc guards); the Rust workflow is
 that PR's gate. The master push of a Rust-only batch skips them too, and
 the next nightly run, on master's tip, runs the full suite. The Rust daemon under `rust/` is the
-default Docker engine for a release that publishes its image: a new install
-runs it, and a release-mode `pseudolife-mcp update` moves every Docker host
-to it and refuses `--engine python`, because the Python daemon is retired (see
+only daemon: a release publishes only its image, a new install runs it, and
+release-mode `pseudolife-mcp update` moves every Docker host to it and
+refuses `--engine python`, because the Python daemon is retired (see
 [docs/guide/install-and-move.md](docs/guide/install-and-move.md)). In
 checkout mode `pseudolife-mcp update --engine rust --checkout <repo>`
-selects it, and `--shadow` runs it read-only beside the Python daemon
-(checkout mode only; see
-[docs/dev/run-rust-beside-python.md](docs/dev/run-rust-beside-python.md)).
-[rust/README.md](rust/README.md) has the rest.
+selects it. [rust/README.md](rust/README.md) has the rest.
 
 A docs-only change can skip the full run locally. That means Markdown
 outside the code directories (`rust/`, `evals/`, `pseudolife_memory/`,

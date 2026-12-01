@@ -6,6 +6,12 @@ component, the typed edges between them, and the six end-to-end flows
 and is distinct from — the Cortex Console's Graph view, which visualizes the
 *memory bank's* knowledge graph; this atlas describes the *codebase*.
 
+> **Out of date since the Python retirement (1 December 2026).** Most cards
+> still map files in the frozen Python package `pseudolife_memory/`, which
+> no longer runs: the daemon and client that ship are the Rust ones under
+> `rust/`. Read a card's behaviour as a description of the system, and find
+> the code under `rust/`; re-mapping the cards to `rust/` is separate work.
+
 - **`atlas.json`** — the canonical data: `meta`, `groups`, `nodes`, `edges`,
   `flows`. Machine-readable; agents can consume it directly.
 - **`atlas.html`** — a dependency-free viewer (pan/zoom SVG, inspector,
@@ -30,10 +36,11 @@ to the committed atlas.
 
 - every node `path` must exist (globs, URLs, and parenthesized annotations
   are descriptive and skipped);
-- `meta.version` must equal the `pyproject.toml` version and `meta.schema`
-  must equal `SCHEMA_META_VERSION` — version cuts and schema bumps must
-  re-verify the map and update `meta` (including `verified`) in the same
-  change;
+- `meta.version` must equal the release version (`rust/shim/Cargo.toml`,
+  read by `rust/ci/release_version.py`) and `meta.schema` must equal
+  `schema_version` in `rust/daemon/src/storage/schema_plan.json` — version
+  cuts and schema bumps must re-verify the map and update `meta` (including
+  `verified`) in the same change;
 - edges and flow sequences must reference nodes/edges that exist.
 
 When the guard goes red, fix the map, not the test: update the affected

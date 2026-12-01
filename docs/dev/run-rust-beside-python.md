@@ -1,5 +1,10 @@
 # Run the Rust daemon beside Python
 
+> **Legacy hosts only.** This applies only to a host whose writer is still
+> the retired Python daemon. No current master or release build produces
+> that writer, so `--shadow` has nothing to run beside on a current install;
+> the flag is to be removed in a later release.
+
 The checkout updater can start a read-only Rust companion while Python keeps
 serving the bank. This is an opt-in test: it does not select Rust as the default
 engine, replace Python, install clients or publish an image.

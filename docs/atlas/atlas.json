@@ -1,6 +1,7 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
+  "note": "Out of date since the Python retirement (1 December 2026): most cards still map files in the frozen Python package pseudolife_memory/, which no longer runs; the shipped daemon and client are the Rust ones under rust/. Re-mapping the cards is separate work.",
   "version": "0.27.0",
   "schema": 59,
   "verified": "2026-12-01"
