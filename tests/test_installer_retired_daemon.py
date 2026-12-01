@@ -1,11 +1,11 @@
 """The native installers no longer start the retired Python daemon.
 
-Maintainer ruling, 1 December 2026: a host whose Python daemon runs (it
-answers /health with status ok and its version, which the engine switch
-after the install reads) keeps it as it is and is moved to the Rust daemon
-by that switch; a host whose Python daemon does not run, and a bank volume no
-daemon runs, are refused (exit 1) after preflight and before anything on the
-host changes. Each case runs the installers' own blocks with the native
+Maintainer rulings, 1 December 2026: a host whose Python daemon runs is
+refused, naming pseudolife-mcp update to move it first (N12, option A); a host
+whose Python daemon does not run, and a bank volume no daemon runs, are
+refused too; each after preflight and before anything on the host changes,
+with exit 1. A bank volume this installer labelled is its own unfinished
+first install, which a rerun finishes. Each case runs the installers' own blocks with the native
 helper, ``docker`` and the health probe stubbed, so no real host is asked
 anything.
 """
@@ -21,6 +21,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SH = "install-native.sh"
 PS = "install-native.ps1"
+RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with "
+           "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; "
+           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
 STOPPED = ("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it "
            "to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then "
            "rerun the installer. Nothing was changed.")
@@ -143,11 +146,12 @@ def _retired(shell: str, tmp_path: Path, **kwargs) -> subprocess.CompletedProces
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-def test_a_running_python_daemon_is_kept_for_the_switch(tmp_path, shell):
+def test_a_running_python_daemon_is_refused_naming_the_update_that_moves_it(tmp_path, shell):
     result = _retired(shell, tmp_path, detect="python", health=HEALTHY, volumes=BANK)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "PASSED" in result.stdout
-    assert result.stderr == ""
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PASSED" not in result.stdout
+    assert result.stderr.strip().splitlines() == [RUNNING]
+    assert not [c for c in _calls(tmp_path) if c.startswith("docker|")]
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -155,8 +159,8 @@ def test_a_running_python_daemon_is_kept_for_the_switch(tmp_path, shell):
                                     '{"status": "ok", "version": ""}'],
                          ids=["no-answer", "not-ok", "no-version", "empty-version"])
 def test_a_python_daemon_that_does_not_run_is_refused_before_anything_changes(tmp_path, shell, health):
-    # The engine switch reads the running daemon's /health version: without
-    # an ok answer that names it, the move cannot run, so nothing starts.
+    # Without an ok /health answer that names its version, the daemon is not
+    # running: it has to be started before update can move it.
     result = _retired(shell, tmp_path, detect="python", health=health, volumes=BANK)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
@@ -246,7 +250,7 @@ def test_the_check_follows_preflight_and_precedes_every_host_change(script, pref
 
 @needs_bash
 @pytest.mark.parametrize("installed, bank, expected", [
-    ("none", "1", None), ("none", "", "rust|"), ("python", "1", "python|rust"), ("rust", "1", "rust|"),
+    ("none", "1", None), ("none", "", "rust"), ("python", "1", "python"), ("rust", "1", "rust"),
 ])
 def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed, bank, expected):
     stage = _between(SH, "# ── 4b. daemon engine", "# ── 4c. create volumes", inclusive=False)
@@ -257,12 +261,12 @@ def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
         f"ENGINE=''\nRUST_BEARER=1\nTRANSPORT=shim\nPSEUDOLIFE_MCP_TOKEN=fixture\nBANK_EXISTED='{bank}'\nbank_vol={BANK}",
         "get_env() { :; }",
         stage,
-        'echo "RESULT:$COMPOSE_ENGINE|$SWITCH_ENGINE"',
+        'echo "RESULT:$COMPOSE_ENGINE"',
     ])
     result = _run_sh(tmp_path, body)
-    if expected is None:
+    if expected in (None, "python"):
         assert result.returncode == 1, result.stdout + result.stderr
-        assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
+        assert result.stderr.strip().splitlines() == [bank_refusal(BANK) if expected is None else RUNNING]
         assert "RESULT:" not in result.stdout
     else:
         assert result.returncode == 0, result.stdout + result.stderr
@@ -271,7 +275,7 @@ def test_sh_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
 
 @needs_pwsh
 @pytest.mark.parametrize("installed, bank, expected", [
-    ("none", True, None), ("none", False, "rust|"), ("python", True, "python|rust"), ("rust", True, "rust|"),
+    ("none", True, None), ("none", False, "rust"), ("python", True, "python"), ("rust", True, "rust"),
 ])
 def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed, bank, expected):
     stage = _between(PS, "# -- 4b. daemon engine", "# -- 4c. create volumes", inclusive=False)
@@ -285,12 +289,12 @@ def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
         f"$bankExisted = ${str(bank).lower()}\n$bankVol = '{BANK}'",
         "function Get-EnvValue($name) { return $null }",
         stage.replace(definition, ""),
-        'Write-Output "RESULT:$composeEngine|$switchEngine"',
+        'Write-Output "RESULT:$composeEngine"',
     ])
     result = _run_ps(tmp_path, body)
-    if expected is None:
+    if expected in (None, "python"):
         assert result.returncode == 1, result.stdout + result.stderr
-        assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
+        assert result.stderr.strip().splitlines() == [bank_refusal(BANK) if expected is None else RUNNING]
         assert "RESULT:" not in result.stdout
     else:
         assert result.returncode == 0, result.stdout + result.stderr
@@ -298,62 +302,6 @@ def test_ps_the_engine_stage_refuses_a_bank_without_a_daemon(tmp_path, installed
 
 
 # -- stage 7 and the success record ----------------------------------------------
-
-@needs_bash
-@pytest.mark.parametrize("engine", ["python", "rust"])
-def test_sh_a_kept_python_daemon_is_neither_recreated_nor_recorded(tmp_path, engine):
-    stage7 = _between(SH, "# ── 7. bring the stack up", "# ── 8b. Claude Code plugin", inclusive=False)
-    record = _between(SH, "# >>> record successful deployment >>>", "# <<< record successful deployment <<<")
-    body = "\n".join([
-        f"COMPOSE_ENGINE={engine}\nengine_files=()\ncompose_file=/f/c.yml\noverride_file=/f/o.yml",
-        "NATIVE_HOST_CHANGING=''",
-        # It reads what is piped to it, as the real step does (else the
-        # writer can die of SIGPIPE under pipefail).
-        'installer_state() { [ -t 0 ] || cat >/dev/null; printf "state|%s\\n" "$1" >>"$CALLS"; echo "{}"; }',
-        'native_helper() { case "$1" in json-field) echo unchanged ;; esac; }',
-        stage7,
-        record,
-        'echo "PLAN=$compose_plan"',
-    ])
-    result = _run_sh(tmp_path, body)
-    assert result.returncode == 0, result.stdout + result.stderr
-    calls = _calls(tmp_path)
-    if engine == "python":
-        assert ("==> Daemon left as it is: the retired Python daemon runs until the switch to the Rust daemon "
-                "after the install.") in result.stdout.splitlines()
-        assert calls == [], calls
-        assert "PLAN=unchanged" in result.stdout
-    else:
-        assert "Daemon left as it is" not in result.stdout
-        assert calls == ["state|plan", "state|started", "state|record"], calls
-
-
-@needs_pwsh
-@pytest.mark.parametrize("engine", ["python", "rust"])
-def test_ps_a_kept_python_daemon_is_neither_recreated_nor_recorded(tmp_path, engine):
-    stage7 = _between(PS, "# -- 7. bring the stack up", "# -- 8b. Claude Code plugin", inclusive=False)
-    record = _between(PS, "# >>> record successful deployment >>>", "# <<< record successful deployment <<<")
-    body = "\n".join([
-        f"$composeEngine = '{engine}'\n$engineFiles = @()\n$composeFile = '/f/c.yml'\n$overrideFile = '/f/o.yml'",
-        "$resolvedInstructionChoices = @{}\n$resolvedGenericTarget = $null",
-        "function Invoke-InstallerState { Add-Content -LiteralPath $env:CALLS -Value ('state|' + $args[0]);"
-        " return '{\"action\": \"unchanged\"}' }",
-        stage7,
-        record,
-        'Write-Output "PLAN=$composePlan"',
-    ])
-    result = _run_ps(tmp_path, body)
-    assert result.returncode == 0, result.stdout + result.stderr
-    calls = _calls(tmp_path)
-    if engine == "python":
-        assert ("==> Daemon left as it is: the retired Python daemon runs until the switch to the Rust daemon "
-                "after the install.") in result.stdout.splitlines()
-        assert calls == [], calls
-        assert "PLAN=unchanged" in result.stdout
-    else:
-        assert "Daemon left as it is" not in result.stdout
-        assert calls == ["state|plan", "state|started", "state|record"], calls
-
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
 @pytest.mark.parametrize("case", ["stopped", "bank"])
@@ -381,3 +329,13 @@ def test_a_refusal_after_the_download_says_the_download_is_kept(tmp_path, shell,
     assert line == expected.replace(
         "Nothing was changed.",
         f"Nothing else was changed: the download in {shown} is kept for a rerun (delete it to free the space)."), line
+
+
+@pytest.mark.parametrize("script", [SH, PS])
+def test_no_installer_path_keeps_or_switches_a_python_daemon(script):
+    # The straight-to-switch path of the first N12 ruling is gone (option A):
+    # no stage keeps a Python daemon, and no step switches engines.
+    text = _text(script)
+    for gone in ("# >>> engine switch >>>", "# >>> keep the retired daemon >>>", "SWITCH_ENGINE", "switchEngine",
+                 "update --engine", "'--engine', $switch"):
+        assert gone not in text, gone

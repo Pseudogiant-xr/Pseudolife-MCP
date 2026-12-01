@@ -1,10 +1,9 @@
 """Docker-tier engine selection in the native installers (ops/install-native.*).
 
 The daemon engine stage (4b), the bearer refusals of stages 4b and 5b, the
-engine record after health, stage 7's engine overlays and the engine switch
-after the install. The retired Python daemon's own blocks (a bank no daemon
-runs, a stopped Python daemon, stage 7 keeping a running one) are
-tests/test_installer_retired_daemon.py's. Each stage runs sliced, with the
+engine record after health and stage 7's engine overlays. The retired Python
+daemon's own block (a Python daemon, running or stopped, and a bank no daemon
+runs, all refused) is tests/test_installer_retired_daemon.py's. Each stage runs sliced, with the
 engine step stubbed or (where a test says so) answered by the built native
 client against a fixture docker; the native step itself is tested in
 rust/shim (engine.rs, tests/cli_installer_contract.rs).
@@ -27,17 +26,17 @@ ENGINE_LABEL = "org.pseudolife.engine"
 ACTIVATION_LABEL = "org.pseudolife.activation"
 RELEASE_LABEL = "org.pseudolife.release"
 CHECKOUT_LABEL = "org.pseudolife.checkout"
-MOVE_NEEDS_TOKEN = "moves to the Rust daemon after the install, and that move needs the token too"
+RUNNING = ("This host's daemon is the retired Python daemon. Move it to the Rust daemon first with "
+           "PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; "
+           "on Windows $env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed.")
 
 
 # A bank volume with no daemon (installed none) is refused before the bearer
 # check: test_installer_retired_daemon.py's engine stage tests.
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 @pytest.mark.parametrize("flag,installed,bank", [("", "none", False), ("", "rust-unaccepted", False),
-                                                 ("rust", "none", False), ("", "rust", False),
-                                                 ("", "python", True)],
-                         ids=["default", "unfinished-rust", "explicit-rust", "rust-installed",
-                              "python-installed"])
+                                                 ("rust", "none", False), ("", "rust", False)],
+                         ids=["default", "unfinished-rust", "explicit-rust", "rust-installed"])
 @pytest.mark.parametrize("transport", ["shim", "http"], ids=["no-token", "http-without-token"])
 def test_a_bearer_the_install_cannot_mint_is_decided_before_anything_is_pulled(tmp_path, script, flag,
                                                                                installed, bank, transport):
@@ -46,9 +45,9 @@ def test_a_bearer_the_install_cannot_mint_is_decided_before_anything_is_pulled(t
     # leaves the bearer flag empty for both) gets none from stage 5b. Stage 4b
     # knows that before its prepare pulls the image and fills the models
     # volume. The Python daemon is retired (maintainer, 27 November 2026), so
-    # no path falls back to it: a new install and a host still on Python
-    # (which moves to Rust after the install) both refuse here, and neither
-    # names a Python way out.
+    # no path falls back to it, and no refusal names a Python way out. (A
+    # host still on Python is refused before this: the engine stage test
+    # below and test_installer_retired_daemon.py.)
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 4b. daemon engine", "# -- 4c. create volumes")
         definition = stage[stage.index("function Invoke-EngineHelper"):stage.index("$installedEngine =")]
@@ -85,8 +84,7 @@ def test_a_bearer_the_install_cannot_mint_is_decided_before_anything_is_pulled(t
     assert "cannot mint one" in output and "Nothing was pulled or started" in output
     assert "--engine python" not in output and "-Engine python" not in output, output
     assert "no bearer token for the default Rust daemon" not in output, output
-    # A host that moves after the install is told the move needs the token too.
-    assert (MOVE_NEEDS_TOKEN in output) == (installed == "python"), output
+    assert "after the install" not in output, output
     # The cause is the flag this install was given, never missing pip tooling
     # (#1609): the native client needs no pipx or pip.
     assert ("-NoToken" if script.endswith(".ps1") else "--no-token") in output, output
@@ -99,23 +97,19 @@ def test_a_bearer_the_install_cannot_mint_is_decided_before_anything_is_pulled(t
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("token_state,compose,switch,expected", [
-    ("minted", "rust", "", "rust"), ("present", "rust", "", "rust"), ("opted-out", "rust", "", "refused"),
-    ("failed", "rust", "", "refused"), ("http", "rust", "", "refused"),
-    ("minted", "python", "rust", "python"), ("failed", "python", "rust", "refused"),
+@pytest.mark.parametrize("token_state,expected", [
+    ("minted", "rust"), ("present", "rust"), ("opted-out", "refused"), ("failed", "refused"), ("http", "refused"),
 ])
-def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script, token_state, compose, switch,
-                                                                expected):
+def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script, token_state, expected):
     # Codex P1 (round 3): stage 4b predicted a bearer that stage 5b never
     # minted (a mint that fails), so the engine follows the token state stage
     # 5b recorded. No default falls back to Python any more: without a bearer
-    # a Rust install, or the move of a Python host after the install, refuses.
-    stage = (_stage(script, "# >>> bearer refusal ways >>>", "# <<< bearer refusal ways <<<")
-             + _stage(script, "# >>> engine token >>>", "# <<< engine token <<<"))
+    # a Rust install refuses.
+    stage = _stage(script, "# >>> engine token >>>", "# <<< engine token <<<")
     if script.endswith(".ps1"):
         ps = _PowerShell(tmp_path)
         proc = ps.run("function Step($text) { Write-Output \"STEP: $text\" }\n"
-                      f"$composeEngine='{compose}'\n$switchEngine='{switch}'\n"
+                      "$composeEngine='rust'\n"
                       f"$engineFiles=@('C:\\fixture\\engine.yml')\n$tokenState='{token_state}'\n" + stage
                       + "Write-Output \"RESULT:$composeEngine|$($engineFiles -join ',')\"\n")
         output = _output(proc)
@@ -125,7 +119,7 @@ def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script
             pytest.skip("Bash unavailable")
         shell = _Shell(variants[0], tmp_path)
         proc = shell.run('step() { echo "STEP: $*"; }\n'
-                         f"COMPOSE_ENGINE={compose}\nSWITCH_ENGINE='{switch}'\n"
+                         "COMPOSE_ENGINE=rust\n"
                          f"engine_files=(/fixture/engine.yml)\nTOKEN_STATE='{token_state}'\n" + stage
                          + 'echo "RESULT:$COMPOSE_ENGINE|${engine_files[*]-}"\n')
         output = proc.stdout + proc.stderr
@@ -134,101 +128,12 @@ def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script
         assert proc.returncode == 2, output
         assert "needs its bearer token" in output and "Nothing was started" in output
         assert "--engine python" not in output and "-Engine python" not in output, output
-        assert (MOVE_NEEDS_TOKEN in output) == (switch == "rust"), output
+        assert "after the install" not in output, output
         return
     assert proc.returncode == 0, output
     result = next(line for line in output.splitlines() if line.startswith("RESULT:"))
     engine, files = result[len("RESULT:"):].split("|")
     assert engine == expected and files
-
-
-@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("installed,bank", [("python", True), ("rust", True)],
-                         ids=["python-installed", "rust-installed"])
-@pytest.mark.parametrize("token", ["set", "none"])
-def test_a_host_still_on_python_moves_to_rust_after_the_install(tmp_path, script, installed, bank, token):
-    # The Python daemon is retired: a host whose Python daemon runs is kept as
-    # it is and moved to Rust after the install through pseudolife-mcp update
-    # (which checks the bank first); an accepted Rust host stays. Without a
-    # bearer to come the move is refused before anything is pulled, and the
-    # refusal says the move needs it. (A bank no daemon runs is refused before
-    # this: test_installer_retired_daemon.py.)
-    ps = script.endswith(".ps1")
-    to_come = token == "set"
-    if ps:
-        stage = _stage(script, "# -- 4b. daemon engine", "# -- 4c. create volumes")
-        definition = stage[stage.index("function Invoke-EngineHelper"):stage.index("$installedEngine =")]
-        stage = stage.replace(definition, "")
-        shell = _PowerShell(tmp_path)
-        stub = ("function Invoke-EngineHelper {\n"
-                f"    Add-Content -LiteralPath '{shell.calls}' -Value ('helper|' + (@($args) -join ' '))\n"
-                "    $global:LASTEXITCODE = 0\n"
-                f"    if ($args[0] -eq 'detect') {{ return '{installed}' }}\n"
-                "    if ($args[0] -eq 'prepare') { return 'C:\\fixture\\engine.yml' }\n}\n"
-                "function Get-EnvValue($name) { return $null }\n")
-        proc = shell.run(f"$ClientOnly=$false\n$Engine=''\n$rustBearer=${str(to_come).lower()}\n"
-                         "$Transport='shim'\n"
-                         "$env:PSEUDOLIFE_MCP_TOKEN=$null\n$env:PSEUDOLIFE_MCP_TOKENS=$null\n"
-                         f"$bankExisted=${str(bank).lower()}\n" + stub + stage
-                         + "Write-Output \"RESULT:$composeEngine|$switchEngine\"\n")
-        output = _output(proc)
-    else:
-        variants = _bash_variants()
-        if not variants:
-            pytest.skip("Bash unavailable")
-        stage = _stage(script, "# ── 4b. daemon engine", "# ── 4c. create volumes")
-        definition = next(line for line in stage.splitlines() if line.startswith("engine_helper()"))
-        stage = stage.replace(definition, "")
-        shell = _Shell(variants[0], tmp_path)
-        stub = ('engine_helper() { printf "helper|%s\\n" "$*" >>"$CALL_LOG"; '
-                f'case "$1" in detect) echo {installed} ;; prepare) echo /fixture/engine.yml ;; esac; }}\n'
-                'step() { echo "STEP: $*"; }\nget_env() { :; }\n')
-        proc = shell.run(f"CLIENT_ONLY=''\nENGINE=''\nRUST_BEARER='{'1' if to_come else ''}'\n"
-                         f"TRANSPORT={'shim' if to_come else 'http'}\nBANK_EXISTED='{'1' if bank else ''}'\n"
-                         "unset PSEUDOLIFE_MCP_TOKEN PSEUDOLIFE_MCP_TOKENS\n" + stub + stage
-                         + 'echo "RESULT:$COMPOSE_ENGINE|$SWITCH_ENGINE"\n')
-        output = proc.stdout + proc.stderr
-    moves = installed != "rust"
-    if to_come:
-        assert proc.returncode == 0, output
-        assert (f"RESULT:{'python|rust' if moves else 'rust|'}" in output), output
-        assert ("switching to rust after the install" in output) == moves, output
-        return
-    assert proc.returncode == 2, output
-    assert "needs its bearer token" in output and "Nothing was pulled or started" in output, output
-    assert "--engine python" not in output and "-Engine python" not in output, output
-    assert (MOVE_NEEDS_TOKEN in output) == moves, output
-    assert [call for call in shell.logged() if "prepare" in call] == []
-
-
-@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("switch", ["rust", ""])
-@pytest.mark.parametrize("token_state", ["http", "failed"])
-def test_stage_5b_tells_a_python_host_the_move_needs_the_token(tmp_path, script, switch, token_state):
-    ways = ("# >>> bearer refusal ways >>>", "# <<< bearer refusal ways <<<")
-    stage = _stage(script, *ways) + _stage(script, "# >>> engine token >>>", "# <<< engine token <<<")
-    compose = "python" if switch else "rust"
-    if script.endswith(".ps1"):
-        ps = _PowerShell(tmp_path)
-        proc = ps.run("function Step($text) { Write-Output \"STEP: $text\" }\n"
-                      f"$switchEngine='{switch}'\n$composeEngine='{compose}'\n"
-                      f"$engineFiles=@('C:\\fixture\\engine.yml')\n$tokenState='{token_state}'\n" + stage
-                      + "Write-Output \"RESULT:$composeEngine\"\n")
-        output = _output(proc)
-    else:
-        variants = _bash_variants()
-        if not variants:
-            pytest.skip("Bash unavailable")
-        shell = _Shell(variants[0], tmp_path)
-        proc = shell.run('step() { echo "STEP: $*"; }\n'
-                         f"SWITCH_ENGINE='{switch}'\nCOMPOSE_ENGINE={compose}\n"
-                         f"engine_files=(/fixture/engine.yml)\nTOKEN_STATE='{token_state}'\n" + stage
-                         + 'echo "RESULT:$COMPOSE_ENGINE"\n')
-        output = proc.stdout + proc.stderr
-    assert proc.returncode == 2, output
-    assert "needs its bearer token" in output and "Nothing was started" in output, output
-    assert "--engine python" not in output and "-Engine python" not in output, output
-    assert (MOVE_NEEDS_TOKEN in output) == (switch == "rust"), output
 
 
 def _checkout_release():
@@ -449,17 +354,24 @@ def test_a_refused_engine_record_stops_the_install(tmp_path, script):
 # explicit --engine rust, a checkout-mode Rust daemon, this checkout's own
 # unfinished Rust install, and what each step line says.
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("installed,flag,bank,compose_engine,switch", [
-    ("none", "rust", "", "rust", ""),
-    ("python", "rust", "1", "python", "rust"),
-    ("rust", "rust", "1", "rust", ""),
-    ("rust-checkout", "", "1", "rust-checkout", ""),
-    ("rust-unaccepted", "", "1", "rust", ""),
+@pytest.mark.parametrize("installed,flag,bank,compose_engine", [
+    ("none", "rust", "", "rust"),
+    ("python", "rust", "1", None),
+    ("python", "", "", None),
+    ("rust", "rust", "1", "rust"),
+    ("rust-checkout", "", "1", "rust-checkout"),
+    ("rust-unaccepted", "", "1", "rust"),
 ])
-def test_engine_stage_keeps_the_installed_engine_and_defers_a_switch(tmp_path, script, installed, flag, bank,
-                                                                     compose_engine, switch):
+def test_engine_stage_keeps_the_installed_engine_and_refuses_python(tmp_path, script, installed, flag, bank,
+                                                                    compose_engine):
+    # A host still on the retired Python daemon is refused here too (the
+    # retired daemon block refuses it first; maintainer ruling N12, option A),
+    # whatever --engine says, before anything is prepared.
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 4b. daemon engine", "# -- 4c. create volumes")
+        # The refusal the retired daemon block defines.
+        retired = _stage(script, "# >>> retired daemon >>>", "# <<< retired daemon <<<")
+        stage = retired[:retired.index("if (-not $ClientOnly)")] + stage
         definition = stage[stage.index("function Invoke-EngineHelper"):stage.index("$installedEngine =")]
         ps = _PowerShell(tmp_path)
         stub = ("function Invoke-EngineHelper {\n"
@@ -471,13 +383,15 @@ def test_engine_stage_keeps_the_installed_engine_and_defers_a_switch(tmp_path, s
                       "$env:PSEUDOLIFE_MCP_TOKEN='fixture-bearer'\n"
                       f"$bankExisted=${'true' if bank else 'false'}\n" + stub
                       + stage.replace(definition, "")
-                      + "Write-Output \"RESULT:$composeEngine|$switchEngine|$($engineFiles -join ',')\"\n")
+                      + "Write-Output \"RESULT:$composeEngine|$($engineFiles -join ',')\"\n")
         calls, output = ps.logged(), _output(proc)
     else:
         variants = _bash_variants()
         if not variants:
             pytest.skip("Bash unavailable")
         stage = _stage(script, "# ── 4b. daemon engine", "# ── 4c. create volumes")
+        retired = _stage(script, "# >>> retired daemon >>>", "# <<< retired daemon <<<")
+        stage = retired[:retired.index('if [ -z "$CLIENT_ONLY" ]')] + stage
         definition = next(line for line in stage.splitlines() if line.startswith("engine_helper()"))
         shell = _Shell(variants[0], tmp_path)
         stub = ('engine_helper() { printf "helper|%s\\n" "$*" >>"$CALL_LOG"; '
@@ -485,21 +399,24 @@ def test_engine_stage_keeps_the_installed_engine_and_defers_a_switch(tmp_path, s
         proc = shell.run(f"CLIENT_ONLY=''\nENGINE='{flag}'\nRUST_BEARER=1\nBANK_EXISTED='{bank}'\n"
                          "PSEUDOLIFE_MCP_TOKEN=fixture-bearer\n" + stub
                          + stage.replace(definition, "")
-                         + 'echo "RESULT:$COMPOSE_ENGINE|$SWITCH_ENGINE|${engine_files[*]-}"\n')
+                         + 'echo "RESULT:$COMPOSE_ENGINE|${engine_files[*]-}"\n')
         calls, output = shell.logged(), proc.stdout + proc.stderr
+    if compose_engine is None:
+        assert proc.returncode == 1, output
+        assert RUNNING in output, output
+        assert "RESULT:" not in output
+        assert not [call for call in calls if call.startswith("helper|prepare")]
+        return
     assert proc.returncode == 0, output
     result = next(line for line in output.splitlines() if line.startswith("RESULT:"))
-    engine, switched, files = result[len("RESULT:"):].split("|")
-    assert (engine, switched) == (compose_engine, switch)
-    assert bool(files) == (compose_engine != "python")
+    engine, files = result[len("RESULT:"):].split("|")
+    assert engine == compose_engine and files
     # The engine prepared is the one composed, with the checkout it runs from.
     [prepare] = [call for call in calls if call.startswith("helper|prepare")]
     assert prepare.split("--engine ", 1)[1].split()[0] == compose_engine, prepare
     assert "--repo " in prepare and "--default" not in prepare, prepare
     shown = compose_engine.removesuffix("-checkout")
-    if switch:
-        assert f"Daemon engine: {shown} for now; switching to {switch} after the install" in output, output
-    elif installed in ("none", "rust-unaccepted"):
+    if installed in ("none", "rust-unaccepted"):
         assert f"Daemon engine: {shown}" in output and "unchanged" not in output, output
     else:
         assert f"Daemon engine unchanged: {shown}" in output, output
@@ -648,51 +565,6 @@ def test_the_container_probe_uses_what_the_daemon_image_has(tmp_path, script, en
     [probe] = [call for call in calls if call.startswith("docker|exec")]
     assert (" curl " in probe) == (engine == "rust"), output
     assert (" python " in probe) == (engine == "python"), output
-
-
-@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("version", ["0.22.1", ""])
-def test_the_delegated_switch_runs_update_with_stdin_closed(tmp_path, script, version):
-    stage = _stage(script, "# >>> engine switch >>>", "# <<< engine switch <<<")
-    if script.endswith(".ps1"):
-        ps = _PowerShell(tmp_path)
-        # A native program, as the real client is: `$null |` closes its stdin.
-        fake_script = tmp_path / "fake_shim.py"
-        fake_script.write_text("import sys\nread = sys.stdin.read()\n"
-                               f"open({str(ps.calls)!r}, 'a').write('shim|' + ' '.join(sys.argv[1:]) + '|stdin=' + str(len(read)) + chr(10))\n")
-        if os.name == "nt":
-            fake = tmp_path / "fake_shim.cmd"
-            fake.write_text(f'@"{sys.executable}" "{fake_script}" %*\r\n')
-        else:
-            fake = tmp_path / "fake_shim"
-            fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_script}" "$@"\n')
-            fake.chmod(0o755)
-        proc = ps.run(f"$switchEngine='rust'\n$installedEngine='python'\n"
-                      f"function Install-ShimOnce {{ $true }}\n$script:shimInstallPath='{fake}'\n"
-                      f"function global:Invoke-RestMethod {{ @{{ version = '{version}' }} }}\n" + stage,
-                      stdin_text="y\n")
-        calls, output = ps.logged(), _output(proc)
-    else:
-        variants = _bash_variants()
-        if not variants:
-            pytest.skip("Bash unavailable")
-        shell = _Shell(variants[0], tmp_path)
-        fake = tmp_path / "fake_shim.sh"
-        fake.write_text('#!/bin/sh\nread -r answer || answer=EOF\nprintf "shim|%s|stdin=%s\\n" "$*" "$answer" >>"$CALL_LOG"\n')
-        fake.chmod(0o755)
-        proc = shell.run(f"SWITCH_ENGINE=rust\nINSTALLED_ENGINE=python\nrepo=/fixture/repo\n"
-                         f"SHIM_OK=1\nSHIM_PATH='{shell.path(fake)}'\nensure_shim() {{ :; }}\n"
-                         f"export FAKE_HEALTH='{{\"status\":\"ok\",\"version\":\"{version}\"}}'\n" + stage)
-        calls, output = shell.logged(), proc.stdout + proc.stderr
-    if not version:
-        # Without a version, update would move to the newest release instead.
-        assert proc.returncode == 1, output
-        assert "could not be read" in output and not [c for c in calls if c.startswith("shim|")]
-        return
-    assert proc.returncode == 0, output
-    [call] = [c for c in calls if c.startswith("shim|")]
-    assert "update --engine rust --daemon-only --tag 0.22.1" in call
-    assert call.endswith("stdin=EOF") or call.endswith("stdin=0"), call
 
 
 @pytest.mark.parametrize("script,call", [("install-native.sh", 'engine_helper detect --repo "$repo"'),

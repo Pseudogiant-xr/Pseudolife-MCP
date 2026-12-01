@@ -1785,12 +1785,11 @@ else
 fi
 
 # >>> retired daemon >>>
-# The installer no longer starts the retired Python daemon (maintainer
-# ruling, 1 December 2026). A host it serves is moved to the Rust daemon
-# after the install (the engine switch) only while it runs and answers
-# /health with its version, which that switch reads; a stopped one, and a
-# bank no daemon runs, are refused here, after preflight and before
-# anything on the host changes.
+# The installer no longer starts or moves the retired Python daemon
+# (maintainer rulings, 1 December 2026): a host it serves, running or
+# stopped, and a bank no daemon runs, are refused here, after preflight and
+# before anything on the host changes. pseudolife-mcp update moves a
+# running Python daemon to the Rust daemon.
 # A bank volume this installer created (stage 4c labels it) belongs to an
 # install that stopped before its daemon first ran: a rerun finishes it.
 installer_made_volume() {  # $1 = volume; status 0 when it carries the installer's label
@@ -1802,6 +1801,9 @@ retired_left() {  # how a refusal here ends: the verified download stage 2 made 
     else
         printf 'Nothing was changed.'
     fi
+}
+retired_python_refusal() {  # a running Python daemon (approved text, 1 December 2026)
+    echo "This host's daemon is the retired Python daemon. Move it to the Rust daemon first with PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update (it backs up the bank, moves it and checks it; on Windows \$env:PSEUDOLIFE_SHIM_ENGINE = 'native' first), then rerun the installer. Nothing was changed." >&2
 }
 retired_bank_refusal() {  # $1 = the bank volume
     echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. $(retired_left)" >&2
@@ -1815,7 +1817,9 @@ if [ -z "$CLIENT_ONLY" ]; then
                     ! printf '%s' "$retired_health" | grep -q '"version"[[:space:]]*:[[:space:]]*"[^"]'; then
                 echo "This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. $(retired_left)" >&2
                 exit 1
-            fi ;;
+            fi
+            retired_python_refusal
+            exit 1 ;;
         none)
             retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1
             retired_bank="$(printf '%s\n' "$retired_volumes" | sed -n '1p')"
@@ -2044,17 +2048,6 @@ fi
 # <<< volumes <<<
 
 # ── 4b. daemon engine ──────────────────────────────────────────────────────
-# >>> bearer refusal ways >>>
-# How the bearer refusals (stage 4b and stage 5b) end. The Python daemon is
-# retired, so no refusal offers it; where a host still on Python moves to
-# Rust after the install, the refusal says that move needs the token too:
-# pseudolife-mcp update makes it and verifies the Rust daemon with it.
-engine_switch_way() {
-    switch_way=""
-    [ "${SWITCH_ENGINE:-}" = rust ] || return 0
-    switch_way=" This host moves to the Rust daemon after the install, and that move needs the token too."
-}
-# <<< bearer refusal ways <<<
 # >>> daemon engine >>>
 # The bearer stage 5b will have: one already set, or one it mints for the
 # shim transport. Rust is verified with an authenticated read.
@@ -2064,18 +2057,16 @@ rust_token_expected() {
     [ -n "$(get_env PSEUDOLIFE_MCP_TOKEN)$(get_env PSEUDOLIFE_MCP_TOKENS)" ] && return 0
     [ "$TRANSPORT" = shim ]
 }
-# The Python daemon is retired (maintainer, 27 November 2026): a new install
-# runs Rust, and a host whose Python daemon runs keeps it as it is (the
-# retired daemon block) and is moved to Rust after the install through
-# pseudolife-mcp update (backup, rollback tag, health gate), which checks its
-# schema and counters first. A bank no daemon runs is refused (the retired
-# daemon block, and here again). Without a bearer to come the install refuses.
+# The Python daemon is retired (maintainer, 27 November 2026): an install
+# runs Rust. A host still on Python, and a bank no daemon runs, are refused
+# (the retired daemon block, and here again); pseudolife-mcp update moves
+# them, checking the bank's schema and counters first. Without a bearer to
+# come the install refuses.
 # Rust pulls the release's image and provisions its models into their own
 # volume here, before any container starts, so a refusal starts nothing.
 engine_helper() { native_helper engine "$@"; }
 INSTALLED_ENGINE=""
 COMPOSE_ENGINE=""
-SWITCH_ENGINE=""
 engine_files=()
 if [ -z "$CLIENT_ONLY" ]; then
     INSTALLED_ENGINE="$(engine_helper detect --repo "$repo")" || exit 1
@@ -2087,22 +2078,19 @@ if [ -z "$CLIENT_ONLY" ]; then
             COMPOSE_ENGINE=rust ;;
         # This checkout's own unfinished Rust install: redo it.
         rust-unaccepted) COMPOSE_ENGINE=rust ;;
-        # A host whose retired Python daemon runs keeps it as it is (stage 7
-        # starts nothing) and moves after the install.
-        python) COMPOSE_ENGINE=python; SWITCH_ENGINE=rust ;;
+        # A host still on the retired Python daemon: refused, as above.
+        python) retired_python_refusal; exit 1 ;;
         *) COMPOSE_ENGINE="$INSTALLED_ENGINE" ;;
     esac
-    # Before anything is pulled: Rust now or after the install, with no
-    # bearer to come, refuses here.
-    if { [ "$COMPOSE_ENGINE" = rust ] || [ "$SWITCH_ENGINE" = rust ]; } && ! rust_token_expected; then
+    # Before anything is pulled: Rust with no bearer to come refuses here.
+    if [ "$COMPOSE_ENGINE" = rust ] && ! rust_token_expected; then
         # Another release's unfinished Rust container is refused by prepare
         # whatever the token, so its refusal comes first: no fix below passes it.
         # A client without the step (a usage error, exit 2) leaves it to prepare.
         if [ "$INSTALLED_ENGINE" = rust-unaccepted ]; then
             engine_helper foreign --repo "$repo" || { [ $? = 2 ] || exit 1; }
         fi
-        engine_switch_way
-        echo "The Rust daemon needs its bearer token, and this install cannot mint one (--no-token, or --transport http, whose registrations cannot carry a token file): rerun with --transport shim and without --no-token, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun without --no-token.$switch_way Nothing was pulled or started." >&2
+        echo "The Rust daemon needs its bearer token, and this install cannot mint one (--no-token, or --transport http, whose registrations cannot carry a token file): rerun with --transport shim and without --no-token, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun without --no-token. Nothing was pulled or started." >&2
         exit 2
     fi
     # An unavailable Rust image or models refuse here with the helper's own
@@ -2117,8 +2105,7 @@ if [ -z "$CLIENT_ONLY" ]; then
         echo "The native client's engine step prepared no Rust daemon overlay, so this install would start the retired Python daemon; rerun the installer (it refreshes the native client). Nothing was started." >&2
         exit 1
     fi
-    if [ -n "$SWITCH_ENGINE" ]; then step "Daemon engine: ${COMPOSE_ENGINE%-checkout} for now; switching to $SWITCH_ENGINE after the install"
-    elif [ "$INSTALLED_ENGINE" = none ] || [ "$INSTALLED_ENGINE" = rust-unaccepted ]; then step "Daemon engine: ${COMPOSE_ENGINE%-checkout}"
+    if [ "$INSTALLED_ENGINE" = none ] || [ "$INSTALLED_ENGINE" = rust-unaccepted ]; then step "Daemon engine: ${COMPOSE_ENGINE%-checkout}"
     else step "Daemon engine unchanged: ${COMPOSE_ENGINE%-checkout}"; fi
 fi
 # <<< daemon engine <<<
@@ -2268,10 +2255,8 @@ fi
 # The default Rust daemon is verified with an authenticated read, so it
 # follows the bearer this stage actually produced, not the one stage 4b
 # predicted (a mint can still fail).
-if { [ "${COMPOSE_ENGINE:-}" = rust ] || [ "${SWITCH_ENGINE:-}" = rust ]; } && [ "$TOKEN_STATE" != minted ] && [ "$TOKEN_STATE" != present ]; then
-    # As at stage 4b (the bearer refusal ways).
-    engine_switch_way
-    echo "The Rust daemon needs its bearer token, and this install has none ($TOKEN_STATE): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without --no-token and --transport http so the installer mints one.$switch_way Nothing was started; any Rust image and models already downloaded stay for the rerun." >&2
+if [ "${COMPOSE_ENGINE:-}" = rust ] && [ "$TOKEN_STATE" != minted ] && [ "$TOKEN_STATE" != present ]; then
+    echo "The Rust daemon needs its bearer token, and this install has none ($TOKEN_STATE): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without --no-token and --transport http so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun." >&2
     exit 2
 fi
 # <<< engine token <<<
@@ -2334,14 +2319,7 @@ fi
 # <<< sidecar override <<<
 
 # ── 7. bring the stack up ──────────────────────────────────────────────────
-# >>> keep the retired daemon >>>
-# The running retired Python daemon is never recreated or rebuilt: the engine
-# switch after the install moves it to Rust, recreating it then.
-if [ -z "$CLIENT_ONLY" ] && [ "${COMPOSE_ENGINE:-}" = python ]; then
-    step "Daemon left as it is: the retired Python daemon runs until the switch to the Rust daemon after the install."
-    compose_plan=unchanged
-elif [ -z "$CLIENT_ONLY" ]; then
-# <<< keep the retired daemon <<<
+if [ -z "$CLIENT_ONLY" ]; then
     compose=(-p pseudolife-mcp --env-file "$env_file" -f "$compose_file")
     [ -f "$override_file" ] && compose+=(-f "$override_file")
     # The engine overlays (stage 4b) follow, in the planner's checks too.
@@ -4432,9 +4410,7 @@ if [ "${BANK_LOCATION:-}" = shared ]; then show_shared_bank_notes; echo ""; fi
 if [ "${BANK_LOCATION:-}" = shared ]; then offer_shared_bank_expose; fi
 if [ -n "$SHIM_HELD" ]; then echo "WARNING: $SHIM_HELD" >&2; fi
 # >>> record successful deployment >>>
-# Not for a kept retired daemon: stage 7 verified no stack, and the switch
-# below recreates the daemon anyway.
-if [ -z "$CLIENT_ONLY" ] && [ "${COMPOSE_ENGINE:-}" != python ]; then
+if [ -z "$CLIENT_ONLY" ]; then
     record_args=(record --expected-stdin --repo "$repo" --env-file "$env_file" --override "$override_file")
     [ -z "${RESOLVED_INSTRUCTIONS_GEMINI:-}" ] || record_args+=(--instruction-gemini "$RESOLVED_INSTRUCTIONS_GEMINI")
     [ -z "${RESOLVED_INSTRUCTIONS_GENERIC:-}" ] || record_args+=(--instruction-generic "$RESOLVED_INSTRUCTIONS_GENERIC")
@@ -4443,32 +4419,6 @@ if [ -z "$CLIENT_ONLY" ] && [ "${COMPOSE_ENGINE:-}" != python ]; then
     printf '%s' "$compose_snapshot_json" | installer_state "${record_args[@]}" >/dev/null
 fi
 # <<< record successful deployment <<<
-# >>> engine switch >>>
-# After the record: the switch recreates the daemon, which the record checks.
-if [ -n "${SWITCH_ENGINE:-}" ]; then
-    switch_version="$( { curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null || true; } \
-        | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-    switch_args=(update --engine "$SWITCH_ENGINE" --daemon-only)
-    # (A checkout-mode Rust host never gets here: stage 4b refuses it.)
-    if [ -n "$switch_version" ]; then switch_args+=(--tag "$switch_version")
-    else
-        # Without --tag, update would move to the newest release instead.
-        echo "The installed daemon (still the retired Python daemon) was kept: its version could not be read from http://127.0.0.1:8765/health, so the switch to $SWITCH_ENGINE did not run. Run: pseudolife-mcp update --engine $SWITCH_ENGINE --daemon-only --tag <the daemon's version>" >&2
-        exit 1
-    fi
-    ensure_shim
-    if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
-        echo "The installed daemon (still the retired Python daemon) was kept; switching it to $SWITCH_ENGINE needs the pseudolife-mcp shim, which is unavailable (see above). Run: pseudolife-mcp ${switch_args[*]}" >&2
-        exit 1
-    fi
-    step "Switching the daemon to $SWITCH_ENGINE (backup, rollback tag and health gate)..."
-    # Stdin closed: update's own questions take their defaults, never hang.
-    if ! "$SHIM_PATH" "${switch_args[@]}" </dev/null; then
-        echo "The switch to $SWITCH_ENGINE failed, so this host still runs the retired Python daemon; its output above says what changed and how to roll back. Retry with: $SHIM_PATH ${switch_args[*]}" >&2
-        exit 1
-    fi
-fi
-# <<< engine switch <<<
 if [ -z "$CLIENT_ONLY" ]; then offer_maintainer_setup; fi
 if [ -z "$CLIENT_ONLY" ]; then open_console_signin; fi
 # >>> update line >>>
