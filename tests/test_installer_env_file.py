@@ -74,8 +74,8 @@ def test_install_rewrites_a_crlf_env_file_before_reading_volume_names(bash, tmp_
         assert _mode(env) == 0o600 and _mode(backup) == 0o600
     [note] = [line for line in proc.stdout.splitlines() if "LF line endings" in line]
     assert note.startswith("STEP: ") and backup.name in note
-    assert b"docker|volume create custom-bank\n" in _raw_calls(shell)
-    assert b"docker|volume create custom-state\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-bank\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-state\n" in _raw_calls(shell)
     assert b"\r" not in _raw_calls(shell)
 
 
@@ -90,7 +90,7 @@ def test_install_leaves_an_lf_env_file_alone(bash, tmp_path):
     assert env.stat().st_mtime_ns == before
     assert list(env.parent.glob(".env.crlf-*")) == []
     assert "LF line endings" not in proc.stdout
-    assert "docker|volume create custom-bank" in shell.logged()
+    assert "docker|volume create --label org.pseudolife.created-by=installer custom-bank" in shell.logged()
 
 
 @CRLF_VISIBLE
@@ -135,7 +135,7 @@ def test_a_value_read_from_a_crlf_env_file_carries_no_cr_even_unrewritten(bash, 
     env = _env_file(tmp_path, CRLF)
     proc = _install(shell, env, "volumes", "create volumes")
     assert proc.returncode == 0, proc.stderr
-    assert b"docker|volume create custom-bank\n" in _raw_calls(shell)
+    assert b"docker|volume create --label org.pseudolife.created-by=installer custom-bank\n" in _raw_calls(shell)
     assert b"\r" not in _raw_calls(shell)
 
 

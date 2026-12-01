@@ -47,7 +47,7 @@ def test_ps_volume_creation_consumes_resolved_names_and_stops_on_failure(tmp_pat
         + block + "\n'CONTINUED'\n")
     assert proc.returncode != 0
     assert "Could not create volume custom-bank" in _output(proc)
-    assert ps.logged() == ["docker|volume ls --format {{.Name}}", "docker|volume create custom-bank"]
+    assert ps.logged() == ["docker|volume ls --format {{.Name}}", "docker|volume create --label org.pseudolife.created-by=installer custom-bank"]
     assert "CONTINUED" not in _output(proc)
 
 

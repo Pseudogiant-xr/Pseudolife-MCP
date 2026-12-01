@@ -79,7 +79,7 @@ case "$1" in
             exit 0
         fi
         if [ -n "$STUB_REFUSE_TUNNEL_LATE" ]; then
-            echo "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself" >&2
+            printf '%s\n' "${STUB_LATE_TEXT:-runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself}" >&2
             exit 3
         fi
         mkdir -p "$(dirname "$PSEUDOLIFE_SHIM_LAUNCHER")"
@@ -902,3 +902,13 @@ def test_a_v0270_hand_made_note_is_relayed_without_its_python_route(tmp_path):
     assert "STAGED" in result.stdout
     assert "Disable it with: systemctl --user disable --now my-tunnel.service" in result.stderr
     assert "keep the Python client" not in result.stderr and "PSEUDOLIFE_SHIM_ENGINE" not in result.stderr
+
+
+@pytest.mark.skipif(WINDOWS, reason="the refusing stand-in is a shell script; on Windows the fixture is a real client")
+def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
+    body = 'if (Install-ShimOnce) { Write-Host "OK" } else { Write-Host "GONE ON" }'
+    result = _run("stub", tmp_path, body, extra_env={"STUB_REFUSE_TUNNEL_LATE": "1", "STUB_LATE_TEXT": V0270_REFUSAL})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
+    assert "pseudolife-tunnel-dot.service-owner" in result.stderr, result.stderr
+    assert "cannot be installed" in result.stderr

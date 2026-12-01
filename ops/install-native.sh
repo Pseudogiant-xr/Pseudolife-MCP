@@ -810,7 +810,17 @@ native_install() {
     native_changing_before="${NATIVE_HOST_CHANGING:-}"
     NATIVE_HOST_CHANGING=1
     native_install_status=0
-    native_install_out="$("$NATIVE_STAGED" runtime install --archive "$NATIVE_ARCHIVE" --sha256sums "$NATIVE_SUMS" --version "$NATIVE_VERSION")" || native_install_status=$?
+    # Its own messages are relayed after it ends, without a release up to
+    # 0.27.0's advice to stay on the Python client (as for its --check above).
+    native_install_err="$(mktemp "${TMPDIR:-/tmp}/pseudolife-native-err.XXXXXX" 2>/dev/null)" || native_install_err=""
+    if [ -n "$native_install_err" ]; then
+        native_install_out="$("$NATIVE_STAGED" runtime install --archive "$NATIVE_ARCHIVE" --sha256sums "$NATIVE_SUMS" --version "$NATIVE_VERSION" 2>"$native_install_err")" || native_install_status=$?
+        [ ! -s "$native_install_err" ] || sed -e 's/; to stay on it, rerun the installer [^.]*\././' \
+            -e 's/ (or keep the Python client: rerun the installer [^)]*)//' "$native_install_err" >&2
+        rm -f "$native_install_err"
+    else
+        native_install_out="$("$NATIVE_STAGED" runtime install --archive "$NATIVE_ARCHIVE" --sha256sums "$NATIVE_SUMS" --version "$NATIVE_VERSION")" || native_install_status=$?
+    fi
     if [ "$native_install_status" = 3 ]; then
         # runtime install refused before it changed anything (a tunnel
         # registered to start by itself runs this machine's Python client; its
@@ -1781,8 +1791,20 @@ fi
 # /health with its version, which that switch reads; a stopped one, and a
 # bank no daemon runs, are refused here, after preflight and before
 # anything on the host changes.
+# A bank volume this installer created (stage 4c labels it) belongs to an
+# install that stopped before its daemon first ran: a rerun finishes it.
+installer_made_volume() {  # $1 = volume; status 0 when it carries the installer's label
+    docker volume inspect --format '{{json .Labels}}' "$1" 2>/dev/null | grep -q '"org.pseudolife.created-by":"installer"'
+}
+retired_left() {  # how a refusal here ends: the verified download stage 2 made is kept, as native_refuse says
+    if [ -n "${native_dir:-}" ] && [ -d "$native_dir" ] && [ -n "$(ls -A "$native_dir" 2>/dev/null)" ]; then
+        printf 'Nothing else was changed: the download in %s is kept for a rerun (delete it to free the space).' "$native_dir"
+    else
+        printf 'Nothing was changed.'
+    fi
+}
 retired_bank_refusal() {  # $1 = the bank volume
-    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. Nothing was changed." >&2
+    echo "This host holds a bank (volume $1) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. $(retired_left)" >&2
 }
 if [ -z "$CLIENT_ONLY" ]; then
     retired_engine="$(native_helper engine detect --repo "$repo")" || exit 1
@@ -1791,13 +1813,14 @@ if [ -z "$CLIENT_ONLY" ]; then
             if ! retired_health="$(curl -fsS --max-time 3 http://127.0.0.1:8765/health 2>/dev/null)" ||
                     ! printf '%s' "$retired_health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' ||
                     ! printf '%s' "$retired_health" | grep -q '"version"[[:space:]]*:[[:space:]]*"[^"]'; then
-                echo "This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. Nothing was changed." >&2
+                echo "This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. $(retired_left)" >&2
                 exit 1
             fi ;;
         none)
             retired_volumes="$(native_helper volume-names --repo "$repo" --env-file "$env_file")" || exit 1
             retired_bank="$(printf '%s\n' "$retired_volumes" | sed -n '1p')"
-            if [ -n "$retired_bank" ] && docker volume ls --format '{{.Name}}' | grep -Fxq -- "$retired_bank"; then
+            if [ -n "$retired_bank" ] && docker volume ls --format '{{.Name}}' | grep -Fxq -- "$retired_bank" &&
+                    ! installer_made_volume "$retired_bank"; then
                 retired_bank_refusal "$retired_bank"
                 exit 1
             fi ;;
@@ -2060,7 +2083,7 @@ if [ -z "$CLIENT_ONLY" ]; then
         none)
             # An existing bank reaches Rust only through update, which checks
             # its schema and counters first, and that needs its daemon running.
-            if [ -n "${BANK_EXISTED:-}" ]; then retired_bank_refusal "$bank_vol"; exit 1; fi
+            if [ -n "${BANK_EXISTED:-}" ] && ! installer_made_volume "$bank_vol"; then retired_bank_refusal "$bank_vol"; exit 1; fi
             COMPOSE_ENGINE=rust ;;
         # This checkout's own unfinished Rust install: redo it.
         rust-unaccepted) COMPOSE_ENGINE=rust ;;
@@ -2106,7 +2129,7 @@ if [ -z "$CLIENT_ONLY" ]; then
     for volume in "$bank_vol" "$state_vol"; do
         if ! printf '%s\n' "$existing_volumes" | grep -Fxq -- "$volume"; then
             NATIVE_HOST_CHANGING=1
-            docker volume create "$volume" >/dev/null
+            docker volume create --label org.pseudolife.created-by=installer "$volume" >/dev/null
             volumes_changed=1
         fi
     done

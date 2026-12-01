@@ -674,10 +674,19 @@ function Install-NativeClient {
     $script:nativeHostChanging = $true
     # A failed install keeps the staged copy: the installer steps after this
     # one still run it (Invoke-NativeHelper), and the script's end removes it.
+    # Its own messages are relayed after it ends, without a release up to
+    # 0.27.0's advice to stay on the Python client (as for its --check above).
+    $installErr = [System.IO.Path]::GetTempFileName()
     try {
-        $launcher = & $script:nativeStaged runtime install --archive $script:nativeArchive --sha256sums $script:nativeSums --version $script:nativeVersion | Select-Object -Last 1
-    } catch { return $null }
-    $installExit = $LASTEXITCODE
+        $launcher = & $script:nativeStaged runtime install --archive $script:nativeArchive --sha256sums $script:nativeSums --version $script:nativeVersion 2> $installErr | Select-Object -Last 1
+        $installExit = $LASTEXITCODE
+    } catch { return $null } finally {
+        $said = Get-Content -LiteralPath $installErr -Raw -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $installErr -Force -ErrorAction SilentlyContinue
+        if ($said) {
+            [Console]::Error.WriteLine(($said.TrimEnd() -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''))
+        }
+    }
     if ($installExit -eq 3) {
         # runtime install refused before it changed anything (a tunnel
         # registered to start by itself runs this machine's Python client; its
@@ -1638,8 +1647,23 @@ if ($ClientOnly) {
 # /health with its version, which that switch reads; a stopped one, and a
 # bank no daemon runs, are refused here, after preflight and before
 # anything on the host changes.
+# A bank volume this installer created (stage 4c labels it) belongs to an
+# install that stopped before its daemon first ran: a rerun finishes it.
+function Test-InstallerMadeVolume([string]$Volume) {
+    $labels = docker volume inspect --format '{{json .Labels}}' $Volume 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $labels) { return $false }
+    try { return ((("$labels" | ConvertFrom-Json).'org.pseudolife.created-by') -ceq 'installer') } catch { return $false }
+}
+function Get-RetiredLeft {
+    # How a refusal here ends: the verified download stage 2 made is kept, as Stop-NativeInstall says.
+    if ($script:nativeDownloads -and (Test-Path -LiteralPath $script:nativeDownloads) -and
+            @(Get-ChildItem -LiteralPath $script:nativeDownloads -Force -ErrorAction SilentlyContinue).Count) {
+        return "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+    }
+    return "Nothing was changed."
+}
 function Write-RetiredBankRefusal([string]$Bank) {
-    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. Nothing was changed.")
+    [Console]::Error.WriteLine("This host holds a bank (volume $Bank) but no daemon runs it, and the installer can no longer start the retired Python daemon that checks and moves an existing bank. Start the daemon that last ran this bank with its own compose file, then rerun the installer (or pseudolife-mcp update) to move it to the Rust daemon. $(Get-RetiredLeft)")
 }
 if (-not $ClientOnly) {
     $retiredEngine = "$(Invoke-NativeHelper engine detect --repo $repo)".Trim()
@@ -1651,7 +1675,7 @@ if (-not $ClientOnly) {
             if ($retiredHealth.status -eq 'ok') { $retiredVersion = "$($retiredHealth.version)" }
         } catch { $retiredVersion = $null }
         if (-not $retiredVersion) {
-            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. Nothing was changed.")
+            [Console]::Error.WriteLine("This host's daemon is the retired Python daemon and it is not running, so the installer cannot move it to the Rust daemon. Start it with its own compose file (or docker start pseudolife-mcp-daemon), then rerun the installer. $(Get-RetiredLeft)")
             exit 1
         }
     } elseif ($retiredEngine -eq 'none') {
@@ -1660,7 +1684,7 @@ if (-not $ClientOnly) {
         $retiredBank = "$($retiredVolumes[0])"
         $retiredExisting = @(docker volume ls --format '{{.Name}}')
         if ($LASTEXITCODE -ne 0) { throw "Could not list Docker volumes; check docker info and rerun." }
-        if ($retiredBank -and ($retiredExisting -contains $retiredBank)) {
+        if ($retiredBank -and ($retiredExisting -contains $retiredBank) -and -not (Test-InstallerMadeVolume $retiredBank)) {
             Write-RetiredBankRefusal $retiredBank
             exit 1
         }
@@ -1898,7 +1922,7 @@ if (-not $ClientOnly) {
     if ($installedEngine -eq 'none') {
         # An existing bank reaches Rust only through update, which checks its
         # schema and counters first, and that needs its daemon running.
-        if ($bankExisted) { Write-RetiredBankRefusal $bankVol; exit 1 }
+        if ($bankExisted -and -not (Test-InstallerMadeVolume $bankVol)) { Write-RetiredBankRefusal $bankVol; exit 1 }
         $composeEngine = 'rust'
     } elseif ($installedEngine -eq 'rust-unaccepted') {
         # This checkout's own unfinished Rust install: redo it.
@@ -1948,7 +1972,7 @@ if (-not $ClientOnly) {
     foreach ($volume in @($bankVol, $stateVol)) {
         if ($existingVolumes -notcontains $volume) {
             $script:nativeHostChanging = $true
-            docker volume create $volume | Out-Null
+            docker volume create --label org.pseudolife.created-by=installer $volume | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Could not create volume $volume; fix Docker access and rerun." }
             $volumesChanged = $true
         }

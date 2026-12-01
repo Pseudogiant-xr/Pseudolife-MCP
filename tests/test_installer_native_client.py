@@ -86,7 +86,7 @@ case "$1" in
             exit 0
         fi
         if [ -n "$STUB_REFUSE_TUNNEL_LATE" ]; then
-            echo "runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself" >&2
+            printf '%s\n' "${STUB_LATE_TEXT:-runtime install refused: this machine stays on the Python client: a tunnel is registered to start by itself}" >&2
             exit 3
         fi
         if [ -z "$STUB_NO_LAUNCHER" ]; then
@@ -1091,3 +1091,15 @@ def test_a_v0270_hand_made_note_is_relayed_without_its_python_route(tmp_path):
     assert "Disable it with: systemctl --user disable --now my-tunnel.service" in result.stderr
     assert result.stderr.count("my-tunnel.service can then be deleted.") == 1
     assert "keep the Python client" not in result.stderr and "PSEUDOLIFE_SHIM_ENGINE" not in result.stderr
+
+
+def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
+    # runtime install itself refuses (its early check timed out, or the
+    # release has none) with a release up to 0.27.0's wording: the route to
+    # stay on the Python client goes, as from its --check; the rest stays.
+    result = _run(tmp_path, 'native_stage; ensure_shim; echo "GONE ON"',
+                  env={"STUB_REFUSE_TUNNEL_LATE": "1", "STUB_LATE_TEXT": V0270_REFUSAL})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
+    assert "pseudolife-tunnel-dot.service-owner" in result.stderr, result.stderr
+    assert "cannot be installed" in result.stderr

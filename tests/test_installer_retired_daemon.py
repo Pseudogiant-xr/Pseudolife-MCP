@@ -66,7 +66,7 @@ HEALTHY = '{"status": "ok", "version": "0.22.1", "auth": true}'
 
 
 def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
-            volumes: str = "", client_only: str = "") -> subprocess.CompletedProcess:
+            volumes: str = "", client_only: str = "", labels: str = "null") -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     script = "\n".join([
         "set -euo pipefail",
@@ -78,7 +78,8 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         'native_helper() { printf "helper|%s\\n" "$*" >>"$CALLS"; case "$1 ${2:-}" in '
         f'"engine detect") echo {detect} ;; "volume-names "*) printf "%s\\n" {BANK} pseudolife-mcp-state ;; esac; }}',
         'docker() { printf "docker|%s\\n" "$*" >>"$CALLS"; case "$1 ${2:-}" in '
-        f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; esac; }}',
+        f'"volume ls") printf "%s" "{volumes}" | tr "," "\\n" ;; '
+        f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
          f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; printf '%s' '{health}'; }}"),
         body,
@@ -86,11 +87,12 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
     ])
     path = tmp_path / "run.sh"
     path.write_text(script, encoding="utf-8", newline="\n")
-    return subprocess.run([BASH, path.as_posix()], capture_output=True, text=True, timeout=60)
+    return subprocess.run([BASH, path.as_posix()], capture_output=True, text=True, timeout=60,
+                          stdin=subprocess.DEVNULL)
 
 
 def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | None = None,
-            volumes: str = "", client_only: bool = False) -> subprocess.CompletedProcess:
+            volumes: str = "", client_only: bool = False, labels: str = "null") -> subprocess.CompletedProcess:
     calls = tmp_path / "calls"
     health_fn = ("function Invoke-RestMethod { Add-Content -LiteralPath $env:CALLS -Value 'curl'; throw 'refused' }"
                  if health is None else
@@ -108,7 +110,7 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f" if ($args[0] -eq 'engine') {{ return '{detect}' }};"
         f" if ($args[0] -eq 'volume-names') {{ return @('{BANK}', 'pseudolife-mcp-state') }} }}",
         "function docker { Add-Content -LiteralPath $env:CALLS -Value ('docker|' + (@($args) -join ' '));"
-        f" $global:LASTEXITCODE = 0; return @({vols}) }}",
+        f" $global:LASTEXITCODE = 0; if ($args[1] -eq 'inspect') {{ return '{labels}' }}; return @({vols}) }}",
         health_fn,
         body,
         "Write-Output 'PASSED'",
@@ -116,7 +118,7 @@ def _run_ps(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
     path = tmp_path / "run.ps1"
     path.write_text(script, encoding="utf-8")
     return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(path)], capture_output=True,
-                          text=True, timeout=120, env={**os.environ, "CALLS": str(calls)})
+                          text=True, timeout=120, env={**os.environ, "CALLS": str(calls)}, stdin=subprocess.DEVNULL)
 
 
 def _calls(tmp_path: Path) -> list[str]:
@@ -168,7 +170,34 @@ def test_a_bank_no_daemon_runs_is_refused_before_anything_changes(tmp_path, shel
     assert result.returncode == 1, result.stdout + result.stderr
     assert "PASSED" not in result.stdout
     assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
-    assert [c for c in _calls(tmp_path) if c.startswith("docker|")] == ["docker|volume ls --format {{.Name}}"]
+    assert [c for c in _calls(tmp_path) if c.startswith("docker|")] == [
+        "docker|volume ls --format {{.Name}}", "docker|volume inspect --format {{json .Labels}} " + BANK]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("labels, refused", [
+    ('{"org.pseudolife.created-by":"installer"}', False),   # this installer's unfinished first install
+    ('{"org.pseudolife.created-by":"installer","other":"x"}', False),
+    ('{"org.pseudolife.created-by":"someone-else"}', True),
+    ('{"org.pseudolife.created-by-x":"installer"}', True),
+    ("{}", True),
+])
+def test_a_bank_the_installer_made_is_an_unfinished_install_not_a_python_bank(tmp_path, shell, labels, refused):
+    # Stage 4c labels the volumes it creates: a first install that stopped
+    # before its daemon ran is finished by a rerun, not refused.
+    result = _retired(shell, tmp_path, detect="none", volumes=BANK, labels=labels)
+    if refused:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stderr.strip().splitlines() == [bank_refusal(BANK)]
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "PASSED" in result.stdout and result.stderr == ""
+
+
+@pytest.mark.parametrize("script", [SH, PS])
+def test_the_installer_labels_the_volumes_it_creates(script):
+    block = _between(script, "# >>> create volumes >>>", "# <<< create volumes <<<")
+    assert "docker volume create --label org.pseudolife.created-by=installer " in block
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -278,7 +307,9 @@ def test_sh_a_kept_python_daemon_is_neither_recreated_nor_recorded(tmp_path, eng
     body = "\n".join([
         f"COMPOSE_ENGINE={engine}\nengine_files=()\ncompose_file=/f/c.yml\noverride_file=/f/o.yml",
         "NATIVE_HOST_CHANGING=''",
-        'installer_state() { printf "state|%s\\n" "$1" >>"$CALLS"; echo "{}"; }',
+        # It reads what is piped to it, as the real step does (else the
+        # writer can die of SIGPIPE under pipefail).
+        'installer_state() { [ -t 0 ] || cat >/dev/null; printf "state|%s\\n" "$1" >>"$CALLS"; echo "{}"; }',
         'native_helper() { case "$1" in json-field) echo unchanged ;; esac; }',
         stage7,
         record,
@@ -322,3 +353,31 @@ def test_ps_a_kept_python_daemon_is_neither_recreated_nor_recorded(tmp_path, eng
     else:
         assert "Daemon left as it is" not in result.stdout
         assert calls == ["state|plan", "state|started", "state|record"], calls
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize("case", ["stopped", "bank"])
+def test_a_refusal_after_the_download_says_the_download_is_kept(tmp_path, shell, case):
+    # Preflight staged the verified client before this block: like every
+    # other refusal after that, it says the download stays for a rerun.
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    (downloads / "SHA256SUMS").write_text("x\n", encoding="utf-8")
+    kwargs = {"detect": "python"} if case == "stopped" else {"detect": "none", "volumes": BANK}
+    if shell == "bash":
+        if BASH is None:
+            pytest.skip("needs a working bash")
+        body = f"native_dir='{downloads.as_posix()}'\n" + _between(SH, *RETIRED_SH)
+        result = _run_sh(tmp_path, body, **kwargs)
+    else:
+        if PWSH is None:
+            pytest.skip("needs PowerShell 7")
+        body = f"$script:nativeDownloads = '{downloads}'\n" + _between(PS, *RETIRED_PS)
+        result = _run_ps(tmp_path, body, **kwargs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    [line] = result.stderr.strip().splitlines()
+    expected = STOPPED if case == "stopped" else bank_refusal(BANK)
+    shown = downloads.as_posix() if shell == "bash" else str(downloads)
+    assert line == expected.replace(
+        "Nothing was changed.",
+        f"Nothing else was changed: the download in {shown} is kept for a rerun (delete it to free the space)."), line
