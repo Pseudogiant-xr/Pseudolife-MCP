@@ -294,7 +294,9 @@ def test_the_native_client_is_found_where_it_is_installed(tmp_path, shell, resol
     if resolution == "shim":
         wrapper.env["PSEUDOLIFE_SHIM_LAUNCHER"] = str(wrapper.native)
     elif resolution == "stable":
-        suffix = ".exe" if shell == "pwsh" else ""
+        # Where the installer on this OS puts it, whichever shell runs the
+        # wrapper (Git Bash on Windows looks for the Windows launcher).
+        suffix = ".exe" if os.name == "nt" else ""
         stable = Path(wrapper.env["LOCALAPPDATA"]) / "pseudolife-mcp/bin" / f"pseudolife-mcp{suffix}"
         stable.parent.mkdir(parents=True)
         shutil.copyfile(wrapper.native, stable)

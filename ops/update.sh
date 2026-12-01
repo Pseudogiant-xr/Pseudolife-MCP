@@ -22,7 +22,7 @@
 #                                      # Postgres login (made when it is
 #                                      # missing and the bundled Postgres
 #                                      # runs here: a contributor's host)
-#   ops/update.sh --clients-only       # not here: python ops/update_clients.py, or pseudolife-mcp update --clients-only for a release
+#   ops/update.sh --clients-only       # not here: --all moves the clients with the daemon; pseudolife-mcp update --clients-only for a release
 #
 # HEALTH_RETRIES / HEALTH_DELAY_MS (environment) size the health wait.
 #
@@ -63,7 +63,7 @@ while [ $# -gt 0 ]; do
         --allow-dirty)    args+=(--allow-dirty); shift ;;
         --no-test-login)  args+=(--no-test-login); shift ;;
         --clients-only)   # a release-mode option of `pseudolife-mcp update`
-            echo "--clients-only is a release-mode option; a checkout deploy builds what the tree holds (for the clients alone: python ops/update_clients.py installs this checkout's clients; pseudolife-mcp update --clients-only installs the newest release's)" >&2
+            echo "--clients-only is a release-mode option; a checkout deploy builds what the tree holds (--all moves this checkout's clients with the daemon; pseudolife-mcp update --clients-only installs the newest release's clients alone)" >&2
             exit 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -72,7 +72,16 @@ done
 # The installed native client runs the deploy. An installed runtime alone
 # does not prove it implements checkout deploys, so it must answer the
 # capability line first.
-native_cli="${PSEUDOLIFE_NATIVE_CLI:-${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-$HOME/.local/share}/pseudolife-mcp/bin/pseudolife-mcp}}"
+native_cli="${PSEUDOLIFE_NATIVE_CLI:-${PSEUDOLIFE_SHIM_LAUNCHER:-}}"
+if [ -z "$native_cli" ]; then
+    # Where the installer on this OS puts the stable launcher (Git Bash on
+    # Windows: the Windows one).
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*)
+            native_cli="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null || printf '%s' "${LOCALAPPDATA:-$HOME/AppData/Local}")/pseudolife-mcp/bin/pseudolife-mcp.exe" ;;
+        *) native_cli="${XDG_DATA_HOME:-$HOME/.local/share}/pseudolife-mcp/bin/pseudolife-mcp" ;;
+    esac
+fi
 if [ ! -f "$native_cli" ] || [ ! -x "$native_cli" ]; then
     echo "The native pseudolife-mcp client, which runs checkout deploys, is not installed at $native_cli: run ops/install.sh, or set PSEUDOLIFE_NATIVE_CLI to it. Nothing was changed." >&2
     exit 1

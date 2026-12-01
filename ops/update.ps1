@@ -22,7 +22,7 @@
 #                                    # Postgres login (made when it is
 #                                    # missing and the bundled Postgres
 #                                    # runs here: a contributor's host)
-#   ops\update.ps1 -ClientsOnly      # not here: python ops/update_clients.py, or pseudolife-mcp update --clients-only for a release
+#   ops\update.ps1 -ClientsOnly      # not here: -All moves the clients with the daemon; pseudolife-mcp update --clients-only for a release
 #
 # The deploy itself is the installed native client's
 # `pseudolife-mcp update --checkout <this checkout>` (checkout mode); this
@@ -56,7 +56,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 
 # A release-mode option of `pseudolife-mcp update`; this script deploys the checkout.
 if ($ClientsOnly) {
-    [Console]::Error.WriteLine("-ClientsOnly is a release-mode option; a checkout deploy builds what the tree holds (for the clients alone: python ops/update_clients.py installs this checkout's clients; pseudolife-mcp update --clients-only installs the newest release's)")
+    [Console]::Error.WriteLine("-ClientsOnly is a release-mode option; a checkout deploy builds what the tree holds (-All moves this checkout's clients with the daemon; pseudolife-mcp update --clients-only installs the newest release's clients alone)")
     exit 2
 }
 
@@ -75,8 +75,14 @@ if ($NoTestLogin) { $updateArgs += "--no-test-login" }
 $nativeCli = $env:PSEUDOLIFE_NATIVE_CLI
 if (-not $nativeCli) { $nativeCli = $env:PSEUDOLIFE_SHIM_LAUNCHER }
 if (-not $nativeCli) {
-    $localData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData/Local' }
-    $nativeCli = Join-Path $localData 'pseudolife-mcp/bin/pseudolife-mcp.exe'
+    # Where the installer on this OS puts the stable launcher.
+    if ($IsWindows -or ($null -eq $IsWindows)) {
+        $localData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData/Local' }
+        $nativeCli = Join-Path $localData 'pseudolife-mcp/bin/pseudolife-mcp.exe'
+    } else {
+        $dataHome = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
+        $nativeCli = Join-Path $dataHome 'pseudolife-mcp/bin/pseudolife-mcp'
+    }
 }
 if ($args.Count -gt 0) {
     [Console]::Error.WriteLine('unknown update argument; use the documented update parameters; nothing was changed')
