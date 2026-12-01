@@ -98,7 +98,9 @@ def _run_sh(tmp_path: Path, body: str, *, detect: str = "none", health: str | No
         f'"volume inspect") printf "%s\\n" \'{labels}\' ;; esac; }}',
         ('curl() { printf "curl|%s\\n" "$*" >>"$CALLS"; return 7; }' if health is None else
          f"curl() {{ printf 'curl|%s\\n' \"$*\" >>\"$CALLS\"; "
-         f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; printf '%s' '{health}'; "
+         f"case \" $* \" in *' -f'*) [ {code} -lt 400 ] || return 22 ;; esac; "
+         # As a user's .curlrc with include would, unless -q comes first.
+         f"[ \"$1\" = -q ] || printf 'HTTP/1.1 {code} X\r\n\r\n'; printf '%s' '{health}'; "
          f"case \" $* \" in *' -w '*) printf '\\n%s' {code} ;; esac; }}"),
         body,
         'echo "PASSED"',
