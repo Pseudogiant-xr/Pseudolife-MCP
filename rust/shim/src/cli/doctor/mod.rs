@@ -410,7 +410,7 @@ impl BearerProblem {
             );
             let fix = if registration {
                 format!(
-                    "Fix the token file that registration's env block names in PSEUDOLIFE_MCP_TOKEN_FILE: {fixed} Then retry; setting shell variables would only make doctor pass while that client stays broken"
+                    "Fix the token file that registration's env block names in PSEUDOLIFE_MCP_TOKEN_FILE: {fixed} Or point that registration's PSEUDOLIFE_MCP_TOKEN_FILE at another owner-only file that holds only the token. Then retry; setting shell variables would only make doctor pass while that client stays broken"
                 )
             } else {
                 format!(
@@ -841,7 +841,17 @@ async fn diagnose(
                 .and_then(private_credential_reason);
             problem = Some(match (behind, provider.as_ref().and_then(|p| p.path())) {
                 (Some(line), _) => BearerProblem::Behind(line),
-                (None, Some(path)) => BearerProblem::FileRefused(error.0, path.to_path_buf()),
+                (None, Some(path)) => {
+                    // The fix quotes the path, and a path that holds the
+                    // configured inline token is never printed.
+                    let raw = path.to_string_lossy();
+                    let shown = if env.display_path(&raw, None) == raw {
+                        path.to_path_buf()
+                    } else {
+                        std::path::PathBuf::from("<the token file>")
+                    };
+                    BearerProblem::FileRefused(error.0, shown)
+                }
                 (None, None) => BearerProblem::Unavailable(Source::File, error.0),
             });
             None

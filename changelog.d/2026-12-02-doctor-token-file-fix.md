@@ -4,6 +4,8 @@
   gives the fix for the reason the credential check gave, the same fixes as
   the shim's startup refusal: restore a missing file, `chmod 600 '<file>'` on
   Linux and macOS or the PowerShell `icacls` commands on Windows for a file
-  others can read, write only the token for a malformed one. For a
-  registration it no longer tells you to rerun the installer, which rewrites
-  only a file that is already owner-only. What doctor checks is unchanged.
+  others can read, write only the token for a malformed one, or point the
+  setting at another owner-only file. It no longer gives an installer rerun
+  as the general fix, since the installer rewrites only a file that is
+  already owner-only. A path that holds the configured inline token is never
+  printed. What doctor checks is unchanged.

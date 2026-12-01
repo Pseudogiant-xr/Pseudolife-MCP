@@ -1611,7 +1611,42 @@ fn a_shared_token_file_is_told_to_chmod_it_wherever_it_is_configured() {
             registered,
             "{recovery}"
         );
+        // A file that cannot be repaired in place: the registration can
+        // point at another one.
+        assert_eq!(
+            recovery.contains(
+                "Or point that registration's PSEUDOLIFE_MCP_TOKEN_FILE at another owner-only file"
+            ),
+            registered,
+            "{recovery}"
+        );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_file_path_holding_the_inline_token_is_never_printed() {
+    use std::os::unix::fs::PermissionsExt;
+    let secret = "w11sec-path-token";
+    let home = Home::new();
+    let folder = home.0.join(secret);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("token");
+    std::fs::write(&path, b"fixture-file-token\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let fixture = healthy_fixture();
+    let output = diagnose(&home, &fixture.url)
+        .env("PSEUDOLIFE_MCP_TOKEN_FILE", &path)
+        .env("PSEUDOLIFE_MCP_TOKEN", secret)
+        .output()
+        .unwrap();
+    // The file wins while it is set; the inline token is still never shown.
+    let map = assert_unusable_credential(&fixture, &output, "CredentialUnavailable", Some(secret));
+    let recovery = map["recovery"].as_str().unwrap();
+    assert!(
+        recovery.contains("chmod 600 '<the token file>'"),
+        "{recovery}"
+    );
 }
 
 #[cfg(unix)]
