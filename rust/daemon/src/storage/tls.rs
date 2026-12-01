@@ -61,9 +61,30 @@ impl DerefMut for Config {
 
 const INVALID: &str =
     "invalid connection string; check PostgreSQL DSN keyword quoting and URI escaping";
-fn unsupported(name: &str) -> String {
+#[cfg(unix)]
+const MIXED_TRANSPORTS: &str = "mixed Unix-socket and TCP host lists are unsupported; use a single-transport DSN: Unix-socket hosts only, or TCP hosts and hostaddr only";
+const DEFAULT_CRL: &str = "the native daemon cannot check certificate revocation lists, so it refuses to connect while a root.crl sits in ~/.postgresql (or %APPDATA%\\postgresql on Windows) beside the root certificate; if revocation checking is required, this daemon cannot provide it; otherwise move that root.crl out of the directory";
+const ENCRYPTED_KEY: &str = "encrypted sslkey is unsupported; use an unencrypted PEM key, protected by its file permissions";
+const VERIFY_FULL_HOSTADDR: &str = "sslmode=verify-full requires host alongside hostaddr; set host to a DNS name or IP address the server certificate covers";
+const VERIFY_FULL_HANDSHAKE: &str = "sslmode=verify-full TLS handshake failed; check sslrootcert and a certificate with a matching DNS/IP subject alternative name (legacy CN-only and IP-in-dNSName certificates are unsupported: reissue the server certificate with a subject alternative name for its host)";
+/// Follows a refusal whose fix drops a setting that may have demanded
+/// encryption (`requiressl=1`, `gssencmode=require`).
+const KEEP_ENCRYPTION: &str = "; if it was there to require encryption, set sslmode=require, verify-ca or verify-full instead";
+/// A libpq keyword with a value this daemon refuses, named where it was
+/// set: the DSN, or the `PG*` variable it came from.
+fn unsupported(name: &str, variable: Option<&str>) -> String {
+    match variable {
+        Some(variable) => format!(
+            "PostgreSQL option {name}, set by {variable}, is unsupported by the native daemon with this value; unset {variable} in the daemon's environment{KEEP_ENCRYPTION}"
+        ),
+        None => format!(
+            "PostgreSQL option {name} is unsupported by the native daemon with this value; remove {name} from PSEUDOLIFE_MCP_DATABASE_URL{KEEP_ENCRYPTION}"
+        ),
+    }
+}
+fn unsupported_variable(variable: &str) -> String {
     format!(
-        "PostgreSQL option {name} is unsupported by the native daemon; use the Python engine for this libpq setting"
+        "PostgreSQL environment variable {variable} is unsupported by the native daemon; unset it in the daemon's environment"
     )
 }
 fn decode(value: &str) -> Result<String, String> {
@@ -211,6 +232,8 @@ pub(super) fn parse_in(dsn: &str, environment: Environment) -> Result<Config, St
     };
     // Explicit DSN fields override the corresponding environment field, even
     // when empty. Do not mutate process-global environment during reconnects.
+    // A refusal names the variable a field came from, so its fix is found.
+    let mut from_environment = BTreeMap::new();
     for (name, value) in environment.values {
         // libpq ignores empty environment defaults; an explicitly empty
         // DSN sslmode still fails validation below.
@@ -232,15 +255,19 @@ pub(super) fn parse_in(dsn: &str, environment: Environment) -> Result<Config, St
             "PGGSSDELEGATION" => "gssdelegation",
             "PGREQUIRESSL" => "requiressl",
             "PGCHANNELBINDING" => "channel_binding",
-            _ => return Err(unsupported(&name)),
+            _ => return Err(unsupported_variable(&name)),
         };
-        fields.entry(key.into()).or_insert(value);
+        if !fields.contains_key(key) {
+            fields.insert(key.into(), value);
+            from_environment.insert(key, name);
+        }
     }
+    let refuse = |name: &str| unsupported(name, from_environment.get(name).map(String::as_str));
     if fields
         .remove("gssencmode")
         .is_some_and(|v| !matches!(v.as_str(), "disable" | "prefer"))
     {
-        return Err(unsupported("gssencmode"));
+        return Err(refuse("gssencmode"));
     }
     // These exact defaults do not demand additional TLS features. GSS prefer
     // uses this non-GSS transport even with a Kerberos cache (declared in
@@ -258,7 +285,7 @@ pub(super) fn parse_in(dsn: &str, environment: Environment) -> Result<Config, St
             .remove(name)
             .is_some_and(|value| !supported.contains(&value.as_str()))
         {
-            return Err(unsupported(name));
+            return Err(refuse(name));
         }
     }
     let root = fields.remove("sslrootcert").filter(|v| !v.is_empty());
@@ -299,7 +326,7 @@ pub(super) fn parse_in(dsn: &str, environment: Environment) -> Result<Config, St
             || name.starts_with("gss")
             || matches!(name.as_str(), "krbsrvname" | "requiressl")
         {
-            return Err(unsupported(name));
+            return Err(refuse(name));
         }
     }
     let driver_text = fields
@@ -362,7 +389,7 @@ pub(super) fn parse_in(dsn: &str, environment: Environment) -> Result<Config, St
                 .any(|host| matches!(host, Host::Tcp(_)))
                 || !driver.get_hostaddrs().is_empty())
         {
-            return Err("mixed Unix-socket and TCP host lists are unsupported; use a single-transport DSN or the Python engine".into());
+            return Err(MIXED_TRANSPORTS.into());
         }
     }
     Ok(Config {
@@ -380,13 +407,16 @@ fn exists(path: &Path, option: &str) -> Result<bool, String> {
     match std::fs::metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(format!(
-            "cannot read {option}; fix permissions or use the Python engine"
-        )),
+        Err(_) => Err(unreadable(option)),
     }
 }
+fn unreadable(option: &str) -> String {
+    format!(
+        "cannot read {option}; check its path and the permissions on the file and its directory"
+    )
+}
 fn file_error(option: &str) -> String {
-    format!("cannot load {option}; configure a readable PEM file or use the Python engine")
+    format!("cannot load {option}; configure a readable PEM file")
 }
 fn root_exists(path: &Path) -> bool {
     // libpq treats any root-certificate stat failure as an absent root. Client
@@ -448,7 +478,7 @@ impl Config {
             && let Ok(bytes) = std::fs::read(key)
             && encrypted_key(&bytes)
         {
-            return Err("encrypted sslkey is unsupported; use the Python engine or an appropriately protected unencrypted PEM key".into());
+            return Err(ENCRYPTED_KEY.into());
         }
         Ok(())
     }
@@ -474,7 +504,7 @@ impl Config {
             && let Some(directory) = &self.directory
             && std::fs::read(directory.join("root.crl")).is_ok()
         {
-            return Err(ConnectorError::Policy(unsupported("root.crl")));
+            return Err(ConnectorError::Policy(DEFAULT_CRL.into()));
         }
         let verification = match (self.mode, roots) {
             (SslMode::VerifyFull, Some(roots)) => crypto::Verification::Hostname(roots),
@@ -522,7 +552,7 @@ impl Config {
         }
         let bytes = std::fs::read(key).map_err(|_| file_error("sslkey"))?;
         if encrypted_key(&bytes) {
-            return Err("encrypted sslkey is unsupported; use the Python engine or an appropriately protected unencrypted PEM key".into());
+            return Err(ENCRYPTED_KEY.into());
         }
         let key = rustls_pemfile::private_key(&mut bytes.as_slice())
             .map_err(|_| file_error("sslkey"))?
@@ -608,7 +638,7 @@ pub(super) async fn connect(config: &Config) -> Result<(Client, JoinHandle<()>),
     let mut driver = config.driver.clone();
     if driver.get_hosts().is_empty() && !driver.get_hostaddrs().is_empty() {
         if config.mode == SslMode::VerifyFull {
-            return Err(ConnectError::Config("sslmode=verify-full requires host alongside hostaddr; set host to the certificate's DNS name or use the Python engine".into()));
+            return Err(ConnectError::Config(VERIFY_FULL_HOSTADDR.into()));
         }
         // The driver's TLS gate requires a hostname even when our verifier
         // only checks encryption or the CA. Keep hostaddr as the TCP target.
@@ -620,14 +650,23 @@ pub(super) async fn connect(config: &Config) -> Result<(Client, JoinHandle<()>),
         .ssl_mode(DriverMode::Require)
         .ssl_negotiation(SslNegotiation::Direct);
     match driver.connect(tls.clone()).await {
-        Ok((client,connection)) => Ok(spawn(client,connection)),
-        Err(e) if config.mode == SslMode::Prefer && (transport::handshake_failed(&e) ||
-            (tls.established() && e.as_db_error().is_some_and(|e| e.code() != &tokio_postgres::error::SqlState::CANNOT_CONNECT_NOW))) =>
-            plain(&config.driver).await.map_err(Into::into),
-        Err(e) if transport::configuration_error(&e).is_some() =>
-            Err(ConnectError::Config(transport::configuration_error(&e).unwrap())),
-        Err(e) if config.mode == SslMode::VerifyFull && transport::handshake_failed(&e) =>
-            Err(ConnectError::Config("sslmode=verify-full TLS handshake failed; check sslrootcert and a certificate with a matching DNS/IP subject alternative name (legacy CN-only and IP-in-dNSName certificates require the Python engine)".into())),
+        Ok((client, connection)) => Ok(spawn(client, connection)),
+        Err(e)
+            if config.mode == SslMode::Prefer
+                && (transport::handshake_failed(&e)
+                    || (tls.established()
+                        && e.as_db_error().is_some_and(|e| {
+                            e.code() != &tokio_postgres::error::SqlState::CANNOT_CONNECT_NOW
+                        }))) =>
+        {
+            plain(&config.driver).await.map_err(Into::into)
+        }
+        Err(e) if transport::configuration_error(&e).is_some() => Err(ConnectError::Config(
+            transport::configuration_error(&e).unwrap(),
+        )),
+        Err(e) if config.mode == SslMode::VerifyFull && transport::handshake_failed(&e) => {
+            Err(ConnectError::Config(VERIFY_FULL_HANDSHAKE.into()))
+        }
         Err(e) => Err(e.into()),
     }
 }
@@ -635,6 +674,52 @@ pub(super) async fn connect(config: &Config) -> Result<(Client, JoinHandle<()>),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every TLS and libpq refusal names a fix that exists today, never the
+    /// retired Python engine.
+    #[test]
+    fn tls_refusals_name_a_current_fix_not_the_retired_engine() {
+        #[allow(unused_mut)]
+        let mut cases = vec![
+            (
+                unsupported("sslcrl", None),
+                "remove sslcrl from PSEUDOLIFE_MCP_DATABASE_URL",
+            ),
+            (
+                unsupported("requiressl", None),
+                "set sslmode=require, verify-ca or verify-full instead",
+            ),
+            (
+                unsupported("sslnegotiation", Some("PGSSLNEGOTIATION")),
+                "unset PGSSLNEGOTIATION in the daemon's environment",
+            ),
+            (
+                unsupported_variable("PGSSLCRLDIR"),
+                "unset it in the daemon's environment",
+            ),
+            (
+                DEFAULT_CRL.to_owned(),
+                "move that root.crl out of the directory",
+            ),
+            (ENCRYPTED_KEY.to_owned(), "use an unencrypted PEM key"),
+            (
+                VERIFY_FULL_HOSTADDR.to_owned(),
+                "set host to a DNS name or IP address the server certificate covers",
+            ),
+            (
+                VERIFY_FULL_HANDSHAKE.to_owned(),
+                "reissue the server certificate with a subject alternative name",
+            ),
+            (unreadable("sslcert"), "check its path and the permissions"),
+            (file_error("sslkey"), "configure a readable PEM file"),
+        ];
+        #[cfg(unix)]
+        cases.push((MIXED_TRANSPORTS.to_owned(), "use a single-transport DSN"));
+        for (text, fix) in cases {
+            assert!(text.contains(fix), "{text}");
+            assert!(!text.contains("Python"), "{text}");
+        }
+    }
 
     #[test]
     fn review_uri_query_fields_replace_authority_fields() {
@@ -825,8 +910,19 @@ mod tests {
                 values: BTreeMap::from([(environment.into(), value.into())]),
                 ..Default::default()
             };
+            // Set by the environment: the refusal names the variable to unset.
             let error = parse_in("", defaults(unsupported_value)).unwrap_err();
-            assert!(error.contains(key) && error.contains("Python"));
+            let unset = format!("unset {environment} in the daemon's environment");
+            assert!(error.contains(key) && error.contains(&unset), "{error}");
+            assert!(!error.contains("Python"), "{error}");
+            // Set by the DSN, which wins over the variable: the DSN keyword.
+            let error =
+                parse_in(&format!("{key}={unsupported_value}"), defaults(supported)).unwrap_err();
+            let remove = format!("remove {key} from PSEUDOLIFE_MCP_DATABASE_URL");
+            assert!(
+                error.contains(&remove) && !error.contains(environment),
+                "{error}"
+            );
             assert!(parse_in(&format!("{key}={supported}"), defaults(unsupported_value)).is_ok());
             assert!(parse_in(&format!("{key}={unsupported_value}"), defaults(supported)).is_err());
         }
@@ -902,7 +998,8 @@ mod tests {
         for dsn in ["host=/tmp,localhost", "host=/tmp hostaddr=127.0.0.1"] {
             let error = parse_in(dsn, Environment::default()).unwrap_err();
             assert!(error.contains("mixed Unix-socket and TCP"));
-            assert!(error.contains("single-transport DSN or the Python engine"));
+            assert!(error.contains("use a single-transport DSN"), "{error}");
+            assert!(!error.contains("Python"), "{error}");
         }
     }
     #[test]
@@ -980,7 +1077,9 @@ mod tests {
                 Environment::default(),
             )
             .unwrap_err();
-            assert!(error.contains(name) && error.contains("Python"));
+            let remove = format!("remove {name} from PSEUDOLIFE_MCP_DATABASE_URL");
+            assert!(error.contains(&remove), "{error}");
+            assert!(!error.contains("Python"), "{error}");
             assert!(!error.contains("redacted-secret"));
         }
         assert!(
@@ -1085,7 +1184,13 @@ mod tests {
                 },
             )
             .unwrap_err();
-            assert!(error.contains(option) && error.contains("Python"));
+            assert!(
+                error.contains(option)
+                    && error.contains(name)
+                    && error.contains("in the daemon's environment"),
+                "{error}"
+            );
+            assert!(!error.contains("Python"), "{error}");
             assert!(!error.contains("private-value"));
         }
         let directory = Directory::new();

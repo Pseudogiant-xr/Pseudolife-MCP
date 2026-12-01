@@ -204,8 +204,10 @@ pub fn pending_import(save_dir: &Path, has_row: bool) -> Option<String> {
         .find(|p| p.exists())?;
     Some(format!(
         "{} holds this bank's CMS counters, which the Rust daemon cannot import; \
-         start a Python daemon at schema 57 or later (a release after 0.19.0) once \
-         on this bank to import them into cms_counters, then restart this daemon",
+         on a release (Docker) install, run pseudolife-mcp update --reinstall in a \
+         terminal on this host: it backs up the bank, imports them into cms_counters and \
+         recreates this daemon; a checkout-built or standalone daemon has no importer, so \
+         run that update on a release install of this bank first",
         found.display()
     ))
 }
@@ -332,6 +334,13 @@ mod tests {
         std::fs::write(dir.join("weights.pt.bak"), b"x").unwrap();
         let message = pending_import(&dir, false).expect("reported");
         assert!(message.contains("weights.pt.bak"), "{message}");
+        // The one step that imports them today, never a retired Python daemon.
+        assert!(
+            message.contains("run pseudolife-mcp update --reinstall in a")
+                && message.contains("a checkout-built or standalone daemon has no importer"),
+            "{message}"
+        );
+        assert!(!message.contains("Python"), "{message}");
         assert_eq!(pending_import(&dir, true), None, "the row wins");
         let _ = std::fs::remove_dir_all(&dir);
     }

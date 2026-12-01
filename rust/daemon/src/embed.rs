@@ -110,7 +110,7 @@ fn validate_cpu_dtype(configured: &str, override_value: &str) -> Result<()> {
     // An explicit bf16 request must not silently become the measured fp32 policy.
     if dtype == "bf16" {
         bail!(
-            "the native daemon does not support bf16 ONNX inference; set embedding.cpu_dtype: fp32 or auto in config.yaml, and unset PSEUDOLIFE_EMBEDDING_CPU_DTYPE or set it to fp32 or auto; keep the Python engine if explicit bf16 is required"
+            "the native daemon does not support bf16 ONNX inference; set embedding.cpu_dtype: fp32 or auto in config.yaml, and unset PSEUDOLIFE_EMBEDDING_CPU_DTYPE or set it to fp32 or auto"
         );
     }
     Ok(())
@@ -723,6 +723,8 @@ mod tests {
             ] {
                 assert!(error.contains(fix), "{error}");
             }
+            // The retired Python engine is no way out.
+            assert!(!error.contains("Python"), "{error}");
         }
         for (configured, override_value) in [
             ("auto", ""),

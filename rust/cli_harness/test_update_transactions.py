@@ -1341,7 +1341,8 @@ def test_release_refuses_a_configuration_rust_refuses_and_leaves_python(tmp_path
         warning = next(line for line in result.stdout.splitlines() if "not moving to the rust daemon" in line)
         if case == "unsupported":
             # The daemon's own named error, its fix included.
-            assert "memory.reranker.model_name" in warning and "keep the Python engine" in warning
+            assert "memory.reranker.model_name" in warning and "or remove the setting" in warning
+            assert "Python engine" not in warning
         else:
             assert "could not check this bank's configuration" in warning
 

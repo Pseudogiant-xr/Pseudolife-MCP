@@ -8,7 +8,7 @@
      or for setups without hooks, copy this block into your CLAUDE.md
      (Claude Code), AGENTS.md, or the equivalent standing-instructions file.
      Kept byte-identical to MEMORY_LOOP_BLOCK in
-     pseudolife_memory/web/session_hook.py (guard-tested). -->
+     rust/daemon/src/session_hook.rs (guard-tested). -->
 
 ## Memory — your long-term memory; use it every session (tools: `mcp__pseudolife-memory__*`)
 One shared memory bank across all sessions. Treat it as a loop with three

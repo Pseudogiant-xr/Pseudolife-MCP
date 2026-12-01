@@ -112,7 +112,8 @@ mod tests {
         config.memory.reranker.model_name = "BAAI/bge-reranker-base".into();
         let error = startup_refusals(&config).unwrap_err().to_string();
         assert!(error.contains("memory.reranker.model_name"), "{error}");
-        assert!(error.contains("Python engine"), "{error}");
+        assert!(error.contains("or remove the setting"), "{error}");
+        assert!(!error.contains("Python"), "{error}");
     }
 
     #[cfg(unix)]

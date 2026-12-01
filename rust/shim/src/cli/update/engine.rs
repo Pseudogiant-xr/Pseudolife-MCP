@@ -148,9 +148,19 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
     if let Some(selected) = selected
         && selected["labels"][ENGINE_LABEL] != current
     {
-        return Err(UpdateError::usage(
-            "this checkout's engine selection disagrees with the host; use --engine python --checkout <repo> to restore the default, or --engine rust --checkout <repo> to explicitly activate Rust; nothing was changed",
-        ));
+        // The Python daemon is retired, and a current checkout no longer
+        // builds it (`retired_python_build`): Rust is the one engine to name.
+        let repo = repo.as_deref().unwrap_or(Path::new("<repo>"));
+        // A tree this run accepted dirty is refused dirty again without it.
+        let dirty = if u.o.allow_dirty {
+            " --allow-dirty"
+        } else {
+            ""
+        };
+        return Err(UpdateError::usage(format!(
+            "this checkout's engine selection disagrees with the host; run pseudolife-mcp update --engine rust --checkout {}{dirty} to activate the Rust daemon from this checkout and record that selection; nothing was changed",
+            seams::quote(&repo.to_string_lossy())
+        )));
     }
     if current != "rust" || u.o.clients_only {
         if u.o.allow_auth_change
@@ -169,9 +179,25 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     if u.o.tag.is_some() || u.o.reinstall || u.o.allow_downgrade || u.o.env_file.is_some() {
-        return Err(UpdateError::usage(
-            "this host selected a checkout engine; use update --checkout <repo> to keep it, or --engine python --checkout <repo> to switch back; nothing was changed",
-        ));
+        // A release update does not take over a checkout's daemon, and the
+        // Python daemon it once switched back to is retired.
+        let repo = labels[CHECKOUT_LABEL]
+            .as_str()
+            .map_or_else(|| "<repo>".to_owned(), seams::quote);
+        // A bearer handover keeps its env file: the checkout form names the
+        // checkout's own (`Options::validate`).
+        if u.o.allow_auth_change {
+            let env_file = labels[CHECKOUT_LABEL].as_str().map_or_else(
+                || "<repo>/ops/.env".to_owned(),
+                |checkout| seams::quote(&Path::new(checkout).join("ops/.env").to_string_lossy()),
+            );
+            return Err(UpdateError::usage(format!(
+                "this host selected a checkout engine: its Rust daemon updates only from that checkout, so its bearer handover is the checkout one. Put the new bearer settings in that checkout's ops/.env and run pseudolife-mcp update --checkout {repo} --daemon-only --allow-auth-change --env-file {env_file}, without --tag, --reinstall or --allow-downgrade; nothing was changed"
+            )));
+        }
+        return Err(UpdateError::usage(format!(
+            "this host selected a checkout engine: its Rust daemon updates only from that checkout, and --tag, --reinstall, --allow-downgrade and --env-file are release-mode options. Run pseudolife-mcp update --checkout {repo} without them; nothing was changed"
+        )));
     }
     Ok(labels[CHECKOUT_LABEL].as_str().map(PathBuf::from))
 }
@@ -1703,6 +1729,125 @@ mod stopped_handover_tests {
         assert!(
             verify_stopped_database(&config, &running(&config), &pg, "fixture", "fixture", 5432)
                 .is_err()
+        );
+    }
+}
+
+/// Each `selected_checkout` refusal names a route a current checkout still
+/// runs (issue #2100).
+#[cfg(test)]
+mod retired_route_tests {
+    use super::*;
+    use crate::cli::update::names_retired_python_step;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// What `docker inspect` reports as the daemon's labels.
+        static LABELS: RefCell<String> = RefCell::new("{}".into());
+    }
+
+    struct Checkout(PathBuf);
+    impl Checkout {
+        /// A checkout whose recorded selection activated `engine`.
+        fn selecting(engine: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("pl-retired-route-{}", uuid::Uuid::new_v4()));
+            let file = root.join(SELECTION);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let selection = json!({"services":{DAEMON_SERVICE:{"labels":{
+                ENGINE_LABEL:engine, ACTIVATION_LABEL:"fixture-activation"}}}});
+            fs::write(&file, selection.to_string()).unwrap();
+            Self(root)
+        }
+    }
+    impl Drop for Checkout {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn probed(options: Options) -> Update {
+        let mut update = Update::new(options);
+        update.command_probe = Some(|args| match args[0].as_str() {
+            "compose" => (0, "fixture-container\n".into()),
+            _ => LABELS.with(|labels| (0, labels.borrow().clone())),
+        });
+        update
+    }
+
+    #[test]
+    fn a_selection_that_disagrees_with_the_host_names_the_rust_checkout_engine() {
+        // A host back on Python (no engine label) whose checkout recorded a
+        // Rust activation.
+        let checkout = Checkout::selecting("rust");
+        LABELS.with(|labels| *labels.borrow_mut() = "{}".into());
+        let mut update = probed(Options {
+            checkout: Some(checkout.0.clone()),
+            allow_dirty: true,
+            ..Options::default()
+        });
+        let refused = selected_checkout(&mut update).unwrap_err();
+        let message = refused.message;
+        assert!(
+            message.starts_with("this checkout's engine selection disagrees with the host"),
+            "{message}"
+        );
+        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(message.contains("--engine rust --checkout '"), "{message}");
+        // This run accepted a dirty tree; the named run needs the same.
+        assert!(message.contains("' --allow-dirty to activate"), "{message}");
+        assert!(message.ends_with("nothing was changed"), "{message}");
+    }
+
+    #[test]
+    fn a_checkout_selected_host_names_only_its_checkout() {
+        let checkout = Checkout::selecting("rust");
+        let repo = checkout.0.to_string_lossy().into_owned();
+        let labels = json!({ENGINE_LABEL:"rust", ACTIVATION_LABEL:"fixture-activation",
+            CHECKOUT_LABEL:repo});
+        LABELS.with(|cell| *cell.borrow_mut() = labels.to_string());
+        // The near miss: with no release-mode option it updates from there.
+        let mut kept = probed(Options::default());
+        assert_eq!(
+            selected_checkout(&mut kept).unwrap(),
+            Some(PathBuf::from(&repo))
+        );
+        let mut update = probed(Options {
+            tag: Some("0.27.0".into()),
+            ..Options::default()
+        });
+        let message = selected_checkout(&mut update).unwrap_err().message;
+        // `rust/cli_harness/test_update_transactions_part2.py` matches this.
+        assert!(
+            message.starts_with("this host selected a checkout engine"),
+            "{message}"
+        );
+        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(
+            message.contains(&format!(
+                "pseudolife-mcp update --checkout {}",
+                seams::quote(&repo)
+            )),
+            "{message}"
+        );
+        assert!(message.ends_with("nothing was changed"), "{message}");
+        // A release-style bearer handover is named in its checkout form,
+        // which keeps the env file (the checkout's own).
+        let mut handover = probed(Options {
+            allow_auth_change: true,
+            env_file: Some(PathBuf::from("fixture.env")),
+            daemon_only: true,
+            ..Options::default()
+        });
+        let message = selected_checkout(&mut handover).unwrap_err().message;
+        assert!(!names_retired_python_step(&message), "{message}");
+        let env_file = seams::quote(&Path::new(&repo).join("ops/.env").to_string_lossy());
+        assert!(
+            message.contains(&format!(
+                "pseudolife-mcp update --checkout {} --daemon-only --allow-auth-change --env-file {env_file}",
+                seams::quote(&repo)
+            )),
+            "{message}"
         );
     }
 }
