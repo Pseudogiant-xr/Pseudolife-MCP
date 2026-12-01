@@ -759,6 +759,12 @@ fn test_each_token_file_refusal_names_its_own_fix_on_each_platform() {
             true,
             r"ops\install.ps1 -Client <client>".into(),
         ),
+        // The installer writes its own path, not one set by hand.
+        (
+            "configured credential file is missing",
+            false,
+            "If it is the token file the installer wrote for this client".into(),
+        ),
         ("credential file must be owner-only", false, posix),
         (
             "credential file must be owner-only",
