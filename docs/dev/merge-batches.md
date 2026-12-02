@@ -907,7 +907,7 @@ does not pay for them twice (the maintainer's ruling, 17 November 2026):
 ```bash
 python ops/integrate.py build --after-drop <closed batch PR>
 python ops/integrate.py open
-python ops/integrate.py merge   # once `test` passed on the new head
+python ops/integrate.py merge   # once `test` and CodeQL passed on the new head
 ```
 
 **What it skips.** The whole off-PC gate except the compile check: the
@@ -926,8 +926,11 @@ below). A job still running on the new head is not waited for when it
 concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
 (its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
 scanning posts): the analysis reads the whole tree, which lost the dropped
-members' code, so they must pass on the new head, and one not reported
-there yet is waited for. A job that was skipped,
+members' code, so they must pass on the new head. One not reported there
+yet is waited for, and so is the `CodeQL` result whenever the CodeQL
+workflow ran on either head, since code scanning posts it after the runs
+end; an `Analyze` job still missing once every run on the new head has
+finished refuses the fast path. A job that was skipped,
 neutral, failed, cancelled or missing there must pass on the new head. For
 a job that failed there, a skip on the new head counts as a pass only when
 its workflow's scope job (CI's `scope`, the Rust workflow's `Scope`)

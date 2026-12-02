@@ -2932,13 +2932,20 @@ AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
 # of another workflow with one of those names is another check.
 CODE_SCANNING_WORKFLOW = "CodeQL"
 CODE_SCANNING_RESULT_KEY = ("check", "", "CodeQL")
+CODE_SCANNING_WAIT = ("CodeQL's checks are never carried after a drop, so it must pass on "
+                      "this head; code scanning posts its result after the analysis runs "
+                      "finish")
+
+
+def _code_scanning_result(key: tuple) -> bool:
+    """Is this check key (`_check_key`) code scanning's `CodeQL` result?"""
+    return (key[:1] == ("check",) and len(key) == 3 and not key[1]
+            and key[2] == CODE_SCANNING_RESULT_KEY[2])
 
 
 def _code_scanning(key: tuple) -> bool:
     """Is this check key (`_check_key`) one of CodeQL's checks?"""
-    return (key[:2] == ("check", CODE_SCANNING_WORKFLOW)
-            or (key[:1] == ("check",) and len(key) == 3 and not key[1]
-                and key[2] == CODE_SCANNING_RESULT_KEY[2]))
+    return key[:2] == ("check", CODE_SCANNING_WORKFLOW) or _code_scanning_result(key)
 
 
 def _after_drop_generated(path: str) -> bool:
@@ -3406,12 +3413,16 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
         if key in new or name in REQUIRED_CHECKS:
             continue
         if _code_scanning(key):
-            # Even once every run here finished: code scanning posts its
-            # result after the analysis runs end, so absence is no verdict.
-            waiting.append(f"{name} (not reported here yet; CodeQL's checks are never "
-                           f"carried after a drop, so it must pass on this head. If it "
-                           f"never appears, close #{plan.pr} and build again without "
-                           "--after-drop)")
+            if settled and not _code_scanning_result(key):
+                raise Refusal(f"{name} ran on #{record['batch']}'s head but never on "
+                              f"#{plan.pr}'s head {plan.head[:12]}, whose runs have all "
+                              "finished, so the CodeQL workflow did not run here, and "
+                              "CodeQL's checks are never carried after a drop "
+                              f"({AFTER_DROP_DOC}). Close #{plan.pr} and build again "
+                              "without --after-drop")
+            # Code scanning posts its result after the analysis runs end, so
+            # its absence is no verdict even once every run here finished.
+            waiting.append(f"{name} (not reported here yet; {CODE_SCANNING_WAIT})")
             continue
         state = "" if _unfinished(check) else _check_state(check)
         if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
@@ -3426,6 +3437,12 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
                           "shows it passing; a batch built after a drop needs it to pass on "
                           f"its new head ({AFTER_DROP_DOC}). Rerun it on #{plan.pr}, or close "
                           "it and build again without --after-drop")
+    # Code scanning's result must come from this head even when the closed
+    # batch closed before its own result was posted.
+    if (any(_code_scanning(k) for k in (*new, *old))
+            and not any(_code_scanning_result(k) for k in (*new, *old))):
+        waiting.append(f"{CODE_SCANNING_RESULT_KEY[2]} (not reported here yet; "
+                       f"{CODE_SCANNING_WAIT})")
     report = [f"Fast path after a drop ({AFTER_DROP_DOC}): #{record['batch']} closed red at "
               f"{record['head'][:12]}; this batch, at {plan.head[:12]}, leaves out "
               + ", ".join(f"#{d['number']}" for d in record["dropped"]) + "."]

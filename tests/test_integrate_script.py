@@ -8595,12 +8595,15 @@ def test_after_drop_never_carries_a_codeql_check(world, capsys, name, workflow):
     assert integrate.main(["merge"]) == 2
 
     err = capsys.readouterr().err
-    assert f"cannot carry ({name})" in err and "CodeQL's checks" in err
+    assert f"cannot carry ({name}" in err and "CodeQL's checks" in err
     assert _merge_calls(world) == []
 
-    # Once it passed on the new head itself, the batch merges.
+    # Once it passed on the new head itself (and code scanning posted its
+    # result there), the batch merges.
     world.gh.pr(901)["statusCheckRollup"][-1] = _linked(_run(name, workflow=workflow),
                                                         NEW_RUN + "9")
+    if workflow:
+        world.gh.pr(901)["statusCheckRollup"].append(_run("CodeQL", workflow=""))
     world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     (comment,) = _comments_on(world, 901)
@@ -8608,24 +8611,62 @@ def test_after_drop_never_carries_a_codeql_check(world, capsys, name, workflow):
     assert f"{name}: carried" not in comment
 
 
+@pytest.mark.parametrize("old", ["SUCCESS", "FAILURE", "NEUTRAL"])
 @pytest.mark.parametrize("settled", [False, True])
 @pytest.mark.parametrize("name, workflow", CODEQL_CHECKS)
 def test_after_drop_waits_for_a_codeql_check_not_reported_here_yet(world, capsys, name,
-                                                                    workflow, settled):
-    # Not carried even once every workflow run finished: code scanning posts
-    # its result after the analysis runs, so its absence is not a verdict.
+                                                                    workflow, settled, old):
+    # Never carried, whatever it concluded on the closed head. Code scanning
+    # posts its result after the analysis runs, so that one is waited for even
+    # once every run here finished; an analysis job missing then means the
+    # CodeQL workflow did not run here, which refuses.
     head = _after_drop_opened(world, capsys, [
         _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
         rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
-                _run("Parity / windows-latest"), _run(name, workflow=workflow)])
+                _run("Parity / windows-latest"), _run(name, old, workflow=workflow)])
     world.gh.run_lists[head] = [{"status": "COMPLETED" if settled else "IN_PROGRESS",
                                  "name": "CI", "databaseId": 1}]
 
     assert integrate.main(["merge"]) == 2
 
     err = capsys.readouterr().err
-    assert f"{name} (not reported here yet; CodeQL's checks are never carried" in err
+    if settled and workflow:
+        assert f"{name} ran on #900's head but never on #901's head" in err
+        assert "the CodeQL workflow did not run here" in err
+    else:
+        assert f"{name} (not reported here yet; CodeQL's checks are never carried" in err
     assert _merge_calls(world) == []
+
+
+def test_after_drop_waits_for_the_codeql_result_the_closed_head_never_got(world, capsys):
+    # The closed batch closed before code scanning posted its result: the new
+    # head's own result is still waited for, though nothing on the closed
+    # head names it.
+    head = _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
+        _run("Analyze (rust)", workflow="CodeQL")],
+        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), _run("Analyze (rust)", workflow="CodeQL")])
+
+    assert integrate.main(["merge"]) == 2
+
+    assert "CodeQL (not reported here yet; CodeQL's checks" in capsys.readouterr().err
+    assert _merge_calls(world) == []
+
+    world.gh.pr(901)["statusCheckRollup"].append(_run("CodeQL", workflow=""))
+    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+
+def test_after_drop_ignores_a_namesake_of_a_codeql_check_absent_here(world, capsys):
+    # The near miss of the absent case: another workflow's job named CodeQL
+    # that succeeded on the closed head is not waited for.
+    _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
+        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), _run("CodeQL", workflow="Rust")])
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
 
 @pytest.mark.parametrize("check", [
