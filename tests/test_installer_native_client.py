@@ -630,7 +630,7 @@ def test_a_late_tunnel_refusal_before_any_change_stops_and_says_nothing_changed(
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert line == (f"The native pseudolife-mcp client cannot be installed: {LATE_TUNNEL}. Remove the autostart "
                     "with the command the line above names, then rerun the installer. That ends the tunnel for good, "
-                    "since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints "
+                    "since the native client does not run tunnels; docs/guide/tunnels.md has "
                     "the rest of the cleanup. Nothing "
                     f"else was changed: the download in {_p(tmp_path / 'home' / '.pseudolife-mcp' / 'downloads' / VERSION)} "
                     "is kept for a rerun (delete it to free the space)."), line
