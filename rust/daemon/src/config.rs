@@ -2734,10 +2734,15 @@ pub fn retired_band_refusal(memory: &MemoryConfig) -> Option<String> {
         return Some(format!(
             "memory.miras.preset {:?} configures {} bands; multi-band presets are retired and \
              this daemon serves a single band. Flatten the bank and its config with \
-             `pseudolife-mcp migrate-flat` (it backs up and keeps every entry): it runs on the \
-             bank host with this daemon stopped, needs `pseudolife-daemon` and `pg_dump` there \
-             and a rehearsed restore of this bank and its config, and \
-             `pseudolife-mcp migrate-flat --help` lists its arguments.",
+             `pseudolife-mcp migrate-flat` (it backs up and keeps every entry) once you have \
+             rehearsed restoring this bank and its config. On a Docker install, from the \
+             Docker host: run `pseudolife-mcp update --clients-only` (an older client lacks \
+             the Docker route), stop this daemon's container (`docker stop \
+             pseudolife-mcp-daemon`), then run `pseudolife-mcp migrate-flat --docker --apply \
+             --external-recovery-verified`. On a native install, with this daemon stopped, \
+             run `pseudolife-mcp migrate-flat --apply --data-dir PATH \
+             --external-recovery-verified` on the bank host, which needs `pseudolife-daemon` \
+             and `pg_dump` there. `pseudolife-mcp migrate-flat --help` lists its arguments.",
             memory.preset,
             memory.band_specs.len()
         ));
@@ -3474,6 +3479,24 @@ mod tests {
                     && msg.contains("`pseudolife-mcp migrate-flat --help`"),
                 "{msg}"
             );
+            // A Docker (release) install has no native daemon binary on the
+            // host: the refusal names the route that runs there, the client
+            // that carries it, and the stop the route requires (#2099).
+            assert!(
+                msg.contains(
+                    "`pseudolife-mcp migrate-flat --docker --apply --external-recovery-verified`"
+                ) && msg.contains("`pseudolife-mcp update --clients-only`")
+                    && msg.contains("`docker stop pseudolife-mcp-daemon`"),
+                "{msg}"
+            );
+            // The native route still stands where both binaries exist.
+            assert!(
+                msg.contains(
+                    "`pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified`"
+                ),
+                "{msg}"
+            );
+            assert!(!msg.contains('\n'), "update relays the last line: {msg}");
             assert!(!msg.contains("Python"), "{msg}");
         }
         let two = "memory:\n  miras:\n    preset: custom\n    bands:\n      - name: hot\n      - {max_entries: 3}\n";

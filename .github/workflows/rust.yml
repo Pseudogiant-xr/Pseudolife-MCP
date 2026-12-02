@@ -1618,7 +1618,12 @@ jobs:
         run: docker build --progress=plain -f ops/Dockerfile.daemon-rust -t w3j-daemon-rust:prep --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false --build-arg BUILD_SOURCE=ci .
       - name: Check the installed native CLI without network access
         if: steps.image-inputs.outputs.needed == 'true'
-        run: docker run --rm --network none w3j-daemon-rust:prep pseudolife-mcp version
+        # migrate-flat --docker runs as below: under docker-init, the daemon account, the
+        # client as entrypoint, and the server major's pg_dump on PATH.
+        run: |
+          docker run --rm --network none w3j-daemon-rust:prep pseudolife-mcp version
+          docker run --rm --init --network none --user 10001:10001 --cap-drop ALL --env HOME=/ --entrypoint pseudolife-mcp w3j-daemon-rust:prep migrate-flat --help
+          docker run --rm --init --network none --user 10001:10001 --cap-drop ALL --env HOME=/ --entrypoint pg_dump w3j-daemon-rust:prep --version | grep '^pg_dump (PostgreSQL) 18\.'
       - name: Restore the pinned model cache
         if: steps.image-inputs.outputs.needed == 'true'
         uses: actions/cache@v4
