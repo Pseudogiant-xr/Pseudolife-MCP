@@ -2127,13 +2127,9 @@ impl Update {
                 &format!("{}/health", self.o.daemon_url.trim_end_matches('/')),
                 3,
             );
-            let failed = gate_failure(
-                health.as_ref(),
-                version,
-                schema,
-                token.is_some(),
-                || token.is_none_or(|token| seams::authenticated_read(&self.o.daemon_url, token)),
-            );
+            let failed = gate_failure(health.as_ref(), version, schema, token.is_some(), || {
+                token.is_none_or(|token| seams::authenticated_read(&self.o.daemon_url, token))
+            });
             if let Some(failed) = failed {
                 reason = failed;
             } else if let Some(health) = health {

@@ -424,7 +424,8 @@ mod retired_route_tests {
         assert!(SHADOW_RETIRED.contains("Nothing was changed"));
         assert!(SHADOW_RETIRED.contains("run pseudolife-mcp update without --shadow"));
         assert!(
-            SHADOW_RETIRED.contains("--filter label=com.docker.compose.service=pseudolife-rust-shadow")
+            SHADOW_RETIRED
+                .contains("--filter label=com.docker.compose.service=pseudolife-rust-shadow")
         );
         assert!(!names_retired_python_step(SHADOW_RETIRED));
     }

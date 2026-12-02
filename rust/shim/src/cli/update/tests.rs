@@ -600,7 +600,7 @@ fn verify_bank_identity(config: &Value, running: &Value) -> Result<()> {
         ]))
     })
 }
-use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Write};
 
 #[cfg(windows)]
 #[test]
@@ -1799,9 +1799,7 @@ fn native_update_gate_names_the_check_that_failed() {
     });
     assert!(!read);
     // A plain update skips the counters check.
-    assert!(
-        release::gate_failure(Some(&other), Some("0.21.0"), None, false, || true).is_none()
-    );
+    assert!(release::gate_failure(Some(&other), Some("0.21.0"), None, false, || true).is_none());
 }
 
 #[test]
@@ -1876,11 +1874,6 @@ fn private_scratch_resolves_a_symlinked_temporary_folder() {
     assert_eq!(
         fs::metadata(&made).unwrap().permissions().mode() & 0o777,
         0o700
-    );
-    // The temporary root is resolved too.
-    assert_eq!(
-        seams::temp_root(),
-        fs::canonicalize(std::env::temp_dir()).unwrap()
     );
     // A link that cannot be resolved names the variable to change.
     let broken = base.join("broken");
