@@ -53,14 +53,16 @@ def _old_python(where: Path) -> Path:
     return fake
 
 
-def _run_sh(rel: str, python_exe: str, host_python: str, tmp: Path) -> subprocess.CompletedProcess[str]:
+def _run_sh(rel: str, python_exe: str, host_python: str, tmp: Path,
+            cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     script = ("set -euo pipefail\n"
               f"PYTHON_EXE={_q(python_exe)}\nhost_python={_q(host_python)}\n"
               "native_launcher=/nonexistent/pseudolife-mcp\n"
               + _block(rel) + '\necho "PICKED=$PYTHON_EXE"\n')
     path = tmp / "pick.sh"
     path.write_text(script, encoding="utf-8", newline="\n")
-    return subprocess.run([BASH, path.as_posix()], capture_output=True, text=True, timeout=120, check=False)
+    return subprocess.run([BASH, path.as_posix()], capture_output=True, text=True, timeout=120, check=False,
+                          cwd=cwd)
 
 
 def _q(value: str) -> str:
@@ -81,6 +83,37 @@ def test_the_sh_block_takes_the_named_interpreter_and_makes_it_absolute(rel: str
     assert picked.startswith("/") or picked[1:3] == ":/", picked
     assert f"The unit runs {picked}." in proc.stdout
     assert "shim_python" not in _block(rel) and "pseudolife_memory" not in _block(rel)
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not installed")
+@pytest.mark.parametrize("rel", SH_SCRIPTS)
+def test_the_sh_block_makes_a_relative_interpreter_absolute(rel: str, tmp_path: Path) -> None:
+    # A unit's ExecStart must be absolute: systemd rejects a relative path.
+    try:
+        relative = os.path.relpath(sys.executable, tmp_path)
+    except ValueError:
+        pytest.skip("the interpreter is on another drive than the temporary directory")
+    if os.sep not in relative:
+        relative = os.path.join(".", relative)
+    proc = _run_sh(rel, _posix(relative), "", tmp_path, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    picked = proc.stdout.split("PICKED=", 1)[1].strip()
+    assert picked.startswith("/") or picked[1:3] == ":/", picked
+    assert "/../" not in picked and "/./" not in picked, picked
+
+
+@pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs a POSIX bash and symlinks")
+@pytest.mark.parametrize("rel", SH_SCRIPTS)
+def test_the_sh_block_keeps_a_venv_symlink_unresolved(rel: str, tmp_path: Path) -> None:
+    # A venv's python is a symlink to the base interpreter; resolving it
+    # would run outside the venv.
+    link = tmp_path / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    proc = _run_sh(rel, "venv/bin/python", "", tmp_path, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    picked = proc.stdout.split("PICKED=", 1)[1].strip()
+    assert picked == f"{Path(os.path.realpath(tmp_path))}/venv/bin/python" or picked == f"{tmp_path}/venv/bin/python", picked
 
 
 @pytest.mark.skipif(BASH is None, reason="bash not installed")

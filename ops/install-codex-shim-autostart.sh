@@ -122,8 +122,9 @@ fi
 # The unit's interpreter runs only standard-library code (the shims and
 # ops/shim_autostart.py import nothing else), so any Python 3.10 or newer
 # serves: --python names one, else python3 / python on PATH. It is made
-# absolute, because a unit has a minimal PATH, and checked before anything
-# is written. Last among the checks: a missing CLI fails faster.
+# absolute without following a venv's symlink, because a unit has a
+# minimal PATH and systemd refuses a relative ExecStart, and checked
+# before anything is written. Last among the checks: a missing CLI fails faster.
 if [ -z "$PYTHON_EXE" ] && [ -z "$host_python" ]; then
     echo "no python3 on PATH and no native client answered at $native_launcher: install the native client with ops/install.sh, or pass --native <its path>, then re-run." >&2
     exit 1
@@ -133,6 +134,10 @@ if [ -z "$picked" ] || ! "$picked" -c 'import sys; raise SystemExit(sys.version_
     echo "shim autostart not registered: ${PYTHON_EXE:-$host_python} is not a runnable Python 3.10 or newer; pass --python <interpreter>, or --native <the native client> to register without Python." >&2
     exit 1
 fi
+case "$picked" in
+    /*) ;;
+    *) picked="$(cd "$(dirname "$picked")" && pwd)/$(basename "$picked")" ;;
+esac
 PYTHON_EXE="$picked"
 echo "The unit runs $PYTHON_EXE."
 # <<< shim python <<<
