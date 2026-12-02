@@ -825,6 +825,20 @@ fn test_each_token_file_refusal_names_its_own_fix_on_each_platform() {
     assert!(!fix("credential file must be owner-only", false).contains("icacls"));
     assert!(!fix("credential file must be owner-only", true).contains("chmod"));
 }
+#[test]
+fn test_the_powershell_command_doubles_every_quote_powershell_reads() {
+    // PowerShell ends a single-quoted string at a typographic apostrophe too.
+    let path = Path::new("O\u{2019}Connor's \u{2018}token\u{201b}\u{201a}");
+    let text = lifecycle::credential_file_fix(
+        &credentials::CredentialError("credential file must be owner-only"),
+        path,
+        true,
+    );
+    assert!(
+        text.contains("icacls 'O\u{2019}\u{2019}Connor''s \u{2018}\u{2018}token\u{201b}\u{201b}\u{201a}\u{201a}' /inheritance:r"),
+        "{text}"
+    );
+}
 
 #[test]
 fn test_the_shim_notice_names_its_own_launcher() {

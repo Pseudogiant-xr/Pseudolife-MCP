@@ -865,9 +865,21 @@ fn spawn_detached(binary: &Path, args: &[String], log: &Path) -> io::Result<u32>
 /// owner-only, and a client-only install never writes the file.
 pub fn credential_file_fix(error: &CredentialError, path: &Path, windows: bool) -> String {
     // Quoted for the shell each command is given for: POSIX single quotes,
-    // and PowerShell's, where a quote is doubled.
+    // and PowerShell's, where each single quote is doubled, including the
+    // typographic ones PowerShell also reads as quotes (a folder name with
+    // a curly apostrophe).
     let posix = crate::private_path::shell_quoted(path);
-    let powershell = format!("'{}'", path.display().to_string().replace('\'', "''"));
+    let powershell = format!(
+        "'{}'",
+        path.display()
+            .to_string()
+            .chars()
+            .flat_map(|c| match c {
+                '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' => vec![c, c],
+                _ => vec![c],
+            })
+            .collect::<String>()
+    );
     match error.0 {
         "configured credential file is missing" => {
             let installer = if windows {
