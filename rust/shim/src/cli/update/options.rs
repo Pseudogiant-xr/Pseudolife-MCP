@@ -3,8 +3,9 @@ use std::{ffi::OsString, path::PathBuf};
 
 /// Shadow mode ran a read-only Rust daemon beside the retired Python one
 /// (retired by the maintainer, 2 December 2026); every spelling of the flag
-/// gets this refusal, which names the cleanup of a companion left running.
-pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python daemon: shadow mode ran a read-only Rust daemon beside a Python one, and no host runs the Python daemon any more. Nothing was changed; run pseudolife-mcp update without --shadow. A shadow container an earlier version started is removed with docker rm -f $(docker ps -aq --filter label=com.docker.compose.service=pseudolife-rust-shadow), and docs/dev/run-rust-beside-python.md covers the rest of its cleanup";
+/// gets this refusal, which points to the cleanup of a companion left behind
+/// and says a writer update is a different command.
+pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python daemon: shadow mode ran a read-only Rust daemon beside a Python one, no host runs the Python daemon any more, and nothing replaces it. Nothing was changed. To remove a shadow companion an earlier version left behind, follow docs/dev/run-rust-beside-python.md; to update the daemon itself, run pseudolife-mcp update with neither --shadow nor --engine";
 
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
@@ -422,11 +423,11 @@ mod retired_route_tests {
             assert_eq!(error.message, SHADOW_RETIRED, "{args:?}");
         }
         assert!(SHADOW_RETIRED.contains("Nothing was changed"));
-        assert!(SHADOW_RETIRED.contains("run pseudolife-mcp update without --shadow"));
-        assert!(
-            SHADOW_RETIRED
-                .contains("--filter label=com.docker.compose.service=pseudolife-rust-shadow")
-        );
+        assert!(SHADOW_RETIRED.contains("nothing replaces it"));
+        assert!(SHADOW_RETIRED.contains("follow docs/dev/run-rust-beside-python.md"));
+        // Dropping only --shadow from the old start would deploy the writer,
+        // so the writer update is named as its own command.
+        assert!(SHADOW_RETIRED.contains("with neither --shadow nor --engine"));
         assert!(!names_retired_python_step(SHADOW_RETIRED));
     }
 

@@ -5,11 +5,12 @@
   `--engine rust --shadow --checkout <repo>`, the removal
   `--engine python --shadow --checkout <repo>`, a bare `--shadow`, and
   `-Shadow` / `--shadow` through `ops/update.ps1` and `ops/update.sh`) is now
-  refused before anything runs, says nothing was changed, and names the plain
-  `pseudolife-mcp update`.
-- A companion container an earlier version left running is not removed for
-  you: the refusal names the one `docker rm` command for it, and
-  `docs/dev/run-rust-beside-python.md` covers the rest (switching off the
-  companion's read-only bank login and removing its model cache volume).
+  refused before anything runs, says nothing was changed and that nothing
+  replaces the mode, and names the plain `pseudolife-mcp update` (with
+  neither `--shadow` nor `--engine`) for updating the daemon itself.
+- A companion an earlier version left behind is not removed for you:
+  `docs/dev/run-rust-beside-python.md`, which the refusal names, lists how to
+  remove its container, switch off its read-only bank login and, unless the
+  Rust mirror rehearsal still needs it, remove its model cache volume.
 - The release Compose bundle still carries `docker-compose.rust-shadow.yml`,
   because clients released before this change refuse a bundle without it.
