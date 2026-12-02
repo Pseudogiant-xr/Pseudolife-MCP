@@ -76,14 +76,15 @@ sent one notice on acquire and one on release. The OS lock stays the truth
 among runs that share it, but not every holder of the lease does: on the
 night of 2026-11-03 a Windows-side ``lease run full-suite`` (a native build)
 and a WSL full suite ran at once twice, because a WSL run cannot see a
-Windows lock. So once a run holds the OS lock it also waits, in arrival
-order, for a live board holder of its lease (``fail`` exits instead), naming
-the holder and its purpose. The board decides when a hold has lapsed; a
+Windows lock. So once a run holds the OS lock it also waits, checking the
+board, for a live board holder of its lease (``fail`` exits instead), naming
+the holder and its purpose, and starts only once the board shows its own
+hold. The board decides when a hold has lapsed; a
 record under this lock directory's own mirror label while no ``lease hold``
 of the lease runs here, or the enclosing ``lease run`` of the same lease
 (PSEUDOLIFE_LEASES_HELD), does not stop it. A board that is unreachable or
-refuses costs one line on stderr and never stops the run (``fail`` does not
-wait for one that stops answering), and without a bearer, or without the
+refuses gets one retry, then costs one line on stderr and never stops the
+run, and without a bearer, or without the
 native client (PSEUDOLIFE_SUITE_LEASE_CLIENT, else ``pseudolife-mcp`` on
 PATH), the lock alone rules; ``PSEUDOLIFE_SUITE_LOCK=off`` (CI) takes
 neither. A run that queues for the OS lock is not shown on the board while
