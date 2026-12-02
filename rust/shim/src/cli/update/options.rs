@@ -1,6 +1,11 @@
 use super::{Result, UpdateError};
 use std::{ffi::OsString, path::PathBuf};
 
+/// Shadow mode ran a read-only Rust daemon beside the retired Python one
+/// (retired by the maintainer, 2 December 2026); every spelling of the flag
+/// gets this refusal, which names the cleanup of a companion left running.
+pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python daemon: shadow mode ran a read-only Rust daemon beside a Python one, and no host runs the Python daemon any more. Nothing was changed; run pseudolife-mcp update without --shadow. A shadow container an earlier version started is removed with docker rm -f $(docker ps -aq --filter label=com.docker.compose.service=pseudolife-rust-shadow), and docs/dev/run-rust-beside-python.md covers the rest of its cleanup";
+
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub engine: Option<String>,
@@ -408,46 +413,49 @@ mod retired_route_tests {
     use super::*;
     use crate::cli::update::names_retired_python_step;
 
+    fn parse(args: &[&str]) -> Result<Options> {
+        Options::parse(args.iter().map(OsString::from).collect())
+    }
+
     #[test]
-    fn a_bare_shadow_names_the_start_and_the_removal_that_run() {
-        let message = Options {
-            shadow: true,
-            ..Options::default()
+    fn shadow_is_refused_as_retired_in_every_form() {
+        // The start, the removal, the bare flag and its inline spelling all
+        // get one refusal, ahead of every other validation (the removal's
+        // `--engine python` would otherwise be refused as a retired engine).
+        for args in [
+            &["--engine", "rust", "--shadow", "--checkout", "repo"][..],
+            &["--engine", "python", "--shadow", "--checkout", "repo"],
+            &["--engine", "python", "--shadow"],
+            &["--shadow"],
+            &["--shadow=1"],
+            &["--clients-only", "--shadow"],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert_eq!(error.exit_code, 2, "{args:?}");
+            assert_eq!(error.message, SHADOW_RETIRED, "{args:?}");
         }
-        .validate()
-        .unwrap_err()
-        .message;
-        assert!(!names_retired_python_step(&message), "{message}");
+        assert!(SHADOW_RETIRED.contains("Nothing was changed"));
+        assert!(SHADOW_RETIRED.contains("run pseudolife-mcp update without --shadow"));
         assert!(
-            message.contains("--engine rust --shadow --checkout <repo>"),
-            "{message}"
+            SHADOW_RETIRED.contains("--filter label=com.docker.compose.service=pseudolife-rust-shadow")
         );
-        // The removal still runs on a current checkout (engine::deploy hands
-        // it to shadow::remove before the retired Python build is refused).
-        assert!(
-            message.contains("--engine python --shadow --checkout <repo>"),
-            "{message}"
+        assert!(!names_retired_python_step(SHADOW_RETIRED));
+    }
+
+    #[test]
+    fn updates_without_shadow_parse_as_before() {
+        // The near misses: a plain update, the Rust checkout engine and a
+        // flag that only starts with --shadow.
+        let plain = parse(&[]).unwrap();
+        assert!(plain.engine.is_none() && plain.checkout.is_none());
+        let checkout = parse(&["--engine", "rust", "--checkout", "repo"]).unwrap();
+        assert_eq!(checkout.engine.as_deref(), Some("rust"));
+        assert_eq!(
+            parse(&["--shadow-x"]).unwrap_err().message,
+            "unrecognized argument: --shadow-x"
         );
-        // The removal without its checkout gets the same text, not the
-        // release-mode "drop --engine python", which would lose the removal.
-        let removal = Options {
-            shadow: true,
-            engine: Some("python".into()),
-            ..Options::default()
-        }
-        .validate()
-        .unwrap_err()
-        .message;
-        assert_eq!(removal, message);
-        // The near miss: --engine python alone in release mode is still
-        // refused as retired.
-        let release = Options {
-            engine: Some("python".into()),
-            ..Options::default()
-        }
-        .validate()
-        .unwrap_err()
-        .message;
+        // --engine python alone in release mode is still refused as retired.
+        let release = parse(&["--engine", "python"]).unwrap_err().message;
         assert!(
             release.starts_with("--engine python is retired"),
             "{release}"
