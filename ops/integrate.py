@@ -2932,9 +2932,11 @@ AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
 # of another workflow with one of those names is another check.
 CODE_SCANNING_WORKFLOW = "CodeQL"
 CODE_SCANNING_RESULT_KEY = ("check", "", "CodeQL")
+# `.format(pr=...)`: the escape names the batch to close.
 CODE_SCANNING_WAIT = ("CodeQL's checks are never carried after a drop, so it must pass on "
                       "this head; code scanning posts its result after the analysis runs "
-                      "finish")
+                      "finish. If it never appears, close #{pr} and build again without "
+                      "--after-drop")
 
 
 def _code_scanning_result(key: tuple) -> bool:
@@ -3422,7 +3424,8 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
                               "without --after-drop")
             # Code scanning posts its result after the analysis runs end, so
             # its absence is no verdict even once every run here finished.
-            waiting.append(f"{name} (not reported here yet; {CODE_SCANNING_WAIT})")
+            waiting.append(f"{name} (not reported here yet; "
+                           f"{CODE_SCANNING_WAIT.format(pr=plan.pr)})")
             continue
         state = "" if _unfinished(check) else _check_state(check)
         if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
@@ -3442,7 +3445,7 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
     if (any(_code_scanning(k) for k in (*new, *old))
             and not any(_code_scanning_result(k) for k in (*new, *old))):
         waiting.append(f"{CODE_SCANNING_RESULT_KEY[2]} (not reported here yet; "
-                       f"{CODE_SCANNING_WAIT})")
+                       f"{CODE_SCANNING_WAIT.format(pr=plan.pr)})")
     report = [f"Fast path after a drop ({AFTER_DROP_DOC}): #{record['batch']} closed red at "
               f"{record['head'][:12]}; this batch, at {plan.head[:12]}, leaves out "
               + ", ".join(f"#{d['number']}" for d in record["dropped"]) + "."]
