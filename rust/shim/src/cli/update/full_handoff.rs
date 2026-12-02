@@ -274,7 +274,6 @@ impl Update {
             || o.check
             || o.schedule.is_some()
             || o.unschedule
-            || o.shadow
         {
             return None;
         }

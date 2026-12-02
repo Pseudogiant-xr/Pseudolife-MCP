@@ -9,7 +9,6 @@ mod options;
 mod ownership;
 pub(crate) mod release;
 pub(crate) mod seams;
-mod shadow;
 #[cfg(unix)]
 mod signals;
 pub(crate) mod tunnel_guard;
@@ -880,7 +879,6 @@ impl Update {
         } else {
             self.run_locked()?;
             if !self.o.clients_only
-                && !self.o.shadow
                 && (self.report.mode != "release" || self.report.target.is_some())
             {
                 self.maintainer_passkeys();
@@ -1427,7 +1425,7 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         return 2;
     }
     if arguments.iter().any(|s| s == "--help" || s == "-h") {
-        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust] [--shadow]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n",false).is_ok(){0}else{120};
+        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n",false).is_ok(){0}else{120};
     }
     let argv = arguments
         .iter()
@@ -1446,14 +1444,11 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
     }
 }
 
-/// Whether `text` tells its reader to run the Python engine: an `--engine
-/// python` step other than the shadow removal (`--engine python --shadow`),
-/// which still runs, since a current checkout no longer builds the Python
-/// daemon (issue #2100).
+/// Whether `text` tells its reader to run the Python engine (`--engine
+/// python`), which a current checkout no longer builds (issue #2100).
 #[cfg(test)]
 pub(crate) fn names_retired_python_step(text: &str) -> bool {
-    text.match_indices("--engine python")
-        .any(|(at, found)| !text[at + found.len()..].starts_with(" --shadow"))
+    text.contains("--engine python")
 }
 
 #[cfg(test)]

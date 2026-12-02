@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "codeql.yml",
+  "job": "analyze",
+  "before": null,
+  "fingerprint": "ba87f44d391bc522",
+  "reason": "New workflow (W162): CodeQL advanced setup replacing default setup. Its four Analyze jobs repeat default setup's own four analyses (same languages, build-mode none, default query suite, same categories), priced in ci_budget.json from default setup's runs of 1-2 December 2026; they now run only on integrate/* batch pull requests, master pushes, weekly and by hand instead of on every pull request push, and leave out pseudolife_memory/."
+}
