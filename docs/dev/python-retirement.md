@@ -14,8 +14,8 @@ integration batch
 [#1589](https://github.com/Pseudogiant-xr/Pseudolife-MCP/pull/1589), and the
 move to the native client is opt-in in it. The installer, move and tunnel
 state and the client-workflow row were re-read at master `690bc4402` on
-18 November 2026. The tunnel rows were updated for its
-retirement (#2121) on 3 December 2026. Re-read the queue below before acting.
+18 November 2026. The tunnel rows were updated for the
+tunnel's retirement (#2121) on 3 December 2026. Re-read the queue below before acting.
 
 ## Read this before assigning work
 

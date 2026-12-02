@@ -12,7 +12,8 @@ The 14 November 2026 audit read the code and workflows at `201311de3`, with
 a follow-up at `81057402a`. On 18 November 2026, the installer engine selection,
 native dispatch, command rows changed by the sweeps, remaining `move` and
 `tunnel` paths, the lite-bank refusal and D8 were re-read at master
-`690bc4402`. The other release, CI and package-removal claims retain their
+`690bc4402`; the `tunnel` rows were updated on 3 December 2026
+for the tunnel's retirement (#2121). The other release, CI and package-removal claims retain their
 earlier audit. This is a source audit. Installed acceptance is a separate
 gate below.
 
@@ -73,7 +74,7 @@ The command exits at that point without starting the Python client.
 |---|---|---|
 | `backup` | A Docker bank (the verified dump and state archive, rotation) and an explicit DSN through `pg_dump`. | Nothing; a lite bank is refused. |
 | `restore` | All of it for a Docker bank: the checks, the confirmation prompt, the safety backup, drop, replay, state archive and restart. | Nothing; a lite bank is refused. |
-| `update` | The native updater supports release and checkout modes. The Python updater's client hand-off moves an attended update by default. A registered Python tunnel autostart blocks the switch. The native tunnel step recognizes matching launches, leaves running tunnels in place and names the explicit reconnect when a native launch differs. | Complete native tunnel refresh. |
+| `update` | The native updater supports release and checkout modes. The Python updater's client hand-off moves an attended update by default. A registered Python tunnel autostart blocks the switch. A leftover tunnel store gets only a `retired` pointer (#2121). | Nothing. |
 | `conductor-watch` (`delegate-watch`) | The watch loop, `--detach`, help and input refusals run natively. Invalid arguments, paths and PID records get a reason and a remedy before changes. `--lease-cli` is accepted and ignored. (#1723) | macOS runtime proof. |
 | `connect` | Re-points Claude Code, Codex through its app-server, Claude Desktop and Gemini CLI. Handles pairing codes, Windows user-scope settings, terminal prompts and the unattended-update schedule. Help and supported option spellings run natively. Unreadable client files and unsupported arguments receive named diagnostics. (#1677) | — |
 | `console` | Sign-in, session listing, revocation and help at any terminal width run natively. Invalid arguments, credential setup, daemon transport and response failures receive named diagnostics. An unsupported Windows `BROWSER` value prints the validated sign-in link with the cause. (#1736) | Real macOS browser launch is unverified. |
