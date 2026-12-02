@@ -159,17 +159,15 @@ New sessions use the native client through the existing launcher. A pip
 or pipx install gets no release after 0.27.0, where PyPI stays: rerun
 the installer to move the machine to the native client. A lite bank moves to
 Docker instead (above). See [The native client](configuration.md#the-native-client) for
-the supported platforms and tunnel limits.
+the supported platforms.
 
-On the native client, tunnels run in the foreground. A tunnel the Python
-client registered to start by itself blocks the move until that autostart is
-removed; see [the tunnel guide](tunnels.md#autostart-and-private-storage)
-before moving a host that serves a tunnel.
+The tunnel command was retired. A tunnel the Python client registered to
+start by itself blocks the move until that autostart is removed; [the tunnel
+guide](tunnels.md#autostart-and-private-storage) gives the commands and the
+rest of the cleanup.
 
-The installer has no guided tunnel setup. `--tunnel` (`-Tunnel`) is refused
-with exit 1 before the host changes; the refusal prints the native profile
-and key commands to run after the install, and the [tunnel guide](tunnels.md)
-describes them.
+The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 1
+before the host changes.
 
 When the native installer sets up Codex with a daemon token (the local
 install's own or a supplied file), it waits up to three minutes for an
@@ -233,7 +231,7 @@ message, then rerun the original installer:
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
-| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, rerun the installer, then run the tunnel in the foreground with `pseudolife-mcp tunnel run`. |
+| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
 | A Python client choice recorded in `~/.pseudolife-mcp/client-engine` | Rerun with `PSEUDOLIFE_SHIM_ENGINE=native` (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`); that run moves the machine to the native client and removes the record. |
 | No native client for this platform, or none in the checkout's release | Run the installer on a platform releases carry (Linux x86_64 or aarch64, macOS Intel or Apple silicon, Windows x86_64); a machine there can use a daemon elsewhere with `--client-only`. |
@@ -241,7 +239,7 @@ message, then rerun the original installer:
 | Windows cannot start the client because a system library is missing (`0xC0000135`) | Install the Microsoft Visual C++ Redistributable for x64, or check out a release tag that bundles the Windows C runtime and rerun its installer. |
 | The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. |
 | The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works); if it is the retired Python daemon, move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`; then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. A bank volume the installer created that never held a deployment is not refused: a rerun finishes that install. |
-| `--tunnel` / `-Tunnel` | Rerun without it, then set up the tunnel with the native commands the refusal prints ([Tunnels](tunnels.md)). |
+| `--tunnel` / `-Tunnel` | Rerun without it: the tunnel was retired ([Tunnels](tunnels.md)). |
 
 ## Running under Portainer or another stack manager
 

@@ -55,7 +55,7 @@ param(
     [string]$PairingCode = "",
     # Client-only: the daily client update task (see the header).
     [string]$ClientUpdateSchedule = "ask",
-    # Refused: the native client has no guided tunnel setup.
+    # Refused: the tunnel was retired.
     [switch]$Tunnel,
     # Also give the test suite its own Postgres login (see the header).
     [switch]$TestLogin,

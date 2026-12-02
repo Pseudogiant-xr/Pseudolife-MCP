@@ -20,9 +20,8 @@ approved commands; old bundles remain available to running sessions. A changed
 definition is reported with Codex `/hooks` approval and verification steps.
 
 Extractor autostart inspection is informational and never registers, enables or
-restarts a task. Saved tunnel refresh runs through the installed native launcher
-after the shim step, never through the updating process's old code; a failed shim
-step preserves the running tunnel runtime.
+restarts a task. A store the retired tunnel command left is named, from its
+directory listing alone, as a `retired` pointer at the command's cleanup.
 
 ## Integration API
 

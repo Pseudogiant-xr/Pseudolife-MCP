@@ -97,9 +97,8 @@ fn verify_process_evidence(rows: &mut Vec<Process>) -> Result<()> {
 }
 
 /// Every `(pid, parent pid)` in a Toolhelp snapshot, and whether the walk
-/// completed. Shared with `tunnel status` and `tunnel update`, which read a
-/// pid the snapshot holds but `OpenProcess` refuses as "unknown", as
-/// pruning keeps it.
+/// completed. A pid the snapshot holds but `OpenProcess` refuses is kept
+/// as alive.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) fn windows_snapshot() -> Result<(Vec<(u32, u32)>, bool)> {
@@ -234,10 +233,9 @@ pub(crate) struct RecordProcess<'a> {
 }
 
 /// The processes a tunnel record names: the tunnel itself (`pid`), its
-/// supervisor and a refresh request's target. Both readers share this:
-/// pruning keeps a runtime while any of these pids is in the process table,
-/// and `tunnel status` and `tunnel update` also match the recorded image, so
-/// a record they read as alive is one pruning keeps.
+/// supervisor and a refresh request's target. Pruning keeps a runtime while
+/// any of these pids is in the process table, so a tunnel an earlier release
+/// left running keeps the runtime it runs from.
 pub(crate) fn record_processes(record: &Value) -> Vec<RecordProcess<'_>> {
     [Some(record), record.get("supervisor"), record.get("target")]
         .into_iter()
@@ -257,8 +255,7 @@ pub(crate) fn record_processes(record: &Value) -> Vec<RecordProcess<'_>> {
 
 /// Pruning's liveness test: any pid the record names is in the process
 /// table, whatever image it runs. It over-approximates on purpose (pruning
-/// deletes), so a record `tunnel status` reads as running, which also needs
-/// the recorded image, always keeps its runtime here.
+/// deletes).
 pub(crate) fn record_keeps_runtime(record: &Value, processes: &[Process]) -> bool {
     record_processes(record)
         .iter()
@@ -292,7 +289,7 @@ pub fn tunnel_runtimes(
             .to_str()
             .ok_or("tunnel record filename is not Unicode")?;
         // Windows opens `dot.PROCESS.JSON` for `dot.process.json`, so case
-        // folds there as the tunnel commands' own reads do.
+        // folds there as the retired tunnel commands' own reads did.
         let folded = if cfg!(windows) {
             name.to_ascii_lowercase()
         } else {

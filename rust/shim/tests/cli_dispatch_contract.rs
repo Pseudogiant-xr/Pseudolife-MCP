@@ -21,12 +21,12 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
             .unwrap();
         assert_eq!(output.status.code(), Some(0));
         // SHA-256 of cli_help.txt (cli.py::_USAGE with serve and embedded refused, move's
-        // installed-release target, and the native installer and tunnel steps), with
+        // installed-release target, and the native installer steps; no retired tunnel), with
         // Windows CRLF.
         let expected = if cfg!(windows) {
-            "e89720a67b9b6fef9b096b6f16f6587e7e06eb89b332130707b5a0f535877496"
+            "3b49e9b7f33123e9b6cb58fa2ad26bddddd7ba68b649893bd10310c2189a725f"
         } else {
-            "ed92593d31b0e0c75b9997c85b14456fb9de6d7a2b1437230aadc010156dd9da"
+            "a2767abfb00a55f2b4b0bffd3c93669cdb8845c09f302838a64dfc291cdf34e3"
         };
         assert_eq!(format!("{:x}", Sha256::digest(&output.stdout)), expected);
         assert!(output.stderr.is_empty());
@@ -34,24 +34,17 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
 }
 
 #[test]
-fn the_tunnel_help_line_names_only_the_native_tunnel_commands() {
-    // #1609: `tunnel --help` lists setup, status, verify, run, stop and
-    // update; the native client refuses guided setup, tunnel doctor and the
-    // autostart service, so the overview must not advertise them.
-    // cli_help.txt is LF everywhere (rust/.gitattributes); this file may be
-    // checked out CRLF, so the lines are joined explicitly.
+fn the_retired_tunnel_is_not_in_the_overview() {
+    // The tunnel command was retired: the overview lists no `tunnel` entry,
+    // and `tunnel` itself refuses with its cleanup (cli_tunnel_retired.rs).
     let help = include_str!("../src/cli_help.txt");
-    let lines = [
-        "  tunnel         optional Secure MCP Tunnel for a ChatGPT developer app: save",
-        "                 or resume a profile and import or renew its runtime key, show",
-        "                 status, print a prompt that proves cloud access, run it in",
-        "                 this terminal, stop it, and check saved tunnels after a client",
-        "                 update (`tunnel --help`)",
-    ];
-    assert!(help.contains(&(lines.join("\n") + "\n")), "{help}");
-    for gone in ["guided optional", "status/doctor", "opted-in autostart"] {
-        assert!(!help.contains(gone), "{gone}");
-    }
+    assert!(
+        !help
+            .lines()
+            .any(|line| line.trim_start().starts_with("tunnel ")),
+        "{help}"
+    );
+    assert!(!help.contains("Secure MCP Tunnel"), "{help}");
 }
 
 #[test]
@@ -81,36 +74,34 @@ fn unknown_mode_uses_python_quotes_and_exit_two() {
 }
 
 #[test]
-fn move_and_tunnel_answer_help_natively() {
-    // Both answer help without a tunnel or move operation; no mode is
-    // deferred any more. The empty home and closed address isolate either
-    // command if its dispatch behavior changes.
+fn move_answers_help_natively() {
+    // `move` answers help without a move operation; no mode is deferred any
+    // more. The empty home and closed address isolate the command if its
+    // dispatch behavior changes.
     let home = std::env::temp_dir().join(format!("pl-dispatch-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    for mode in ["move", "tunnel"] {
-        let output = common::cli::cleared_command(std::path::Path::new(env!(
-            "CARGO_BIN_EXE_pseudolife-stdio"
-        )))
-        .args([mode, "--help"])
-        .env("COLUMNS", "100")
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env("APPDATA", &home)
-        .env("LOCALAPPDATA", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .env("CLAUDE_CONFIG_DIR", &home)
-        .env("CODEX_HOME", &home)
-        .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
-        .env("BROWSER", "pl-dispatch-no-browser")
-        .env_remove("PSEUDOLIFE_MCP_TOKEN")
-        .env_remove("PSEUDOLIFE_MCP_TOKEN_FILE")
-        .output()
-        .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{mode}");
-        assert!(output.stderr.is_empty(), "{mode}");
-        let usage = format!("usage: pseudolife-mcp {mode}");
-        assert!(output.stdout.starts_with(usage.as_bytes()), "{mode}");
-    }
+    let mode = "move";
+    let output =
+        common::cli::cleared_command(std::path::Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")))
+            .args([mode, "--help"])
+            .env("COLUMNS", "100")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("APPDATA", &home)
+            .env("LOCALAPPDATA", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("CLAUDE_CONFIG_DIR", &home)
+            .env("CODEX_HOME", &home)
+            .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
+            .env("BROWSER", "pl-dispatch-no-browser")
+            .env_remove("PSEUDOLIFE_MCP_TOKEN")
+            .env_remove("PSEUDOLIFE_MCP_TOKEN_FILE")
+            .output()
+            .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{mode}");
+    assert!(output.stderr.is_empty(), "{mode}");
+    let usage = format!("usage: pseudolife-mcp {mode}");
+    assert!(output.stdout.starts_with(usage.as_bytes()), "{mode}");
     std::fs::remove_dir_all(home).unwrap();
 }
 
