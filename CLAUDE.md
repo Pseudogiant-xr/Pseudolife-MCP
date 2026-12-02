@@ -231,8 +231,8 @@ touched, with no retrofit sweep.
   effect is uncertain.
 - **An integration batch** runs `python ops/integrate.py suite` and
   `harness` on its head before `open` pushes it (`build` prints each and
-  handles `cargo check`; a Rust-only batch skips `suite` by CI's `scope`
-  rule), because that costs less than one CI run and the suite never
+  handles `cargo check`; a Rust-only batch's `suite` runs only its
+  real-client tests), because that costs less than one CI run and the suite never
   collects `rust/`.
 - Nothing is fixed inside a batch except the generated census commit (a
   conflicting member or a red batch's culprit is dropped with a comment,

@@ -7256,11 +7256,12 @@ def _fake_remote_suite(world, monkeypatch, tmp_path, *, code=0, writes=True):
     results.mkdir(exist_ok=True)
     seen = []
 
-    def run(head):
+    def run(head, selection=None):
         seen.append(_origin_refs(world))
         if writes:
             (results / f"20261116-150000-remote-{head[:8]}.json").write_text(
-                json.dumps({"machine": "remote", "commit": head, "args": [], "exit_code": code}),
+                json.dumps({"machine": "remote", "commit": head, "args": list(selection or []),
+                            "exit_code": code}),
                 encoding="utf-8")
         return code
 
@@ -8844,41 +8845,160 @@ def _needs_scope_bash():
         pytest.skip("needs bash (Git Bash on Windows) to run CI's scope step")
 
 
-def _rust_only_batch(world, extra: dict[str, str] | None = None, *, ci: str | None = CI_YML) -> None:
-    if ci is not None:
-        world.advance_master({".github/workflows/ci.yml": ci})
+# Tests the real native client reaches through its variable: by naming it,
+# through a helper that does, a helper of a helper, a package, or a helper
+# loaded by its file name. The variable is never spelled out in this file, or
+# the real selection would take this file in.
+_READS = f'import os\n\ndef binary():\n    return os.environ.get("{integrate.REAL_CLIENT_CHANNEL}")\n'
+CLIENT_TESTS = {
+    "tests/fake_client_helper.py": _READS,
+    "tests/fake_reference.py": "from fake_client_helper import binary\n",
+    "tests/fake_pkg/__init__.py": _READS,
+    "tests/fake_loaded.py": _READS,
+    "tests/test_plain.py": "def test_x(): pass\n",
+    "tests/test_reads_it.py": "def test_x():\n    pass\n" + _READS,
+    "tests/test_through_a_helper.py": "from tests.fake_client_helper import binary\n",
+    "tests/test_through_two.py": "import fake_reference\n",
+    "tests/test_through_a_package.py": "import tests.fake_pkg\n",
+    "tests/test_through_runpy.py":
+        "import runpy\nfrom pathlib import Path\n\n"
+        "HELPER = runpy.run_path(str(Path(__file__).with_name('fake_loaded.py')))\n",
+}
+CLIENT_SELECTION = ["tests/test_reads_it.py", "tests/test_through_a_helper.py",
+                    "tests/test_through_a_package.py", "tests/test_through_runpy.py",
+                    "tests/test_through_two.py"]
+
+
+def _rust_only_batch(world, extra: dict[str, str] | None = None, *, ci: str | None = CI_YML,
+                     tests: dict[str, str] | None = None) -> None:
+    world.advance_master({**({".github/workflows/ci.yml": ci} if ci is not None else {}),
+                          **(CLIENT_TESTS if tests is None else tests)})
     world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n",
                                   "changelog.d/2026-12-02-a.md": "### Fixed\n\n- a\n"}))
     world.gh.add(21, world.pr(21, {"rust/shim/src/b.rs": "pub fn b() {}\n", **(extra or {})}))
 
 
-def _no_remote_suite(monkeypatch):
-    def run(head):
-        raise AssertionError("a Rust-only batch ran the local suite")
-    monkeypatch.setattr(integrate, "_run_remote_suite", run)
+def _ran(results) -> list[list[str]]:
+    """The pytest arguments of each run the stand-in for the remote suite wrote."""
+    return [json.loads(p.read_text(encoding="utf-8"))["args"] for p in sorted(results.glob("*.json"))]
 
 
-def test_a_rust_only_batch_skips_the_local_suite_and_opens_without_it(world, monkeypatch, capsys):
+def test_a_rust_only_batch_runs_only_its_real_client_tests(world, monkeypatch, tmp_path, capsys):
     _needs_scope_bash()
     _rust_only_batch(world)
     assert _build("--dry-run") == 0, capsys.readouterr()
-    assert "no local suite: Rust-only batch" in capsys.readouterr().out
+    assert ("would need only the local real-client tests "
+            f"(`{integrate.SUITE_COMMAND}`, 5 test files): Rust-only batch") in capsys.readouterr().out
     assert _build() == 0, capsys.readouterr()
     out = capsys.readouterr().out
-    assert "no local suite: Rust-only batch" in out and integrate.SUITE_COMMAND not in out
-    assert "python ops/integrate.py open --harness <harness.json>" in out
+    assert f"1. {integrate.SUITE_COMMAND}   (Rust-only batch: " in out
+    assert "so only the 5 test files the real native client reaches" in out
+    assert "open --suite <suite.json> --harness <harness.json>" in out
     head = _git(world.work, "rev-parse", "HEAD")
-    _no_remote_suite(monkeypatch)
+    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
 
     assert integrate.main(["suite"]) == 0
     out = capsys.readouterr().out
-    assert f"integrate: no local suite for {head[:12]}: Rust-only batch" in out
-    assert "next: python ops/integrate.py open --harness <harness.json>" in out
+    assert len(seen) == 1 and _ran(results) == [CLIENT_SELECTION]
+    assert "Running only the 5 test files the real native client reaches" in out
 
-    assert integrate.main(["open", *_gate_args(world)]) == 0, capsys.readouterr()
+    assert integrate.main(["open", *_gate_args(world)]) == 2
+    assert "give the local full suite's result" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+    assert _open(world, args=CLIENT_SELECTION) == 0, capsys.readouterr()
     (_, body), = world.gh.bodies("create")
-    assert f"- Local full suite: {integrate.RUST_ONLY_SUITE}" in body
-    assert "passed at" not in body.split("- Local full suite:")[1].splitlines()[0]
+    line = body.split("- Local full suite:")[1].splitlines()[0]
+    assert line.startswith(f" {integrate.RUST_ONLY_SUITE}: CI's scope step")
+    assert f"its 5 real-client test files passed at `{head}`" in line
+
+
+@pytest.mark.parametrize("args", [
+    CLIENT_SELECTION[:-1],                                # one left out
+    [*CLIENT_SELECTION, "tests/test_docs.py"],            # one more
+    ["tests/test_docs.py"],
+    [*CLIENT_SELECTION, "-k", "nothing"],
+], ids=["fewer", "more", "other", "narrowed"])
+def test_a_rust_only_batch_refuses_a_run_that_selected_other_tests(world, capsys, args):
+    _needs_scope_bash()
+    _rust_only_batch(world)
+    assert _build() == 0, capsys.readouterr()
+    capsys.readouterr()
+    assert _open(world, args=args) == 2
+    assert "nor exactly this Rust-only batch's 5 real-client test files" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+def test_a_rust_only_batch_still_opens_with_a_full_suite_result(world, capsys):
+    _needs_scope_bash()
+    _rust_only_batch(world)
+    assert _build() == 0, capsys.readouterr()
+    assert _open(world) == 0, capsys.readouterr()
+    (_, body), = world.gh.bodies("create")
+    line = body.split("- Local full suite:")[1].splitlines()[0]
+    assert line.startswith(" passed at") and integrate.RUST_ONLY_SUITE not in line
+
+
+def test_a_selected_run_is_refused_for_a_batch_that_is_not_rust_only(world, capsys):
+    _needs_scope_bash()
+    _rust_only_batch(world, {"ops/tool.py": "x = 1\n"})
+    assert _build() == 0, capsys.readouterr()
+    capsys.readouterr()
+    assert _open(world, args=CLIENT_SELECTION) == 2
+    err = capsys.readouterr().err
+    assert "is a selected run" in err and "not the full suite;" in err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+@pytest.mark.parametrize("case", ["no-reader", "conftest", "unparseable", "outside-tests"])
+def test_a_rust_only_batch_runs_the_full_suite_when_its_client_tests_cannot_be_selected(
+        world, monkeypatch, tmp_path, capsys, case):
+    tests = {"no-reader": {"tests/test_plain.py": "def test_x(): pass\n"},
+             # A conftest fixture can hand the client to any test.
+             "conftest": {**CLIENT_TESTS, "tests/conftest.py": "import fake_client_helper\n"},
+             "unparseable": {**CLIENT_TESTS, "tests/test_broken.py": "def (:\n"},
+             # A module outside tests/ could hand the client to any test.
+             "outside-tests": {**CLIENT_TESTS, "ops/client_path.py": _READS}}[case]
+    _needs_scope_bash()
+    _rust_only_batch(world, tests=tests)
+    assert _build() == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert "Rust-only batch, but its real-client tests cannot be selected" in out
+    assert f"1. {integrate.SUITE_COMMAND}   (the full suite" in out
+    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
+    assert integrate.main(["suite"]) == 0
+    assert "so the full suite runs" in capsys.readouterr().out
+    assert _ran(results) == [[]]
+
+
+def test_the_remote_run_carries_the_selection_as_pytest_arguments(world, monkeypatch):
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(integrate, "_out", lambda *args: str(world.work))
+    monkeypatch.setattr(integrate.subprocess, "run", lambda argv, **kw: calls.append(argv) or Done())
+    integrate._run_remote_suite("0" * 40)
+    integrate._run_remote_suite("0" * 40, CLIENT_SELECTION)
+    full, selected = calls
+    assert len(full) == 4 and selected[4:] == CLIENT_SELECTION
+
+
+def test_the_real_client_reaches_tests_only_through_its_variable():
+    """The launcher hands the built client over in the one variable the
+    selection follows, the helpers that find it for the tests read it, and
+    the real tree's selection holds tests that drive the client and not
+    this file. It cannot catch a test finding the client another way."""
+    selection, why = integrate._real_client_selection("HEAD")
+    assert selection, why
+    launcher = (ROOT / "ops" / "wsl-suite.sh").read_text(encoding="utf-8")
+    assert f"export {integrate.REAL_CLIENT_CHANNEL}=" in launcher
+    helpers = sorted((ROOT / "tests").glob("native_*.py"))
+    assert len(helpers) >= 2
+    for helper in helpers:
+        assert f'os.environ.get("{integrate.REAL_CLIENT_CHANNEL}"' in helper.read_text(encoding="utf-8")
+    installers = [n for n in selection if n.startswith("tests/test_installer_") and n.endswith("_native.py")]
+    assert len(installers) >= 10 and "tests/test_integrate_script.py" not in selection
 
 
 @pytest.mark.parametrize("extra", [
@@ -8956,7 +9076,7 @@ def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
 
 @pytest.mark.parametrize("given", ["failed", "other-commit", "note"])
 def test_a_rust_only_batch_still_checks_a_suite_result_it_is_given(world, capsys, given):
-    """Only an absent result is waived: a red or wrong one still refuses."""
+    """A red or wrong result refuses a Rust-only batch too."""
     _needs_scope_bash()
     _rust_only_batch(world)
     assert _build() == 0, capsys.readouterr()
@@ -9047,12 +9167,13 @@ def test_the_scope_step_runs_without_the_callers_shell_setup(world, monkeypatch,
     assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
 
 
-def test_a_stacked_rust_only_batch_skips_the_suite_by_masters_classifier(world, monkeypatch, capsys):
+def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
+        world, monkeypatch, tmp_path, capsys):
     """A stacked batch is classified on its own diff from the open parent, as
     the integrate/* batch it is rebuilt into, by master's ci.yml, not the
     parent's (whose unmerged member here rewrote it to run the lanes always)."""
     _needs_scope_bash()
-    world.advance_master({".github/workflows/ci.yml": CI_YML})
+    world.advance_master({".github/workflows/ci.yml": CI_YML, **CLIENT_TESTS})
     always = json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
         "id": "scope", "shell": "bash", "run": 'echo "python=true" >> "$GITHUB_OUTPUT"'}]}}})
     world.gh.add(10, world.pr(10, {"parent.txt": "first batch\n", ".github/workflows/ci.yml": always}))
@@ -9060,13 +9181,14 @@ def test_a_stacked_rust_only_batch_skips_the_suite_by_masters_classifier(world, 
     work = world.work.parent / "stack workspace"
     _git(world.work, "worktree", "add", "-q", "--detach", str(work), "origin/master")
     world.gh.add(11, world.pr(11, {"rust/daemon/src/lib.rs": "pub fn next() {}\n"}))
-    _no_remote_suite(monkeypatch)
     monkeypatch.chdir(work)
     assert _build("--stacked") == 0, capsys.readouterr()
     branch = _git(work, "branch", "--show-current")
     assert branch.startswith(f"stacked/{DATE}-batch-")
-    assert "Run `harness` (no local suite: Rust-only batch) here" in capsys.readouterr().out
+    assert ("Run `suite` (only its real-client tests: Rust-only batch) and `harness` here"
+            in capsys.readouterr().out)
+    seen, results = _fake_remote_suite(world, monkeypatch, tmp_path)
     assert integrate.main(["suite"]) == 0
     out = capsys.readouterr().out
-    assert "no local suite for" in out and "Rust-only batch" in out
-    assert f"build --from-stacked {branch}" in out
+    assert "Running only the 5 test files" in out and _ran(results) == [CLIENT_SELECTION]
+    assert f"keep the result for `build --from-stacked {branch}`" in out
