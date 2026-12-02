@@ -1,3 +1,3 @@
 | Mode | Phase | Status | Native | Evidence |
 |---|---|---|---|---|
-| tunnel | 2 | deferred | partly | Status, read-only update reporting and the native bridge run for supported inputs. Setup and verification have native preflight refusals. Unsupported arguments and some profile and store operations still reach the generic deferral. The remaining lifecycle is tracked in CLI-TUNNEL-RUNTIME and the cutover command table. |
+| tunnel | 2 | retired-by-decision | native | Retired on 2 December 2026: every form, help and `tunnel shim` included, refuses natively with exit 2, nothing on stdout and the platform's manual cleanup of an earlier setup on stderr, changing nothing (`shim/src/cli/tunnel.rs`; harness row `tunnel`; `shim/tests/cli_tunnel_retired.rs`). |

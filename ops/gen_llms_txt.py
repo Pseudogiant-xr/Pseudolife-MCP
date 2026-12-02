@@ -73,8 +73,8 @@ PAGES: list[tuple[str, str]] = [
      "or a proxy; per-machine principals; board admission; client-only "
      "installs; relocating the bank with pseudolife-mcp move"),
     ("docs/guide/tunnels.md",
-     "Guided ChatGPT Secure MCP Tunnel setup: private keys, resumable account "
-     "steps, read-only cloud verification, updates and optional autostart"),
+     "Retired: removing a ChatGPT Secure MCP Tunnel an earlier release set "
+     "up, by revoking its access and removing its autostart and files"),
     ("docs/guide/agent-isolation.md",
      "The test suite's own Postgres login that cannot open the bank, and "
      "running agent sessions under a separate account"),
