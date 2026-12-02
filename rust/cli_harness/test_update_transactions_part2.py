@@ -2,10 +2,9 @@
 
 The second half of test_update_transactions.py by test function, split so
 the cli and cli-store shards each run about half the hosted Windows time;
-the shared fixture is update_transactions_support.py. The tests marked
-``only_frozen_python`` also run the frozen Python updater; they are deleted
-with the package, and the native side of what they test runs from the host
-state that updater leaves (``fixtures/python-updater-hosts.json``).
+the shared fixture is update_transactions_support.py. The native side of
+what the deleted frozen-updater tests checked runs from the host state that
+updater left (``fixtures/python-updater-hosts.json``).
 """
 from contextlib import contextmanager
 import hashlib
@@ -21,7 +20,6 @@ import time
 
 import pytest
 
-from .frozen_python import only_frozen_python
 from .update_transactions_support import (
     SERVICE,
     CHECKOUT_SCHEMA_PLAN,
@@ -590,23 +588,6 @@ def test_release_rust_import_uses_distinct_rollback_tags_when_target_already_run
         assert _labels(state_path)["org.pseudolife.engine"] == "rust"
 
 
-@only_frozen_python
-@pytest.mark.parametrize("native_first", [True, False], ids=["native-first", "python-first"])
-def test_release_rust_selection_is_shared_by_both_updaters(tmp_path, native_first):
-    binary = _native_binary()
-    if not binary:
-        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
-    with host(tmp_path) as (repo, env, state_path):
-        arms = [native_first, not native_first, native_first]
-        rounds = [["--engine", "rust"], [], []]
-        for index, (native, extra) in enumerate(zip(arms, rounds)):
-            result = run_arm(repo, env, binary if native else None,
-                             [*extra, "--tag", "0.21.1", "--reinstall", "--daemon-only", "--json",
-                              "--health-retries", "1", "--rollback-tag", f"pre-round-{index}"])
-            assert result.returncode == 0, result.stdout + result.stderr
-            assert _labels(state_path)["org.pseudolife.engine"] == "rust"
-
-
 def test_native_release_rollback_supplies_required_compose_image_tag(tmp_path):
     binary = _native_binary()
     if not binary:
@@ -621,27 +602,6 @@ def test_native_release_rollback_supplies_required_compose_image_tag(tmp_path):
         assert report["rollback"]["state"] == "tagged"
         assert "PSEUDOLIFE_IMAGE_TAG=" in result.stdout
         assert "--pull never" in result.stdout
-
-
-@only_frozen_python
-@pytest.mark.parametrize("native_first", [True, False])
-def test_release_updaters_can_follow_each_other(tmp_path, native_first):
-    binary = _native_binary()
-    if not binary:
-        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
-    with host(tmp_path) as (repo, env, state_path):
-        for index, native in enumerate([native_first, not native_first]):
-            args = ["--tag", "0.21.1", "--daemon-only", "--reinstall", "--json",
-                    "--health-retries", "1", "--rollback-tag", f"pre-round-{index}"]
-            result = run_arm(repo, env, binary if native else None, args)
-            assert result.returncode == 0, result.stdout + result.stderr
-            # Both move a Python host whose release publishes Rust (the frozen
-            # updater by its G2 default, the native one because Python is
-            # retired), and both keep Rust after that.
-            labels = json.loads(state_path.read_text())["running"]["Config"]["Labels"]
-            assert labels["org.pseudolife.engine"] == "rust", labels
-            for backup in (repo / "data/backups").glob("pseudolife_*"):
-                backup.unlink()
 
 
 PYTHON_UPDATER_HOSTS = json.loads(

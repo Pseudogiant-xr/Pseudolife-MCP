@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from rust.cli_harness.credential_files import read_token, write_token_file
 from tests import native_client_stub as native_stub
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -254,7 +255,7 @@ def test_bash_fresh_codex_stages_bind_file_url_and_preserve_ambient_env(
     credential = repo / "ops/setup-codex-coordination.py"
     credential.write_text(
         "import base64, json, os, sys\nfrom pathlib import Path\n"
-        "from pseudolife_memory.credentials import _write_token_file\n"
+        "from rust.cli_harness.credential_files import write_token_file as _write_token_file\n"
         "args=sys.argv[1:]\n"
         "if os.environ['FIXTURE_CREDENTIAL_SUCCESS']!='1':\n"
         " print(json.dumps({'status':'needs-configuration','recovery':'Fixture credential refusal. Correct the fixture and retry.'}))\n"
@@ -286,12 +287,12 @@ def test_bash_fresh_codex_stages_bind_file_url_and_preserve_ambient_env(
     hook = repo / "ops/setup-codex-hooks.py"
     hook.write_text(
         "import json, os\nfrom pathlib import Path\n"
-        "from pseudolife_memory.credentials import CredentialProvider\n"
+        "from rust.cli_harness.credential_files import read_token\n"
         "path=os.environ['PSEUDOLIFE_MCP_TOKEN_FILE']\n"
         "assert 'PSEUDOLIFE_MCP_TOKEN' not in os.environ\n"
         "assert os.environ['PSEUDOLIFE_MCP_DAEMON_URL']=='http://127.0.0.1:9876'\n"
         "Path(os.environ['FIXTURE_HOOK']).write_text(path)\n"
-        "assert CredentialProvider(path=path).snapshot().token=='installer-file-token'\n"
+        "assert read_token(path)=='installer-file-token'\n"
         "Path(os.environ['FIXTURE_HOOK']).write_text('verified')\n"
         "print(json.dumps({'source':'manual','status':'ready',"
         "'instructions':'covered-by-hooks','recovery':None}))\n")
@@ -326,8 +327,7 @@ def test_bash_fresh_codex_stages_bind_file_url_and_preserve_ambient_env(
         encoding="utf-8")
     home = tmp_path / "home"
     ambient = tmp_path / "ambient-token"
-    from pseudolife_memory.credentials import CredentialProvider, _write_token_file
-    _write_token_file(ambient, "ambient-file-token")
+    write_token_file(ambient, "ambient-file-token")
     hook_marker = tmp_path / "hook-verified"
     codex_call = tmp_path / "codex-call"
     runtime_marker = tmp_path / "runtime-called"
@@ -361,7 +361,7 @@ def test_bash_fresh_codex_stages_bind_file_url_and_preserve_ambient_env(
         assert not runtime_marker.exists()
         assert "Fixture credential refusal. Correct the fixture and retry." in stdout
         return
-    assert CredentialProvider(path=managed).snapshot().token == "installer-file-token"
+    assert read_token(managed) == "installer-file-token"
     connection = json.loads(managed.with_name("connection.json").read_text())
     assert connection == connection_payload(
         "http://127.0.0.1:9876", managed.as_posix())
@@ -399,7 +399,7 @@ def test_powershell_explicit_installer_connection_isolated_and_recoverable(
     (repo / "ops/setup-codex-coordination.py").write_text('''
 import json, os, sys
 from pathlib import Path
-from pseudolife_memory.credentials import _write_token_file
+from rust.cli_harness.credential_files import write_token_file as _write_token_file
 args=sys.argv[1:]
 if os.environ['FIXTURE_CREDENTIAL_SUCCESS']!='1':
     print(json.dumps({'status':'needs-configuration','recovery':'Fixture credential refusal. Correct the fixture and retry.'}))
@@ -429,13 +429,13 @@ print(json.dumps({'status':'ready','credential_file_configured':True,'connection
     (repo / "ops/setup-codex-hooks.py").write_text('''
 import json, os
 from pathlib import Path
-from pseudolife_memory.credentials import CredentialProvider
+from rust.cli_harness.credential_files import read_token
 path=Path(os.environ['PSEUDOLIFE_MCP_TOKEN_FILE'])
 checks={
  'same_file':path==Path(os.environ['CODEX_HOME'])/'pseudolife'/'token',
  'same_url':os.environ.get('PSEUDOLIFE_MCP_DAEMON_URL')=='http://127.0.0.1:9876',
  'no_literal':'PSEUDOLIFE_MCP_TOKEN' not in os.environ,
- 'valid_file':CredentialProvider(path=path).snapshot().token=='installer-file-token'}
+ 'valid_file':read_token(path)=='installer-file-token'}
 assert all(checks.values())
 Path(os.environ['FIXTURE_HOOK']).write_text(json.dumps(checks))
 print(json.dumps({'source':'manual','status':'ready',
@@ -447,8 +447,7 @@ print(json.dumps({'source':'manual','status':'ready',
         source)[1]
     home = tmp_path / "home"
     ambient = tmp_path / "ambient-token"
-    from pseudolife_memory.credentials import _write_token_file
-    _write_token_file(ambient, "ambient-file-token")
+    write_token_file(ambient, "ambient-file-token")
     credential_marker = tmp_path / "credential.json"
     hook_marker = tmp_path / "hook.json"
     runtime_marker = tmp_path / "runtime.txt"
@@ -638,8 +637,7 @@ $mcpState['codex'] | Set-Content $env:FIXTURE_RESULT
 
     home = tmp_path / "home"
     ambient = tmp_path / "ambient-token"
-    from pseudolife_memory.credentials import _write_token_file
-    _write_token_file(ambient, "ambient-file-token")
+    write_token_file(ambient, "ambient-file-token")
     intended_requests = []
     wrong_requests = []
 
@@ -866,8 +864,7 @@ $mcpState['codex'] | Set-Content $env:FIXTURE_RESULT
 
     home = tmp_path / "home"
     forwarded = tmp_path / "forwarded-token"
-    from pseudolife_memory.credentials import _write_token_file
-    _write_token_file(forwarded, "forwarded-fixture")
+    write_token_file(forwarded, "forwarded-fixture")
     env = isolated_env(home)
     env.update({
         "HOME": home.as_posix(), "USERPROFILE": home.as_posix(),
