@@ -3082,8 +3082,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   directory or a revision-specific cached Hub snapshot. A missing artifact falls
   back to torch before SentenceTransformers constructs its ONNX backend, in
   online and offline processes alike. The daemon never downloads ONNX artifacts
-  at runtime. The daemon image provisions MiniLM's while building
-  (`ops/provision_embedding_models.py` is the reference for how); a pip install
+  at runtime. The Python daemon image provisioned MiniLM's while building
+  (its script went with the package, deleted on 3 December 2026); a pip install
   stays on torch unless the operator puts `onnx/model.onnx`, or whatever
   `onnx_file_name` names, into the local model directory or the cached Hub
   snapshot. Each supported Transformer module must have the artifact in its own

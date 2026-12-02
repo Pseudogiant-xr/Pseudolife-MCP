@@ -510,22 +510,15 @@ steps:
      the scripts register through the installed native client when no
      Python is on `PATH`, and otherwise keep the Python runner and print
      the command that switches to the native one.
-   - With the Python runner, the unit's (or task's) interpreter must import `pseudolife_memory`
-     with its dependencies: the shim imports the dream system prompt from
-     it, and a bare `python3` registered a unit that exited 1 in a restart
-     loop on a Docker-tier Debian 13 host with no checkout `.venv`
-     (2026-09-29). On every platform both autostart scripts ask
-     `ops/shim_python.py` for one — the checkout's `.venv`, then pipx's
-     `pseudolife-mcp` venv (not on Windows), then a venv the
-     helper made on an earlier run (`~/.pseudolife-mcp/shim-venv`), then a
-     `python3` or `python` on PATH that imports the package, else a venv it creates
-     there from the checkout (torch from PyTorch's CPU wheel index; the
-     shim never runs a model). Each candidate is verified the way the unit
-     runs it before anything is written, the choice is printed, and the
-     script refuses rather than register a unit that cannot start.
-     `--python <interpreter>` (Windows: `-PythonExe`) names one to verify
-     instead. The one-shot installers register the autostart after their
-     own shim install for this reason, and when a mode switch removes the
+   - With the Python runner, the shims import only the standard library,
+     so the unit (or task) runs `--python <interpreter>` (Windows:
+     `-PythonExe`), else the `python3` (Windows: `python`, then `py -3`)
+     on `PATH`. The scripts check it runs and is Python 3.10 or newer
+     before anything is written, print the choice, and refuse rather than
+     register a unit that cannot start: a bare `python3` once registered
+     a unit that exited 1 in a restart loop on a Docker-tier Debian 13
+     host (2026-09-29). The one-shot installers register the autostart
+     after their own shim install, and when a mode switch removes the
      other family's autostart they say which unit and why.
 2. Set in `ops/.env` (both vars must flip together — pointing only one at
    the shim leaves dreams silently on the sidecar):
