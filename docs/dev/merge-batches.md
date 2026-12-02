@@ -154,11 +154,12 @@ Each change waits for hosted CI once, on its batch:
   stress runs and merge groups each get a concurrency group of their own
   (their run id), so neither a newer push nor a newer run cancels them,
   running or pending. Only an ordinary pull request's runs are superseded.
-- **CodeQL** runs as GitHub's default setup, a repository setting with no
-  branch filter, so it still analyses every pull request push (four jobs,
-  the Rust one about 8 minutes). It is not a required check. Limiting it to
-  batches, master and its weekly run needs the maintainer to switch the
-  repository to an advanced-setup workflow.
+- **CodeQL** runs from `.github/workflows/codeql.yml`: on an integration
+  batch's pull request, the master push that merges one (a Markdown-only
+  push is skipped), weekly on master and by hand. An ordinary pull request
+  shows one skipped `Analyze` check, so a new alert first appears on the
+  batch. It is not a required check, but `merge` refuses it red like any
+  other.
 
 ## Docs-only pull requests
 
