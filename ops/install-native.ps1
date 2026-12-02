@@ -154,7 +154,7 @@ param(
     [string]$PairingCode = "",
     # Client-only: the daily client update task (see the header).
     [string]$ClientUpdateSchedule = "ask",
-    # Refused: the native client has no guided tunnel setup.
+    # Refused: the tunnel was retired.
     [switch]$Tunnel,
     # Also give the test suite its own Postgres login (see the header).
     [switch]$TestLogin,
@@ -163,9 +163,7 @@ param(
     [string]$Engine = ""
 )
 if ($Tunnel) {
-    [Console]::Error.WriteLine('The native client has no guided tunnel setup yet. Nothing was changed. Rerun without -Tunnel.')
-    [Console]::Error.WriteLine('After install, prepare a native tunnel profile with pseudolife-mcp tunnel setup --daemon-url "<daemon-url>" --token-file "<owner-only token file>" --accept-access.')
-    [Console]::Error.WriteLine('Save its ID with pseudolife-mcp tunnel setup --tunnel-id "<tunnel-id>", import the key with pseudolife-mcp tunnel setup --read-key, then run pseudolife-mcp tunnel run in a terminal you keep open. See docs/guide/tunnels.md.')
+    [Console]::Error.WriteLine('The tunnel was retired, so -Tunnel does nothing. Nothing was changed. Rerun without -Tunnel.')
     exit 1
 }
 $ErrorActionPreference = "Stop"
@@ -424,7 +422,7 @@ $NativeNewestRelease = "git fetch --tags origin; git checkout (git tag --list 'v
 # A tunnel registered to start by itself through this machine's Python
 # client (issue #1632) stops the install, before the host changes or, when
 # runtime install itself refuses later, part way.
-$NativeTunnelCause = "a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over"
+$NativeTunnelCause = "a tunnel is registered to start by itself through this machine's Python client, and the native client retired the tunnel command, so that registration would only fail"
 function Remove-NativeStage {
     # This run's staging directory; the verified download is kept.
     if ($script:nativeStageDir -and (Test-Path -LiteralPath $script:nativeStageDir)) {
@@ -620,7 +618,7 @@ function Initialize-NativeClient {
         $says = $says -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
-            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
+            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
         } elseif (($check.Code -eq 0) -and $says) {
             [Console]::Error.WriteLine($says)
         }
@@ -700,9 +698,9 @@ function Install-NativeClient {
         # changed the host.
         $script:nativeHostChanging = $changingBefore
         if ($script:nativeHostChanging) {
-            Stop-NativeInstall "$NativeTunnelCause, so the native client was not installed" "Remove the autostart with the command the line above names (the tunnel then no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run)."
+            Stop-NativeInstall "$NativeTunnelCause, so the native client was not installed" "Remove the autostart with the command the line above names (that ends the tunnel for good, since the native client does not run tunnels)."
         }
-        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
+        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
     }
     if (($installExit -ne 0) -or (-not $launcher)) { return $null }
     $launcher = "$launcher".Trim()
@@ -4445,7 +4443,6 @@ function Invoke-ClientUpdateScheduleOffer {
 # <<< client update schedule offer <<<
 if ($ClientOnly) { Invoke-ClientUpdateScheduleOffer }
 Write-UpdateLine -ShimPath $script:shimInstallPath -ClientOnly:([bool]$ClientOnly) -PairingHintUrl "$script:pairingHintUrl" -Scheduled:($script:clientScheduleState -eq "scheduled")
-Write-Host "Optional ChatGPT access: follow the native tunnel profile steps in docs/guide/tunnels.md."
 Remove-NativeStage
 # >>> client setup result >>>
 function Get-CodexHookCompletionReason {

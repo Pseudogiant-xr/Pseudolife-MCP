@@ -511,10 +511,10 @@ def test_a_registered_tunnel_service_refuses_before_anything_changes(tmp_path):
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert (
         "cannot be installed: a tunnel is registered to start by itself through this machine's Python client, "
-        "and the native client has no tunnel service command to take that registration over. "
+        "and the native client retired the tunnel command, so that registration would only fail. "
         "Remove the autostart with the command the line above names, then rerun the installer. "
-        "Removing it means the tunnel no longer starts on its own; run it in the foreground with "
-        "pseudolife-mcp tunnel run."
+        "That ends the tunnel for good, since the native client does not run tunnels; after the install, "
+        "pseudolife-mcp tunnel prints the rest of the cleanup."
     ) in line
     assert "PSEUDOLIFE_SHIM_ENGINE" not in line
     assert ("cannot run " "a tunnel yet") not in result.stderr
@@ -617,7 +617,7 @@ def test_installing_the_native_client_ends_a_recorded_python_choice(tmp_path):
 
 
 LATE_TUNNEL = ("a tunnel is registered to start by itself through this machine's Python client, and the native "
-               "client has no tunnel service command to take that registration over")
+               "client retired the tunnel command, so that registration would only fail")
 
 
 def test_a_late_tunnel_refusal_before_any_change_stops_and_says_nothing_changed(tmp_path):
@@ -629,8 +629,9 @@ def test_a_late_tunnel_refusal_before_any_change_stops_and_says_nothing_changed(
     assert "runtime install refused: this machine stays on the Python client" in result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert line == (f"The native pseudolife-mcp client cannot be installed: {LATE_TUNNEL}. Remove the autostart "
-                    "with the command the line above names, then rerun the installer. Removing it means the tunnel "
-                    "no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run. Nothing "
+                    "with the command the line above names, then rerun the installer. That ends the tunnel for good, "
+                    "since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints "
+                    "the rest of the cleanup. Nothing "
                     f"else was changed: the download in {_p(tmp_path / 'home' / '.pseudolife-mcp' / 'downloads' / VERSION)} "
                     "is kept for a rerun (delete it to free the space)."), line
     assert "keeps the Python client" not in result.stderr
@@ -647,8 +648,8 @@ def test_a_late_tunnel_refusal_after_a_change_stops_part_way_and_says_so(tmp_pat
     assert "GONE ON" not in result.stdout
     part = [text for text in result.stderr.splitlines() if "stopped part way" in text]
     assert part == [f"The install stopped part way: {LATE_TUNNEL}, so the native client was not installed. Remove the "
-                    "autostart with the command the line above names (the tunnel then no longer starts on its own; "
-                    "run it in the foreground with pseudolife-mcp tunnel run). Then rerun the installer to finish; the "
+                    "autostart with the command the line above names (that ends the tunnel for good, since the native "
+                    "client does not run tunnels). Then rerun the installer to finish; the "
                     "steps it already completed are kept."], result.stderr
     assert "cannot be installed" not in result.stderr, "no claim that nothing changed"
     assert "keeps the Python client" not in result.stderr

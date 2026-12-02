@@ -30,7 +30,7 @@ mod restore_cli;
 pub mod retired;
 mod test_login;
 mod transfer;
-mod tunnel;
+pub(crate) mod tunnel;
 mod update;
 pub(crate) use update::tunnel_guard;
 mod version;
@@ -42,7 +42,8 @@ pub(crate) fn process_table() -> Result<Option<connect::ProcessTable>, ()> {
 
 const HELP: &str = include_str!("cli_help.txt");
 /// Modes the native client recognises but hands back; none since `tunnel`
-/// answers or refuses every argv itself.
+/// answered or refused every argv itself (it now refuses every argv as
+/// retired).
 const DEFERRED_MODES: &[&str] = &[];
 
 fn text_bytes(text: &str) -> Vec<u8> {
@@ -217,7 +218,7 @@ pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
         )));
     }
     if mode == "tunnel" {
-        return Some(tunnel::run(std::env::args_os().skip(2).collect()));
+        return Some(tunnel::run());
     }
     if mode == "restore"
         && let Some(code) = restore_cli::run(std::env::args_os().skip(2).collect())

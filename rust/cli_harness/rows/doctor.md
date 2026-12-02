@@ -378,9 +378,10 @@ report with its cause and repair while independent checks continue:
   sends it as UTF-8 and the daemon reads the header as Latin-1).
 - With either credential error the board, maintainer and handshake are not
   run and the token is never sent.
-- Saved tunnel profiles: the read-only `tunnels` section; an absent or empty
-  `~/.pseudolife-mcp/tunnel` adds nothing, and a profile or store this
-  client cannot read is one `unavailable` entry.
+- A store the retired tunnel command left: a non-empty
+  `~/.pseudolife-mcp/tunnel` is one `tunnels` entry, state `retired`, whose
+  detail points at `pseudolife-mcp tunnel` for the cleanup; only the
+  directory listing is read, and an absent or empty one adds nothing.
 - Client JSON/TOML syntax errors, unsupported setting types, undecodable
   text environment values and filesystem failures: the affected field reads
   `could not read <input>: <cause; repair>`, and a registration search that
