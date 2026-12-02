@@ -4233,6 +4233,8 @@ the script does not read them yet.
 
 # Memory-policy bench (`memory_policy_bench.py`)
 
+> **Historical:** `memory_policy_bench.py`, `memory_policy_daemon.py` and `memory_policy_scenarios.py` drove the frozen Python daemon and were deleted on 3 December 2026. Their commands below no longer run; their results (`evals/results/memory-policy-bench-*.json`) stay as Python-engine evidence.
+
 Does the session-start memory policy change what an agent does with
 memory? Each run starts a disposable daemon on a free loopback port over a
 fresh `plbench_` database cloned from a seeded template (synthetic

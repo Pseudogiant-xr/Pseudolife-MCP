@@ -112,7 +112,6 @@ live test_lme_v2_adapter.py
 live test_mcp_client_neutrality.py
 live test_mcp_stdio_errlog.py
 live test_memory_changes_hook.py
-live test_memory_policy_bench.py
 live test_misleading_recall_probe.py
 live test_nomem_arm.py
 live test_onnx_model_provision.py

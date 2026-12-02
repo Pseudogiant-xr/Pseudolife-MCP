@@ -8337,8 +8337,10 @@ also capped (below, and by the daemon's `wake` caps under
 
 Which standing memory policy the session-start hooks serve. The default is
 the short core the memory hook has served since 2026-09-24; the other
-variants exist so their effect on agent behaviour can be measured
-(`evals/memory_policy_bench.py`) rather than argued.
+variants exist so their effect on agent behaviour can be measured rather
+than argued (the memory-policy bench that measured them ran on the frozen
+Python daemon and was deleted on 3 December 2026; its results stay in
+`evals/results/memory-policy-bench-*.json`).
 
 ```yaml
 memory_policy:
