@@ -460,7 +460,7 @@ def test_a_symlinked_settings_file_stays_a_symlink(variant, tmp_path):
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_codex_hooks_are_left_to_the_codex_setup_helper(variant, tmp_path):
+def test_codex_hooks_are_left_to_the_installer(variant, tmp_path):
     env = _env(variant, tmp_path)
     path = _write_home(Path(env["HOME"]), _upgraded_settings())
     original = path.read_bytes()

@@ -512,8 +512,8 @@ steps:
      the command that switches to the native one.
    - With the Python runner, the shims import only the standard library,
      so the unit (or task) runs `--python <interpreter>` (Windows:
-     `-PythonExe`), else the `python3` (Windows: `python`, then `py -3`)
-     on `PATH`. The scripts check it runs and is Python 3.10 or newer
+     `-PythonExe`), else the `python3`, then `python` (Windows: `python`,
+     then `py -3`) on `PATH`, made absolute. The scripts check it runs and is Python 3.10 or newer
      before anything is written, print the choice, and refuse rather than
      register a unit that cannot start: a bare `python3` once registered
      a unit that exited 1 in a restart loop on a Docker-tier Debian 13
