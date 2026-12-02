@@ -99,5 +99,6 @@ the DSN and driver diagnostics redacted. Check the named environment
 variable's DSN, PostgreSQL reachability and SELECT credentials against an
 initialized bank. Exit 1 denotes untriaged comparison differences.
 Keep the JSON and digest together: tolerated differences are reported, not
-discarded. `test_shadow_mode.py` is a Linux-only disposable-bank proof;
-the storage reconnect unit test runs natively on Windows as well.
+discarded. `test_shadow_mode.py` was a Linux-only disposable-bank proof;
+it is retired with the Python daemon that was its writer and now refuses
+at once. The storage reconnect unit test runs natively on Windows as well.

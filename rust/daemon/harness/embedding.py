@@ -130,6 +130,9 @@ def rankings(py, rs, document_op=0, query_op=1, *, recorded_order=None):
         # and rebuild_contexts.py:114-120: CPU fp32 normalization then mat@q,
         # in numpy float32 since torch left the tooling (both arms go through
         # this same consumer, so a near tie still shows as a rank change).
+        # The recorded orders a --reference run compares with were scored by
+        # the torch consumer, so a tie within float32 rounding there can read
+        # as a recorded-order difference; no CI lane runs that comparison.
         # This isolates embedding replacement; it does not certify the Rust
         # search scorer, assistant demotion, filters, fusion or floor policy.
         docs = docs / (np.linalg.norm(docs, axis=1, keepdims=True) + np.float32(1e-12))

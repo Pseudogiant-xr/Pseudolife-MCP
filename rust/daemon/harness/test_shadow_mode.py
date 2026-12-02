@@ -107,7 +107,14 @@ def apply_role(container, user, database, password, expect_failure=False):
         raise RuntimeError("shadow SQL role setup failed: " + error.replace(password, "[redacted]"))
 
 
+RETIRED = ("this proof is retired: its writer was the live Python daemon, which is "
+           "retired with the frozen pseudolife_memory package, and update's shadow mode "
+           "went with it (changelog.d/2026-12-02-update-shadow-mode-retired.md); it "
+           "refuses before it creates a database")
+
+
 def proof(binary, out, container, triage=()):
+    raise RuntimeError(RETIRED)
     if os.name == "nt":
         raise ValueError("this proof runs on the Linux test PostgreSQL host")
     if os.environ.get("PSEUDOLIFE_TEST_PG_HOST_PORT") != "127.0.0.1:5434":
