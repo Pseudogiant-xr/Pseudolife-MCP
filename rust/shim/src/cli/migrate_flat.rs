@@ -165,8 +165,33 @@ fn read_config(path: &Path) -> Result<Vec<u8>, String> {
     })
 }
 
-/// The marker of [`require_replaceable`]'s refusal, which `--docker` extends.
+/// The marker of a permission refusal to write beside the config, which
+/// `--docker` extends with the image's ownership repair.
 const NOT_WRITABLE: &str = "is not writable by this account";
+
+/// Why a file could not be written in `dir`, and its fix: a permission
+/// refusal names the account; any other cause (a full or read-only file
+/// system) is named as the OS reports it.
+fn write_failure(dir: &Path, error: &std::io::Error) -> (String, &'static str) {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        (
+            format!("{} {NOT_WRITABLE}", dir.display()),
+            "make that directory writable by the account running migrate-flat",
+        )
+    } else {
+        (
+            format!("a file could not be created in {} ({error})", dir.display()),
+            "fix that",
+        )
+    }
+}
+
+fn unreplaceable(dir: &Path, error: &std::io::Error) -> String {
+    let (cause, fix) = write_failure(dir, error);
+    format!(
+        "{cause}, so config.yaml could not be replaced after the bank changed; nothing changed; {fix}, then retry"
+    )
+}
 
 /// [`replace_config`] runs only after the bank changed, so first prove a
 /// new file can be created beside the config (a state directory left
@@ -186,11 +211,19 @@ fn require_replaceable(path: &Path) -> Result<(), String> {
             let _ = fs::remove_file(&probe);
             Ok(())
         }
-        Err(_) => Err(format!(
-            "{} {NOT_WRITABLE}, so config.yaml could not be replaced after the bank changed; nothing changed; make that directory writable by the account running migrate-flat, then retry",
-            path.parent().unwrap_or(path).display()
-        )),
+        Err(error) => Err(unreplaceable(path.parent().unwrap_or(path), &error)),
     }
+}
+
+/// The only way to the backup, which a run takes only once it will change
+/// the bank: an already-flat bank or a recorded migration never probes,
+/// and a config that could not be replaced afterwards stops it first.
+fn back_up_if_replaceable<T>(
+    path: &Path,
+    backup: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    require_replaceable(path)?;
+    backup()
 }
 
 fn replace_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -216,7 +249,13 @@ fn replace_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
         Ok::<(), std::io::Error>(())
     })();
     let _ = fs::remove_file(&temporary);
-    result.map_err(|_| "config replacement failed".into())
+    result.map_err(|error| match error.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            let (cause, fix) = write_failure(path.parent().unwrap_or(path), &error);
+            format!("config replacement failed: {cause}; {fix}")
+        }
+        _ => format!("config replacement failed ({error})"),
+    })
 }
 
 async fn fingerprint(client: &Client) -> Result<Vec<(i64, String)>, String> {
@@ -391,8 +430,11 @@ async fn locked(
     }
     let backup_dir = data_dir.to_owned();
     let backup_dsn = dsn.to_owned();
+    let config_path = path.clone();
     let backup = tokio::task::spawn_blocking(move || {
-        super::backup::migration_backup(&backup_dir, &backup_dsn)
+        back_up_if_replaceable(&config_path, || {
+            super::backup::migration_backup(&backup_dir, &backup_dsn)
+        })
     })
     .await
     .map_err(|_| "backup worker did not finish; nothing changed")??;
@@ -557,7 +599,6 @@ pub(super) fn run(arguments: Vec<OsString>) -> u8 {
             }
         }
         let raw = read_config(&data_dir.join("config.yaml"))?;
-        require_replaceable(&data_dir.join("config.yaml"))?;
         let daemon = daemon()?;
         plan(&daemon, &raw, 0)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -670,6 +711,40 @@ fn backup_directory(text: &str) -> Option<String> {
     };
     let (directory, _) = path.rsplit_once('/')?;
     (!directory.is_empty()).then(|| directory.to_owned())
+}
+
+/// How a state directory left to root (an older root-run daemon's) goes to
+/// the daemon account. The image's entrypoint does it at every start, but
+/// only under `PSEUDOLIFE_ENTRYPOINT_STATE_DIRS` (`ops/provision-daemon-models.sh`).
+fn ownership_repair(
+    env: &std::collections::BTreeMap<&str, &str>,
+    data_dir: &str,
+    container: &str,
+    image: &str,
+) -> String {
+    let dirs = env
+        .get("PSEUDOLIFE_ENTRYPOINT_STATE_DIRS")
+        .copied()
+        .unwrap_or("/data /models");
+    let data = data_dir.trim_end_matches('/');
+    let covered = dirs.split_whitespace().any(|dir| {
+        let dir = dir.trim_end_matches('/');
+        data == dir || data.starts_with(&format!("{dir}/"))
+    });
+    if covered {
+        format!(
+            "on this Docker install, starting the Rust daemon's container once gives that state to the daemon account: `docker start {container}`, then `docker stop {container}` once it is up or refusing, then retry\n"
+        )
+    } else {
+        // The entrypoint's own transfer: root-owned entries only, never
+        // into another mount, never through a symbolic link.
+        format!(
+            "on this Docker install, the image's entrypoint gives root-owned state to the daemon account only under {dirs}, not {data_dir}; give it that directory's root-owned files once with `docker run --rm --user 0:0 --volumes-from {} --entrypoint find {} {} -xdev -uid 0 -exec chown -h {DAEMON_ACCOUNT} '{{}}' +`, then retry\n",
+            quoted(container),
+            quoted(image),
+            quoted(data_dir),
+        )
+    }
 }
 
 fn run_docker(arguments: &Arguments, host: &mut DockerHost) -> u8 {
@@ -798,9 +873,18 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
             .ok()
             .and_then(|value| value[0]["State"]["Status"].as_str().map(str::to_owned))
             .unwrap_or_else(|| "unknown".into());
-        return Err(refuse(format!(
-            "the migration container {helper} already exists ({status}), so an earlier migration may still be running in it; wait for it (`docker wait {helper}`) or stop it (`docker stop {helper}`; the next run finishes an interrupted migration), then retry; nothing changed"
-        )));
+        // `docker wait` on a container that never started never returns.
+        return Err(refuse(
+            if ["created", "exited", "dead"].contains(&status.as_str()) {
+                format!(
+                    "the migration container {helper} already exists ({status}) but is not running; remove it with `docker rm {helper}` (the next run finishes an interrupted migration), then retry; nothing changed"
+                )
+            } else {
+                format!(
+                    "the migration container {helper} already exists ({status}), so an earlier migration may still be running in it; wait for it (`docker wait {helper}`) or stop it (`docker stop {helper}`; the next run finishes an interrupted migration), then retry; nothing changed"
+                )
+            },
+        ));
     }
     let image = arguments.image.clone().unwrap_or_else(|| {
         format!(
@@ -900,11 +984,7 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
             let inner = detail[start..].trim();
             let mut text = format!("{inner}\n{}", recovery(inner));
             if inner.contains(NOT_WRITABLE) {
-                // The image's entrypoint hands root-owned state (an older
-                // root-run daemon's) to the daemon account at every start.
-                text.push_str(&format!(
-                    "on this Docker install, starting the Rust daemon's container once gives that state to the daemon account: `docker start {container}`, then `docker stop {container}` once it is up or refusing, then retry\n"
-                ));
+                text.push_str(&ownership_repair(&env, data_dir, container, &image));
             }
             if inner.contains("migrate-flat --apply") {
                 text.push_str(&format!(
@@ -914,8 +994,19 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
             return Err(text);
         }
         if matches!(code, 125..=127) {
+            // docker's own advice for a name in use is to remove the
+            // container, which here may hold a live migration.
+            let advice = if detail.contains(&helper) {
+                format!(
+                    "another migration started in {helper} meanwhile: wait for it with `docker wait {helper}` rather than removing it, then retry"
+                )
+            } else {
+                format!(
+                    "if {image} could not be found or pulled, pass --image with a daemon image this host has (`docker images` lists them) or sign in to its registry with `docker login`; otherwise fix that; then retry"
+                )
+            };
             return Err(refuse(format!(
-                "docker could not start the migration (exit {code}: {}); nothing changed; fix that, then retry",
+                "docker could not start the migration (exit {code}: {}); nothing changed; {advice}",
                 docker_error(&detail)
             )));
         }
@@ -1496,22 +1587,147 @@ mod docker_tests {
         );
     }
 
+    fn inner_refusal(dir: &str, kind: std::io::ErrorKind) -> String {
+        format!(
+            "{RECOVERY_WARNING}\nmigrate-flat refused: {}\n",
+            unreplaceable(Path::new(dir), &std::io::Error::from(kind))
+        )
+    }
+
     #[test]
     fn an_unwritable_state_directory_names_the_entrypoints_repair() {
-        let inner = format!(
-            "{RECOVERY_WARNING}\nmigrate-flat refused: /data {NOT_WRITABLE}, so config.yaml could not be replaced after the bank changed; nothing changed; make that directory writable by the account running migrate-flat, then retry\n"
-        );
+        let start = "`docker start pseudolife-mcp-daemon`, then `docker stop pseudolife-mcp-daemon` once it is up or refusing";
         let calls = RefCell::new(Vec::new());
+        let inner = inner_refusal("/data", std::io::ErrorKind::PermissionDenied);
+        let mut denied = host(&calls, to_the_run((1, inner)));
+        let error = docker_migrate(&full(), &mut denied).unwrap_err();
+        assert!(error.contains(start), "{error}");
+        assert!(error.contains("nothing changed"), "{error}");
+        assert!(!error.contains("docker cp"), "{error}");
+        // Near miss: a full or read-only file system is not an ownership
+        // problem, so it gets no ownership repair.
+        let calls = RefCell::new(Vec::new());
+        let inner = inner_refusal("/data", std::io::ErrorKind::ReadOnlyFilesystem);
         let mut host = host(&calls, to_the_run((1, inner)));
         let error = docker_migrate(&full(), &mut host).unwrap_err();
         assert!(
-            error.contains(
-                "`docker start pseudolife-mcp-daemon`, then `docker stop pseudolife-mcp-daemon` once it is up or refusing"
-            ),
+            error.contains("a file could not be created in /data ("),
             "{error}"
         );
-        assert!(error.contains("nothing changed"), "{error}");
-        assert!(!error.contains("docker cp"), "{error}");
+        assert!(!error.contains(NOT_WRITABLE), "{error}");
+        assert!(!error.contains("docker start"), "{error}");
+        assert!(!error.contains("chown"), "{error}");
+    }
+
+    #[test]
+    fn a_data_directory_the_entrypoint_does_not_repair_names_the_chown() {
+        for (extra, data_dir, covered) in [
+            (None, "/srv/state", false),
+            (None, "/data/bank", true),
+            (Some("/srv /models"), "/srv/state", true),
+            (Some("/srv /models"), "/data", false),
+        ] {
+            let data = format!("PSEUDOLIFE_MCP_DATA_DIR={data_dir}");
+            let dirs = extra.map(|dirs| format!("PSEUDOLIFE_ENTRYPOINT_STATE_DIRS={dirs}"));
+            let mut env: Vec<&str> = daemon_env();
+            env.retain(|item| !item.starts_with("PSEUDOLIFE_MCP_DATA_DIR="));
+            env.push(&data);
+            if let Some(dirs) = &dirs {
+                env.push(dirs);
+            }
+            let calls = RefCell::new(Vec::new());
+            let mut host = host(
+                &calls,
+                vec![
+                    (0, inspect(stopped(), &env, "pseudolife-mcp_default")),
+                    (ABSENT.0, ABSENT.1.into()),
+                    (
+                        1,
+                        inner_refusal(data_dir, std::io::ErrorKind::PermissionDenied),
+                    ),
+                ],
+            );
+            let args = arguments(&[
+                "--image",
+                "pseudolife-daemon-rust:checkout",
+                "--apply",
+                "--external-recovery-verified",
+            ]);
+            let error = docker_migrate(&args, &mut host).unwrap_err();
+            assert_eq!(error.contains("`docker start"), covered, "{error}");
+            assert_eq!(!error.contains("chown"), covered, "{error}");
+            if !covered {
+                assert!(
+                    error.contains(&format!(
+                        "not {data_dir}; give it that directory's root-owned files once with `docker run --rm --user 0:0 --volumes-from pseudolife-mcp-daemon --entrypoint find pseudolife-daemon-rust:checkout {data_dir} -xdev -uid 0 -exec chown -h 10001:10001 '{{}}' +`"
+                    )),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stopped_earlier_migration_container_is_removed_not_waited_for() {
+        for (status, removed) in [
+            ("created", true),
+            ("exited", true),
+            ("dead", true),
+            ("running", false),
+            ("paused", false),
+        ] {
+            let calls = RefCell::new(Vec::new());
+            let mut host = host(
+                &calls,
+                vec![
+                    (
+                        0,
+                        inspect(stopped(), &daemon_env(), "pseudolife-mcp_default"),
+                    ),
+                    (0, json!([{"State": {"Status": status}}]).to_string()),
+                ],
+            );
+            let error = docker_migrate(&full(), &mut host).unwrap_err();
+            let helper = "pseudolife-mcp-daemon-migrate-flat";
+            assert_eq!(
+                error.contains(&format!("`docker rm {helper}`")),
+                removed,
+                "{error}"
+            );
+            assert_eq!(
+                error.contains(&format!("`docker wait {helper}`")),
+                !removed,
+                "{error}"
+            );
+            assert!(error.contains("nothing changed"), "{error}");
+            assert_eq!(calls.take().len(), 2, "no run");
+        }
+    }
+
+    #[test]
+    fn docker_start_failures_point_at_the_image_or_the_running_migration() {
+        let missing = "Unable to find image 'ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:9.9.9' locally\ndocker: Error response from daemon: manifest unknown.\n\nRun 'docker run --help' for more information".to_owned();
+        let calls = RefCell::new(Vec::new());
+        let mut absent = host(&calls, to_the_run((125, missing)));
+        let error = docker_migrate(&full(), &mut absent).unwrap_err();
+        assert!(error.contains("manifest unknown"), "{error}");
+        assert!(
+            error.contains("pass --image with a daemon image"),
+            "{error}"
+        );
+        assert!(error.contains("`docker login`"), "{error}");
+        assert!(!error.contains("docker wait"), "{error}");
+        // A name taken since the check: docker's own advice is to remove
+        // it, which would kill a live migration.
+        let conflict = "docker: Error response from daemon: Conflict. The container name \"/pseudolife-mcp-daemon-migrate-flat\" is already in use by container \"8e28\". You have to remove (or rename) that container to be able to reuse that name.\n".to_owned();
+        let calls = RefCell::new(Vec::new());
+        let mut host = host(&calls, to_the_run((125, conflict)));
+        let error = docker_migrate(&full(), &mut host).unwrap_err();
+        assert!(
+            error.contains("wait for it with `docker wait pseudolife-mcp-daemon-migrate-flat` rather than removing it"),
+            "{error}"
+        );
+        assert!(!error.contains("--image"), "{error}");
     }
 
     #[test]
@@ -1571,8 +1787,11 @@ mod tests {
             1,
             "the probe is removed"
         );
+        // Near miss: a directory that is missing is not an account's
+        // permission problem, and the refusal names what the OS said.
         let error = require_replaceable(&dir.join("absent").join("config.yaml")).unwrap_err();
-        assert!(error.contains(NOT_WRITABLE), "{error}");
+        assert!(!error.contains(NOT_WRITABLE), "{error}");
+        assert!(error.contains("a file could not be created in"), "{error}");
         assert!(error.contains("nothing changed"), "{error}");
         #[cfg(unix)]
         {
@@ -1588,6 +1807,98 @@ mod tests {
             }
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_backup_waits_for_a_replaceable_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "migrate-flat-order-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        fs::write(&config, b"memory: {}\n").unwrap();
+        let backed_up = std::cell::Cell::new(false);
+        let backup = || {
+            backed_up.set(true);
+            Ok("pair")
+        };
+        assert_eq!(back_up_if_replaceable(&config, backup), Ok("pair"));
+        assert!(backed_up.get());
+        // A config that cannot be replaced afterwards stops the run before
+        // the backup, the first step that changes anything.
+        backed_up.set(false);
+        let unreplaceable = dir.join("absent").join("config.yaml");
+        let error = back_up_if_replaceable(&unreplaceable, || {
+            backed_up.set(true);
+            Ok("pair")
+        })
+        .unwrap_err();
+        assert!(!backed_up.get(), "the backup ran: {error}");
+        assert!(error.contains("nothing changed"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_failure_names_its_real_cause() {
+        use std::io::{Error, ErrorKind};
+        let dir = Path::new("state");
+        let denied = unreplaceable(dir, &Error::from(ErrorKind::PermissionDenied));
+        assert!(
+            denied.starts_with(&format!("state {NOT_WRITABLE}, ")),
+            "{denied}"
+        );
+        assert!(
+            denied.ends_with("nothing changed; make that directory writable by the account running migrate-flat, then retry"),
+            "{denied}"
+        );
+        for error in [
+            Error::from(ErrorKind::StorageFull),
+            Error::from(ErrorKind::ReadOnlyFilesystem),
+            Error::from(ErrorKind::NotFound),
+        ] {
+            let text = unreplaceable(dir, &error);
+            assert!(!text.contains(NOT_WRITABLE), "{text}");
+            assert!(
+                text.starts_with(&format!("a file could not be created in state ({error})")),
+                "{text}"
+            );
+            assert!(
+                text.ends_with("nothing changed; fix that, then retry"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_replacement_after_the_commit_names_its_cause() {
+        let dir = std::env::temp_dir().join(format!(
+            "migrate-flat-replace-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let error = replace_config(&dir.join("config.yaml"), b"x").unwrap_err();
+        assert!(error.starts_with("config replacement failed ("), "{error}");
+        assert!(!error.contains("nothing changed"), "{error}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+            let result = replace_config(&dir.join("config.yaml"), b"x");
+            let bypasses = fs::write(dir.join("root-check"), b"").is_ok();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
+            if !bypasses {
+                let error = result.unwrap_err();
+                assert!(
+                    error.starts_with(&format!(
+                        "config replacement failed: {} {NOT_WRITABLE}; make that directory writable",
+                        dir.display()
+                    )),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[test]
