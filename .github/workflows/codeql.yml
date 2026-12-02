@@ -1,0 +1,92 @@
+# CodeQL code scanning as an advanced setup (2 December 2026), replacing
+# GitHub's default setup, a repository setting that analysed every language
+# on every pull request push and could not be told which paths or events to
+# skip.
+#
+# Languages, each with the build mode default setup used (its analyses
+# report build-mode none for all four):
+#   * actions               — the workflows themselves (token permissions,
+#                             injection); it found the missing-permissions
+#                             alerts fixed in #207.
+#   * javascript-typescript — the Console (frontend/).
+#   * rust                  — the daemon, shim and harnesses; analysed from
+#                             source, no cargo build.
+#   * python                — the Python that outlives the frozen package:
+#                             ops/, tests/, evals/ and the Python under rust/
+#                             (CI tooling, harness runners). pseudolife_memory/
+#                             is frozen and about to be deleted, so the config
+#                             below leaves it out; no other language has
+#                             files there.
+#
+# Triggers: an integration batch's pull request (head integrate/*), the
+# master push that merges it, a weekly run on master (new queries in a
+# CodeQL release reach unchanged code) and by hand. An ordinary pull request
+# runs no analysis: nothing reaches master except through a batch, which is
+# analysed before it merges, so a new alert surfaces on the batch instead of
+# on its member, and the member is dropped or fixed as for any red batch
+# check. A master push that changes only Markdown, which no analysis reads,
+# is skipped.
+#
+# Each analysis keeps default setup's category (/language:<language>) so its
+# results line up with the existing alerts.
+name: CodeQL
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**.md"
+  pull_request:
+    branches: [master]
+  schedule:
+    # Weekly on master: Sunday 17:29 UTC (Monday morning in Sydney).
+    - cron: "29 17 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    # Pull requests: only this repository's own integration batches.
+    if: >-
+      github.event_name != 'pull_request'
+      || (startsWith(github.head_ref, 'integrate/')
+          && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # About 40% over default setup's slowest measured run of each analysis
+    # (runs of 1-2 December 2026: actions 0.9, javascript-typescript 1.1,
+    # python 3.8, rust 11.6 minutes), with a 5-minute floor.
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      contents: read
+      # To upload the analysis to code scanning.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, rust]
+        include:
+          - language: actions
+            timeout: 5
+          - language: javascript-typescript
+            timeout: 5
+          - language: python
+            timeout: 6
+          - language: rust
+            timeout: 17
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - pseudolife_memory
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

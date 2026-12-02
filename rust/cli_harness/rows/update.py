@@ -77,6 +77,10 @@ def cases():
     env = {"PSEUDOLIFE_DOCKER": docker, "PSEUDOLIFE_MCP_DATA_DIR": "{HOME}/data"}
     return [
         Case("update-halves-exclude", ["update", "--clients-only", "--daemon-only"]),
+        # Shadow mode is retired: its start and its removal are refused at
+        # parse time, before Docker or the daemon is asked anything.
+        Case("update-shadow-start-retired", ["update", "--engine", "rust", "--shadow", "--checkout", "repo"]),
+        Case("update-shadow-removal-retired", ["update", "--engine", "python", "--shadow", "--checkout", "repo"]),
         Case("update-check-current", ["update", "--check", "--tag", "0.21.0"], env=env,
              setup=setup, after=after, daemon=listener(), expect_output=True),
         Case("update-check-newer", ["update", "--check", "--tag", "0.21.1"], env=env,
