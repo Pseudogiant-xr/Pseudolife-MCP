@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "3b84579847f935d8",
+  "fingerprint": "370ae33367c26654",
+  "reason": "The package-bound step goes with the package: no test needs it, so the job drops a venv, a CPU torch install, an editable install and one pytest run (64 s of install in run 46849645584, bounded at 8 min). The suite step is unchanged apart from no longer leaving tests out. The job costs less."
+}
