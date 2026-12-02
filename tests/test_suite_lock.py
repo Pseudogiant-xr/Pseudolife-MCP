@@ -2030,7 +2030,10 @@ def test_the_real_client_holds_releases_and_gives_up_on_a_held_lock(tmp_path):
     # native client itself, with no bearer and a closed daemon address, so
     # the board is unavailable and the hold keeps the local lease lock alone.
     binary = native_client_stub.real_binary()
-    if binary is None:
+    if binary is None and os.environ.get("PSEUDOLIFE_RUST_BINARY"):
+        # rust.yml's stress loop hands the same CLI as its stdio candidate
+        binary = Path(os.environ["PSEUDOLIFE_RUST_BINARY"])
+    if binary is None or not binary.is_file():
         pytest.skip("needs PSEUDOLIFE_NATIVE_TEST_BINARY (a built pseudolife-stdio)")
     leases = tmp_path / "leases"
     leases.mkdir()
