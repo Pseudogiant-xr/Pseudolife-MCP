@@ -175,5 +175,5 @@ def test_a_lane_that_names_a_listed_file_deselects_its_listed_tests():
                        if not any(words[i] == "--deselect" and words[i + 1] == f"{file}::{name}"
                                   for i in range(len(words) - 1))]
             assert missing == [], f"{job_id} / {step.get('name')} must deselect {missing}"
-    # guards' Rust-only step and the Windows lane name such files today.
-    assert checked >= 2
+    # The Windows lane names such a file today (test_shim_python.py).
+    assert checked >= 1

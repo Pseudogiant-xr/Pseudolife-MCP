@@ -111,25 +111,3 @@ def test_server_probe_failure_is_not_permission_to_reset(monkeypatch):
 
     with pytest.raises(OSError, match="probe unavailable"):
         guard.assert_disposable_database(SimpleNamespace(execute=broken))
-
-
-def test_temporary_frozen_package_decision_comparison(monkeypatch):
-    """Migration bridge only: DELETE this test when the package is retired."""
-    from pseudolife_memory.storage import schema
-
-    def result(module, action):
-        try:
-            return ("allowed", action(module))
-        except module.ProductionDatabaseError as exc:
-            return ("refused", str(exc))
-
-    for dsn, env, _ in DSNS:
-        environment(monkeypatch, env)
-        assert guard.dsn_database_name(dsn) == schema.dsn_database_name(dsn)
-    for env, name, extra, _ in DECISIONS:
-        environment(monkeypatch, env)
-        actions = [lambda m: m.is_production_database(name, extra=extra),
-                   lambda m: m.refuse_production_database(name),
-                   lambda m: m.assert_disposable_database(connection(name, []))]
-        for action in actions:
-            assert result(guard, action) == result(schema, action)

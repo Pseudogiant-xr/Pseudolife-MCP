@@ -4553,7 +4553,10 @@ def test_the_harness_far_half_runs_the_batch_tests_with_its_services_up(harness_
     assert environment.name.startswith(harness_far.repo.name + ".rust-harness-env-")
     assert not environment.exists()
     assert installs[1][:2] == ["pip", "install"]
-    assert installs[1][installs[1].index("-e") + 1:] == [f"{gate}[dev]", *requirements]
+    pins = [part for file in ("tests", "postgres", "harness")
+            for part in ("-r", str(gate / "rust" / "ci" / f"requirements-{file}.txt"))]
+    assert installs[1][installs[1].index("-r"):] == [*pins, *requirements]
+    assert "-e" not in installs[1] and "--torch-backend" not in installs[1]
     assert harness_far.harness_leftovers() == []
 
 

@@ -1,0 +1,20 @@
+# What the Rust harness imports beyond the test tooling
+# (requirements-tests.txt) and the embedded PostgreSQL
+# (requirements-postgres.txt), in place of the frozen package's dev and lite
+# extras and CPU torch. Exact pins at the versions the parity shards resolved
+# on batch #2122 (rust.yml run 46889572701), so the change moved none of
+# them:
+# - numpy, tokenizers: the embedding fixture (rust/daemon/harness/
+#   embedding_fixture.py) builds its model with them, onnx and numpy;
+# - onnxruntime: the native embedder loads this wheel's library through
+#   ORT_DYLIB_PATH (shards that pin onnx and an older onnxruntime still
+#   install those in their own step);
+# - pydantic: the MCP validation schema rows;
+# - cryptography: the board's maintainer proofs and the Console and
+#   PostgreSQL TLS fixtures.
+numpy==2.4.6
+tokenizers==0.23.3
+onnxruntime==1.32.0
+pydantic==2.14.4
+pydantic-core==2.50.5
+cryptography==51.0.0

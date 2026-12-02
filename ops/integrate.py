@@ -4749,8 +4749,7 @@ sys.path.insert(0, os.getcwd())
 from rust.ci import docs_scope
 paths, _ = docs_scope.changed_paths(sys.argv[1])
 tests = docs_scope.doc_tests(paths)
-sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                          "-m", "not real_model", *tests]))
+sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests]))
 """
 
 

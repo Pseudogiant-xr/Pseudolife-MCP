@@ -3,8 +3,7 @@
 The bundled stack's Postgres (127.0.0.1:5433) hosts the production bank
 ``pseudolife_memory`` beside the per-run test and bench databases, under the
 same owning role. Every reset site reaps the other backends on its database,
-runs this checkout's DDL, and TRUNCATEs ``BENCH_RESET_TABLES`` — all 31
-tables. Until 2026-09-23 the only thing between a mistyped
+runs this checkout's DDL, and TRUNCATEs every table of its schema. Until 2026-09-23 the only thing between a mistyped
 ``PSEUDOLIFE_TEST_DATABASE_URL`` / ``PSEUDOLIFE_BENCH_DB`` and a wiped bank was
 the configured database NAME: nothing refused ``pseudolife_memory``.
 
@@ -21,7 +20,6 @@ their tests.
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 import os
 import re
@@ -34,6 +32,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 
 from rust.harness_support import database_guard as guard
+from rust.harness_support import schema as daemon_schema
 from tests import pg_fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,22 +44,6 @@ _DESTRUCTIVE = re.compile(
     r"|\bINSERT\b|\bDELETE\b|\bUPDATE\b",
     re.IGNORECASE,
 )
-
-
-def _package_schema():
-    """The frozen package's schema module, or None without the package.
-
-    Only pg_conn's reset reads it, and only once the guard has passed: it
-    runs the package's DDL (pg_fixtures._pg_conn_session). A package that
-    is present but fails to import is an error, never a skip. A namespace
-    package (what a deleted package's leftover __pycache__ folders give an
-    existing checkout) counts as absent, as in tests/conftest.py."""
-    package = importlib.util.find_spec("pseudolife_memory")
-    if package is None or package.origin is None:
-        return None
-    from pseudolife_memory.storage import schema
-
-    return schema
 
 
 class _Result:
@@ -116,6 +99,8 @@ class _StubConn:
             return _Result((self.server_db,))
         if text.startswith("SELECT 1 FROM pg_database"):
             return _Result((1,))  # the bench DB "exists": no CREATE DATABASE
+        if text.startswith("SELECT c.relname FROM pg_class"):
+            return _Result(("meta",))  # the reset's table list
         return _Result(None)
 
     def cursor(self):
@@ -135,8 +120,9 @@ class _StubConn:
 def stub_server(monkeypatch):
     """Replace psycopg.connect for the test: an admin DSN (dbname=postgres)
     gets a stub reporting ``postgres``; every other DSN gets a stub
-    reporting ``stub_server.target``. ensure_schema is replaced with a
-    recorder so the DDL step is observable without a server."""
+    reporting ``stub_server.target``. The daemon schema's ensure_schema is
+    replaced with a recorder so the DDL step is observable without a
+    server."""
     log: list[tuple[str, str]] = []
     ddl: list[str] = []
 
@@ -154,23 +140,11 @@ def stub_server(monkeypatch):
         ddl.append(conn.server_db)
 
     monkeypatch.setattr(psycopg, "connect", _connect)
-    schema = _package_schema()
-    if schema is not None:
-        # pg_conn imports ensure_schema from the package after the guard.
-        monkeypatch.setattr(schema, "ensure_schema", _ensure_schema)
+    # pg_conn runs the daemon's schema plan once the guard has passed.
+    monkeypatch.setattr(daemon_schema, "ensure_schema", _ensure_schema)
     monkeypatch.delenv("PSEUDOLIFE_MCP_DATABASE_URL", raising=False)
     monkeypatch.delenv(guard.PRODUCTION_DATABASE_ENV, raising=False)
     return _Server
-
-
-@pytest.fixture
-def package_ddl():
-    """Skip a test that follows pg_conn's reset PAST the guard without the
-    package: from there it runs the package's DDL. Every refusal test here
-    stops at the guard and runs either way."""
-    if _package_schema() is None:
-        pytest.skip("pg_conn's reset runs the frozen package's DDL once the "
-                    "guard has passed; the package is not importable")
 
 
 # ── the reset sites that open their own connection ────────────────────────
@@ -230,7 +204,7 @@ def test_reset_refuses_the_bank_the_daemon_dsn_names(
 
 @pytest.mark.parametrize("site", sorted(_RESET_SITES))
 def test_reset_checks_the_server_first_then_proceeds_on_a_disposable_db(
-        site, stub_server, package_ddl):
+        site, stub_server):
     """The guard is the FIRST statement, ahead of the reap — a check that
     ran after pg_terminate_backend would already have killed the daemon."""
     stub_server.target = "pseudolife_memory_test_4242"
@@ -314,7 +288,7 @@ def test_conftest_left_a_snapshot_for_this_run():
 
 @pytest.mark.parametrize("site", sorted(_RESET_SITES))
 def test_a_test_pointing_the_daemon_dsn_at_its_own_db_can_still_reset(
-        site, stub_server, package_ddl, monkeypatch):
+        site, stub_server, monkeypatch):
     # What conftest leaves behind when no daemon DSN was exported.
     monkeypatch.setenv(guard.PRODUCTION_DATABASE_ENV, "pseudolife_memory")
     monkeypatch.setenv(
@@ -508,9 +482,8 @@ def test_test_db_override_naming_a_disposable_db_still_resolves(
 
 # The two statements that wreck a bank the reset did not own: the mass reap
 # of every other backend on the database, and a TRUNCATE assembled from a
-# table list (the tree's only spelling of a full-bank reset —
-# BENCH_RESET_TABLES, read by pg_fixtures' _reset_tables() and aliased as
-# ladder_sweep's _ALL_TABLES).
+# table list (the tree's spelling of a full-bank reset: pg_fixtures'
+# _reset_tables(), from the catalog, and ladder_sweep's _ALL_TABLES).
 # Killing ONE known pid (a test's own storage connection) is not a reap.
 _REAP_ALL = "pg_terminate_backend(pid) FROM pg_stat_activity"
 _TRUNCATE_HEAD = "TRUNCATE "

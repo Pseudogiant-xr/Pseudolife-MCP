@@ -9,8 +9,6 @@ proposals. The synthetic arms passed while these errored on that copy:
   clocks ("close clock outside the arm's captured window");
 * ``dim-mismatch`` created ``entries`` over the existing table;
 * ``stamped`` deleted the ``uses`` relation that edge proposals reference;
-* ``json-float-shortest-ties`` asked for the top 3 "memory" hits, and the
-  bank's own entries took a place from a fixture row;
 * ``mcp-dream-rollback`` seeded runs 1 and 2 below the bank's own newer
   committed runs, so its first and last refusals reverted real runs.
 
@@ -19,19 +17,16 @@ and its near miss keeps the empty-bank behaviour or the check that matters.
 Needs the disposable-bank login (``pgdisposable``); without one it skips.
 
 Banks are set up from the daemon's own schema (``rust/harness_support``).
-The cases that drive only the frozen Python service (its storage
-constructor, its search route and its dream-run storage API) go through
-``frozen``: they skip once the package is gone and are deleted with it.
+The rollback walk reads and marks dream runs with the native daemon's own
+queries (``rust/daemon/src/dream/rollback.rs``).
 """
 from __future__ import annotations
 
-import importlib
 import json
 import math
 import random
 import sys
 import time
-import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -53,49 +48,6 @@ def require_login():
         database_gate.unavailable("no disposable-bank login here",
                                   "create it once on the daemon host with `pseudolife-mcp test-login "
                                   "create`, or point PSEUDOLIFE_TEST_PG_LOGIN_FILE at it")
-
-
-FROZEN = "pseudolife_memory"
-
-
-def frozen(load):
-    """A module of the frozen Python package, for a case that drives only
-    the Python service. ``load`` is a literal
-    ``importlib.import_module("pseudolife_memory...")`` call, so
-    ``rust/ci/package_consumers.py`` still counts this file as a consumer.
-
-    The case skips when the missing module is the package itself, as it is
-    in a checkout without the package. Any other import failure still
-    errors: a submodule gone from a present package, a missing dependency,
-    or a leftover package directory (untracked ``__pycache__`` folders, say)
-    that imports as a namespace package and so names the submodule."""
-    try:
-        return load()
-    except ModuleNotFoundError as exc:
-        if exc.name != FROZEN:
-            raise
-        pytest.skip(f"drives only the frozen Python service, and {FROZEN} is not in this "
-                    "checkout; this case is deleted with the package")
-
-
-def test_frozen_cases_skip_only_when_the_package_itself_is_missing():
-    def missing(name):
-        def load():
-            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
-        return load
-
-    with pytest.raises(pytest.skip.Exception, match="deleted with the package"):
-        frozen(missing(FROZEN))
-    # Near misses: a present package missing a submodule, a lookalike name,
-    # a dependency. A skip would escape pytest.raises and report this test
-    # skipped instead of red, so it fails the test here.
-    for name in ("pseudolife_memory.web.routes", "pseudolife_memoryx", "torch"):
-        try:
-            with pytest.raises(ModuleNotFoundError):
-                frozen(missing(name))
-        except pytest.skip.Exception:
-            pytest.fail(f"a missing {name!r} skipped the case instead of erroring")
-    assert frozen(lambda: "loaded") == "loaded"
 
 
 def unit(vector):
@@ -182,14 +134,6 @@ def test_dim_mismatch_prepares_a_bank_that_already_has_entries(route_bank):
         assert conn.execute("SELECT count(*) FROM entries").fetchone()[0] == 40
 
 
-def test_the_frozen_service_refuses_the_dim_mismatch_bank(route_bank):
-    postgres = frozen(lambda: importlib.import_module("pseudolife_memory.storage.postgres"))
-    dim_mismatch_on_a_real_bank(route_bank)
-    # What the scenario is for: the daemon refuses this bank before any DDL.
-    with pytest.raises(RuntimeError, match=r"entries\.embedding is vector\(384\)"):
-        postgres.PostgresStorage(route_bank)
-
-
 def test_dim_mismatch_on_an_empty_bank_still_creates_its_one_table(empty_route_bank):
     import psycopg
     import run
@@ -233,13 +177,6 @@ def test_stamped_prepares_a_bank_whose_relations_are_referenced(route_bank):
     assert {"uses", "part-of", "hosts"} <= left
 
 
-def test_the_frozen_service_refuses_the_stamped_bank(route_bank):
-    postgres = frozen(lambda: importlib.import_module("pseudolife_memory.storage.postgres"))
-    stamped_on_a_real_bank(route_bank)
-    with pytest.raises(RuntimeError, match="newer than"):
-        postgres.PostgresStorage(route_bank)
-
-
 def test_stamped_on_an_empty_bank_still_deletes_uses(empty_route_bank):
     import psycopg
     import run
@@ -247,80 +184,6 @@ def test_stamped_on_an_empty_bank_still_deletes_uses(empty_route_bank):
     with psycopg.connect(empty_route_bank, autocommit=True) as conn:
         assert "uses" not in relations(conn)
         assert "part-of" in relations(conn)
-
-
-def fixture_search(dsn, tmp_path, monkeypatch):
-    """The scenario's case through Python's real search route on ``dsn``,
-    with an embedder answering the offline fixture's "memory" direction
-    (the ONNX fixture itself needs ``onnx``, which CI's harness job lacks)."""
-    pytest.importorskip("torch")
-    import torch
-    import run
-    service_mod = frozen(lambda: importlib.import_module("pseudolife_memory.service"))
-    ConsoleRoutes = frozen(lambda: importlib.import_module("pseudolife_memory.web.routes")).ConsoleRoutes
-
-    class FixtureDirection:
-        backend, _device, dtype, embedding_dim = "fixture", "cpu", "fp32", 1024
-
-        def __init__(self, config):
-            self.config = config
-
-        def describe(self):
-            return {"backend": self.backend, "device": "cpu", "dtype": "fp32"}
-
-        def encode(self, texts, normalize=True):
-            texts = [texts] if isinstance(texts, str) else texts
-            out = torch.zeros((len(texts), 1024))
-            out[:, 0], out[:, 1] = 0.8, 0.6
-            return out
-
-        def encode_single(self, text, normalize=True):
-            return self.encode(text).squeeze(0)
-
-        def encode_query(self, text, normalize=True):
-            return self.encode_single(text)
-
-    scenario = run.JsonFloatTies()
-    scenario.prepare_template(dsn)
-    data = tmp_path / "data"
-    data.mkdir()
-    (data / "config.yaml").write_text(json.dumps({"memory": scenario.memory_config}), encoding="utf-8")
-    monkeypatch.setattr(service_mod, "EmbeddingPipeline", FixtureDirection)
-    monkeypatch.setenv("PSEUDOLIFE_MCP_DATABASE_URL", dsn)
-    monkeypatch.setenv("PSEUDOLIFE_MCP_DATA_DIR", str(data))
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    svc = service_mod.MemoryService(data_dir=str(data))
-    try:
-        svc._ensure_init()
-        (case,) = scenario.cases()
-        path, _, query = case["path"].partition("?")
-        found = ConsoleRoutes(svc).dispatch("GET", path, dict(urllib.parse.parse_qsl(query)), {})
-    finally:
-        svc._storage.close()
-    return case, found
-
-
-def test_float_ties_finds_its_fixed_rows_on_a_bank_with_matching_entries(route_bank, tmp_path,
-                                                                         monkeypatch):
-    import psycopg
-    with psycopg.connect(route_bank, autocommit=True) as conn:
-        seed_like_a_real_bank(conn)
-    case, found = fixture_search(route_bank, tmp_path, monkeypatch)
-    entries = found["entries"]
-    assert sorted(e["timestamp"] for e in entries) == sorted(float(t) for t in case["expected_timestamps"])
-    assert [e["text"] for e in entries] == [f"memory tie {i}" for i in range(3)]
-
-
-def test_float_ties_on_an_empty_bank_keep_the_recorded_answer(route_bank, tmp_path, monkeypatch):
-    """The near miss: the committed golden's rows, in its order and shape."""
-    _, found = fixture_search(route_bank, tmp_path, monkeypatch)
-    golden = run_golden("json-float-shortest-ties")["responses"][0]["json"]
-    free = {"access_count", "score"}  # the golden's own "<free ...>" values
-    assert found.keys() == golden.keys()
-    assert ({k: v for k, v in found.items() if k != "entries"}
-            == {k: v for k, v in golden.items() if k != "entries"})
-    assert ([{k: v for k, v in e.items() if k not in free} for e in found["entries"]]
-            == [{k: v for k, v in g.items() if k not in free} for g in golden["entries"]])
 
 
 def run_golden(name):
@@ -453,24 +316,43 @@ def test_dream_rollback_on_an_empty_bank_seeds_runs_1_and_2(route_bank):
     assert seeded_runs(route_bank) == ([(1, "committed"), (2, "failed")], [1])
 
 
+class DreamRuns:
+    """The dream-run reads and the status change of the native rollback
+    (``rust/daemon/src/dream/rollback.rs`` ``latest_committed``,
+    ``newer_than`` and its ``rolled_back`` update), on one connection."""
+    COLUMNS = ("id", "started_at", "finished_at", "status")
+    SELECT = "SELECT id, started_at, finished_at, status FROM dream_runs"
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def latest_committed_dream_run(self):
+        row = self.conn.execute(f"{self.SELECT} WHERE status = 'committed' ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(zip(self.COLUMNS, row)) if row else None
+
+    def dream_runs_newer_than(self, run_id):
+        rows = self.conn.execute(f"{self.SELECT} WHERE id > %s ORDER BY id", (run_id,)).fetchall()
+        return [dict(zip(self.COLUMNS, row)) for row in rows]
+
+    def mark_dream_run_rolled_back(self, run_id, at):
+        self.conn.execute("UPDATE dream_runs SET status='rolled_back', rolled_back_at=%s WHERE id=%s",
+                          (at, run_id))
+
+
 def walk_rollback_calls(dsn):
     """The scenario's template on ``dsn``, then each of its calls' decision,
     applying its pre-call SQL and a revert's own status change as it goes."""
-    postgres = frozen(lambda: importlib.import_module("pseudolife_memory.storage.postgres"))
     import psycopg
     scenario = rollback_template(dsn)
-    storage = postgres.PostgresStorage(dsn, writer_lease=False)
     out = {}
-    try:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        runs = DreamRuns(conn)
         for label, args, setup in scenario.calls():
             if setup:
-                with psycopg.connect(dsn, autocommit=True) as conn:
-                    conn.execute(*setup)
-            out[label] = rollback_decision(storage, args.get("run_id"))
+                conn.execute(*setup)
+            out[label] = rollback_decision(runs, args.get("run_id"))
             if "reverts" in out[label]:
-                storage.mark_dream_run_rolled_back(out[label]["reverts"], time.time())
-    finally:
-        storage.close()
+                runs.mark_dream_run_rolled_back(out[label]["reverts"], time.time())
     return scenario, out
 
 

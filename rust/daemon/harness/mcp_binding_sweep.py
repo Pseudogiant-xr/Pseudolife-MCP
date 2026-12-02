@@ -1,26 +1,12 @@
-"""Compare the Rust MCP argument binder with the Python one, in process.
+"""The MCP argument binder's sweep corpus and comparison helpers.
 
-usage: python mcp_binding_sweep.py --rust-bin <pseudolife-daemon> [--out FILE]
-                                   [--tool NAME] [--show N] [--mutants]
-
-Generates argument variants for every parameter of every tool from the
-committed binding table (`src/mcp/binding.json`), plus unknown-name and
-missing-parameter cases. Each case is one JSON object text: the Python side
-parses it as the SDK transport does (`pydantic_core.from_json`) and binds it
-with the registered tool's own `_StringSafeMetadata.validate_arguments`; the
-Rust side parses it with the daemon's `serde_json` and binds it in the probe
-mode (`PSEUDOLIFE_MCP_BIND_PROBE`) of a `--features harness` or `mutants`
-binary.
-Bound values compare type-strictly (a bool is not an int, an int is not a
-float, floats by `repr`); refusals compare as whole payloads. No database,
-model or daemon is started. Exits 1 on any difference, 2 on an
-infrastructure failure.
-
-`--mutants` needs a `--features mutants` binary: the clean run must
-match, then every binder mutant in MUTANTS must produce a difference. The
-strict first pass of a smart union is not in MUTANTS: neither union in
-today's table can tell it apart (lax `str` never takes a non-string, lax
-`list` never takes a string), so a unit test in `binding.rs` covers it.
+The sweep compared the Rust binder with the frozen Python server's binder in
+process, case by case, and left with that server: ``main`` refuses. Its
+corpus (``cases_for``: argument variants for every parameter of every tool in
+the committed binding table, `src/mcp/binding.json`, plus unknown-name and
+missing-parameter cases), its type-strict ``same`` and its ``MUTANTS`` list
+stay for ``mcp_compare.py`` and ``test_mcp_binding.py``. The Rust binder's
+own cases are unit tests in ``src/mcp/binding.rs``.
 
 The corpus holds no naive `as_of` instant before 1970: on Windows, Python's
 `timestamp()` raises OSError for one, where the Linux daemon converts it
@@ -28,15 +14,10 @@ The corpus holds no naive `as_of` instant before 1970: on Windows, Python's
 """
 from __future__ import annotations
 
-import argparse
 import json
 import math
-import os
-import subprocess
 import sys
 from pathlib import Path
-
-import pydantic_core
 
 TABLE = Path(__file__).resolve().parents[1] / "src/mcp/binding.json"
 
@@ -176,22 +157,6 @@ def cases_for(name, table):
             yield obj({**required, a.upper(): '"x"'})
 
 
-def python_bind(meta, text):
-    from pseudolife_memory.mcp_server import _BindingRefusal
-    try:
-        raw = pydantic_core.from_json(text)
-    except ValueError:
-        # The transport answers a parse error before any binding.
-        return {"parse_error": True}
-    try:
-        result = meta.validate_arguments(raw)
-    except Exception as exc:  # noqa: BLE001 - recorded, compared as a difference
-        return {"exception": type(exc).__name__}
-    if isinstance(result, _BindingRefusal):
-        return {"refused": result.result.structured_content}
-    return {"bound": result}
-
-
 def same(a, b):
     """Type-strict equality: bool, int and float are distinct; floats by repr."""
     if type(a) is not type(b):
@@ -205,89 +170,11 @@ def same(a, b):
     return a == b
 
 
-def probe(rust_bin, lines, mutant=None):
-    env = {**os.environ, "PSEUDOLIFE_MCP_BIND_PROBE": "1"}
-    env.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-    if mutant:
-        env["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
-    proc = subprocess.run([rust_bin], input=lines.encode("utf-8"), env=env,
-                          capture_output=True, timeout=600)
-    if proc.returncode != 0:
-        sys.stderr.write(proc.stderr.decode("utf-8", "replace")[-4000:])
-        return None
-    # Only a newline ends a probe line; str.splitlines would also split U+2028.
-    return proc.stdout.decode("utf-8").split(chr(10))[:-1]
-
-
-def compare(corpus, expected, rust_lines):
-    diffs = []
-    for (name, text), py, rust_line in zip(corpus, expected, rust_lines):
-        rust = json.loads(rust_line)
-        if not same(py, rust):
-            diffs.append({"tool": name, "args": text, "python": py, "rust": rust})
-    return diffs
-
-
 def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--rust-bin", required=True)
-    ap.add_argument("--out")
-    ap.add_argument("--tool")
-    ap.add_argument("--show", type=int, default=20)
-    ap.add_argument("--mutants", action="store_true")
-    args = ap.parse_args(argv)
-
-    os.environ.setdefault("PSEUDOLIFE_MCP_TOOLSET", "full")
-    from pseudolife_memory import mcp_server
-    tools = mcp_server.mcp._tool_manager._tools
-    table = json.loads(TABLE.read_text(encoding="utf-8"))["tools"]
-    if set(table) != set(tools):
-        print("binding table and registered tools differ; regenerate it", file=sys.stderr)
-        return 2
-    corpus = []
-    for name in table:
-        if args.tool and name != args.tool:
-            continue
-        seen = set()
-        for text in cases_for(name, table[name]):
-            if text not in seen:
-                seen.add(text)
-                corpus.append((name, text))
-    lines = "".join(f'{{"tool":{json.dumps(n)},"args":{t}}}' + chr(10) for n, t in corpus)
-    expected = [python_bind(tools[name].fn_metadata, text) for name, text in corpus]
-    bound = sum("bound" in py for py in expected)
-    refused = sum("refused" in py for py in expected)
-    rust_lines = probe(args.rust_bin, lines)
-    if rust_lines is None or len(rust_lines) != len(corpus):
-        print(f"probe failed or answered {len(rust_lines or [])} of {len(corpus)} cases",
-              file=sys.stderr)
-        return 2
-    diffs = compare(corpus, expected, rust_lines)
-    report = {"cases": len(corpus), "python_bound": bound, "python_refused": refused,
-              "differences": len(diffs), "diffs": diffs}
-    status = 1 if diffs else 0
-    if args.mutants and not diffs:
-        killed = {}
-        for mutant in MUTANTS:
-            out = probe(args.rust_bin, lines, mutant)
-            if out is None or len(out) != len(corpus):
-                print(f"mutant {mutant}: probe failed", file=sys.stderr)
-                return 2
-            killed[mutant] = len(compare(corpus, expected, out))
-            print(f"mutant {mutant}: {killed[mutant]} differences")
-        report["mutants"] = killed
-        survivors = [m for m, n in killed.items() if n == 0]
-        if survivors:
-            print(f"surviving mutants: {', '.join(survivors)}")
-            status = 1
-    if args.out:
-        Path(args.out).write_text(json.dumps(report, indent=1, default=repr,
-                                             ensure_ascii=False), encoding="utf-8")
-    for d in diffs[:args.show]:
-        print(json.dumps(d, default=repr, ensure_ascii=False)[:900])
-    print(f"{len(corpus)} cases ({bound} bound, {refused} refused by Python), "
-          f"{len(diffs)} differences")
-    return status
+    print("mcp_binding_sweep: the Python binder this sweep compared with left with the frozen "
+          "package; the Rust binder's cases are unit tests in rust/daemon/src/mcp/binding.rs",
+          file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

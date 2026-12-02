@@ -315,11 +315,5 @@ def test_describe_model_reads_the_dtype_back_from_the_parameters():
     assert embedder_stamp.describe_model(object(), device="cpu",
                                          backend="llama.cpp") == {
         "backend": "llama.cpp", "device": "cpu", "dtype": None}
-
-
-def test_describe_model_labels_a_real_torch_module():
-    torch = __import__("pytest").importorskip("torch")
-    layer = torch.nn.Linear(2, 2).to(torch.bfloat16)
-    assert embedder_stamp.describe_model(layer, device="cpu") == BF16
-    assert embedder_stamp.describe_model(torch.nn.Linear(2, 2),
-                                         device="cpu") == FP32
+    # str() of torch's dtypes, which no test lane installs any more.
+    assert embedder_stamp.describe_model(model("torch.float32"), device="cpu") == FP32

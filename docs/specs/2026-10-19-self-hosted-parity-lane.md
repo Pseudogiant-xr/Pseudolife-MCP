@@ -1028,7 +1028,11 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # The installer only edits shell startup files. Put uv's bin directory on
 # PATH now, so config.sh records it for the service.
 source "$HOME/.local/bin/env"
-uv tool install pseudolife-mcp
+# The lease gate's native client: the release archive, checked against that
+# release's SHA256SUMS (ops/selfhosted/setup-linux-runner.sh pins both).
+curl -LO https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download/v<client>/pseudolife-mcp-<client>-x86_64-unknown-linux-gnu.tar.gz
+echo "<sha256>  pseudolife-mcp-<client>-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+tar xzf pseudolife-mcp-<client>-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin pseudolife-mcp
 mkdir ~/actions-runner && cd ~/actions-runner
 curl -LO https://github.com/actions/runner/releases/download/v<version>/actions-runner-linux-x64-<version>.tar.gz
 tar xzf actions-runner-linux-x64-<version>.tar.gz
@@ -1094,8 +1098,10 @@ As `<suite-user>`, once: check that
 and that `full-suite.lock` exists beside it. Create either if missing, as
 on the Linux box.
 
-Signed in as `<runner-user>`, install `uv`, then run
-`uv tool install pseudolife-mcp`.
+Signed in as `<runner-user>`, install `uv`, then put the native client
+release's `pseudolife-mcp.exe` on the account's `PATH` after checking its
+archive against that release's `SHA256SUMS`
+(`ops/selfhosted/setup-windows-runner.ps1` does both).
 
 Install the runner, in an elevated PowerShell 7. Without `--unattended`,
 `config.cmd` asks for the account's password itself, so the password

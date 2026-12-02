@@ -7,10 +7,3 @@
 # the package. A lane that names a listed file deselects its listed tests;
 # tests/test_ci_package_bound.py checks every entry and every lane.
 #
-# pg_fixtures waits for the dream thread by the name the package's dream
-# module gives it (that module imports torch).
-tests/test_fixture_guards_package_absent.py::test_pg_fixtures_waits_for_the_dream_thread_the_package_names
-# torch itself: the suite hides the GPU from it, and the eval stamp labels a
-# real torch module's dtype.
-tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
-tests/test_eval_embedder_stamp.py::test_describe_model_labels_a_real_torch_module

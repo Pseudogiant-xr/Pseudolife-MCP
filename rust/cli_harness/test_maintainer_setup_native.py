@@ -1,9 +1,6 @@
 """Pure transport and config invariants; no installed daemon or database.
 
-The tests marked ``only_frozen_python`` exercise the frozen Python
-``maintainer_setup`` module itself; they run while the package is present
-and are deleted with it (``frozen_python.py``). Every other test runs the
-native client and compares with literals.
+Every test runs the native client and compares with literals.
 """
 from __future__ import annotations
 
@@ -13,116 +10,6 @@ import subprocess
 
 import pytest
 
-from .frozen_python import only_frozen_python
-
-
-@only_frozen_python
-@pytest.mark.parametrize("args,tail", [
-    (("state",), ["maintainer", "setup", "--host-state"]),
-    (("write", "localhost", "http://localhost:8765"),
-     ["maintainer", "setup", "--host-write", "localhost", "http://localhost:8765"]),
-])
-def test_rust_image_host_helpers_use_the_installed_native_cli(monkeypatch, args, tail):
-    from pseudolife_memory import maintainer_setup as setup
-
-    calls = []
-
-    def run(argv, **kwargs):
-        calls.append(argv)
-        if argv[1] == "inspect":
-            return subprocess.CompletedProcess(argv, 0, "rust\n", "")
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"fixture": True}), "")
-
-    monkeypatch.setattr(setup, "run", run)
-    monkeypatch.setattr(setup, "docker_cmd", lambda: "fixture-docker")
-    assert setup._host("docker", *args) == {"fixture": True}
-    assert calls[-1] == ["fixture-docker", "exec", setup.DAEMON_CONTAINER,
-                         "pseudolife-mcp", *tail]
-
-
-@only_frozen_python
-def test_rust_image_enrolment_keeps_the_same_native_environment(monkeypatch):
-    from pseudolife_memory import maintainer_setup as setup
-
-    monkeypatch.setattr(setup, "docker_cmd", lambda: "fixture-docker")
-    monkeypatch.setattr(setup, "run", lambda argv, **kwargs:
-                        subprocess.CompletedProcess(argv, 0, "rust\n", ""))
-    assert setup._maintainer("docker", "enrol-code") == [
-        "fixture-docker", "exec", setup.DAEMON_CONTAINER, "pseudolife-mcp",
-        "maintainer", "enrol-code"]
-
-
-@only_frozen_python
-def test_python_image_retains_the_oracle_helper_command(monkeypatch):
-    from pseudolife_memory import maintainer_setup as setup
-
-    calls = []
-
-    def run(argv, **kwargs):
-        calls.append(argv)
-        if argv[1] == "inspect":
-            return subprocess.CompletedProcess(argv, 0, "python\n", "")
-        return subprocess.CompletedProcess(argv, 0, "{}\n", "")
-
-    monkeypatch.setattr(setup, "run", run)
-    monkeypatch.setattr(setup, "docker_cmd", lambda: "fixture-docker")
-    assert setup._host("docker", "state") == {}
-    assert calls[-1] == ["fixture-docker", "exec", setup.DAEMON_CONTAINER, "python",
-                         "-m", setup.MODULE, "state"]
-
-
-@only_frozen_python
-def test_write_keeps_unrelated_values_and_original_backup(tmp_path, monkeypatch):
-    import yaml
-    from pseudolife_memory import maintainer_setup as setup
-
-    path = tmp_path / "config.yaml"
-    original = ("memory:\n  preset: flat\n  nested: {flag: yes, octal: 017, label: 'on'}\n"
-                "coordination:\n  enabled: false\n  maintainer:\n    maintainer_per_recipient_per_hour: 7\n")
-    path.write_text(original, encoding="utf-8")
-    monkeypatch.setenv("PSEUDOLIFE_MCP_CONFIG", str(path))
-    result = setup._write("localhost", "http://localhost:8765")
-    from pathlib import Path
-    assert Path(result["backup"]).read_text(encoding="utf-8") == original
-    after = yaml.safe_load(path.read_text(encoding="utf-8"))
-    before = yaml.safe_load(original)
-    before["coordination"]["maintainer"].update(rp_id="localhost", origin="http://localhost:8765")
-    assert after == before
-
-
-@only_frozen_python
-def test_restart_failure_does_not_discard_the_saved_name(monkeypatch):
-    from pseudolife_memory import maintainer_setup as setup
-
-    monkeypatch.setattr(setup, "run", lambda argv, **kwargs:
-                        subprocess.CompletedProcess(argv, 1, "", "fixture restart failure"))
-    with pytest.raises(setup._Refused) as caught:
-        setup._restart("docker", 8765)
-    assert caught.value.code == 5
-    assert "the config is written" in str(caught.value)
-    assert "maintainer setup" in str(caught.value)
-
-
-@only_frozen_python
-@pytest.mark.parametrize("cap", [-1, True, 1.5, "7", None])
-def test_setup_rejects_invalid_retained_rate_limit_before_backup(tmp_path, monkeypatch, cap):
-    import yaml
-    from pseudolife_memory import maintainer_setup as setup
-
-    path = tmp_path / "config.yaml"
-    original = yaml.safe_dump({"coordination": {"maintainer": {
-        "rp_id": "localhost", "origin": "http://localhost:8765",
-        "maintainer_per_recipient_per_hour": cap}}})
-    path.write_text(original, encoding="utf-8")
-    monkeypatch.setenv("PSEUDOLIFE_MCP_CONFIG", str(path))
-    monkeypatch.setattr(setup, "_bank_keys", lambda: ([], None))
-    expected = ("coordination.maintainer.maintainer_per_recipient_per_hour must "
-                "be a whole number, 0 or more")
-    assert setup._state()["problem"] == expected
-    with pytest.raises(ValueError, match="maintainer_per_recipient_per_hour"):
-        setup._write("localhost", "http://localhost:8765")
-    assert path.read_text(encoding="utf-8") == original
-    assert list(tmp_path.iterdir()) == [path]
 
 
 def _native():

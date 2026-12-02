@@ -276,11 +276,14 @@ def test_an_uncertain_runner_may_collide_with_a_known_platform_cache():
 
 
 def test_a_heavy_install_must_skip_byte_compiling():
+    # The parity shards install requirement files only (no checkout or
+    # torch), so the rule is checked on a heavy install added to that step.
     workflow, raw = rust()
+    assert not any("without --no-compile" in problem for problem in check(workflow, raw))
     for target in (workflow, raw):
         step = next(s for s in target["jobs"]["parity-checks"]["steps"]
                     if s.get("name") == "Install checkout and test dependencies")
-        step["run"] = step["run"].replace("--no-compile -e", "-e")
+        step["run"] += 'python -m pip install -e ".[dev]"\n'
     assert any("without --no-compile" in problem for problem in check(workflow, raw))
 
 

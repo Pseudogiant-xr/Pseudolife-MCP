@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "8aede56c27fd69d8",
+  "fingerprint": "52df45cb9bee6254",
+  "reason": "Two steps stop deselecting tests/test_suite_lock.py::test_this_test_session_sees_no_gpu, which now reads CUDA_VISIBLE_DEVICES instead of importing torch: one in-process assertion more in each. No step or install is added."
+}

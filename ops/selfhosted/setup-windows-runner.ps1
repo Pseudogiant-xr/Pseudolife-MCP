@@ -26,7 +26,8 @@ What it sets up:
   authorized_keys;
 - read-only access to the suite user's lock directory, and traverse-only
   access to the two directories above it;
-- the runner's tools (pseudolife-mcp for the lease gate, and a Python for the
+- the runner's tools (the native pseudolife-mcp release for the lease gate,
+  checked against its pinned SHA-256, and a Python for the
   disk cleanup) in an administrators-only directory the account can run but
   not change;
 - the runner, registered from a fresh extraction, as a service of that
@@ -42,9 +43,10 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{64}$')] [string] $Sha256,
     [ValidatePattern('^[a-z0-9][a-z0-9-]{0,30}$')] [string] $Name = 'parity-windows-1',
     [string] $Root = 'C:\actions-runner',
-    # What `uv tool install` installs for the lease gate: the release by
-    # default; a git URL gives a fix that is merged but not yet released.
-    [string] $PseudolifeSpec = 'pseudolife-mcp',
+    # The native client release the lease gate runs, and the SHA-256 of its
+    # Windows archive (that release's SHA256SUMS line); give both to move it.
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ClientVersion = '0.27.0',
+    [ValidatePattern('^[0-9a-f]{64}$')] [string] $ClientSha256 = '3a19e3960dfc16bebd03f718b4a92db81aea1fcaa45abecc52b71cac9b228a1f',
     # Bring the configuration up to date but leave the service stopped and
     # set to start manually: the runner takes no job until it is started.
     [switch] $NoStart,
@@ -268,9 +270,33 @@ if (-not (Test-Path -LiteralPath "$seed.complete")) {
 Grant $toolcache @('/grant', "*${sid}:(OI)(CI)(RX)")
 & (Join-Path $seed 'python.exe') -c 'import ssl, venv'
 if ($LASTEXITCODE -ne 0) { Fail "the tool-cache Python in $seed does not run" }
-& $uv tool install --quiet --upgrade --python $python $PseudolifeSpec
-if ($LASTEXITCODE -ne 0) { Fail "uv tool install $PseudolifeSpec failed" }
+# The lease gate's client: the native release archive, checked against the
+# pinned digest before the administrator unpacks it into the tools directory,
+# which the account can run but not change. A client an earlier version
+# installed with `uv tool install` goes first, so it cannot shadow this one.
+if (@(& $uv tool list 2>$null) -match '^pseudolife-mcp ') {
+    & $uv tool uninstall pseudolife-mcp | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 'uv tool uninstall pseudolife-mcp failed' }
+}
+$clientName = "pseudolife-mcp-$ClientVersion-x86_64-pc-windows-msvc.zip"
+$clientArchive = Join-Path $Root "cache\$clientName"
+if (-not (Test-Path -LiteralPath $clientArchive)) {
+    Invoke-WebRequest -Uri "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download/v$ClientVersion/$clientName" -OutFile "$clientArchive.part"
+    Move-Item -LiteralPath "$clientArchive.part" -Destination $clientArchive -Force
+}
+if ((Get-FileHash -LiteralPath $clientArchive -Algorithm SHA256).Hash -ne $ClientSha256) {
+    Remove-Item -LiteralPath $clientArchive
+    Fail "the native client archive $clientName does not match its SHA-256 $ClientSha256; nothing was installed from it"
+}
+if (-not (Test-Path -LiteralPath $env:UV_TOOL_BIN_DIR)) { New-Item -ItemType Directory -Path $env:UV_TOOL_BIN_DIR | Out-Null }
 $gate = Join-Path $env:UV_TOOL_BIN_DIR 'pseudolife-mcp.exe'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($clientArchive)
+try {
+    $entry = $zip.GetEntry('pseudolife-mcp.exe')
+    if (-not $entry) { Fail "$clientName holds no pseudolife-mcp.exe" }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $gate, $true)
+} finally { $zip.Dispose() }
 & $gate lease check --help | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "$gate does not run" }
 Copy-Item -LiteralPath (Join-Path $here 'runner_cleanup.py') -Destination (Join-Path $Root 'hooks\runner_cleanup.py') -Force

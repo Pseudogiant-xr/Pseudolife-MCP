@@ -174,16 +174,22 @@ class = "retained test tooling"
 reason = "The PDFium test embeds the Python requirements lock to check the pin."
 
 [[rules]]
-globs = ["rust/cli_harness/test_maintainer_setup_native.py", "rust/cli_harness/test_native_unattended.py", "rust/cli_harness/test_update_transactions.py", "rust/cli_harness/test_update_transactions_part2.py", "rust/cli_harness/update_transactions_support.py", "rust/cli_harness/rows/test_doctor_proof.py"]
-kinds = ["command", "python-import"]
+globs = ["rust/daemon/harness/*.py", "rust/cli_harness/*.py", "rust/harness_support/test_*.py"]
+kinds = ["metadata", "path"]
 class = "retained test tooling"
-reason = "Only the tests marked frozen_python.only_frozen_python run the frozen package, while it is present; delete those tests with it and keep the native tests of each file."
+reason = "Harnesses, recorders and fixtures name Python paths and metadata as inputs or provenance; none imports or runs the package."
 
 [[rules]]
-globs = ["rust/daemon/harness/*.py", "rust/cli_harness/*.py", "rust/harness_support/test_*.py"]
-kinds = ["command", "metadata", "path", "python-import"]
+globs = ["rust/cli_harness/rows/*.py"]
+kinds = ["command"]
 class = "retained test tooling"
-reason = "Harnesses, recorders and fixtures still access Python source or exercise oracle paths."
+reason = "Rows check the argv the native client sends a legacy Python image: the frozen CLI module run inside its container."
+
+[[rules]]
+globs = ["rust/harness_support/test_readiness.py"]
+kinds = ["python-import"]
+class = "retained test tooling"
+reason = "The import blocker's own test imports the package to watch the blocker refuse it."
 
 [[rules]]
 globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]

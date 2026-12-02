@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +19,6 @@ from pathlib import Path
 import pytest
 
 from . import lease_fixture
-from .frozen_python import only_frozen_python
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = {
@@ -193,13 +191,6 @@ def _proof(tmp_path, scenario, command):
     finally:
         if lock is not None:
             lease_fixture.release(lock)
-
-
-@only_frozen_python
-@pytest.mark.parametrize("scenario", SCENARIOS)
-def test_oracle_unattended_refusal_contract(tmp_path, scenario):
-    report = _proof(tmp_path, scenario, [sys.executable, "-P", "-m", "pseudolife_memory.cli"])
-    assert report == ORACLE_REPORTS[scenario]
 
 
 def test_oracle_reports_cover_every_scenario():
