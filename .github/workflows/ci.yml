@@ -340,9 +340,7 @@ jobs:
         # throwaway PostgreSQL (a missing one fails them, never skips):
         # tests/test_suite_classes.py keeps this list complete. An ordinary
         # pull request skips the step; its batch runs these in the test job.
-        # Two workers, whole files each, as the test job. The deselected
-        # cases need the frozen package (rust/ci/package-bound-tests.txt),
-        # which this job does not install.
+        # Two workers, whole files each, as the test job.
         if: ${{ needs.scope.outputs.rust_only == 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: >-
           python -m pytest -q -n 2 --dist loadfile
@@ -361,8 +359,6 @@ jobs:
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
           tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
-          --deselect tests/test_fixture_guards_package_absent.py::test_pg_fixtures_waits_for_the_dream_thread_the_package_names
-          --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
 
   test:
     needs: scope
@@ -919,11 +915,10 @@ jobs:
         # lanes run them. -rs prints every skip reason, so a platform skip
         # cannot pass for coverage.
         # test_prune_worktrees.py runs the retention script's `ps` process
-        # listing on macOS. The deselected test needs torch, which only the
-        # Linux test job's package-bound step installs.
+        # listing on macOS.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -1101,7 +1096,6 @@ jobs:
           --deselect tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
           --deselect tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
           --deselect tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
-          --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
           tests/test_stop_wake_hook.py
           tests/test_codex_shim_health.py
           tests/test_installer_legacy_hooks.py

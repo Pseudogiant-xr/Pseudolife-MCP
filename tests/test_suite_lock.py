@@ -265,12 +265,9 @@ def test_hide_cuda_sets_minus_one_and_yields_only_to_the_opt_in():
 @pytest.mark.skipif(os.environ.get("PSEUDOLIFE_TEST_CUDA") == "1",
                     reason="CUDA opted in for this run")
 def test_this_test_session_sees_no_gpu():
+    # "-1", never "": an empty value leaves the GPU usable on Windows. No
+    # lane installs torch any more, so the variable is what is checked.
     assert os.environ.get("CUDA_VISIBLE_DEVICES") == "-1"
-    torch = pytest.importorskip("torch")
-    # is_available(), the call the embedder picks its device with, asks the
-    # driver; device_count() only parses the variable, so it reads 0 even
-    # for an empty value that leaves the GPU usable.
-    assert not torch.cuda.is_available()
 
 
 # --- the session glue, in process -------------------------------------------
@@ -1402,10 +1399,11 @@ def test_the_scan_finds_the_modules_conftest_imports_at_load():
 # --- the board mirror's inputs ---------------------------------------------------
 #
 # A full run mirrors its OS lock on the board as the lease ``full-suite``
-# (holder, queue, expected end) through the frozen package's board client
-# (``suite_lock.board_mirror``); the mirror's own behaviour went with that
-# package's tests. What the suite lock hands it (the environment snapshot,
-# the expected run time from recorded durations) is tested here.
+# (holder, expected end, notices) through the native client's `lease hold`
+# (``suite_lock.board_mirror``, ``NativeBoardMirror``). What the suite lock
+# hands it (the environment snapshot, the expected run time from recorded
+# durations) and the mirror's gate, hold and release are tested here, the
+# client stood in for by a script.
 
 
 def test_board_environment_keeps_only_what_the_mirror_needs():
@@ -1681,3 +1679,251 @@ def test_the_board_environment_never_shows_its_token():
     assert "tok-SECRET" not in repr(env) and "tok-SECRET" not in str(env)
 
 
+
+
+# --- the native board mirror (a stand-in for `pseudolife-mcp lease`) ------------
+
+FAKE_LEASE_CLIENT = '''
+import json, os, sys, time
+from pathlib import Path
+
+import psutil
+
+state = Path(os.environ["FAKE_LEASE_STATE"])
+log = state.with_suffix(".log")
+args = sys.argv[1:]
+
+
+def note(record):
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\\n")
+
+
+note({"argv": args, "token": os.environ.get("PSEUDOLIFE_MCP_TOKEN"),
+      "url": os.environ.get("PSEUDOLIFE_MCP_DAEMON_URL")})
+if args[:2] == ["lease", "check"]:
+    shown = json.loads(state.read_text(encoding="utf-8"))
+    if "exit" in shown:
+        sys.exit(shown["exit"])
+    print(json.dumps({"name": args[2], "held": True, "local": {"state": "held"},
+                      "board": shown["board"]}))
+    sys.exit(1)
+if args[:2] == ["lease", "hold"]:
+    pid = int(args[args.index("--while-pid") + 1])
+    while psutil.pid_exists(pid):
+        time.sleep(0.05)
+    note({"released": args[2]})
+    sys.exit(0)
+sys.exit(2)
+'''
+
+FREE_BOARD = {"available": True, "holder": None, "queued": 0}
+WINDOWS_HOLDER = {"available": True, "queued": 0, "holder": {
+    "label": "claude-code", "name": "W9", "agent_id": "a" * 32,
+    "purpose": "lease run full-suite: cargo build"}}
+
+
+@pytest.fixture()
+def fake_lease(tmp_path, monkeypatch):
+    script = tmp_path / "fake_lease_client.py"
+    script.write_text(FAKE_LEASE_CLIENT, encoding="utf-8")
+    state = tmp_path / "board.json"
+    monkeypatch.setenv("FAKE_LEASE_STATE", str(state))
+    leases = tmp_path / "leases"
+    leases.mkdir()
+
+    def show(board=None, **extra):
+        state.write_text(json.dumps({"board": board, **extra}), encoding="utf-8")
+
+    def log():
+        path = state.with_suffix(".log")
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def calls(verb):
+        return [entry for entry in log()
+                if entry.get("argv", [None, None])[:2] == ["lease", verb]]
+
+    def wait_for(predicate, timeout=20.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if predicate():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def mirror(**environ):
+        env = {"PSEUDOLIFE_LEASE_LOCK_DIR": str(leases), "PSEUDOLIFE_MCP_TOKEN": "board-token",
+               "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765", **environ}
+        return suite_lock.NativeBoardMirror(
+            "full-suite", [sys.executable, str(script)], purpose="pytest pid 1 in wt",
+            expect=90, worktree=str(tmp_path / "wt"), environ=env, out=io.StringIO())
+
+    return SimpleNamespace(show=show, log=log, calls=calls, wait_for=wait_for,
+                           mirror=mirror, leases=leases)
+
+
+def test_the_run_waits_for_a_live_board_holder_then_holds_the_lease(fake_lease):
+    # 2026-11-03: a Windows `lease run full-suite` holds a lock a WSL run
+    # cannot see; the board names it, and the run waits for it.
+    fake_lease.show(WINDOWS_HOLDER)
+    mirror = fake_lease.mirror()
+    mirror.hold()
+    assert not mirror.admitted(0.01)
+    assert mirror.blocked_by() == ('the board shows full-suite held by W9, '
+                                   'purpose "lease run full-suite: cargo build"')
+    assert fake_lease.calls("hold") == []  # nothing is held while the run waits
+    fake_lease.show(FREE_BOARD)
+    assert mirror.admitted(0.01)
+    assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
+    (hold,) = fake_lease.calls("hold")
+    argv = hold["argv"]
+    assert argv[2] == "full-suite"
+    assert argv[argv.index("--expect") + 1] == "90s"
+    assert argv[argv.index("--purpose") + 1] == "pytest pid 1 in wt"
+    assert Path(argv[argv.index("--worktree") + 1]).name == "wt"
+    # The bearer and daemon URL the suite strips reach the client.
+    assert hold["token"] == "board-token"
+    assert hold["url"] == "http://127.0.0.1:8765"
+    assert {"released": "full-suite"} not in fake_lease.log()
+    mirror.release(20)
+    assert {"released": "full-suite"} in fake_lease.log()  # release waited for it
+
+
+def test_a_free_lease_passed_to_a_waiter_ahead_still_holds_the_run(fake_lease):
+    fake_lease.show({"available": True, "holder": None, "queued": 1})
+    mirror = fake_lease.mirror()
+    assert not mirror.admitted(0.01)
+    assert mirror.blocked_by() == "the board is passing full-suite to a waiter ahead"
+
+
+def test_no_board_admits_the_run_at_once(fake_lease):
+    fake_lease.show({"available": False, "reason": "no bearer", "holder": None})
+    mirror = fake_lease.mirror()
+    try:
+        assert mirror.admitted(0.01)
+        assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
+    finally:
+        mirror.release(20)
+
+
+@pytest.mark.parametrize("lock", ["absent", "free", "held"])
+def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_here(
+        fake_lease, lock):
+    # A killed run's record under this machine's own `lease hold` label: the
+    # OS lock already rules it. The same label while a `lease hold` of the
+    # lease runs here (its lock file held) is a live holder.
+    (fake_lease.leases / "instance.id").write_text("0123456789ab\n", encoding="ascii")
+    leftover = {"available": True, "queued": 0, "holder": {
+        "label": "lease-hold@0123456789ab", "name": "", "purpose": "pytest pid 7 in wt"}}
+    fake_lease.show(leftover)
+    lock_file = fake_lease.leases / "lease-full-suite.lock"
+    handle = None
+    if lock != "absent":
+        handle = open(lock_file, "a+b")  # noqa: SIM115 - closed below
+        if lock == "held":
+            assert suite_lock._try_lock(handle)
+    mirror = fake_lease.mirror()
+    try:
+        assert mirror.admitted(0.01) is (lock != "held")
+    finally:
+        mirror.release(20)
+        if handle is not None:
+            suite_lock._unlock(handle)
+            handle.close()
+
+
+def test_a_board_check_that_keeps_failing_never_stops_the_run(fake_lease):
+    fake_lease.show(exit=70)
+    mirror = fake_lease.mirror()
+    try:
+        assert not mirror.admitted(0.01)
+        assert mirror.board_trouble() == "lease check exited 70"
+        assert mirror.failed_attempts() == 1
+        assert mirror.admitted(0.01)  # the second failure admits the run
+        assert "the local lock alone admits this run" in mirror._out.getvalue()
+    finally:
+        mirror.release(20)
+
+
+def test_fail_mode_refuses_a_live_board_holder_and_frees_the_lock(fake_lease, tmp_path):
+    fake_lease.show(WINDOWS_HOLDER)
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    with pytest.raises(suite_lock.SuiteLockBusy, match="held by W9"):
+        suite_lock.acquire(locks, "fail", worktree="w", poll=0.01, out=io.StringIO(),
+                           mirror=fake_lease.mirror())
+    assert fake_lease.calls("hold") == []
+    held = suite_lock.acquire(locks, "fail", worktree="w", poll=0.01, out=io.StringIO())
+    suite_lock.release(held, record=False)
+
+
+def test_a_run_holds_the_lock_then_the_board_lease_then_frees_both(fake_lease, tmp_path):
+    fake_lease.show(FREE_BOARD)
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    held = suite_lock.acquire(locks, "wait", worktree="w", poll=0.01, out=io.StringIO(),
+                              mirror=fake_lease.mirror())
+    assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
+    suite_lock.release(held, record=False)
+    assert {"released": "full-suite"} in fake_lease.log()
+
+
+def test_an_enclosing_lease_run_is_neither_waited_for_nor_mirrored(fake_lease):
+    fake_lease.show(WINDOWS_HOLDER)  # that holder is the enclosing run
+    mirror = fake_lease.mirror(PSEUDOLIFE_LEASES_HELD="full-suite",
+                               WSLENV="PSEUDOLIFE_LEASES_HELD/u")
+    assert mirror.admitted(0.01)
+    mirror.release(20)
+    assert fake_lease.log() == []  # no check, no hold
+
+
+@pytest.mark.parametrize("case", list(ENCLOSING_CASES))
+def test_whether_a_run_counts_as_enclosed_by_lease_run_of_its_lease(tmp_path, case):
+    names, pid, lock, wslenv, expected = ENCLOSING_CASES[case]
+    leases = tmp_path / "leases"
+    leases.mkdir()
+    environ = {"PSEUDOLIFE_LEASES_HELD": names, "PSEUDOLIFE_LEASE_LOCK_DIR": str(leases)}
+    if wslenv:
+        environ["WSLENV"] = wslenv
+    if pid is not None:
+        environ["PSEUDOLIFE_LEASES_HELD_PIDS"] = json.dumps(
+            {"full-suite": 4242 if pid == "ancestor" else 5353})
+    lock_file = suite_lock.lease_lock_file("full-suite", environ)
+    handle = None
+    if lock == "held":
+        handle = open(lock_file, "a+b")  # noqa: SIM115 - closed below
+        assert suite_lock._try_lock(handle)
+    elif lock == "free":
+        lock_file.touch()
+    try:
+        assert suite_lock.enclosed("full-suite", environ,
+                                   ancestors=lambda: {1, 4242}) is expected
+    finally:
+        if handle is not None:
+            suite_lock._unlock(handle)
+            handle.close()
+
+
+def test_the_lease_lock_file_is_the_native_clients(tmp_path):
+    # rust/shim/src/cli/lease/lock.rs file_name: unsafe characters become
+    # "_" and the name's SHA-256 prefix is appended.
+    environ = {"PSEUDOLIFE_LEASE_LOCK_DIR": str(tmp_path)}
+    assert suite_lock.lease_lock_file("full-suite", environ) == tmp_path / "lease-full-suite.lock"
+    assert (suite_lock.lease_lock_file("full-suite@box-1", environ)
+            == tmp_path / "lease-full-suite_box-1-47c7a28f.lock")
+
+
+def test_no_native_client_means_no_mirror_and_one_line(tmp_path, capsys):
+    environ = {suite_lock.CLIENT_ENV: str(tmp_path / "missing-client")}
+    assert suite_lock.board_mirror(tmp_path, tmp_path, {}, environ=environ) is None
+    assert "no board mirror (no native client" in capsys.readouterr().err
+    client = tmp_path / "pseudolife-mcp"
+    client.write_text("", encoding="utf-8")
+    mirror = suite_lock.board_mirror(tmp_path, tmp_path / "wt", {"PSEUDOLIFE_MCP_TOKEN": "t"},
+                                     name="full-suite@box-1",
+                                     environ={suite_lock.CLIENT_ENV: str(client)})
+    assert mirror.client == [str(client)] and mirror.name == "full-suite@box-1"
+    assert mirror.purpose == f"pytest pid {os.getpid()} in wt"
+    assert mirror.expect == suite_lock.DEFAULT_EXPECT_SECONDS

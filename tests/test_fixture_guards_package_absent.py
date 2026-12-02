@@ -5,11 +5,11 @@ tests/conftest.py, tests/pg_fixtures.py and tests/pg_defaults.py use the
 package-free guard in rust/harness_support,
 so pytest can collect the suite once ``pseudolife_memory/`` is deleted. The
 guard is what keeps the suite off the live bank, so each check below runs in a
-fresh interpreter twice: once as the tree stands and once with the package
-made unimportable (``sys.modules["pseudolife_memory"] = None``, which is how
-an import of a missing package fails). Both runs must give the outcomes this
-file writes down, which name the default bank, the bank an exported daemon
-DSN names, and a disposable near-miss that must still be allowed.
+fresh interpreter with the package made unimportable
+(``sys.modules["pseudolife_memory"] = None``, which is how an import of a
+missing package fails). The run must give the outcomes this file writes
+down, which name the default bank, the bank an exported daemon DSN names,
+and a disposable near-miss that must still be allowed.
 """
 from __future__ import annotations
 
@@ -27,8 +27,9 @@ ROOT = Path(__file__).resolve().parents[1]
 REFUSED = "rust.harness_support.database_guard.ProductionDatabaseError"
 LIVE_DSN = "postgresql://u:secret@127.0.0.1:5433/Live_Bank_Name"
 IMPLICIT_DSN = "host=127.0.0.1 port=5433 user=u"
-# "present" is a migration bridge: delete that arm with the package.
-PACKAGE_STATES = ("present", "absent")
+# The package made unimportable: the tree no longer needs it, and this pins
+# that nothing these fixtures load reaches for it.
+PACKAGE_STATES = ("absent",)
 
 
 def _child(state: str) -> None:
@@ -175,13 +176,10 @@ PAST_NAMES = "tests.pg_defaults.PostgresSetupError"
 
 
 def _past_the_guard(state):
-    """A reset the server check allows goes on to the package's schema: with
-    the package the next statement is sent (and the stub stops it there);
-    without it the import fails before a second statement is sent."""
-    if state == "present":
-        return {"outcome": "tests.test_fixture_guards_package_absent._child.<locals>._Reached",
-                "statements": PROBE + ["SET search_path TO public"]}
-    return {"outcome": "builtins.ModuleNotFoundError", "statements": PROBE}
+    """A reset the server check allows goes on to the daemon's schema plan:
+    the next statement is sent, and the stub stops it there."""
+    return {"outcome": "tests.test_fixture_guards_package_absent._child.<locals>._Reached",
+            "statements": PROBE + ["SET search_path TO public"]}
 
 
 def _expected(state, live_refused):
@@ -238,28 +236,3 @@ def test_an_implicit_daemon_dsn_stops_the_run_and_refuses_every_reset(state):
     assert got["sessionstart"] == "UsageError: refusing every test/bench reset"
     assert set(got["dispatched"].values()) == {REFUSED}
     assert got["configure"].startswith("UsageError: PSEUDOLIFE_MCP_DATABASE_URL is exported without")
-
-
-def test_the_record_conftest_writes_is_the_one_the_frozen_package_reads():
-    """Migration bridge only: DELETE this test when the package is retired.
-    conftest writes the record through the package-free guard; the package's
-    own resets (its tests' MemoryService) must read the same variable. The
-    package's schema module imports no third-party module, so this runs in
-    the tooling-only lanes, the guards job's Rust-only step included."""
-    from pseudolife_memory.storage import schema
-    from rust.harness_support import database_guard as guard
-
-    for name in ("DEFAULT_PRODUCTION_DATABASE", "PRODUCTION_DATABASES",
-                 "PRODUCTION_DATABASE_ENV", "UNRESOLVED_PRODUCTION_DATABASE"):
-        assert getattr(guard, name) == getattr(schema, name), name
-
-
-def test_pg_fixtures_waits_for_the_dream_thread_the_package_names():
-    """Migration bridge only: DELETE this test when the package is retired.
-    pg_fixtures waits for the package's dream threads by this name, also
-    when the package's dream module is not loaded. service_dream imports
-    torch, so this runs in the test job's package-bound step."""
-    from pseudolife_memory import service_dream
-    from tests import pg_fixtures
-
-    assert pg_fixtures.SESSION_END_DREAM_THREAD_NAME == service_dream.SESSION_END_DREAM_THREAD_NAME

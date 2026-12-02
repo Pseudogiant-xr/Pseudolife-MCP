@@ -3,7 +3,7 @@
 Writes one JSON line per test to ``$PSEUDOLIFE_SUITE_PROFILE_DIR/profile-<worker>.jsonl``
 with the phase split (setup / call / teardown), each phase's start and end on
 the monotonic clock, and the counters that explain where the time went: real
-embedding-model loads and forward passes, service initialisations,
+embedding-model loads and forward passes, the daemon schema's
 ``ensure_schema`` runs, database creation, drops, truncations and backend
 terminations, subprocess spawns, ``time.sleep`` requested on the main thread,
 the slow fixture teardowns, and resident memory after the test. A final
@@ -177,26 +177,13 @@ def _install_patches() -> None:
         SentenceTransformer.encode = _timed("encode", encode)
 
     try:
-        from pseudolife_memory import service as service_module
-        from pseudolife_memory.storage import postgres as postgres_module
-        from pseudolife_memory.storage import schema as schema_module
+        from rust.harness_support import schema as schema_module
     except ImportError:
-        service_module = None
-    if service_module is not None:
-        cls = service_module.MemoryService
-        real_svc_init = cls.__init__
-        cls.__init__ = _timed("service_new", real_svc_init)
-        real_ensure_init = cls._ensure_init
-
-        def ensure_init(self, *args, **kwargs):
-            if getattr(self, "_cms", None) is not None:
-                return real_ensure_init(self, *args, **kwargs)
-            return _timed("service_init", real_ensure_init)(self, *args, **kwargs)
-
-        cls._ensure_init = ensure_init
-        wrapped_schema = _timed("ensure_schema", schema_module.ensure_schema)
-        schema_module.ensure_schema = wrapped_schema
-        postgres_module.ensure_schema = wrapped_schema
+        schema_module = None
+    if schema_module is not None:
+        # pg_conn's schema step: the daemon's committed plan, looked up on the
+        # module at each call, so wrapping the attribute times every run.
+        schema_module.ensure_schema = _timed("ensure_schema", schema_module.ensure_schema)
 
     try:
         import psycopg
