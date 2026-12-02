@@ -8511,7 +8511,9 @@ The LongMemEval measurements cited in this section came from the Python engine.
     until the migration finishes, and running the same command again
     finishes an interrupted migration. A state directory the daemon
     account cannot write (left root-owned by an older daemon) is refused
-    before any change; starting the container once hands it back. When it stops after
+    before a migration changes anything, naming the repair: starting the
+    container once hands it back, or, for a data directory outside the
+    image's state directories, the `chown` to run. When it stops after
     the backup, it names the `docker cp` for the backup pair and the
     `--docker` command to run again. The backup pair stays in the container's state
     volume under `/data/backups/`; the command prints the `docker cp` that
