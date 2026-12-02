@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 import types
 from unittest.mock import patch
 
@@ -840,15 +839,13 @@ def test_failure_reason_reads_the_json_report_first(stdout, stderr, reason):
     assert postgres.failure_reason(subprocess.CompletedProcess([], 3, stdout, stderr)) == reason
 
 
-def test_the_pins_match_the_package_extras_they_replace():
-    """rust/ci/requirements-postgres.txt carries the pins pyproject's
-    dependencies bring today, so the package's deletion cannot loosen them."""
+def test_the_pins_keep_the_package_extras_they_replaced():
+    """rust/ci/requirements-postgres.txt carries the pins the deleted
+    package's dependencies brought (pg0-embedded's PostgreSQL 18 major and
+    the psycopg floor), so nothing loosened them when it went."""
     pins = [line.strip() for line in (ROOT / "rust/ci/requirements-postgres.txt").read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.startswith("#")]
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    declared = set(project["dependencies"]) | {pin for extra in project["optional-dependencies"].values() for pin in extra}
     assert pins == ["pg0-embedded>=0.15.2,<0.16", "psycopg[binary]>=3.3.8"]
-    assert set(pins) <= declared
 
 
 # ── the lease row's fixture ──────────────────────────────────────────────────

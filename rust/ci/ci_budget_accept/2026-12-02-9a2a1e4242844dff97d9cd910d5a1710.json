@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "python-freeze.yml",
+  "job": "python-freeze",
+  "before": "966b18bec375a6a2",
+  "fingerprint": null,
+  "reason": "Removed with the Python package (deletion PR, 3 December 2026): the job refused pull requests that changed pseudolife_memory/, which no longer exists. It was one ubuntu-latest checkout plus a standard-library script (about 0.5 runner-minutes) on every pull request event, labelled and unlabelled included; removing it frees that slot use and runs nothing in its place."
+}

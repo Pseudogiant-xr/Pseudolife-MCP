@@ -1769,6 +1769,41 @@ def _guard_text(rev: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+FROZEN_PACKAGE = "pseudolife_memory"
+
+
+class _RetiredFreeze:
+    """The Python freeze once the package is deleted: a base with neither
+    the guard nor the package has nothing left to freeze, so every change
+    is admitted. Same interface as the guard module the callers load."""
+
+    EXCEPTION_LABEL = "freeze-exception"
+
+    @staticmethod
+    def changed_paths(root: Path, base: str, head: str) -> list[str] | None:
+        try:
+            result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, head],
+                                    cwd=root, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+        return [path for path in result.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
+
+    @staticmethod
+    def frozen_paths(paths: list[str]) -> list[str]:
+        return []
+
+    @staticmethod
+    def refusal(paths: list[str]) -> str:
+        return ""
+
+
+def _package_at(rev: str) -> bool:
+    """Whether `rev`'s tree still holds the frozen package's directory."""
+    return bool(_out("ls-tree", "--name-only", rev, "--", FROZEN_PACKAGE))
+
+
 def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
     """The base commit's copy of the Python freeze guard, loaded in this process.
 
@@ -1784,8 +1819,15 @@ def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
     the members carry, which the batch head (``head``, when given) must
     still hold. Anything else, a master that had the guard and lost it
     above all, refuses: admitting Python changes silently is the one
-    outcome this must not have."""
+    outcome this must not have.
+
+    The pull request that deletes the package removes the guard with it:
+    a base that has neither (``_package_at``) gets ``_RetiredFreeze``,
+    which freezes nothing. A base that lost the guard but still holds the
+    package refuses as before."""
     text = _guard_text(base_sha)
+    if text is None and not _package_at(base_sha):
+        return _RetiredFreeze
     if text is None:
         # --full-history: default history simplification follows only the
         # parent a merge is TREESAME to, so a guard dropped while resolving a
