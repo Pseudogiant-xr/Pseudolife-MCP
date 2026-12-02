@@ -833,6 +833,24 @@ export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 # interpreter. Scoped to this run.
 export PIP_BREAK_SYSTEM_PACKAGES=1
 set -- "${run_args[@]}"
+# A full-suite run leaves out the tests that still need the frozen package,
+# as CI's Linux test lane does, since this environment holds the test
+# tooling only: rust/ci/package-bound-tests.txt, read as
+# rust/ci/package_bound.py reads it (blank and # lines skipped, a node id
+# deselected, a file ignored). Chosen arguments go to pytest unchanged.
+if [[ "$run_note" != pass && -f "$root/rust/ci/package-bound-tests.txt" ]]; then
+    while IFS= read -r row || [[ -n "$row" ]]; do
+        row="${row//$'\r'/}"
+        row="${row#"${row%%[![:space:]]*}"}"
+        row="${row%"${row##*[![:space:]]}"}"
+        [[ -z "$row" || "$row" == \#* ]] && continue
+        if [[ "$row" == *::* ]]; then
+            set -- "$@" --deselect "$row"
+        else
+            set -- "$@" --ignore "$row"
+        fi
+    done < "$root/rust/ci/package-bound-tests.txt"
+fi
 # stdout, beside "testing <sha>": through ops/wsl-suite.ps1 a redirected
 # stdout and stderr can land in one file at separate offsets, and this
 # line on stderr overwrote that one (2026-10-19).
