@@ -738,8 +738,11 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      with CI's own classifier, not a copy: `ci.yml`'s `scope` step
      ("Classify the change"), read from master, never from the batch head,
      whose members could rewrite it, and run under bash (Git Bash on
-     Windows) on `git diff --no-renames --name-only <base> <head>`, as it
-     runs on the batch pull request. When it says `rust_only=true`,
+     Windows) on `git diff --no-renames --name-only <base> <head>` with
+     Git's default path quoting, as it runs on the batch pull request. The
+     step gets only the variables it reads and a PATH of bash's own tools,
+     and never a bash or tool inside the batch checkout. When it says
+     `rust_only=true` and `python=false`,
      `build` names only the harness step, `suite` says no local suite is
      needed and exits 0, and `open` takes no `--suite`, recording "Local
      full suite: not required, Rust-only batch" with the classifier and
@@ -927,7 +930,8 @@ If the source worktree has already been pruned, build normally and run fresh gat
 ## After a drop
 
 A batch that opened, went red in hosted CI and was closed already paid for
-a full local gate and most of a hosted run. When its culprit is dropped
+a full local gate (without the suite, if it was Rust-only) and most of a
+hosted run. When its culprit is dropped
 and that pull request touched nothing the rest share, the batch built again
 does not pay for them twice (the maintainer's ruling, 17 November 2026):
 

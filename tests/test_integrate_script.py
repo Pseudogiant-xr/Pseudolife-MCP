@@ -7281,7 +7281,10 @@ def test_suite_runs_the_batch_remotely_and_pushes_nothing(world, monkeypatch, tm
 
     out = capsys.readouterr().out
     assert seen == [before] and _origin_refs(world) == before   # nothing pushed
-    assert out.splitlines()[0] == (f"integrate: running {head[:12]}'s full suite on the remote machine, "
+    # This world's master has no ci.yml, so the Rust-only classifier says why it
+    # cannot decide, and the suite runs.
+    assert out.splitlines()[0].startswith("integrate: cannot tell whether this batch is Rust-only")
+    assert out.splitlines()[1] == (f"integrate: running {head[:12]}'s full suite on the remote machine, "
                                    "with the real native client; the batch head travels as a bundle, "
                                    "nothing is pushed")
     assert f"open --suite {results / f'20261116-150000-remote-{head[:8]}.json'}" in out
@@ -8901,7 +8904,7 @@ def test_a_batch_that_is_not_rust_only_still_needs_the_suite(world, monkeypatch,
 
 
 @pytest.mark.parametrize("case", ["no-workflow", "no-scope-step", "no-bash", "unexpected-call", "no-verdict",
-                                  "two-verdicts", "step-fails", "not-bash"])
+                                  "two-verdicts", "one-line", "step-fails", "not-bash"])
 def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
         world, monkeypatch, tmp_path, capsys, case):
     ci = {"no-workflow": None,
@@ -8919,6 +8922,10 @@ def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
               "id": "scope", "shell": "bash",
               "run": 'echo "python=true" >> "$GITHUB_OUTPUT"; echo "python=false" >> "$GITHUB_OUTPUT"; '
                      'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
+          # GitHub reads this line as one `python` output, not as two.
+          "one-line": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "bash",
+              "run": 'echo "python=false rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
           "step-fails": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
               "id": "scope", "shell": "bash",
               "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"; '
@@ -8999,3 +9006,67 @@ class _PathWithoutProgramFiles(type(Path())):
     """Path, with the fixed Git for Windows location missing."""
     def is_file(self):
         return False if str(self).startswith(r"C:\Program Files\Git") else super().is_file()
+
+
+def test_a_quoted_rust_path_is_not_rust_only_whatever_the_checkout_config(world, monkeypatch, tmp_path, capsys):
+    """The hosted runner quotes a non-ASCII path, so `"rust/...` falls outside
+    CI's allowlist; a checkout with core.quotePath=false must not skip the suite."""
+    _needs_scope_bash()
+    _git(world.work, "config", "core.quotePath", "false")
+    _rust_only_batch(world, {"rust/shim/src/été.rs": "pub fn e() {}\n"})
+    assert _build() == 0, capsys.readouterr()
+    assert integrate.SUITE_COMMAND in capsys.readouterr().out
+    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
+    assert integrate.main(["suite"]) == 0
+    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
+
+
+HIJACKED_GREP = 'grep() { [ "$1" = -qE ]; }\n'   # would make any diff look Rust-only
+
+
+@pytest.mark.parametrize("via", ["bash-env", "path"])
+def test_the_scope_step_runs_without_the_callers_shell_setup(world, monkeypatch, tmp_path, capsys, via):
+    """Nothing in the caller's environment reaches the step: a BASH_ENV, or a
+    PATH entry (here inside the batch checkout) holding another `grep`."""
+    _needs_scope_bash()
+    _rust_only_batch(world, {"ops/tool.py": "x = 1\n"})
+    if via == "bash-env":
+        hook = tmp_path / "hook.sh"
+        hook.write_text(HIJACKED_GREP, encoding="utf-8", newline="\n")
+        monkeypatch.setenv("BASH_ENV", hook.as_posix())
+    else:
+        planted = world.work / "tools" / "grep"
+        planted.parent.mkdir()
+        planted.write_text('#!/bin/sh\n[ "$1" = -qE ]\n', encoding="utf-8", newline="\n")
+        planted.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{planted.parent}{os.pathsep}{os.environ['PATH']}")
+    assert _build() == 0, capsys.readouterr()
+    assert integrate.SUITE_COMMAND in capsys.readouterr().out
+    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
+    assert integrate.main(["suite"]) == 0
+    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
+
+
+def test_a_stacked_rust_only_batch_skips_the_suite_by_masters_classifier(world, monkeypatch, capsys):
+    """A stacked batch is classified on its own diff from the open parent, as
+    the integrate/* batch it is rebuilt into, by master's ci.yml, not the
+    parent's (whose unmerged member here rewrote it to run the lanes always)."""
+    _needs_scope_bash()
+    world.advance_master({".github/workflows/ci.yml": CI_YML})
+    always = json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+        "id": "scope", "shell": "bash", "run": 'echo "python=true" >> "$GITHUB_OUTPUT"'}]}}})
+    world.gh.add(10, world.pr(10, {"parent.txt": "first batch\n", ".github/workflows/ci.yml": always}))
+    assert _publish(world) == 0, capsys.readouterr()
+    work = world.work.parent / "stack workspace"
+    _git(world.work, "worktree", "add", "-q", "--detach", str(work), "origin/master")
+    world.gh.add(11, world.pr(11, {"rust/daemon/src/lib.rs": "pub fn next() {}\n"}))
+    _no_remote_suite(monkeypatch)
+    monkeypatch.chdir(work)
+    assert _build("--stacked") == 0, capsys.readouterr()
+    branch = _git(work, "branch", "--show-current")
+    assert branch.startswith(f"stacked/{DATE}-batch-")
+    assert "Run `harness` (no local suite: Rust-only batch) here" in capsys.readouterr().out
+    assert integrate.main(["suite"]) == 0
+    out = capsys.readouterr().out
+    assert "no local suite for" in out and "Rust-only batch" in out
+    assert f"build --from-stacked {branch}" in out

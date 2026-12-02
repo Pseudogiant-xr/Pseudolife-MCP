@@ -3803,11 +3803,13 @@ def build(args: argparse.Namespace) -> int:
                 "but the census")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
-        verdict, why = _rust_only(plan)
-        suite_gate = (f"no local suite: Rust-only batch ({why})" if verdict else
+        verdict, why = (True, "") if plan.after_drop else _rust_only(plan)
+        suite_gate = (f"no local suite or harness: built after a drop ({AFTER_DROP_DOC})"
+                      if plan.after_drop else
+                      f"no local suite: Rust-only batch ({why})" if verdict else
                       f"would need the local suite (`{SUITE_COMMAND}`)"
                       + (f": cannot tell whether it is Rust-only ({why})" if verdict is None else ""))
-        next_step = ("for local gates" if parent else
+        next_step = ("for local gates" if parent else "then open" if plan.after_drop else
                      "then after the harness open" if verdict else "then after the suite open")
         print(f"\n{rust}\n{suite_gate}\nwould build {plan.branch}, {next_step}:\n"
               f"  {plan.title}\n\n{body(plan)}")
@@ -3939,18 +3941,29 @@ def _scope_bash() -> str | None:
     else:
         found = shutil.which("bash")
         candidates = [Path(found)] if found else []
+    for candidate in candidates:
+        if candidate.is_absolute() and candidate.is_file() and _outside_checkout(candidate) \
+                and "system32" not in str(candidate.resolve()).lower():
+            return str(candidate.resolve())
+    return None
+
+
+def _outside_checkout(path: Path) -> bool:
     try:
         checkouts = {Path.cwd().resolve(), Path(_out("rev-parse", "--show-toplevel")).resolve()}
     except Refusal:
         checkouts = {Path.cwd().resolve()}
-    for candidate in candidates:
-        if not candidate.is_absolute() or not candidate.is_file():
-            continue
-        resolved = candidate.resolve()
-        if not any(c == resolved or c in resolved.parents for c in checkouts) \
-                and "system32" not in str(resolved).lower():
-            return str(resolved)
-    return None
+    resolved = path.resolve()
+    return not any(c == resolved or c in resolved.parents for c in checkouts)
+
+
+def _scope_tool_path(bash: str) -> list[str]:
+    """The PATH the scope step runs with: the tools beside its bash (Git for
+    Windows' usr/bin and bin), or the system's, never the caller's PATH."""
+    where = Path(bash).parent
+    dirs = ([where.parent / "usr" / "bin", where] if os.name == "nt"
+            else [where, Path("/usr/bin"), Path("/bin")])
+    return list(dict.fromkeys(str(d) for d in dirs if d.is_dir() and _outside_checkout(d)))
 
 
 def _rust_only(plan: Plan) -> tuple[bool | None, str]:
@@ -3959,7 +3972,10 @@ def _rust_only(plan: Plan) -> tuple[bool | None, str]:
     it cannot be run as CI runs it, which needs the suite like False."""
     master = plan.bundle_base
     try:
-        files = _out("diff", "--no-renames", "--name-only", plan.base_sha, plan.head)
+        # Git's defaults, as on the hosted runner: a non-ASCII path stays quoted
+        # (and so outside CI's rust/ allowlist) whatever this checkout's config says.
+        files = _out("-c", "core.quotePath=true", "-c", "diff.relative=false",
+                     "diff", "--no-renames", "--name-only", plan.base_sha, plan.head)
         jobs = _workflow(_out("show", f"{master}:{CI_WORKFLOW}"), f"{CI_WORKFLOW} at {master[:12]}")["jobs"]
         steps = (jobs.get("scope") or {}).get("steps") or []
         step = next((s for s in steps if isinstance(s, dict) and s.get("id") == "scope"), None)
@@ -3973,14 +3989,21 @@ def _rust_only(plan: Plan) -> tuple[bool | None, str]:
             output.write_text("", encoding="utf-8")
             # The batch pull request's head ref: a stacked batch opens as integrate/*.
             head_ref = PREFIX + plan.branch.split("/", 1)[-1]
-            env = {**os.environ, "EVENT_NAME": "pull_request", "MERGE_GROUP_BASE_REF": "",
-                   "HEAD_REF": head_ref, "BEFORE": "", "GITHUB_OUTPUT": output.as_posix(),
-                   "PL_UNEXPECTED": unexpected.as_posix(), "PL_FILES": files, "PL_SCOPE_DIFF": _SCOPE_DIFF}
-            # Actions runs a bash step as `bash -e {0}`, with pipefail for `shell: bash`.
+            # Only what the step reads, and a PATH of bash's own tools: nothing
+            # from this shell (BASH_ENV, exported functions, a PATH entry inside
+            # the batch checkout) can reach the verdict.
+            env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
+                   if key in os.environ}
+            env.update({"PATH": os.pathsep.join(_scope_tool_path(bash)), "EVENT_NAME": "pull_request",
+                        "MERGE_GROUP_BASE_REF": "", "HEAD_REF": head_ref, "BEFORE": "",
+                        "GITHUB_OUTPUT": output.as_posix(), "PL_UNEXPECTED": unexpected.as_posix(),
+                        "PL_FILES": files, "PL_SCOPE_DIFF": _SCOPE_DIFF})
+            # Actions runs a bash step as `bash --noprofile --norc -eo pipefail {0}`.
             script = Path(tmp) / "scope.sh"
             script.write_text("set -eo pipefail\n" + _SCOPE_STUB + step["run"], encoding="utf-8", newline="\n")
-            proc = _run([bash, script.as_posix()], check=False, env=env, timeout=60)
-            said = output.read_text(encoding="utf-8").split()
+            proc = _run([bash, "--noprofile", "--norc", script.as_posix()], check=False, env=env,
+                        cwd=tmp, timeout=60)
+            said = [line for line in output.read_text(encoding="utf-8").splitlines() if line.strip()]
             if unexpected.exists():
                 raise ValueError("its scope step made a call other than the batch's diff: "
                                  + unexpected.read_text(encoding="utf-8").strip().replace("\n", "; "))
@@ -3989,8 +4012,11 @@ def _rust_only(plan: Plan) -> tuple[bool | None, str]:
                              + ((proc.stderr or "").strip().splitlines() or ["no output"])[-1])
     except (Refusal, OSError, ValueError, subprocess.SubprocessError) as exc:
         return None, str(exc)
-    # Other outputs the step may add (an older one wrote include_frozen) do not
-    # bear on the lanes; two values for one name, or neither verdict, decide nothing.
+    # One `name=value` per line, as GitHub reads the file, so
+    # `python=false rust_only=true` on one line is a `python` that is not
+    # `false`. Other outputs the step may add (an older one wrote
+    # include_frozen) do not bear on the lanes; two values for one name, or
+    # neither verdict, decide nothing.
     values = dict(line.partition("=")[::2] for line in said)
     if len(values) == len(said):
         if values.get("python") == "false" and values.get("rust_only") == "true":
@@ -3999,7 +4025,7 @@ def _rust_only(plan: Plan) -> tuple[bool | None, str]:
                           "suite lanes for it too")
         if values.get("python") == "true" and "rust_only" not in values:
             return False, ""
-    return None, f"its scope step said {' '.join(said) or 'nothing'}"
+    return None, f"its scope step said {'; '.join(said) or 'nothing'}"
 
 
 def _rust_only_note(plan: Plan) -> str | None:
