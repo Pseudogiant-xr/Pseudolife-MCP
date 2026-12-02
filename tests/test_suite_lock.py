@@ -1705,10 +1705,16 @@ if args[:2] == ["lease", "check"]:
     shown = json.loads(state.read_text(encoding="utf-8"))
     if "exit" in shown:
         sys.exit(shown["exit"])
+    if "text" in shown:
+        print(shown["text"])
+        sys.exit(0)
     print(json.dumps({"name": args[2], "held": True, "local": {"state": "held"},
                       "board": shown["board"]}))
     sys.exit(1)
 if args[:2] == ["lease", "hold"]:
+    shown = json.loads(state.read_text(encoding="utf-8"))
+    if "hold_exit" in shown:
+        sys.exit(shown["hold_exit"])
     pid = int(args[args.index("--while-pid") + 1])
     while psutil.pid_exists(pid):
         time.sleep(0.05)
@@ -1789,6 +1795,46 @@ def test_the_run_waits_for_a_live_board_holder_then_holds_the_lease(fake_lease):
     assert {"released": "full-suite"} not in fake_lease.log()
     mirror.release(20)
     assert {"released": "full-suite"} in fake_lease.log()  # release waited for it
+
+
+def test_a_daemon_url_the_session_lacked_stays_unset_for_the_client(fake_lease, monkeypatch):
+    # The suite's isolation points the daemon URL at a closed port; with no
+    # URL of its own the session's client must use its own configuration.
+    monkeypatch.setenv("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:1")
+    fake_lease.show(FREE_BOARD)
+    mirror = suite_lock.NativeBoardMirror(
+        "full-suite", fake_lease.mirror().client, purpose="p", expect=5, worktree="wt",
+        environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)}, out=io.StringIO())
+    try:
+        assert mirror.admitted(0.01)
+        assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
+    finally:
+        mirror.release(20)
+    assert {entry["url"] for entry in fake_lease.log() if "argv" in entry} == {None}
+
+
+def test_a_check_that_prints_no_report_is_a_failed_check(fake_lease):
+    fake_lease.show(text="usage: pseudolife-mcp [-h] ...")
+    mirror = fake_lease.mirror()
+    try:
+        assert not mirror.admitted(0.01)
+        assert mirror.board_trouble() == "lease check printed no report"
+        assert mirror.admitted(0.01)
+        assert len(mirror._out.getvalue().splitlines()) == 1
+    finally:
+        mirror.release(20)
+
+
+def test_a_hold_that_ends_at_once_costs_one_line_and_never_the_run(fake_lease):
+    # A client on PATH without a working `lease hold` (the frozen wheel, an
+    # old build) must not stop the run or pass silently.
+    fake_lease.show(FREE_BOARD, hold_exit=2)
+    mirror = fake_lease.mirror()
+    assert mirror.admitted(0.01)
+    assert fake_lease.wait_for(lambda: mirror._hold is not None and mirror._hold.poll() is not None)
+    mirror.release(20)
+    assert mirror._out.getvalue().splitlines() == [
+        "lease: the board hold of 'full-suite' ended early (exit 2); the local lock alone held this run"]
 
 
 def test_a_free_lease_passed_to_a_waiter_ahead_still_holds_the_run(fake_lease):

@@ -88,7 +88,7 @@ $forward = @(@(
     'PSEUDOLIFE_MCP_TOKEN', 'PSEUDOLIFE_MCP_DAEMON_URL', 'PSEUDOLIFE_AGENT_PROJECT',
     'PSEUDOLIFE_TEST_PG_PASSWORD', 'PSEUDOLIFE_TEST_PG_USER', 'PSEUDOLIFE_TEST_PG_HOST_PORT',
     'PSEUDOLIFE_TEST_DATABASE_URL',
-    'PSEUDOLIFE_REQUIRE_TEST_POSTGRES', 'PSEUDOLIFE_TEST_EMBEDDER',
+    'PSEUDOLIFE_REQUIRE_TEST_POSTGRES',
     'PSEUDOLIFE_SUITE_LOCK', 'PSEUDOLIFE_SUITE_SLOTS', 'PSEUDOLIFE_TEST_CUDA',
     'PSEUDOLIFE_SUITE_VENV', 'PSEUDOLIFE_SUITE_PYTHON', 'PSEUDOLIFE_SUITE_PRUNE',
     'PSEUDOLIFE_SUITE_PRUNE_DAYS', 'PSEUDOLIFE_SUITE_KEEP', 'PSEUDOLIFE_SUITE_WORKERS',
@@ -140,13 +140,12 @@ if ($hasLogin) {
 # holds NAME's board lease until this run ends, so the run's suite lock must
 # not wait for it there (it would wait forever). WSL cannot see a Windows
 # lock or process, so a lease name goes over (PSEUDOLIFE_LEASES_HELD, through
-# WSLENV) only when, as BoardMirror._enclosed in
-# pseudolife_memory/lease_cli.py checks, the pid PSEUDOLIFE_LEASES_HELD_PIDS
-# records for it is a live ancestor of this script, or its lock file here is
-# held; the WSL side trusts exactly that. A caller's own WSLENV entry for the
+# WSLENV) only when, as enclosed() in tests/suite_lock.py checks, the pid
+# PSEUDOLIFE_LEASES_HELD_PIDS records for it is a live ancestor of this
+# script, or its lock file here is held; the WSL side trusts exactly that. A caller's own WSLENV entry for the
 # marker is dropped, so nothing else carries it over.
 function Get-LeaseLockName([string]$name) {
-    # pseudolife_memory/os_lock.py lock_file_name
+    # The native client's lease lock file name (rust/shim/src/cli/lease/lock.rs file_name)
     $safe = $name -replace '[^A-Za-z0-9._-]', '_'
     if ($safe -cne $name) {
         $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($name))

@@ -1299,11 +1299,13 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
     loop = jobs["stress"]
     install = step_named(loop, "Install checkout and test dependencies")
     prepare = step_named(loop, "Prepare disposable PostgreSQL")
-    # lease_ci.py and pgdisposable import the checkout (pg0, psycopg); the
-    # checkout install also brings the fixture's numpy, onnx and tokenizers
-    # and the wheel whose library ORT_DYLIB_PATH names.
+    # lease_ci.py and pgdisposable need pg0 and psycopg; the harness file
+    # brings the fixture's numpy and tokenizers, and the stress pins add onnx
+    # and the wheel whose library ORT_DYLIB_PATH names. Never the checkout.
     assert install["if"] == prepare["if"] == CARGO_POSTGRES
-    assert '-e ".[dev,lite]"' in install["run"]
+    for requirements in ("tests", "postgres", "harness"):
+        assert f"-r rust/ci/requirements-{requirements}.txt" in install["run"]
+    assert "-e " not in install["run"] and "torch" not in install["run"]
     assert '"onnx==1.22.0"' in install["run"] and '"onnxruntime==1.27.0"' in install["run"]
     assert "python rust/cli_harness/lease_ci.py" in prepare["run"]
     names = [step.get("name") for step in loop["steps"]]

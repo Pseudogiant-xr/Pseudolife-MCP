@@ -1041,8 +1041,10 @@ class NativeBoardMirror:
     def _child_environ(self) -> dict[str, str]:
         # The suite strips the bearer and points the daemon URL at a closed
         # port (tests/client_environment.py); the snapshot puts them back for
-        # the client alone.
-        environ = dict(os.environ)
+        # the client alone, and a setting the session did not have stays
+        # unset, so the client falls back to its own configuration.
+        environ = {name: value for name, value in os.environ.items()
+                   if name not in BOARD_ENVIRONMENT}
         environ.update(self._environ)
         return environ
 
@@ -1183,9 +1185,17 @@ class NativeBoardMirror:
         """After the OS lock is freed: end the sentinel, so ``lease hold``
         frees the board lease and tells the peers; wait for it up to
         ``budget`` seconds, then leave it to finish on its own."""
+        hold = self._hold
+        ended = None if hold is None else hold.poll()
         self._stop_sentinel()
-        hold, self._hold = self._hold, None
+        self._hold = None
         if hold is None:
+            return
+        if ended is not None and ended != 0:
+            # The sentinel was still alive, so the hold stopped on its own: a
+            # client without `lease hold`, or one that could not take it.
+            self._say(f"lease: the board hold of {self.name!r} ended early (exit {ended}); "
+                      f"the local lock alone held this run")
             return
         try:
             hold.wait(timeout=budget)
