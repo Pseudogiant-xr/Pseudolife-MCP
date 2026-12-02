@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "0d8f36a3d543be41",
+  "reason": "The 'Live tests that read rust/ files' step, which runs only on a Rust-only change, gains tests/test_codex_hooks.py, tests/test_codex_hooks_native.py and tests/test_wsl_suite_launcher.py, which now read rust/ sources (the native hook definitions, rust/cli_harness/credential_files.py, rust/ci/package_bound.py); tests/test_suite_classes.py requires them there. Their test bodies took 88.5 s serial in the Linux test lane on the Linux dev box at 2522045af (junit times: 32.3 + 20.9 + 35.4 s), about 45 s under the step's two workers; no step or install is added."
+}
