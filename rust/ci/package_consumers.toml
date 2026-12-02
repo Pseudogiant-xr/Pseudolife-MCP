@@ -189,7 +189,7 @@ class = "retained test tooling"
 reason = "Harnesses, recorders and fixtures still access Python source or exercise oracle paths."
 
 [[rules]]
-globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/fake_embedder.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
+globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
 kinds = ["command", "metadata", "path", "python-import"]
 class = "retained test tooling"
 reason = "The suite still imports or models Python components."

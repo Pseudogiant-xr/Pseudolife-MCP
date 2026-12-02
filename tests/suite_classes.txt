@@ -19,6 +19,7 @@ live test_ci_budget_integration.py
 live test_ci_failure_lines.py
 live test_ci_merge_queue.py
 live test_ci_native_client.py
+live test_ci_package_bound.py
 live test_ci_push_passed.py
 live test_ci_windows_lanes.py
 live test_claude_md_citations.py
@@ -54,7 +55,6 @@ live test_external_stack_compose.py
 live test_extractor_fallback_key.py
 live test_extractor_idle_sleep.py
 live test_extractor_model_lists.py
-live test_fake_embedder.py
 live test_fixture_guards_package_absent.py
 live test_hang_diagnostics.py
 live test_harness_database_turn.py

@@ -15,12 +15,12 @@ print(json.dumps({
     "cpu_count": os.cpu_count(),
     "environment": {name: os.environ.get(name) for name in (
         "ImageOS", "ImageVersion", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE",
-        "PSEUDOLIFE_REQUIRE_TEST_POSTGRES", "PSEUDOLIFE_TEST_EMBEDDER",
+        "OPENBLAS_NUM_THREADS", "PSEUDOLIFE_REQUIRE_TEST_POSTGRES",
     )},
+    # The lane installs the test tooling only (rust/ci/requirements-tests.txt);
+    # torch and the model libraries left with the frozen package's install.
     "packages": {name: importlib.metadata.version(name) for name in (
-        "pytest", "pytest-xdist", "torch", "sentence-transformers",
-        "transformers", "psycopg", "numpy",
+        "pytest", "pytest-xdist", "psycopg", "mcp", "numpy", "scikit-learn",
     )},
 }, indent=2))
 PY
@@ -54,11 +54,11 @@ trap cleanup EXIT
 # not TERM: pytest enables faulthandler in the controller and every xdist
 # worker, so each one prints all its thread stacks as it dies, including a
 # hang outside any single test. The run uses 2 xdist workers on a 4-CPU
-# ubuntu-latest runner with the real embedder, and its time depends on the
+# ubuntu-latest runner, and its time depends on the
 # CPU the runner draws. 50 min (issue #1408): the suite took 29:34 to 30:35
 # on 2026-11-24/25 (jobs 138165166960, 139459508063, 139591914723), so 50
-# leaves more than 40%. Install plus a cold embedder download (up to ~10
-# min) and the kill grace must still fit inside the job's 65 (tests/
+# leaves more than 40%. Setup, the kill grace and the package-bound step's
+# own bound must still fit inside the job's 65 (tests/
 # test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment
 # a test fails, so a run killed before its summary still names it, and
@@ -78,11 +78,17 @@ case "${PSEUDOLIFE_SUITE_PROFILE:-}" in
 esac
 export PSEUDOLIFE_CI_TEST_TIMES="$PWD/ci-results/test-times.tsv"
 : > "$PSEUDOLIFE_CI_TEST_TIMES"
+# The tests that still need the frozen package run in the job's next step,
+# against an editable install of it; this lane has the test tooling only
+# (rust/ci/package-bound-tests.txt, read by rust/ci/package_bound.py).
+leave_out=$(python rust/ci/package_bound.py leave-out)
+mapfile -t package_bound <<< "$leave_out"
+
 set +e
 /usr/bin/time -v -o ci-results/process.txt \
     timeout --signal=ABRT --kill-after=60s 50m \
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2 --dist loadfile -ra \
-    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "$@"
+    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "${package_bound[@]}" "$@"
 test_status=$?
 if (( ${#profile[@]} )) && [[ -f ci-results/profile/manifest.json ]]; then
     python evals/suite_profile_summary.py --profile-dir ci-results/profile \

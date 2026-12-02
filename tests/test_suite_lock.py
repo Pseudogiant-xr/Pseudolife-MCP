@@ -1215,7 +1215,7 @@ def test_a_github_actions_run_is_never_asked_for_a_password(tmp_path, procs,
 # 2026-09-25: a full run launched at 14:59 got the lock at 17:46. At ~15:50
 # its session merged master, which changed CoordinationConfig's defaults in
 # pseudolife_memory/utils/config.py. conftest had imported that module
-# (through tests/fake_embedder.py) before the run queued, and everything else
+# (through the suite's fake embedder, since deleted) before the run queued, and everything else
 # was imported at collection, after the lock: the run tested the old defaults
 # against the new test files, and 9 tests failed that passed alone.
 
@@ -1224,18 +1224,6 @@ def _package_in_checkout() -> bool:
     ``__init__.py``, as conftest asks (a deleted package's ignored
     __pycache__ folders leave the directory behind)."""
     return (ROOT / "pseudolife_memory" / "__init__.py").is_file()
-
-
-def _package_imported_from_checkout() -> bool:
-    """Whether conftest imported the frozen package from this checkout's own
-    source: it does only when the package is importable (blocked or deleted,
-    it is not), and a copy the interpreter finds elsewhere is not the
-    checkout's code, an install in a .venv inside the checkout included
-    (imported_sources leaves interpreter prefixes out)."""
-    package = importlib.util.find_spec("pseudolife_memory")
-    return (package is not None and package.origin is not None
-            and Path(package.origin).resolve()
-            == (ROOT / "pseudolife_memory" / "__init__.py").resolve())
 
 
 def _copy_of_the_checkout(dest: Path) -> Path:
@@ -1400,17 +1388,14 @@ def test_the_interpreter_under_the_checkout_is_not_the_checkout_code(tmp_path,
 
 
 def test_the_scan_finds_the_modules_conftest_imports_at_load():
-    # Only that the scanner reaches them in a real session: the lock itself,
-    # a test helper, and the package-free database guard conftest imports at
-    # load, plus the frozen package's config while conftest imported the
-    # package from this checkout. That they are fingerprinted before a
-    # queued run waits is the end-to-end test's job.
+    # Only that the scanner reaches them in a real session: the lock itself
+    # and the package-free database guard conftest imports at load. That
+    # they are fingerprinted before a queued run waits is the end-to-end
+    # test's job.
     sources = {path.relative_to(ROOT).as_posix()
                for path in suite_lock.imported_sources(ROOT)}
-    expected = {"tests/conftest.py", "tests/suite_lock.py", "tests/fake_embedder.py",
+    expected = {"tests/conftest.py", "tests/suite_lock.py",
                 "rust/harness_support/database_guard.py"}
-    if _package_imported_from_checkout():
-        expected.add("pseudolife_memory/utils/config.py")
     assert expected <= sources
 
 

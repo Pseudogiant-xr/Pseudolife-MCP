@@ -1,0 +1,7 @@
+# What the retained evals' tests import beyond requirements-tests.txt:
+# evals/router_offline.py's cross-validated routers (tests/test_router_offline.py).
+# Pinned to the versions batch #2117 (CI run 46849645584) resolved through
+# sentence-transformers, which the lane no longer installs. Only the Linux
+# test job installs these.
+numpy==2.4.6
+scikit-learn==1.9.1

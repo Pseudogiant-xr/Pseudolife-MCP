@@ -351,15 +351,6 @@ jobs:
         # without them: 8 cases in 13s with both, Windows desktop, 2026-11-10.
         timeout-minutes: 3
         run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/board/test_base_delta.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_judge_settle.py rust/daemon/harness/test_w2e_real_bank_expects.py rust/daemon/harness/test_dbstate_real_bank.py rust/daemon/harness/mirror/test_seed.py rust/daemon/harness/mirror/test_forced.py rust/daemon/harness/mirror/test_base_delta.py rust/daemon/harness/mirror/test_seed_keys.py rust/daemon/harness/mirror/test_real_base_routes.py
-      # cli_version_contract.rs checks the crate version against the
-      # pyproject.toml under PSEUDOLIFE_PORT_ORACLE_ROOT. Since the Python
-      # freeze no oracle is selected or exported: the checkout's own
-      # pyproject.toml is the one a release cut moves with the crates.
-      - name: Point the Rust identity contract at the checkout's package metadata
-        shell: pwsh
-        working-directory: .
-        run: |
-          "PSEUDOLIFE_PORT_ORACLE_ROOT=$env:GITHUB_WORKSPACE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
@@ -2093,14 +2084,6 @@ jobs:
         with:
           name: stress-tests-${{ runner.os }}
           path: ${{ runner.temp }}/stress-tests
-      # The Rust job's Nextest step points cli_version_contract at the
-      # checkout's pyproject.toml; a cargo iteration does the same.
-      - name: Point the Rust identity contract at the checkout's package metadata
-        if: env.STRESS_KIND == 'cargo'
-        shell: pwsh
-        working-directory: .
-        run: |
-          "PSEUDOLIFE_PORT_ORACLE_ROOT=$env:GITHUB_WORKSPACE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Prepare disposable PostgreSQL
         if: env.STRESS_KIND != 'cargo' || needs.stress-plan.outputs.postgres == 'true'
         timeout-minutes: 10

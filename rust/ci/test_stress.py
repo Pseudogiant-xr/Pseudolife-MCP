@@ -830,15 +830,6 @@ def test_a_cargo_iteration_gets_the_rust_jobs_setup_and_not_the_parity_lanes():
     for name in ("Install checkout and test dependencies", "Prepare disposable PostgreSQL"):
         assert step_named(loop, name)["if"] == CARGO_POSTGRES, name
     rust = raw_workflow()["jobs"]["rust"]
-    # cli_version_contract reads PSEUDOLIFE_PORT_ORACLE_ROOT (Codex review of
-    # 50ca4be5). Since the Python freeze the Rust job points it at the
-    # checkout's own pyproject.toml, and a cargo iteration does the same,
-    # without continue-on-error: no oracle export can fail any more.
-    metadata = step_named(loop, "Point the Rust identity contract at the checkout's package metadata")
-    assert metadata["if"] == "env.STRESS_KIND == 'cargo'" and not metadata.get("continue-on-error")
-    assert metadata["run"] == step_named(rust, "Point the Rust identity contract at the checkout's package metadata")["run"]
-    names = [step.get("name") for step in loop["steps"]]
-    assert names.index(metadata["name"]) < names.index("Run the selection once")
     fixture = step_named(loop, "Install the Python SDK fixture dependency")
     assert fixture["if"] == "env.STRESS_KIND == 'cargo'"
     assert fixture["run"] == step_named(rust, "Install the Python SDK fixture dependency")["run"]
