@@ -923,7 +923,11 @@ pass it.
 **What it carries.** `merge` still waits for `test` to pass on the new head
 itself (or, on a Rust-only head, to be skipped by a successful `scope`,
 below). A job still running on the new head is not waited for when it
-concluded `SUCCESS` on the closed batch's head. A job that was skipped,
+concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
+(its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
+scanning posts): the analysis reads the whole tree, which lost the dropped
+members' code, so they must pass on the new head, and one not reported
+there yet is waited for. A job that was skipped,
 neutral, failed, cancelled or missing there must pass on the new head. For
 a job that failed there, a skip on the new head counts as a pass only when
 its workflow's scope job (CI's `scope`, the Rust workflow's `Scope`)
@@ -981,8 +985,9 @@ dropped members and their files, the remaining members and their heads),
 and `build`, `open` and the batch body print it.
 
 **It merges early.** The rebuilt batch merges before every hosted job on
-its new head has finished, which no other batch does: once `test` passed
-there, the jobs that passed on the closed batch are not waited for again.
+its new head has finished, which no other batch does: once `test` and
+CodeQL's checks passed there, the jobs that passed on the closed batch are
+not waited for again.
 
 **When it saves time.** A summary job, such as `Parity / <os>` over the
 parity shards, is a job like any other: if it did not pass on the closed

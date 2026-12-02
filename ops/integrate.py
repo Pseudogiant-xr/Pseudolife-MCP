@@ -2923,6 +2923,22 @@ AFTER_DROP_TOOL_CONFIG_RE = re.compile(r"(tsconfig[^/]*\.json|(vite|vitest|eslin
 AFTER_DROP_TEST = "test"
 AFTER_DROP_TEST_KEY = ("check", "CI", "test")
 AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
+# CodeQL's checks are never carried either: the analysis reads the whole
+# tree, and the new head lost the dropped members' code, so the closed head's
+# result says nothing about the new one (a finding a dropped member's code
+# masked can appear). They are the jobs of .github/workflows/codeql.yml
+# (`Analyze (<language>)`) and the result code scanning posts from their
+# uploads, a check named `CodeQL` in no workflow. A status context or a job
+# of another workflow with one of those names is another check.
+CODE_SCANNING_WORKFLOW = "CodeQL"
+CODE_SCANNING_RESULT_KEY = ("check", "", "CodeQL")
+
+
+def _code_scanning(key: tuple) -> bool:
+    """Is this check key (`_check_key`) one of CodeQL's checks?"""
+    return (key[:2] == ("check", CODE_SCANNING_WORKFLOW)
+            or (key[:1] == ("check",) and len(key) == 3 and not key[1]
+                and key[2] == CODE_SCANNING_RESULT_KEY[2]))
 
 
 def _after_drop_generated(path: str) -> bool:
@@ -3298,8 +3314,9 @@ def _after_drop_summaries(new: dict, eligible: set) -> list[tuple[str, list[str]
 def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], list[str]]:
     """For a batch built `--after-drop`: (waiting, report, notes) on the new
     head. A job still running there is excused only when it concluded
-    SUCCESS on the closed batch's head; `test` must pass on the new head
-    itself. Finished failures are refused before this (_merge_checks)."""
+    SUCCESS on the closed batch's head; `test` and CodeQL's checks
+    (`_code_scanning`) must pass on the new head itself. Finished failures
+    are refused before this (_merge_checks)."""
     record = plan.after_drop
     old_view = json.loads(gh("pr", "view", str(record["batch"]), "--json",
                              "state,headRefOid,statusCheckRollup"))
@@ -3340,7 +3357,8 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
     scope = new.get(AFTER_DROP_SCOPE_KEY)
     scope_state = None if scope is None else "" if _unfinished(scope) else _check_state(scope)
     eligible = {k for k, c in new.items()
-                if _unfinished(c) and k != AFTER_DROP_TEST_KEY and passed_old(k)}
+                if _unfinished(c) and k != AFTER_DROP_TEST_KEY and not _code_scanning(k)
+                and passed_old(k)}
     refusal, waiting, notes = _after_drop_rulings(test_state, scope_state,
                                                   _after_drop_summaries(new, eligible), plan)
     if refusal:
@@ -3360,7 +3378,7 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
         source = passed_old(key)
         if name in waiting:
             continue          # judged above (`scope` behind a skipped `test`)
-        if name == AFTER_DROP_TEST or source is None:
+        if name == AFTER_DROP_TEST or source is None or _code_scanning(key):
             waiting.append(name)
         else:
             carried.append(f"{name}: carried, success on #{record['batch']}'s head "
@@ -3386,6 +3404,14 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
     for key, check in sorted(old.items(), key=lambda kv: _check_name(kv[1])):
         name = _check_name(check)
         if key in new or name in REQUIRED_CHECKS:
+            continue
+        if _code_scanning(key):
+            # Even once every run here finished: code scanning posts its
+            # result after the analysis runs end, so absence is no verdict.
+            waiting.append(f"{name} (not reported here yet; CodeQL's checks are never "
+                           f"carried after a drop, so it must pass on this head. If it "
+                           f"never appears, close #{plan.pr} and build again without "
+                           "--after-drop)")
             continue
         state = "" if _unfinished(check) else _check_state(check)
         if state == "SUCCESS" or (AFTER_DROP_SKIP_PASSES and state in PASSING):
@@ -4457,9 +4483,10 @@ def _refuse_unmergeable(plan: Plan, view: dict) -> list[str] | None:
         waiting, report, notes = _after_drop_merge(plan, view)
         if waiting:
             raise Refusal(f"CI on #{n} has not finished what a batch after a drop cannot "
-                          f"carry ({', '.join(waiting)}): `{AFTER_DROP_TEST}` must pass on "
-                          "this head, and only a job that succeeded on the closed batch's "
-                          f"head (#{plan.after_drop['batch']}) is carried ({AFTER_DROP_DOC}); "
+                          f"carry ({', '.join(waiting)}): `{AFTER_DROP_TEST}` and CodeQL's "
+                          "checks must pass on this head, and only another job that succeeded "
+                          f"on the closed batch's head (#{plan.after_drop['batch']}) is "
+                          f"carried ({AFTER_DROP_DOC}); "
                           "rerun `python ops/integrate.py merge` once they finish"
                           + "".join(f". {note}" for note in notes))
     if waiting:

@@ -8577,6 +8577,87 @@ def test_after_drop_ignores_a_job_that_passed_on_the_closed_head_and_is_absent_h
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
 
+# CodeQL's checks are never carried after a drop: the analysis reads the
+# whole tree, and the new head lost the dropped members' code. Two kinds: the
+# jobs of .github/workflows/codeql.yml and the result code scanning posts
+# from their uploads, a check named `CodeQL` in no workflow.
+CODEQL_CHECKS = [("Analyze (rust)", "CodeQL"), ("CodeQL", "")]
+
+
+@pytest.mark.parametrize("name, workflow", CODEQL_CHECKS)
+def test_after_drop_never_carries_a_codeql_check(world, capsys, name, workflow):
+    head = _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
+        _run(name, None, status="IN_PROGRESS", workflow=workflow)],
+        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), _run(name, workflow=workflow)])
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert f"cannot carry ({name})" in err and "CodeQL's checks" in err
+    assert _merge_calls(world) == []
+
+    # Once it passed on the new head itself, the batch merges.
+    world.gh.pr(901)["statusCheckRollup"][-1] = _linked(_run(name, workflow=workflow),
+                                                        NEW_RUN + "9")
+    world.gh.run_lists[head] = [{"status": "COMPLETED", "name": "CI", "databaseId": 1}]
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    (comment,) = _comments_on(world, 901)
+    assert f"- {name}: success on this head ({NEW_RUN}9)" in comment
+    assert f"{name}: carried" not in comment
+
+
+@pytest.mark.parametrize("settled", [False, True])
+@pytest.mark.parametrize("name, workflow", CODEQL_CHECKS)
+def test_after_drop_waits_for_a_codeql_check_not_reported_here_yet(world, capsys, name,
+                                                                    workflow, settled):
+    # Not carried even once every workflow run finished: code scanning posts
+    # its result after the analysis runs, so its absence is not a verdict.
+    head = _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")],
+        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), _run(name, workflow=workflow)])
+    world.gh.run_lists[head] = [{"status": "COMPLETED" if settled else "IN_PROGRESS",
+                                 "name": "CI", "databaseId": 1}]
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert f"{name} (not reported here yet; CodeQL's checks are never carried" in err
+    assert _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("check", [
+    _run("CodeQL", workflow="Rust"),            # a job named CodeQL in another workflow
+    _run("Analyze (rust)", workflow="Lint"),    # an Analyze job in another workflow
+], ids=["codeql-job-elsewhere", "analyze-job-elsewhere"])
+def test_after_drop_still_carries_a_namesake_of_a_codeql_check(world, capsys, check):
+    # The near miss: only CodeQL's own workflow and code scanning's result
+    # check are held back (a status context named CodeQL is carried, above).
+    _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
+        {**check, "status": "IN_PROGRESS", "conclusion": None}],
+        rollup=[_run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+                _run("Parity / windows-latest"), check])
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    (comment,) = _comments_on(world, 901)
+    assert f"- {check['name']}: carried, success on #900's head" in comment
+
+
+def test_the_codeql_workflow_is_the_one_after_drop_never_carries():
+    # A renamed workflow would silently be carried again.
+    import yaml
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "codeql.yml")
+                              .read_text(encoding="utf-8"))
+    assert workflow["name"] == integrate.CODE_SCANNING_WORKFLOW
+    assert integrate._code_scanning(("check", workflow["name"], "Analyze (rust)"))
+    assert integrate._code_scanning(("check", "", "CodeQL"))
+    assert not integrate._code_scanning(("status", "CodeQL"))
+
+
 def test_after_drop_merge_reads_every_check_again_after_the_comment(world, capsys):
     # Codex review of 5291a869 (P1): a carried job that fails while the
     # comment is posted refuses the click.
