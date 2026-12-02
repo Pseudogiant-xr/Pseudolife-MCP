@@ -653,11 +653,7 @@ fn docker_error(text: &str) -> &str {
     let lines = || text.lines().map(str::trim).filter(|line| !line.is_empty());
     lines()
         .find_map(|line| line.strip_prefix("docker: "))
-        .or_else(|| {
-            lines()
-                .filter(|line| !line.contains("docker run --help"))
-                .last()
-        })
+        .or_else(|| lines().rfind(|line| !line.contains("docker run --help")))
         .unwrap_or("no output")
 }
 
