@@ -602,12 +602,12 @@
     "rust/shim/src/cli/update/engine.rs": "b58939005ab278ee638ae1f0748906494129ea8280d9837fefae16992f2e50ab",
     "rust/shim/src/cli/update/full_handoff.rs": "fc7ebf66da48ff3cbdb0027904fcadf8fe0b85c4fd3d0b63ebfb870fd100c18f",
     "rust/shim/src/cli/update/mod.rs": "fbe51f3ac779f42ab9f9488c6a0967ebc0ac500902c2f53205dc83904e3cfece",
-    "rust/shim/src/cli/update/options.rs": "84d9c49503d80e46034e21040a3ab48a8980455cfa452bf75347affe3f3bab6b",
+    "rust/shim/src/cli/update/options.rs": "b7fb29eb35237046011450d7204cdcc9fba3b9912d7a58d2062a41037761c3ab",
     "rust/shim/src/cli/update/ownership.rs": "73af60f0184fe573688ff11ef9ac9947447b990152d1b775fcbc724057ac904a",
-    "rust/shim/src/cli/update/release.rs": "a0ce9df19070fd10735f2078b03507dfab56b3b8cb4acdfb676baad885f4498a",
-    "rust/shim/src/cli/update/seams.rs": "c844713ee0dd744e39e383a69dfd4e244dfe31a28e51a11b05c1db87928cef08",
+    "rust/shim/src/cli/update/release.rs": "699dae4afefbd32888c8017ddcb3cd415b2c609059a22d74ad19394f610b1f10",
+    "rust/shim/src/cli/update/seams.rs": "82a80ff099d16e8cac64e392fccfc6c7130fca483a90556361883755a1be7642",
     "rust/shim/src/cli/update/signals.rs": "d7a55a0cf4e3dd589df0f9dfa469a2b764cdd90d9289a2343f6e807c705e784f",
-    "rust/shim/src/cli/update/tests.rs": "35e560fd4f73842379e642599321c25ab8e60bda3288bd01c187aefef4a6644f",
+    "rust/shim/src/cli/update/tests.rs": "1ca2f8be00f0a653b84c6bbae12b49af837e604572ded6b92706ccb5dca6e0d6",
     "rust/shim/src/cli/update/tunnel_guard.rs": "89d1ca0ac6fce4fefd808c6fca7a33e223f4c8898afe9147f5335618d546e1be",
     "rust/shim/src/cli/update/unattended.rs": "dacf41aa8a61d703a5276934834a1f61361b168fb4934ebf325554f3dc45c58d",
     "rust/shim/src/cli/update/unattended/reschedule.rs": "fb2b3d8021a00181f48c3c37dd9ff08860d3624fa2853be858d8c83e7a2f8cf9",
@@ -10316,7 +10316,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1900",
+          "location": "rust/shim/src/cli/update/tests.rs:1893",
           "shape": {
             "argv_source": "update without it. Nothing was changed.\";",
             "channel": "argv",
@@ -90848,7 +90848,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/update/tests.rs:1811",
+      "location": "rust/shim/src/cli/update/tests.rs:1809",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -90864,7 +90864,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/update/tests.rs:1814",
+      "location": "rust/shim/src/cli/update/tests.rs:1812",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -119308,7 +119308,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1900",
+      "location": "rust/shim/src/cli/update/tests.rs:1893",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },

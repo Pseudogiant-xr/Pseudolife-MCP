@@ -19,6 +19,36 @@
    },
    "modes": {}
   },
+  "update-shadow-start-retired": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIGFuZCBubyBob3N0IHJ1bnMgdGhlIFB5dGhvbiBkYWVtb24gYW55IG1vcmUuIE5vdGhpbmcgd2FzIGNoYW5nZWQ7IHJ1biBwc2V1ZG9saWZlLW1jcCB1cGRhdGUgd2l0aG91dCAtLXNoYWRvdy4gQSBzaGFkb3cgY29udGFpbmVyIGFuIGVhcmxpZXIgdmVyc2lvbiBzdGFydGVkIGlzIHJlbW92ZWQgd2l0aCBkb2NrZXIgcm0gLWYgJChkb2NrZXIgcHMgLWFxIC0tZmlsdGVyIGxhYmVsPWNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlPXBzZXVkb2xpZmUtcnVzdC1zaGFkb3cpLCBhbmQgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZCBjb3ZlcnMgdGhlIHJlc3Qgb2YgaXRzIGNsZWFudXANCg==",
+   "window": [
+    1796208279.666295,
+    1796208279.7026048
+   ],
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {}
+  },
+  "update-shadow-removal-retired": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIGFuZCBubyBob3N0IHJ1bnMgdGhlIFB5dGhvbiBkYWVtb24gYW55IG1vcmUuIE5vdGhpbmcgd2FzIGNoYW5nZWQ7IHJ1biBwc2V1ZG9saWZlLW1jcCB1cGRhdGUgd2l0aG91dCAtLXNoYWRvdy4gQSBzaGFkb3cgY29udGFpbmVyIGFuIGVhcmxpZXIgdmVyc2lvbiBzdGFydGVkIGlzIHJlbW92ZWQgd2l0aCBkb2NrZXIgcm0gLWYgJChkb2NrZXIgcHMgLWFxIC0tZmlsdGVyIGxhYmVsPWNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlPXBzZXVkb2xpZmUtcnVzdC1zaGFkb3cpLCBhbmQgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZCBjb3ZlcnMgdGhlIHJlc3Qgb2YgaXRzIGNsZWFudXANCg==",
+   "window": [
+    1796208279.7088313,
+    1796208279.7450929
+   ],
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {}
+  },
   "update-check-current": {
    "home": null,
    "utc_offset": 39600,
@@ -74,6 +104,20 @@
     "cwd": "dir"
    },
    "modes": {}
+  }
+ },
+ "recorded_from_candidate": {
+  "update-shadow-removal-retired": {
+   "commit": "891afa495b0218419334b04792f96a0ab8df5718",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "cfe67d453aa0db7b186f45e36c87e48ab5aedecfe8f1999e04dea7d72e6db369"
+  },
+  "update-shadow-start-retired": {
+   "commit": "891afa495b0218419334b04792f96a0ab8df5718",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "cfe67d453aa0db7b186f45e36c87e48ab5aedecfe8f1999e04dea7d72e6db369"
   }
  }
 }
