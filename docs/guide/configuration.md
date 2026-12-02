@@ -3145,11 +3145,40 @@ The LongMemEval measurements cited in this section came from the Python engine.
   as it was. Flatten the bank, then run `pseudolife-mcp update`.
   **Moving an existing bank to flat:** first rehearse restoring the exact
   bank **and its config** with your own tooling. An automatic paired restore
-  for an explicit database URL is not available. Stop the daemon and use
-  `pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified` on the bank host,
-  with `PSEUDOLIFE_MCP_DATABASE_URL` set to that stopped bank. Native
-  execution needs both `pseudolife-mcp` and `pseudolife-daemon` installed,
-  plus PostgreSQL's `pg_dump`. Without the explicit recovery acknowledgement,
+  for an explicit database URL is not available.
+
+  - **On a Docker install** (the installers' and release Compose stack),
+    on the Docker host: run `pseudolife-mcp update --clients-only` first
+    (a client older than this route lacks it), stop the daemon container
+    with `docker stop pseudolife-mcp-daemon`, then run
+    `pseudolife-mcp migrate-flat --docker --apply --external-recovery-verified`.
+    It runs this same migration once, in a throwaway container from the
+    daemon image matching the client (which carries `pseudolife-daemon` and
+    a `pg_dump` of the bank server's major version), with the stopped
+    container's volumes, network and database URL, as the daemon's own
+    account. A container with another name takes `--container NAME`, and
+    another image `--image IMAGE`. It refuses while the container is
+    running or restarting, and while an earlier run's migration container
+    (`pseudolife-mcp-daemon-migrate-flat`) still exists. It prints nothing
+    until the migration finishes, and running the same command again
+    finishes an interrupted migration. A state directory the daemon
+    account cannot write (left root-owned by an older daemon) is refused
+    before a migration changes anything, naming the repair: starting the
+    container once hands it back, or, for a data directory outside the
+    image's state directories, the `chown` to run. When it stops after
+    the backup, it names the `docker cp` for the backup pair and the
+    `--docker` command to run again. The backup pair stays in the container's state
+    volume under `/data/backups/`; the command prints the `docker cp` that
+    copies it to the host, then the `docker start` that brings the daemon
+    back (a retired Python daemon then moves to the Rust daemon with
+    `pseudolife-mcp update`).
+  - **On a native install**: stop the daemon and use
+    `pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified` on the bank host,
+    with `PSEUDOLIFE_MCP_DATABASE_URL` set to that stopped bank. Native
+    execution needs both `pseudolife-mcp` and `pseudolife-daemon` installed,
+    plus PostgreSQL's `pg_dump`.
+
+  Without the explicit recovery acknowledgement,
   the command refuses before accessing the bank or config. With it, the
   command prints a manual-recovery warning, then writes a physical
   bank dump and a state archive containing the original `config.yaml`,

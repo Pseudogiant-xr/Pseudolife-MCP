@@ -187,6 +187,14 @@ fn a_multi_band_preset_is_unsupported() {
     );
     assert_eq!(code, 3, "{out}{err}");
     assert!(err.contains("memory.miras.preset"), "{err}");
+    // `update` relays this line on a Docker host: it names the route there.
+    let last = err.trim().lines().last().unwrap_or("");
+    assert!(
+        last.contains(
+            "`pseudolife-mcp migrate-flat --docker --apply --external-recovery-verified`"
+        ),
+        "{err}"
+    );
 }
 
 #[test]

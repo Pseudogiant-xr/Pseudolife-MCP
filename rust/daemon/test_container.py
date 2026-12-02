@@ -171,6 +171,31 @@ class ContainerTests(unittest.TestCase):
             "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
         self.assertIn("docker run --rm --network none w3j-daemon-rust:prep pseudolife-mcp version", job)
 
+    def test_image_ships_the_server_majors_pg_dump_for_migrate_flat(self):
+        # `pseudolife-mcp migrate-flat --docker` dumps the bank from this
+        # image; pg_dump refuses a server newer than itself (#2099).
+        dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
+        server = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
+        server_major = re.search(r"(?m)^FROM pgvector/pgvector:pg(\d+)\s*$", server).group(1)
+        client_major = re.search(r"(?m)^ARG PG_CLIENT_MAJOR=(\d+)\s*$", dockerfile).group(1)
+        self.assertEqual(client_major, server_major)
+        fingerprint = re.search(r"(?m)^ARG PGDG_FINGERPRINT=([0-9A-F]{40})\s*$", dockerfile)
+        self.assertIsNotNone(fingerprint, "the apt key is checked by its full fingerprint")
+        # Only the pinned key reaches the keyring apt trusts, and that keyring
+        # holds exactly one primary key.
+        self.assertIn('gpg --batch --export "$PGDG_FINGERPRINT" > /opt/pgdg/pgdg.gpg', dockerfile)
+        self.assertIn('= "1 $PGDG_FINGERPRINT"', dockerfile)
+        self.assertNotIn("--dearmor", dockerfile)
+        self.assertIn("COPY --from=runtime-inputs /opt/pgdg/pg_dump /usr/local/bin/pg_dump", dockerfile)
+        self.assertIn('grep -q "^pg_dump (PostgreSQL) ${PG_CLIENT_MAJOR}\\."', dockerfile)
+        self.assertIn('libpq="$(dpkg-query -W -f \'${Version}\' libpq5)"', dockerfile)
+        self.assertIn('test "${libpq%%.*}" -ge "$PG_CLIENT_MAJOR"', dockerfile)
+        job = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8").split(
+            "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
+        route = "--init --network none --user 10001:10001 --cap-drop ALL --env HOME=/"
+        self.assertIn(f"{route} --entrypoint pseudolife-mcp w3j-daemon-rust:prep migrate-flat --help", job)
+        self.assertIn(f"{route} --entrypoint pg_dump w3j-daemon-rust:prep --version | grep '^pg_dump (PostgreSQL) {server_major}\\.'", job)
+
     def test_image_ships_the_console_and_selects_its_asset_directory(self):
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         self.assertIn("COPY frontend/dist /app/static", dockerfile.splitlines())
