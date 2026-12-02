@@ -26,10 +26,10 @@
    "utc_offset": 0,
    "exit": 2,
    "stdout": "",
-   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIGFuZCBubyBob3N0IHJ1bnMgdGhlIFB5dGhvbiBkYWVtb24gYW55IG1vcmUuIE5vdGhpbmcgd2FzIGNoYW5nZWQ7IHJ1biBwc2V1ZG9saWZlLW1jcCB1cGRhdGUgd2l0aG91dCAtLXNoYWRvdy4gQSBzaGFkb3cgY29udGFpbmVyIGFuIGVhcmxpZXIgdmVyc2lvbiBzdGFydGVkIGlzIHJlbW92ZWQgd2l0aCBkb2NrZXIgcm0gLWYgJChkb2NrZXIgcHMgLWFxIC0tZmlsdGVyIGxhYmVsPWNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlPXBzZXVkb2xpZmUtcnVzdC1zaGFkb3cpLCBhbmQgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZCBjb3ZlcnMgdGhlIHJlc3Qgb2YgaXRzIGNsZWFudXAK",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIG5vIGhvc3QgcnVucyB0aGUgUHl0aG9uIGRhZW1vbiBhbnkgbW9yZSwgYW5kIG5vdGhpbmcgcmVwbGFjZXMgaXQuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIFRvIHJlbW92ZSBhIHNoYWRvdyBjb21wYW5pb24gYW4gZWFybGllciB2ZXJzaW9uIGxlZnQgYmVoaW5kLCBmb2xsb3cgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZDsgdG8gdXBkYXRlIHRoZSBkYWVtb24gaXRzZWxmLCBydW4gcHNldWRvbGlmZS1tY3AgdXBkYXRlIHdpdGggbmVpdGhlciAtLXNoYWRvdyBub3IgLS1lbmdpbmUK",
    "window": [
-    1796208174.7885818,
-    1796208174.791601
+    1796209364.313094,
+    1796209364.3164773
    ],
    "files": {
     "cwd": "dir"
@@ -43,10 +43,10 @@
    "utc_offset": 0,
    "exit": 2,
    "stdout": "",
-   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIGFuZCBubyBob3N0IHJ1bnMgdGhlIFB5dGhvbiBkYWVtb24gYW55IG1vcmUuIE5vdGhpbmcgd2FzIGNoYW5nZWQ7IHJ1biBwc2V1ZG9saWZlLW1jcCB1cGRhdGUgd2l0aG91dCAtLXNoYWRvdy4gQSBzaGFkb3cgY29udGFpbmVyIGFuIGVhcmxpZXIgdmVyc2lvbiBzdGFydGVkIGlzIHJlbW92ZWQgd2l0aCBkb2NrZXIgcm0gLWYgJChkb2NrZXIgcHMgLWFxIC0tZmlsdGVyIGxhYmVsPWNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlPXBzZXVkb2xpZmUtcnVzdC1zaGFkb3cpLCBhbmQgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZCBjb3ZlcnMgdGhlIHJlc3Qgb2YgaXRzIGNsZWFudXAK",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIG5vIGhvc3QgcnVucyB0aGUgUHl0aG9uIGRhZW1vbiBhbnkgbW9yZSwgYW5kIG5vdGhpbmcgcmVwbGFjZXMgaXQuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIFRvIHJlbW92ZSBhIHNoYWRvdyBjb21wYW5pb24gYW4gZWFybGllciB2ZXJzaW9uIGxlZnQgYmVoaW5kLCBmb2xsb3cgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZDsgdG8gdXBkYXRlIHRoZSBkYWVtb24gaXRzZWxmLCBydW4gcHNldWRvbGlmZS1tY3AgdXBkYXRlIHdpdGggbmVpdGhlciAtLXNoYWRvdyBub3IgLS1lbmdpbmUK",
    "window": [
-    1796208174.7921371,
-    1796208174.7951527
+    1796209364.3172207,
+    1796209364.3203318
    ],
    "files": {
     "cwd": "dir"
@@ -118,16 +118,16 @@
  },
  "recorded_from_candidate": {
   "update-shadow-removal-retired": {
-   "commit": "891afa495b0218419334b04792f96a0ab8df5718",
+   "commit": "94d751d70c374c089ca4936fca8c83dde897050d",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "207ea0b224512fca85c773b41fe86dc363abcf0cb2b156f8a6c5305ddddfa7b8"
+   "candidate_sha256": "bd248a3b6bd6d930a0b1dafcd85a9c50873f00d5c62d955f83932aae253b4641"
   },
   "update-shadow-start-retired": {
-   "commit": "891afa495b0218419334b04792f96a0ab8df5718",
+   "commit": "94d751d70c374c089ca4936fca8c83dde897050d",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "207ea0b224512fca85c773b41fe86dc363abcf0cb2b156f8a6c5305ddddfa7b8"
+   "candidate_sha256": "bd248a3b6bd6d930a0b1dafcd85a9c50873f00d5c62d955f83932aae253b4641"
   }
  }
 }
