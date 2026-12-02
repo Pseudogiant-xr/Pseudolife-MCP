@@ -223,8 +223,8 @@ def _install_patches() -> None:
 
 _PACKAGES = ("pytest", "pytest-xdist", "psycopg", "psutil", "torch",
              "sentence-transformers", "transformers", "numpy")
-_ENV_ALLOWLIST = ("PSEUDOLIFE_TEST_EMBEDDER", "PSEUDOLIFE_SUITE_WORKERS",
-                  "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+_ENV_ALLOWLIST = ("PSEUDOLIFE_SUITE_WORKERS", "OMP_NUM_THREADS",
+                  "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                   "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "CUDA_VISIBLE_DEVICES",
                   "PSEUDOLIFE_SUITE_LOCK", "PSEUDOLIFE_SUITE_SLOTS",
                   "PSEUDOLIFE_SUITE_DISPATCHED", "GITHUB_EVENT_NAME", "GITHUB_SHA",
