@@ -1,7 +1,7 @@
 //! `pseudolife-mcp doctor`: read-only runtime diagnostics and an explicit
 //! disposable proof through the native daemon. A check whose input the
-//! native reader does not parse (a client file, a daemon answer, a saved
-//! tunnel, a proxy or an unusable credential) is named in the report while
+//! native reader does not parse (a client file, a daemon answer, a
+//! proxy or an unusable credential) is named in the report while
 //! every unrelated check still runs. Malformed command lines receive a
 //! usage error; environmental failures are diagnostic findings.
 mod agent;
@@ -1315,13 +1315,14 @@ async fn diagnose(
     }
     finalize(&mut report, maintainer_invalid, maintainer_recovery);
     put(&mut report, "path_resolution", resolution);
-    // Saved tunnel profiles, read-only and informational; no profile
-    // files (an absent or empty directory) adds nothing.
+    // A store the retired tunnel command left: one informational pointer
+    // at its cleanup, from the directory listing alone; an absent or empty
+    // directory adds nothing.
     if let Some(tunnels) = tunnel_root
         .as_deref()
-        .and_then(|root| super::tunnel::doctor_section(std::path::Path::new(root)))
+        .and_then(|root| super::tunnel::leftover(std::path::Path::new(root)))
     {
-        put(&mut report, "tunnels", json!(tunnels));
+        put(&mut report, "tunnels", tunnels);
     }
     let ok = report.get("ok") == Some(&json!(true));
     let mut report = Value::Object(report);

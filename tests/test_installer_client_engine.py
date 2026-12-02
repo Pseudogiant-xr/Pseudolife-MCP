@@ -273,7 +273,7 @@ def test_ps_no_global_is_left_behind(tmp_path):
     ("native", True), (None, True), ("native", False), ("python", True),
 ], ids=["native-with-tunnel", "default-with-tunnel", "native-without-tunnel", "python-with-tunnel"])
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
-def test_the_tunnel_switch_is_refused_naming_the_native_tunnel_commands(tmp_path, engine, tunnel, shell):
+def test_the_tunnel_switch_is_refused_as_retired(tmp_path, engine, tunnel, shell):
     # The real wrapper and the native installer's argument prologue, stopped
     # at a stand-in for its first write.
     program = BASH if shell == "bash" else PWSH
@@ -307,11 +307,9 @@ def test_the_tunnel_switch_is_refused_naming_the_native_tunnel_commands(tmp_path
         _nothing_changed(tmp_path)
         # PowerShell can create its own cache before the script is entered.
         assert not (tmp_path / "home" / ".pseudolife-mcp").exists()
-        assert "The native client has no guided tunnel setup yet" in output
-        assert "Nothing was changed" in output
-        assert f"Rerun without {switch}" in output
-        assert "pseudolife-mcp tunnel setup --daemon-url" in output
-        assert "--token-file" in output and "--accept-access" in output
+        assert proc.stderr.strip() == (f"The tunnel was retired, so {switch} does nothing. Nothing was changed. "
+                                       f"Rerun without {switch}.")
+        assert "tunnel setup" not in output and "tunnel run" not in output
         assert "Python" not in output and "PSEUDOLIFE_SHIM_ENGINE" not in output
     else:
         assert proc.returncode == 0, output

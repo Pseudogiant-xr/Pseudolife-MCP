@@ -3784,12 +3784,11 @@ browser on Windows, macOS and Linux desktops. If the browser cannot open,
 the client prints the validated sign-in link and the cause. See
 [Signing in to the Console](#signing-in-to-the-console) and
 [Moving a bank](remote-bank.md#moving-a-bank) for native `move` requirements.
-`tunnel` refuses the forms that are not part of the native client with the
-cause and what to run instead (exit 2).
-See [Tunnels](tunnels.md) for the supported foreground lifecycle and the
-forms only the Python client has.
-
-The native tunnel step reports a verified matching launch as `current`. A compatible supervisor can reconnect on the verified installed shim. It reports `refreshed` after the live vendor answers its local readiness probe and the bridge acknowledges the signed launch. It verifies the pinned tunnel client, the candidate's readiness protocol and the saved daemon connection before interrupting the old process. A failed check leaves the running child alone. A candidate that fails readiness triggers a rollback to the previous shim when the supervisor confirms the candidate exited. Reports of a refusal, successful rollback or a reply deadline with the launch still owned are `stale` and exit 0. Older foreground supervisors and vendor version changes need the stop and run commands in the report. Restart an older service-managed launch through its manager. See [Tunnels](tunnels.md) for Python-supervised launches and cloud verification. The tunnel step exits 2 if it cannot safely read the store or a profile, if the tunnel stops during refresh, if rollback fails, or if the supervisor cannot confirm the child exited. A supervisor that disappears before reporting also yields exit 2. The outer update reports that failure with exit 5.
+`tunnel` was retired: every form changes nothing, exits 2 and prints the
+manual cleanup of a tunnel an earlier release set up ([Tunnels](tunnels.md)).
+While `~/.pseudolife-mcp/tunnel` still holds anything, `doctor` and `update`
+report it as a `retired` entry pointing at that cleanup, from the directory
+listing alone; it does not fail the update.
 
 **Upgrading from 0.16.x:** run `pseudolife-mcp update` from outside a source
 checkout. Run inside one, a 0.16.x updater can record the wrong version in the
@@ -3963,7 +3962,7 @@ or a hosted runner has it, an elevated console does not. Without it the
 write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
-Pseudolife writes: token files, client configs, tunnel profiles.
+Pseudolife writes: token files and client configs.
 
 ## Claude Code plugin
 
@@ -4790,7 +4789,7 @@ print.
 | `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
-| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step (+ refreshing running saved tunnels), or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
+| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
 | `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
 | `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`, unless one of that runtime's installed requirements is outside the range its own `pseudolife-mcp` declares, as an mcp 2.1 runtime left by a 0.18.1 update is: then it installs again and says why); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
@@ -4953,8 +4952,7 @@ A release-mode client update (`--clients-only`, or the client half of a
 plain `update`) installs (or finds) the target shim runtime first. When
 that runtime is a different release from the updater running the command,
 the updater hands
-the remaining client steps (plugin cache, Codex hooks, running saved
-tunnels) to the new runtime, so one run applies the new release's own
+the remaining client steps (plugin cache, Codex hooks) to the new runtime, so one run applies the new release's own
 client-step changes. The output names the hand-off:
 
 ```text

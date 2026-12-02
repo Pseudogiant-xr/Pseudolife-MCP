@@ -96,7 +96,8 @@ has no Intel macOS build. The legacy clients install with the job's Python
 3.12, which those releases supported. The other rows record their observed steps
 and stay pending, each with one sentence naming what is missing:
 
-- Ordinary use needs a live tunnel, which a hosted job may not open.
+- Ordinary use needs an observed board registration and wake step, which
+  the harness does not yet record.
 - Failure and retry needs the launch and interruption fault probes, which
   the harness does not yet inject.
 - Bank recovery needs a restore, and restore replaces only a Docker bank.

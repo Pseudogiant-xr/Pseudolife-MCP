@@ -86,10 +86,9 @@ SCENARIOS = {
             Step(f"{CLI} connect <fixture-options>"),
             Step(f"{CLI} doctor <fixture-options>"),
             Step(f"{CLI} console <fixture-options>"),
-            Step(f"{CLI} tunnel <fixture-options>"),
             Step(f"{CLI} update <fixture-options>"),
         ),
-        "Board registration and wake, connect, doctor, Console, tunnel and update worked with the installed client.",
+        "Board registration and wake, connect, doctor, Console and update worked with the installed client.",
     ),
     "bank-recovery": Scenario(
         (
@@ -132,7 +131,7 @@ USER_SERVICES = {
         "A non-client-only install changes the real task scheduler. The installer also writes the real user PATH. "
         "Use a Windows host without the py launcher, which can resolve outside the staged search path."
     ),
-    "macos": "Legacy tunnel migration reaches the real launchd login domain. Native unattended schedule setup is unavailable.",
+    "macos": "Native unattended schedule setup is unavailable.",
 }
 LINUX_INSTALL_EFFECTS = (
     "A local install can add a ufw rule through sudo, offer Tailscale exposure and passkey setup, "

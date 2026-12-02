@@ -831,7 +831,7 @@ def ordinary(receipt, release, repo, profile, peer, scratch):
                                       "failure": explain("docker inspect <diagnostic>", asked)})
     if failures:
         raise Failed("One or more installed ordinary-use commands failed.")
-    raise Unavailable("The live tunnel step needs a public tunnel, which these hosted runs may not open; "
+    raise Unavailable("The board registration and wake step has no hosted observation yet; "
                       "the other ordinary-use steps were observed.")
 
 
