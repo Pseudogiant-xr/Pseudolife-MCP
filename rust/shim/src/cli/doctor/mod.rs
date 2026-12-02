@@ -330,6 +330,10 @@ enum Source {
 enum BearerProblem {
     /// The source could not be read or is configured wrongly.
     Unavailable(Source, &'static str),
+    /// The configured token file exists in the configuration but the
+    /// credential check refused it (`CredentialProvider::snapshot`): the
+    /// reason and the file, for that reason's own fix.
+    FileRefused(&'static str, std::path::PathBuf),
     /// The token is outside printable ASCII.
     Unsendable,
     /// A folder above the token file is a link another account could
@@ -372,7 +376,7 @@ impl BearerProblem {
             Self::Unavailable(Source::NotText, _) => {
                 "PSEUDOLIFE_MCP_TOKEN or PSEUDOLIFE_MCP_TOKEN_FILE is not valid text"
             }
-            Self::Unavailable(Source::File, reason) => reason,
+            Self::Unavailable(Source::File, reason) | Self::FileRefused(reason, _) => reason,
             Self::Unsendable => "the bearer token contains characters other than printable ASCII",
         }
     }
@@ -395,6 +399,31 @@ impl BearerProblem {
         }
         let reason = self.reason();
         let registration = source != "environment";
+        // The fix for a refused token file's own reason (the shim's startup
+        // refusal gives the same); rerunning the installer is no general
+        // fix, since its writer replaces only an owner-only file.
+        if let Self::FileRefused(reason, path) = self {
+            let fixed = crate::lifecycle::credential_file_fix(
+                &crate::credentials::CredentialError(reason),
+                path,
+                cfg!(windows),
+            );
+            let fix = if registration {
+                format!(
+                    "Fix the token file that registration's env block names in PSEUDOLIFE_MCP_TOKEN_FILE: {fixed} Or point that registration's PSEUDOLIFE_MCP_TOKEN_FILE at another owner-only file that holds only the token. Then retry; setting shell variables would only make doctor pass while that client stays broken"
+                )
+            } else {
+                format!(
+                    "{fixed} Or unset PSEUDOLIFE_MCP_TOKEN_FILE and set PSEUDOLIFE_MCP_TOKEN instead (the file wins while it is set). Then retry"
+                )
+            };
+            return (
+                "CredentialUnavailable",
+                format!(
+                    "doctor could not use the configured credential ({reason}; source: {source}). {fix}; the checks that need no credential ran."
+                ),
+            );
+        }
         let fix = match (self, registration) {
             (Self::Unavailable(Source::File, _), false) => {
                 "Point PSEUDOLIFE_MCP_TOKEN_FILE at an owner-only file holding only the token, or unset PSEUDOLIFE_MCP_TOKEN_FILE and set PSEUDOLIFE_MCP_TOKEN instead (the file wins while it is set), then retry"
@@ -408,7 +437,7 @@ impl BearerProblem {
             (Self::Unavailable(Source::NotText, _), false) => {
                 "Set the variable again as plain text, then retry"
             }
-            (Self::Behind(_), _) => "",
+            (Self::Behind(_) | Self::FileRefused(..), _) => "",
             // Shell variables would only make doctor pass: the client reads
             // its own registration.
             (_, true) => {
@@ -422,7 +451,7 @@ impl BearerProblem {
                     "The configured bearer token (source: {source}) contains characters other than printable ASCII. The native shim sends such a token as UTF-8 while the daemon reads the Authorization header as Latin-1, so MCP calls can never authenticate with it (DEL and other control characters cannot be sent at all)."
                 ),
             ),
-            Self::Unavailable(..) | Self::Behind(_) => (
+            Self::Unavailable(..) | Self::Behind(_) | Self::FileRefused(..) => (
                 "CredentialUnavailable",
                 format!(
                     "doctor could not use the configured credential ({reason}; source: {source})."
@@ -810,9 +839,20 @@ async fn diagnose(
                 .as_ref()
                 .and_then(|provider| provider.path())
                 .and_then(private_credential_reason);
-            problem = Some(match behind {
-                Some(line) => BearerProblem::Behind(line),
-                None => BearerProblem::Unavailable(Source::File, error.0),
+            problem = Some(match (behind, provider.as_ref().and_then(|p| p.path())) {
+                (Some(line), _) => BearerProblem::Behind(line),
+                (None, Some(path)) => {
+                    // The fix quotes the path, and a path that holds the
+                    // configured inline token is never printed.
+                    let raw = path.to_string_lossy();
+                    let shown = if env.display_path(&raw, None) == raw {
+                        path.to_path_buf()
+                    } else {
+                        std::path::PathBuf::from("<the token file>")
+                    };
+                    BearerProblem::FileRefused(error.0, shown)
+                }
+                (None, None) => BearerProblem::Unavailable(Source::File, error.0),
             });
             None
         }
@@ -1334,6 +1374,43 @@ mod tests {
         assert!(
             !text.contains("pip") && !text.contains("interpreter"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_refused_token_file_is_given_its_reasons_fix_on_this_platform() {
+        let path = std::path::PathBuf::from("fixture token");
+        for source in ["environment", "Claude Code registration (fixture)"] {
+            let problem =
+                BearerProblem::FileRefused("credential file must be owner-only", path.clone());
+            let (error, text) = problem.error(source);
+            assert_eq!(error, "CredentialUnavailable");
+            let command = if cfg!(windows) {
+                "icacls 'fixture token' /inheritance:r /grant:r \"${env:USERNAME}:F\""
+            } else {
+                "chmod 600 'fixture token'"
+            };
+            assert!(text.contains(command), "{text}");
+            assert!(!text.contains("re-run ops/install"), "{text}");
+            assert!(
+                text.contains("(credential file must be owner-only; source: "),
+                "{text}"
+            );
+            assert!(
+                text.ends_with("the checks that need no credential ran."),
+                "{text}"
+            );
+            assert_eq!(
+                text.contains("setting shell variables would only make doctor pass"),
+                source != "environment",
+                "{text}"
+            );
+        }
+        // The near miss: an inline token keeps its own advice.
+        let (_, inline) = BearerProblem::Unavailable(Source::Inline, "").error("environment");
+        assert!(
+            inline.contains("Set PSEUDOLIFE_MCP_TOKEN again in this shell"),
+            "{inline}"
         );
     }
 
