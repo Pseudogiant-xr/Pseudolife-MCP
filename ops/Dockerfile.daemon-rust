@@ -1,6 +1,8 @@
 # The Rust daemon image, the default Docker engine since 0.23.0. Build from the
 # repository root; publication is gated separately.
 # Models are provisioned on first start into the persistent model cache.
+# The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:pgNN).
+ARG PG_CLIENT_MAJOR=18
 FROM rust:1.94-bookworm AS builder
 WORKDIR /build
 COPY rust /build/rust
@@ -46,11 +48,50 @@ RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
     && test -f /opt/ort/libonnxruntime.so.1.27.0 \
     && test -f /opt/ort/libonnxruntime_providers_shared.so \
     && rm -rf /tmp/onnxruntime.whl /var/lib/apt/lists/*
+# pg_dump at the bank server's own major (PG_CLIENT_MAJOR, above):
+# `pseudolife-mcp migrate-flat` dumps the bank with it from this image, and
+# pg_dump refuses a server newer than itself, which Debian's packaged client
+# is. It comes from the PostgreSQL project's apt repository, signed by the
+# key with the full fingerprint below: only that key (and its subkeys) is
+# exported from the download into the keyring apt trusts. Only the pg_dump
+# binary leaves this stage: the client package also pulls in Perl (about
+# 47 MB) for Debian's version wrapper, which pseudolife-mcp never runs.
+ARG PG_CLIENT_MAJOR
+ARG PGDG_FINGERPRINT=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gnupg \
+    && curl -fsSL --retry 3 --retry-delay 5 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
+    && export GNUPGHOME="$(mktemp -d)" \
+    && gpg --batch --quiet --import /tmp/pgdg.asc \
+    && mkdir -p /opt/pgdg \
+    && gpg --batch --export "$PGDG_FINGERPRINT" > /opt/pgdg/pgdg.gpg \
+    && test "$(gpg --show-keys --with-colons /opt/pgdg/pgdg.gpg | awk -F: '$1 == "pub" { n++ } $1 == "fpr" && !f { f = $10 } END { print n " " f }')" = "1 $PGDG_FINGERPRINT" \
+    && rm -rf "$GNUPGHOME" \
+    && echo "deb [signed-by=/opt/pgdg/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "postgresql-client-${PG_CLIENT_MAJOR}" \
+    && cp "/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin/pg_dump" /opt/pgdg/pg_dump \
+    && rm -rf /tmp/pgdg.asc /var/lib/apt/lists/*
 
 FROM debian:bookworm-slim
+ARG PG_CLIENT_MAJOR
+COPY --from=runtime-inputs /opt/pgdg/pgdg.gpg /usr/share/keyrings/pgdg.gpg
+# libpq5 from the same repository: pg_dump needs at least its own major's.
 RUN apt-get update && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends ca-certificates curl libgomp1 libstdc++6 \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=runtime-inputs /opt/pgdg/pg_dump /usr/local/bin/pg_dump
+# The copied binary must run here, at the server's major, on a libpq of at
+# least that major (the repository ships its newest; a failed fetch of it
+# would leave Debian's older one).
+RUN /usr/local/bin/pg_dump --version | grep -q "^pg_dump (PostgreSQL) ${PG_CLIENT_MAJOR}\." \
+    && libpq="$(dpkg-query -W -f '${Version}' libpq5)" \
+    && test "${libpq%%.*}" -ge "$PG_CLIENT_MAJOR"
 USER root
 WORKDIR /app
 COPY --from=builder /pseudolife-daemon /usr/local/bin/pseudolife-daemon

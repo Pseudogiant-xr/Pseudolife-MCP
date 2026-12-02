@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "b022a9a62c0f4746",
+  "fingerprint": "1a2a14a3fcf967b6",
+  "reason": "The installed-CLI step gains two docker run probes under docker-init (migrate-flat --help, pg_dump --version) of a few seconds each against the image the job already built, run only when it builds. The image build gains one runtime-inputs step that installs gnupg and postgresql-client-18 from apt.postgresql.org (7.6 s on a Linux dev box) and one apt install of libpq5 in the runtime stage. Its measured minutes hold."
+}
