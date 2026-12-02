@@ -78,15 +78,6 @@ def _rust_embedding_default(config: str, provision: str) -> str:
         f"tests/test_release_ux.py the form")
 
 
-def _default_embedding_model() -> str:
-    """The daemon's default embedding model, as the Rust daemon sets it. Both
-    daemons default to it (the bridge test below pins the frozen package's
-    copy while the Python image still ships)."""
-    return _rust_embedding_default(
-        (_RUST_DAEMON / "config.rs").read_text(encoding="utf-8"),
-        (_RUST_DAEMON / "model_provision.rs").read_text(encoding="utf-8"))
-
-
 def _embedding_config(expr: str, before: str = "") -> str:
     return ("impl Default for EmbeddingConfig {\n    fn default() -> Self {\n"
             "        EmbeddingConfig {\n"
@@ -133,21 +124,6 @@ def test_the_default_model_reader_names_a_form_it_cannot_read() -> None:
     with pytest.raises(AssertionError, match="cannot read") as refused:
         _rust_embedding_default(_embedding_config("default_model()"), _PROVISION)
     assert "default_model()" in str(refused.value)
-
-
-def test_temporary_frozen_package_default_embedding_model_is_the_rust_default() -> None:
-    """Migration bridge only: DELETE this test when the package is retired.
-    The Python daemon image still ships, so its default must stay the one
-    the guards below read from the Rust daemon. Skipped when the package is
-    not installed; a package that is installed but broken still fails."""
-    from importlib.util import find_spec
-
-    package = find_spec("pseudolife_memory")
-    if package is None or package.origin is None:
-        pytest.skip("the frozen package is not installed: no Python default to compare")
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    assert EmbeddingConfig().model_name == _default_embedding_model()
 
 
 def _guide_pages() -> list[Path]:
