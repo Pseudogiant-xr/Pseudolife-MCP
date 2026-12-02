@@ -1403,7 +1403,7 @@
    "s": "GitHub Actions test suite",
    "p": ".github/workflows/ci.yml",
    "d": [
-    "The test job uses pgvector on PostgreSQL 18 and installs the test tooling only (rust/ci/requirements-tests.txt); the few tests that still need the frozen package run in its package-bound step. Scope selects the applicable lanes.",
+    "The test job uses pgvector on PostgreSQL 18 and installs the test tooling only (rust/ci/requirements-tests.txt). Scope selects the applicable lanes.",
     "Separate from evals/ — those never run in CI",
     "Also test-lite-windows / test-lite-macos (Windows and macOS lanes over the live test files) and frontend (type check, vitest, committed-build diff)"
    ]

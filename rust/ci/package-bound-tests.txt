@@ -1,9 +1,0 @@
-# Tests that still need the frozen Python package (pseudolife_memory) or its
-# dependencies (torch), until the package's deletion pull request removes or
-# ports them. One pytest node id or file per line, read by
-# rust/ci/package_bound.py: ops/ci_tests.sh and the docs lane leave them out
-# of the tooling-only runs, and the test job's "Package-bound tests until the
-# package is deleted" step runs exactly these against an editable install of
-# the package. A lane that names a listed file deselects its listed tests;
-# tests/test_ci_package_bound.py checks every entry and every lane.
-#

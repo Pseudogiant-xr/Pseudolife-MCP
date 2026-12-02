@@ -749,19 +749,8 @@ def test_a_run_reopens_a_lock_file_removed_while_it_waited(tmp_path, which):
 
 # ── the default full run's xdist workers ──────────────────────────────────
 
-def _leave_out() -> list[str]:
-    """The arguments a full-suite run adds to leave the package-bound tests
-    out, from the list as rust/ci/package_bound.py reads it."""
-    from rust.ci import package_bound
-
-    return package_bound.leave_out(
-        package_bound._lines(package_bound.LIST.read_text(encoding="utf-8")))
-
-
-def _pytest_argv(tmp_path: Path, *args: str, raw: bool = False, **env: str | None):
-    """Run the launcher with pytest's stand-in recording the argv it got;
-    unless ``raw``, without the package-bound leave-out a full run ends with
-    (test_a_full_run_leaves_the_package_bound_tests_out pins it)."""
+def _pytest_argv(tmp_path: Path, *args: str, **env: str | None):
+    """Run the launcher with pytest's stand-in recording the argv it got."""
     venv_bin = tmp_path / "venv" / "bin"
     stubs = tmp_path / "stubs"
     venv_bin.mkdir(parents=True)
@@ -784,27 +773,10 @@ def _pytest_argv(tmp_path: Path, *args: str, raw: bool = False, **env: str | Non
                           text=True, timeout=120, env=hermetic_env(**base))
     argv = (record.read_text(encoding="utf-8").splitlines()
             if record.exists() else None)
-    tail = _leave_out()
-    if argv is not None and not raw and tail and argv[-len(tail):] == tail:
-        argv = argv[:-len(tail)]
     return proc, argv
 
 
 _FULL = ["-m", "pytest", "tests/", "-q", "-rs"]
-
-
-@_LINUX_ONLY
-def test_a_full_run_leaves_the_package_bound_tests_out(tmp_path):
-    # The run's environment holds the test tooling only, as CI's Linux test
-    # lane does, and leaves out the same list (Codex review of #2127).
-    tail = _leave_out()
-    proc, argv = _pytest_argv(tmp_path, PSEUDOLIFE_SUITE_WORKERS="3", raw=True)
-    assert proc.returncode == 0, proc.stderr
-    assert argv == [*_FULL, "-n", "3", "--dist", "loadfile", "--durations=30", *tail]
-    # Chosen arguments go to pytest unchanged.
-    proc, argv = _pytest_argv(tmp_path / "2", "tests/test_suite_lock.py",
-                              PSEUDOLIFE_SUITE_WORKERS="3", raw=True)
-    assert argv == ["-m", "pytest", "tests/test_suite_lock.py"]
 
 
 @_LINUX_ONLY

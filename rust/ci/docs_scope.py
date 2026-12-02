@@ -321,19 +321,7 @@ def main() -> None:
             # The guards job's one-commit checkout lacks the census's pinned
             # frozen sources; fetch that one commit for its readers.
             fetch_frozen_sources(ROOT)
-        # The guards job installs the test tooling only: the tests that still
-        # need the frozen package (rust/ci/package-bound-tests.txt) run in
-        # the test job's package-bound step, never here. A listed file is
-        # dropped from the selection (--ignore never drops a named file).
-        # Imported here, not at module level: ops/integrate.py imports this
-        # module from a copy holding only its DOCS_SCOPE_FILES.
-        from .package_bound import entries as package_bound_entries
-
-        listed = package_bound_entries()
-        files = {entry for entry in listed if "::" not in entry}
-        tests = [test for test in tests if test.partition("::")[0] not in files]
-        deselect = [argument for entry in listed if "::" in entry for argument in ("--deselect", entry)]
-        raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *deselect, *tests], cwd=ROOT))
+        raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *tests], cwd=ROOT))
     decision, tests = docs_selection(os.environ)
     if args.workflow == "ci":
         result = f"decision={decision}\ndocs_tests={json.dumps(tests)}\n"

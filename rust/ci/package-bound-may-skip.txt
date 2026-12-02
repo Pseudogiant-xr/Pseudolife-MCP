@@ -1,6 +1,0 @@
-# Package-bound cases that skip on a clean checkout because the data they
-# read is gitignored (evals/data). The package-bound step's skip check
-# (rust/ci/package_bound.py no-skips) lets exactly these node ids skip, with
-# their parameters; any other skip in that step fails it.
-# tests/test_ci_package_bound.py checks each one is a listed test that
-# calls pytest.skip.

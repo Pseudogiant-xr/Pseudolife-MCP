@@ -4,8 +4,7 @@
 #   * test            — full suite vs the production-parity PG 18 service
 #                       container (pgvector image, same as the Docker tier
 #                       since the 2026-08-14 16→18 bump) on the test tooling
-#                       alone; the few tests that still need the frozen
-#                       package run in its package-bound step;
+#                       alone;
 #   * test-lite-windows — the product paths that differ on Windows (embedded
 #                       provider, shim daemon spawn, credential ACLs, the
 #                       msvcrt locks) on a real Windows runner, with no
@@ -291,8 +290,7 @@ jobs:
           cache: pip
           cache-dependency-path: rust/ci/requirements-tests.txt
 
-      # The test tooling only, never the frozen package or torch: the few
-      # tests that still need them run in the test job's package-bound step.
+      # The test tooling only (rust/ci/requirements-tests.txt).
       - name: Install the test tooling
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: |
@@ -353,7 +351,7 @@ jobs:
           tests/test_runner_cleanup.py tests/test_rust_release_image.py
           tests/test_installer_engine_native.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
-          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_ci_package_bound.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
+          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
           tests/test_scheduled_task_lock.py tests/test_fixture_guards_package_absent.py
           tests/test_suite_lock.py tests/test_ci_windows_lanes.py tests/test_codex_hooks.py
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
@@ -367,8 +365,8 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
     runs-on: ubuntu-latest
     # ops/ci_tests.sh bounds pytest at 50 min (its comment names the
-    # 2026-11-24/25 measurements); the installs, the native build, the
-    # package-bound step and the kill grace fit in the rest.
+    # 2026-11-24/25 measurements); the installs, the native build and
+    # the kill grace fit in the rest.
     timeout-minutes: 65
 
     services:
@@ -484,44 +482,11 @@ jobs:
         # pinned by tests/test_pg_run_isolation.py). OMP_NUM_THREADS=2
         # stops 2 workers x numpy's threads oversubscribing the 4-vCPU
         # runner. Verified locally 2026-08-28: full suite green at -n 2
-        # and -n 4. ops/ci_tests.sh leaves out the package-bound tests.
+        # and -n 4.
         env:
           OMP_NUM_THREADS: "2"
           PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
         run: bash ops/ci_tests.sh
-
-      # Until the frozen package's deletion pull request removes or ports
-      # them, the tests in rust/ci/package-bound-tests.txt still import the
-      # package or torch. They run here, against an editable install in a
-      # venv of their own, so the suite above keeps proving that the test
-      # tooling alone suffices. None of them loads an embedding model. Its
-      # venv comes first on PATH, as the job's own interpreter did when it
-      # held the package: some of these run `python` by name. A listed test
-      # that is missing, cannot import the package, or skips fails the step,
-      # except the cases rust/ci/package-bound-may-skip.txt names, which need
-      # data the checkout does not carry. It runs after a red suite too, so
-      # one run shows both.
-      # Its bound keeps the diagnostics upload inside the job's 65 minutes
-      # after a suite that ran to its own bound: the whole install it repeats
-      # (CPU torch and the package) took 64 s in run 46849645584. A hung test
-      # dumps its stacks at 4 minutes, inside that bound, as the suite's do.
-      - name: Package-bound tests until the package is deleted
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        env:
-          OMP_NUM_THREADS: "2"
-          PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
-        run: |
-          python -m venv "$RUNNER_TEMP/package-venv"
-          venv="$RUNNER_TEMP/package-venv/bin/python"
-          export PATH="$RUNNER_TEMP/package-venv/bin:$PATH"
-          "$venv" -m pip install -U pip
-          "$venv" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
-          "$venv" -m pip install -e ".[dev]" -r rust/ci/requirements-tests.txt
-          selection=$(python rust/ci/package_bound.py run)
-          mapfile -t tests <<< "$selection"
-          "$venv" -m pytest -q -ra -o faulthandler_timeout=240 --junitxml=ci-results/package-bound.xml "${tests[@]}"
-          python rust/ci/package_bound.py no-skips ci-results/package-bound.xml
 
       - name: Upload test diagnostics
         if: always()
@@ -565,7 +530,7 @@ jobs:
             rust/ci/requirements-postgres.txt
 
       # The test tooling and the embedded PostgreSQL's wheel, never the
-      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      # deleted frozen package or torch.
       - name: Install the test tooling
         run: |
           python -m pip install -U pip
@@ -827,7 +792,7 @@ jobs:
             rust/ci/requirements-postgres.txt
 
       # The test tooling and the embedded PostgreSQL's wheel, never the
-      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      # deleted frozen package or torch.
       - name: Install the test tooling
         run: |
           python -m pip install -U pip
@@ -950,7 +915,7 @@ jobs:
             rust/ci/requirements-postgres.txt
 
       # The test tooling and the embedded PostgreSQL's wheel, never the
-      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      # deleted frozen package or torch.
       - name: Install the test tooling
         run: |
           python -m pip install -U pip

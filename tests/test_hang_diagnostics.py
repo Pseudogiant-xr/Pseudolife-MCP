@@ -50,9 +50,6 @@ def test_a_hung_test_dumps_its_stack_before_ci_cancels_the_job():
 # (2 December 2026), which still installed CPU torch and the package and
 # warmed the embedders (0.4 min); about 40% over that.
 _CI_SETUP_ALLOWANCE_S = 300
-# What runs after the suite before the diagnostics upload: the test job's
-# step for the tests that still need the frozen package, bounded on its own.
-PACKAGE_STEP = "Package-bound tests until the package is deleted"
 
 
 def _ci_bounds() -> tuple[int, int]:
@@ -77,14 +74,7 @@ def test_ci_ends_a_hung_run_inside_the_step_after_the_dump():
         workflow)]
     assert jobs, "no ci.yml job runs ops/ci_tests.sh"
     assert _faulthandler_timeout() < bound
-    steps = [step for job in yaml.safe_load(workflow)["jobs"].values()
-             for step in job.get("steps", []) if step.get("name") == PACKAGE_STEP]
-    assert len(steps) == 1 and "timeout-minutes" in steps[0], f"{PACKAGE_STEP!r} needs its own bound"
-    after = int(steps[0]["timeout-minutes"]) * 60
-    # Its tests dump their stacks inside its own, shorter bound.
-    dump = re.search(r"-o faulthandler_timeout=(\d+)", steps[0]["run"])
-    assert dump and int(dump.group(1)) < after
-    assert _CI_SETUP_ALLOWANCE_S + bound + grace + after <= min(jobs)
+    assert _CI_SETUP_ALLOWANCE_S + bound + grace <= min(jobs)
 
 
 # The slowest legitimate pytest run in the `test` job, 2 xdist workers on a

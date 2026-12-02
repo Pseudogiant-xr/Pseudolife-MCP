@@ -19,7 +19,6 @@ live test_ci_budget_integration.py
 live test_ci_failure_lines.py
 live test_ci_merge_queue.py
 live test_ci_native_client.py
-live test_ci_package_bound.py
 live test_ci_push_passed.py
 live test_ci_windows_lanes.py
 live test_claude_md_citations.py

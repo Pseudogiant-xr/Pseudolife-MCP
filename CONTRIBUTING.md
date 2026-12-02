@@ -102,10 +102,7 @@ The documented invocation:
 python -m pytest -q -n 2 --dist loadfile
 ```
 
-The suite loads no embedding model. Without the frozen package installed,
-leave out the tests in `rust/ci/package-bound-tests.txt` the way CI's
-`test` lane does: add the arguments `python rust/ci/package_bound.py
-leave-out` prints. CI runs those tests in a step of their own.
+The suite loads no embedding model and needs only the test tooling.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse
@@ -174,7 +171,7 @@ permanent since 2026-10-19.
 CI's full-suite lane runs this exact invocation
 (`-n 2 --dist loadfile` shards whole files across two workers so
 module-scoped fixtures keep their semantics): the `test` lane, on the test
-tooling alone, with the package-bound tests in a step of their own. A new
+tooling alone. A new
 test file adds its line to `tests/suite_classes.txt`. Two more
 lanes run narrower fixed file lists: `test-lite-windows` for the product
 paths that differ on Windows, and `test-lite-macos` for the plugin hooks
