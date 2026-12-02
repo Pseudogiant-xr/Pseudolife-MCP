@@ -208,5 +208,35 @@
         "estimate": "The guards job's checkout plus a standard-library script: checkout about 10 s and the script under 5 s on ubuntu-latest (guards job, run 43463055555); 0.5 min covers runner start."
       }
     }
+  },
+  "codeql.yml": {
+    "limits": {
+      "jobs": 4,
+      "runner_minutes": 23,
+      "longest_job_minutes": 16,
+      "critical_path_minutes": 16,
+      "why": "2026-12-02 (W162, CodeQL moves from default setup to this workflow): the four analyses default setup already ran on every pull request push, now only on batches, master pushes and weekly; limits about 40% over the estimates (16.0 runner-minutes, rust 10.5 the longest and the whole critical path, no needs) until a hosted run measures them"
+    },
+    "pip_no_compile": false,
+    "needs_without_data": {},
+    "measured_on": [],
+    "jobs": {
+      "Analyze (actions)": {
+        "minutes": 0.8,
+        "estimate": "Default setup's identical Analyze (actions) job, median of 8 runs on 1-2 December 2026 (runs 46855324038, 46849652176, 46834484868, 46815159530, 46811104173, 46801751871, 46797551405, 46702122890): 0.8 min, range 0.6-0.9."
+      },
+      "Analyze (javascript-typescript)": {
+        "minutes": 1.1,
+        "estimate": "Default setup's identical Analyze (javascript-typescript) job, median of 8 runs on 1-2 December 2026 (runs 46855324038, 46849652176, 46834484868, 46815159530, 46811104173, 46801751871, 46797551405, 46702122890): 1.1 min, range 0.9-1.1."
+      },
+      "Analyze (python)": {
+        "minutes": 3.6,
+        "estimate": "Default setup's Analyze (python) job, median of 8 runs on 1-2 December 2026 (runs 46855324038, 46849652176, 46834484868, 46815159530, 46811104173, 46801751871, 46797551405, 46702122890): 3.6 min, range 2.5-3.8; this workflow also leaves out pseudolife_memory/, so it should be shorter."
+      },
+      "Analyze (rust)": {
+        "minutes": 10.5,
+        "estimate": "Default setup's identical Analyze (rust) job (build-mode none), median of 8 runs on 1-2 December 2026 (runs 46855324038, 46849652176, 46834484868, 46815159530, 46811104173, 46801751871, 46797551405, 46702122890): 10.5 min, range 8.3-11.6."
+      }
+    }
   }
 }

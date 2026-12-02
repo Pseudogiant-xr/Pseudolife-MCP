@@ -83,7 +83,7 @@ restricts bootstrap capabilities; the running daemon has no effective or
 permitted capabilities.
 
 An explicit Docker `--user` override skips ownership migration (the Rust
-shadow and mirror run that way); that account must already have access to
+mirror runs that way); that account must already have access to
 its data and a writable home. Container metadata still names root for the
 bootstrap, and `docker exec` uses that configured user unless passed
 `--user`: inspect the running daemon's UID to check its runtime identity.

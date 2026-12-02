@@ -19,14 +19,14 @@
     "docs/dev/native-client-updates.md": "dc0847090e9696348569d1f0a9c063f34f57c2c61f9b4a97600db76367c1e21e",
     "docs/dev/native-runtimes.md": "88c3574126419aae520665d627bd51050fa2973f05a2768ef49d399fd665cc19",
     "docs/dev/python-retirement.md": "020a7b0d9d90a2b6b7ac0af0bc3b94e8b8a1d82397c8fdf7e744eac4538b893b",
-    "docs/dev/release-assets.md": "aca0bb9bcbaaa096b89a70679946f743d458a97fa848fbdf03a897ea1e8189fe",
-    "docs/dev/run-rust-beside-python.md": "3f8a200436f77b2cacc38cb2e51732e7c9116e348ae2625294d6b3fc3a1c9663",
+    "docs/dev/release-assets.md": "0003267c701b63f792c1580746103d7bcc0392a09750639f2e4d47993c6dd4dd",
+    "docs/dev/run-rust-beside-python.md": "ff1fc16c4afe5b5e0c8305f2d298b5e45b501200f2daf261a78c5c83a5d92bba",
     "docs/dev/worktree-retention.md": "21ba0e48574bb6be98d456c9725a6d3746a99891d667cef8d8ed76c984819f8e",
     "docs/evidence/rust-stream-c-episode-20261009.json": "6dda143104a5b745eb322041190496caa9af3b61a219620c41633f6477d15079",
     "docs/guide/agent-isolation.md": "a24bb58771ebb0c3aec4ff5c61f48fb723230375b5a7160a1b9d946b4b95c89e",
     "docs/guide/benchmarks.md": "2274b01c9c5a3af35a5d2ea8fd89c4dbaa18b5f8c0a5485393561c5615aa5530",
     "docs/guide/comparison.md": "f175db416ebb7b2a9f57d11f911244437dc9d67ccabed5fbcba70eb9deb71663",
-    "docs/guide/configuration.md": "c65fd8c2901bcb53360f9c983fae2b846abb5bf20a5da49e3cb31a5f09ee186d",
+    "docs/guide/configuration.md": "fbe6e2d19c8879ecc075954aaddaf75e165a0026cb9b8df86dffaa1ef2747c90",
     "docs/guide/coordination-recovery.md": "b34000b5e445085e1a725d79d3e618587688ce24cedbc300430b50fd88a65707",
     "docs/guide/dreaming.md": "7dcbc022e471f81f7a0c88f3ac1dac180bf8b87c8fb828ebb0e27e0beaa633b6",
     "docs/guide/episodes.md": "63c3c7b155099d78a4e31b1737598a45e28a837632ebcb117041ee89922d5b37",
@@ -253,7 +253,7 @@
     "ops/docker-compose.rust-daemon.yml": "cf89652f998e67dfc1d8d9d0e3fabb8599145103369fc5f8f0fd64fc11b1fc68",
     "ops/docker-compose.rust-ghcr.yml": "67e65fb5aa2b79c912f9a71e3f4121cccae9cee3dbed15fbe770e3ea98b449e7",
     "ops/docker-compose.rust-mirror.yml": "0d3fe539a44bf78a6ed60b66d5e54b11eee1d4c9d7edc027f249391516841924",
-    "ops/docker-compose.rust-shadow.yml": "12d0a25a74101100cf7280cc6a2a94a22a1fe1a337f0aa5a59bcd860f6bb7917",
+    "ops/docker-compose.rust-shadow.yml": "d64328f58e81f65190d1e04ad5858ccd5af4d65a1629d68d4e6f5783c444d02f",
     "ops/docker-compose.rust.yml": "29b3590c58a8cd7a13a581d0e0488e48b2f934ad10844b4bf7b0b2eed4670ce0",
     "ops/docker-compose.stack-extractor.yml": "2af67c750ef93efe2528d7936ff2a8e5d3bd97c6d27721f41467ad79a1126091",
     "ops/docker-compose.stack.yml": "0f3a28002714832d4f924a7c1ed972f6d4040830a433b0185b6b1fc79cbdd2c2",
@@ -599,16 +599,15 @@
     "rust/shim/src/cli/update/clients/tests.rs": "c320a3c9a91f0a47e6e4befd55ae849b5a8310e189dd428f960a1dd960f088db",
     "rust/shim/src/cli/update/disk.rs": "f2a49f6a8571441504a42b9eddbb22836f00e0d6753b290975c4969b771eeaef",
     "rust/shim/src/cli/update/documents.rs": "51d9cdf23723d79b94685573c2e6617cd33d9efcca26e58a0ae51f8bda406a78",
-    "rust/shim/src/cli/update/engine.rs": "fa5820af3df3023a1bdf830c6be7eaa91a35f45a965b0bacf583af6017b202fe",
-    "rust/shim/src/cli/update/full_handoff.rs": "68a42833bd7a2cf68d7c0db5497afcf111a9ff9e780d7dcc9fa23fdbf339c22e",
-    "rust/shim/src/cli/update/mod.rs": "866c9b977f775106c634625b166dec995276a7fcfab2ef52d464a05acbaa83e2",
-    "rust/shim/src/cli/update/options.rs": "af69960f4de1a7c5cdb41b89bbd2fdc10da0dde692fb53ff324bda73471682b5",
+    "rust/shim/src/cli/update/engine.rs": "b58939005ab278ee638ae1f0748906494129ea8280d9837fefae16992f2e50ab",
+    "rust/shim/src/cli/update/full_handoff.rs": "fc7ebf66da48ff3cbdb0027904fcadf8fe0b85c4fd3d0b63ebfb870fd100c18f",
+    "rust/shim/src/cli/update/mod.rs": "fbe51f3ac779f42ab9f9488c6a0967ebc0ac500902c2f53205dc83904e3cfece",
+    "rust/shim/src/cli/update/options.rs": "44ddffe7a2231d3f5b8f54a8b987a6b773dbb9e5dd5e0ccf08f14062e54d4c9e",
     "rust/shim/src/cli/update/ownership.rs": "73af60f0184fe573688ff11ef9ac9947447b990152d1b775fcbc724057ac904a",
-    "rust/shim/src/cli/update/release.rs": "8dd59862d57b1a69f42b4d3fd2185532fe88fbec6a87b9e4b0c82e0bc33096a6",
-    "rust/shim/src/cli/update/seams.rs": "c844713ee0dd744e39e383a69dfd4e244dfe31a28e51a11b05c1db87928cef08",
-    "rust/shim/src/cli/update/shadow.rs": "217191876875366be6f0fca499725b6fbed85db816a069b4d8903ab44339991d",
-    "rust/shim/src/cli/update/signals.rs": "ca5386c2c76d177c6e2931712f425db4f270bcdc4673d4f6bc1143360904dd26",
-    "rust/shim/src/cli/update/tests.rs": "866e5af7ff66b301bf6b8b70c1e10a41ad55bd022a4e4f76a996f79f02502418",
+    "rust/shim/src/cli/update/release.rs": "699dae4afefbd32888c8017ddcb3cd415b2c609059a22d74ad19394f610b1f10",
+    "rust/shim/src/cli/update/seams.rs": "82a80ff099d16e8cac64e392fccfc6c7130fca483a90556361883755a1be7642",
+    "rust/shim/src/cli/update/signals.rs": "d7a55a0cf4e3dd589df0f9dfa469a2b764cdd90d9289a2343f6e807c705e784f",
+    "rust/shim/src/cli/update/tests.rs": "1ca2f8be00f0a653b84c6bbae12b49af837e604572ded6b92706ccb5dca6e0d6",
     "rust/shim/src/cli/update/tunnel_guard.rs": "89d1ca0ac6fce4fefd808c6fca7a33e223f4c8898afe9147f5335618d546e1be",
     "rust/shim/src/cli/update/unattended.rs": "dacf41aa8a61d703a5276934834a1f61361b168fb4934ebf325554f3dc45c58d",
     "rust/shim/src/cli/update/unattended/reschedule.rs": "fb2b3d8021a00181f48c3c37dd9ff08860d3624fa2853be858d8c83e7a2f8cf9",
@@ -3055,6 +3054,17 @@
             "channel": "argv",
             "complete": false,
             "expression": "reports codex_hooks = current.\"",
+            "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/dev/run-rust-beside-python.md:69",
+          "shape": {
+            "argv_source": "doctor",
+            "channel": "argv",
+            "complete": true,
             "omitted_optional": null,
             "parameters": {}
           }
@@ -10229,7 +10239,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/options.rs:220",
+          "location": "rust/shim/src/cli/update/options.rs:219",
           "shape": {
             "argv_source": "update keeps or moves this host to the Rust daemon. Drop --engine python. Nothing was changed\",",
             "channel": "argv",
@@ -10246,7 +10256,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/options.rs:230",
+          "location": "rust/shim/src/cli/update/options.rs:224",
           "shape": {
             "argv_source": "update --engine <engine> yourself to choose an engine\",",
             "channel": "argv",
@@ -10263,7 +10273,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/options.rs:253",
+          "location": "rust/shim/src/cli/update/options.rs:247",
           "shape": {
             "argv_source": "update --clients-only)\"",
             "channel": "argv",
@@ -10271,6 +10281,23 @@
             "expression": "--clients-only)\"",
             "omitted_optional": null,
             "parameters": {}
+          }
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "rust/shim/src/cli/update/options.rs:8",
+          "shape": {
+            "argv_source": "update with neither --shadow nor --engine\";",
+            "channel": "argv",
+            "complete": false,
+            "expression": "with neither --shadow nor --engine\";",
+            "omitted_optional": null,
+            "parameters": {
+              "--shadow": {
+                "expression": "nor"
+              }
+            }
           }
         },
         {
@@ -10289,7 +10316,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1998",
+          "location": "rust/shim/src/cli/update/tests.rs:1893",
           "shape": {
             "argv_source": "update without it. Nothing was changed.\";",
             "channel": "argv",
@@ -10629,7 +10656,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/release-assets.md:211",
+          "location": "docs/dev/release-assets.md:213",
           "shape": {
             "argv_source": "update --engine rust",
             "channel": "argv",
@@ -10644,19 +10671,13 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/run-rust-beside-python.md:106",
+          "location": "docs/dev/run-rust-beside-python.md:3",
           "shape": {
-            "argv_source": "update --engine python --shadow --checkout .",
+            "argv_source": "update --shadow",
             "channel": "argv",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
-              "--checkout": {
-                "expression": "."
-              },
-              "--engine": {
-                "expression": "python"
-              },
               "--shadow": {
                 "expression": "value not established"
               }
@@ -10665,65 +10686,13 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/run-rust-beside-python.md:108",
+          "location": "docs/dev/run-rust-beside-python.md:8",
           "shape": {
-            "argv_source": "update --engine rust --shadow --checkout .",
+            "argv_source": "update",
             "channel": "argv",
             "complete": true,
             "omitted_optional": null,
-            "parameters": {
-              "--checkout": {
-                "expression": "."
-              },
-              "--engine": {
-                "expression": "rust"
-              },
-              "--shadow": {
-                "expression": "value not established"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/dev/run-rust-beside-python.md:184",
-          "shape": {
-            "argv_source": "update --engine python --shadow --checkout .",
-            "channel": "argv",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "--checkout": {
-                "expression": "."
-              },
-              "--engine": {
-                "expression": "python"
-              },
-              "--shadow": {
-                "expression": "value not established"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/dev/run-rust-beside-python.md:62",
-          "shape": {
-            "argv_source": "update --engine rust --shadow --checkout .",
-            "channel": "argv",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "--checkout": {
-                "expression": "."
-              },
-              "--engine": {
-                "expression": "rust"
-              },
-              "--shadow": {
-                "expression": "value not established"
-              }
-            }
+            "parameters": {}
           }
         },
         {
@@ -11767,7 +11736,7 @@
       "producers": [
         {
           "evidence": "documented",
-          "location": "docs/dev/release-assets.md:185",
+          "location": "docs/dev/release-assets.md:187",
           "shape": {
             "argv_source": "version",
             "channel": "argv",
@@ -25163,7 +25132,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/release-assets.md:160",
+          "location": "docs/dev/release-assets.md:162",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25482,7 +25451,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/release-assets.md:160",
+          "location": "docs/dev/release-assets.md:162",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -29939,7 +29908,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:10",
+          "location": "ops/docker-compose.rust-shadow.yml:12",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30014,7 +29983,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:9",
+          "location": "ops/docker-compose.rust-shadow.yml:11",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30142,7 +30111,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:11",
+          "location": "ops/docker-compose.rust-shadow.yml:13",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32988,7 +32957,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:22",
+          "location": "ops/docker-compose.rust-shadow.yml:24",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33001,7 +32970,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:23",
+          "location": "ops/docker-compose.rust-shadow.yml:25",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36728,7 +36697,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1641",
+          "location": "rust/shim/src/cli/update/tests.rs:1639",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39047,7 +39016,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/options.rs:75",
+          "location": "rust/shim/src/cli/update/options.rs:79",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39943,11 +39912,11 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:29",
+          "location": "ops/docker-compose.rust-shadow.yml:31",
           "shape": {
             "channel": "environment",
             "complete": false,
-            "expression": "postgresql://pseudolife_shadow:${PSEUDOLIFE_SHADOW_DB_PASSWORD:?Run update --engine rust --shadow}@pseudolife-pg:5432/${PSEUDOLIFE_SHADOW_DB_NAME:-pseudolife_memory}",
+            "expression": "postgresql://pseudolife_shadow:${PSEUDOLIFE_SHADOW_DB_PASSWORD:?shadow mode is retired; see docs/dev/run-rust-beside-python.md}@pseudolife-pg:5432/${PSEUDOLIFE_SHADOW_DB_NAME:-pseudolife_memory}",
             "omitted_optional": null,
             "parameters": {}
           },
@@ -41217,32 +41186,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/shadow.rs:310",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/shadow.rs:315",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli_help.txt:10",
           "shape": {
             "channel": "environment",
@@ -41386,7 +41329,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1417",
+          "location": "rust/shim/src/cli/update/tests.rs:1415",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41401,7 +41344,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1421",
+          "location": "rust/shim/src/cli/update/tests.rs:1419",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41416,7 +41359,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1448",
+          "location": "rust/shim/src/cli/update/tests.rs:1446",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41431,7 +41374,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1452",
+          "location": "rust/shim/src/cli/update/tests.rs:1450",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41446,7 +41389,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1482",
+          "location": "rust/shim/src/cli/update/tests.rs:1480",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41461,7 +41404,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1486",
+          "location": "rust/shim/src/cli/update/tests.rs:1484",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41476,7 +41419,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1496",
+          "location": "rust/shim/src/cli/update/tests.rs:1494",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41491,7 +41434,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1501",
+          "location": "rust/shim/src/cli/update/tests.rs:1499",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41506,7 +41449,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1515",
+          "location": "rust/shim/src/cli/update/tests.rs:1513",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41521,7 +41464,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1519",
+          "location": "rust/shim/src/cli/update/tests.rs:1517",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41536,7 +41479,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1535",
+          "location": "rust/shim/src/cli/update/tests.rs:1533",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41551,7 +41494,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1539",
+          "location": "rust/shim/src/cli/update/tests.rs:1537",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41566,7 +41509,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1562",
+          "location": "rust/shim/src/cli/update/tests.rs:1560",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41581,7 +41524,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1565",
+          "location": "rust/shim/src/cli/update/tests.rs:1563",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41596,7 +41539,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1591",
+          "location": "rust/shim/src/cli/update/tests.rs:1589",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41611,7 +41554,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1594",
+          "location": "rust/shim/src/cli/update/tests.rs:1592",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41830,7 +41773,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:32",
+          "location": "ops/docker-compose.rust-shadow.yml:34",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42307,7 +42250,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:30",
+          "location": "ops/docker-compose.rust-shadow.yml:32",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43708,7 +43651,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:31",
+          "location": "ops/docker-compose.rust-shadow.yml:33",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44428,7 +44371,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:43",
+          "location": "ops/docker-compose.rust-shadow.yml:45",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44590,19 +44533,6 @@
       "name": "PSEUDOLIFE_MCP_TOKEN",
       "optional_parameters": null,
       "producers": [
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/dev/run-rust-beside-python.md:159",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
         {
           "dynamic": "unresolved",
           "evidence": "documented",
@@ -45427,7 +45357,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:35",
+          "location": "ops/docker-compose.rust-shadow.yml:37",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46844,20 +46774,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/shadow.rs:325",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1634",
+          "location": "rust/shim/src/cli/update/tests.rs:1632",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47625,7 +47542,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:36",
+          "location": "ops/docker-compose.rust-shadow.yml:38",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48223,19 +48140,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/shadow.rs:325",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli/update/unattended/schedule.rs:684",
           "shape": {
             "channel": "environment",
@@ -48274,7 +48178,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/tests.rs:1411",
+          "location": "rust/shim/src/cli/update/tests.rs:1409",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50989,7 +50893,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:42",
+          "location": "ops/docker-compose.rust-shadow.yml:44",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51386,7 +51290,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:34",
+          "location": "ops/docker-compose.rust-shadow.yml:36",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51780,7 +51684,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/release-assets.md:161",
+          "location": "docs/dev/release-assets.md:163",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55558,7 +55462,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust-shadow.yml:41",
+          "location": "ops/docker-compose.rust-shadow.yml:43",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -57385,19 +57289,6 @@
                 "literal": ""
               }
             }
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "unverified",
-          "location": "docs/dev/run-rust-beside-python.md:154",
-          "method": null,
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "Request helper, URL suffix or body requires resolution at this location.",
-            "omitted_optional": null,
-            "parameters": {}
           }
         },
         {
@@ -73285,7 +73176,35 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/run-rust-beside-python.md:54",
+      "location": "docs/dev/run-rust-beside-python.md:36",
+      "name": "PSEUDOLIFE_SHADOW_DB_PASSWORD",
+      "shape": {
+        "channel": "environment",
+        "complete": false,
+        "expression": "reference",
+        "parameters": {}
+      },
+      "usage": "reference"
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "documented",
+      "kind": "environment",
+      "location": "docs/dev/run-rust-beside-python.md:46",
+      "name": "PSEUDOLIFE_SHADOW_DB_PASSWORD",
+      "shape": {
+        "channel": "environment",
+        "complete": false,
+        "expression": "reference",
+        "parameters": {}
+      },
+      "usage": "reference"
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "documented",
+      "kind": "environment",
+      "location": "docs/dev/run-rust-beside-python.md:47",
       "name": "PSEUDOLIFE_SHADOW_PORT",
       "shape": {
         "channel": "environment",
@@ -78237,7 +78156,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:19",
+      "location": "ops/docker-compose.rust-shadow.yml:21",
       "name": "PSEUDOLIFE_SHADOW_CONFIGURATION",
       "shape": {
         "channel": "environment",
@@ -78251,7 +78170,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:28",
+      "location": "ops/docker-compose.rust-shadow.yml:30",
       "name": "PSEUDOLIFE_READ_ONLY",
       "shape": {
         "channel": "environment",
@@ -78265,7 +78184,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:29",
+      "location": "ops/docker-compose.rust-shadow.yml:31",
       "name": "PSEUDOLIFE_SHADOW_DB_NAME",
       "shape": {
         "channel": "environment",
@@ -78279,12 +78198,12 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:29",
+      "location": "ops/docker-compose.rust-shadow.yml:31",
       "name": "PSEUDOLIFE_SHADOW_DB_PASSWORD",
       "shape": {
         "channel": "environment",
         "complete": false,
-        "expression": "?Run update --engine rust --shadow}@pseudolife-pg:5432/${PSEUDOLIFE_SHADOW_DB_NAME:-pseudolife_memory}",
+        "expression": "?shadow mode is retired; see docs/dev/run-rust-beside-python.md}@pseudolife-pg:5432/${PSEUDOLIFE_SHADOW_DB_NAME:-pseudolife_memory}",
         "parameters": {}
       },
       "usage": "assignment-candidate"
@@ -78293,7 +78212,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:33",
+      "location": "ops/docker-compose.rust-shadow.yml:35",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -78307,12 +78226,12 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:4",
-      "name": "PSEUDOLIFE_RUST_IMAGE",
+      "location": "ops/docker-compose.rust-shadow.yml:47",
+      "name": "PSEUDOLIFE_SHADOW_PORT",
       "shape": {
         "channel": "environment",
         "complete": false,
-        "expression": "-pseudolife-daemon-rust:checkout}",
+        "expression": "-8766}:8765\"",
         "parameters": {}
       },
       "usage": "assignment-candidate"
@@ -78321,12 +78240,12 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust-shadow.yml:45",
-      "name": "PSEUDOLIFE_SHADOW_PORT",
+      "location": "ops/docker-compose.rust-shadow.yml:6",
+      "name": "PSEUDOLIFE_RUST_IMAGE",
       "shape": {
         "channel": "environment",
         "complete": false,
-        "expression": "-8766}:8765\"",
+        "expression": "-pseudolife-daemon-rust:checkout}",
         "parameters": {}
       },
       "usage": "assignment-candidate"
@@ -81051,118 +80970,6 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:229",
-      "name": "PSEUDOLIFE_READ_ONLY",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:233",
-      "name": "PSEUDOLIFE_READ_ONLY",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:236",
-      "name": "PSEUDOLIFE_READ_ONLY",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:278",
-      "name": "PSEUDOLIFE_SHADOW_DB_PASSWORD",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:295",
-      "name": "PSEUDOLIFE_SHADOW_DB_NAME",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:324",
-      "name": "PSEUDOLIFE_READ_ONLY",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:405",
-      "name": "PSEUDOLIFE_SHADOW_CONFIGURATION",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:9",
-      "name": "PSEUDOLIFE_SHADOW_DB_PASSWORD",
-      "shape": {
-        "channel": "environment",
-        "complete": false,
-        "expression": "reference",
-        "parameters": {}
-      },
-      "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "environment",
       "location": "rust/shim/src/cli/update/tunnel_guard.rs:41",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
@@ -82269,20 +82076,6 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/update/shadow.rs:828",
-      "method": "GET",
-      "name": "/health",
-      "shape": {
-        "channel": "query",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "route",
       "location": "rust/shim/src/cli/update/unattended/tests.rs:263",
       "method": "POST",
       "name": "/api/coordination/register",
@@ -82463,63 +82256,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/dev/release-assets.md:131",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
-      "location": "docs/dev/run-rust-beside-python.md:185",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
-      "location": "docs/dev/run-rust-beside-python.md:40",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
-      "location": "docs/dev/run-rust-beside-python.md:63",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
-      "location": "docs/dev/run-rust-beside-python.md:64",
+      "location": "docs/dev/release-assets.md:133",
       "method": null,
       "name": "/health",
       "shape": {
@@ -86163,7 +85900,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/cli/update/mod.rs:227",
+      "location": "rust/shim/src/cli/update/mod.rs:226",
       "method": null,
       "name": "/health",
       "shape": {
@@ -86177,7 +85914,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/cli/update/tests.rs:1858",
+      "location": "rust/shim/src/cli/update/tests.rs:1764",
       "method": null,
       "name": "/health",
       "shape": {
@@ -86191,7 +85928,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/cli/update/tests.rs:1861",
+      "location": "rust/shim/src/cli/update/tests.rs:1767",
       "method": null,
       "name": "/health",
       "shape": {
@@ -91111,23 +90848,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/update/shadow.rs:384",
-      "name": "PSEUDOLIFE_SHADOW_PORT",
-      "shape": {
-        "channel": "environment",
-        "complete": true,
-        "parameters": {
-          "value": {
-            "literal": "8766"
-          }
-        }
-      },
-      "usage": "assignment"
-    },
-    {
-      "evidence": "static",
-      "kind": "environment",
-      "location": "rust/shim/src/cli/update/tests.rs:1909",
+      "location": "rust/shim/src/cli/update/tests.rs:1809",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -91143,7 +90864,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/cli/update/tests.rs:1912",
+      "location": "rust/shim/src/cli/update/tests.rs:1812",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -92471,19 +92192,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/release-assets.md:131",
+      "location": "docs/dev/release-assets.md:133",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/release-assets.md:160",
+      "location": "docs/dev/release-assets.md:162",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/release-assets.md:160",
+      "location": "docs/dev/release-assets.md:162",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.check_releases"
     },
@@ -92501,65 +92222,21 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:154",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "route:GET /api/facts"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:159",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:185",
+      "location": "docs/dev/run-rust-beside-python.md:36",
       "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
+      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_PASSWORD"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:185",
-      "reason": "request target supplied dynamically or external"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:40",
+      "location": "docs/dev/run-rust-beside-python.md:46",
       "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
+      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_PASSWORD"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:40",
-      "reason": "request target supplied dynamically or external"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:54",
+      "location": "docs/dev/run-rust-beside-python.md:47",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_PORT"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:63",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:63",
-      "reason": "request target supplied dynamically or external"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:64",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/run-rust-beside-python.md:64",
-      "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
@@ -108066,135 +107743,135 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:10",
+      "location": "ops/docker-compose.rust-shadow.yml:11",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_BUILD_GIT_SHA"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.rust-shadow.yml:12",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BUILD_DIRTY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:11",
+      "location": "ops/docker-compose.rust-shadow.yml:13",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BUILD_TIME"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:19",
+      "location": "ops/docker-compose.rust-shadow.yml:21",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_CONFIGURATION"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:22",
+      "location": "ops/docker-compose.rust-shadow.yml:24",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DAEMON_MEM_LIMIT"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:23",
+      "location": "ops/docker-compose.rust-shadow.yml:25",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DAEMON_MEM_LIMIT"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:28",
+      "location": "ops/docker-compose.rust-shadow.yml:30",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_READ_ONLY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:29",
+      "location": "ops/docker-compose.rust-shadow.yml:31",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:29",
+      "location": "ops/docker-compose.rust-shadow.yml:31",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_NAME"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:29",
+      "location": "ops/docker-compose.rust-shadow.yml:31",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_PASSWORD"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:30",
+      "location": "ops/docker-compose.rust-shadow.yml:32",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_HOST"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:31",
+      "location": "ops/docker-compose.rust-shadow.yml:33",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_PORT"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:32",
+      "location": "ops/docker-compose.rust-shadow.yml:34",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:33",
+      "location": "ops/docker-compose.rust-shadow.yml:35",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_MODELS_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:34",
+      "location": "ops/docker-compose.rust-shadow.yml:36",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TRUST_BIND"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:35",
+      "location": "ops/docker-compose.rust-shadow.yml:37",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:36",
+      "location": "ops/docker-compose.rust-shadow.yml:38",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:4",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_RUST_IMAGE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:41",
+      "location": "ops/docker-compose.rust-shadow.yml:43",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:42",
+      "location": "ops/docker-compose.rust-shadow.yml:44",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:43",
+      "location": "ops/docker-compose.rust-shadow.yml:45",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:45",
+      "location": "ops/docker-compose.rust-shadow.yml:47",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_PORT"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust-shadow.yml:9",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_BUILD_GIT_SHA"
+      "location": "ops/docker-compose.rust-shadow.yml:6",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_RUST_IMAGE"
     },
     {
       "dynamic": "unresolved",
@@ -119511,33 +119188,39 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/mod.rs:227",
+      "location": "rust/shim/src/cli/update/mod.rs:226",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/options.rs:220",
+      "location": "rust/shim/src/cli/update/options.rs:219",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/options.rs:230",
+      "location": "rust/shim/src/cli/update/options.rs:224",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/options.rs:253",
+      "location": "rust/shim/src/cli/update/options.rs:247",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/options.rs:75",
+      "location": "rust/shim/src/cli/update/options.rs:79",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/update/options.rs:8",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
@@ -119601,109 +119284,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:229",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_READ_ONLY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:233",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_READ_ONLY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:236",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_READ_ONLY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:278",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_PASSWORD"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:295",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_NAME"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:310",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:315",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:324",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_READ_ONLY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:325",
+      "location": "rust/shim/src/cli/update/tests.rs:1632",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:325",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:405",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_CONFIGURATION"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:828",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/shadow.rs:9",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SHADOW_DB_PASSWORD"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1634",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1641",
+      "location": "rust/shim/src/cli/update/tests.rs:1639",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1858",
+      "location": "rust/shim/src/cli/update/tests.rs:1764",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1861",
+      "location": "rust/shim/src/cli/update/tests.rs:1767",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/tests.rs:1998",
+      "location": "rust/shim/src/cli/update/tests.rs:1893",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },

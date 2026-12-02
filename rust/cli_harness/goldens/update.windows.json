@@ -19,6 +19,36 @@
    },
    "modes": {}
   },
+  "update-shadow-start-retired": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIG5vIGhvc3QgcnVucyB0aGUgUHl0aG9uIGRhZW1vbiBhbnkgbW9yZSwgYW5kIG5vdGhpbmcgcmVwbGFjZXMgaXQuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIFRvIHJlbW92ZSBhIHNoYWRvdyBjb21wYW5pb24gYW4gZWFybGllciB2ZXJzaW9uIGxlZnQgYmVoaW5kLCBmb2xsb3cgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZDsgdG8gdXBkYXRlIHRoZSBkYWVtb24gaXRzZWxmLCBydW4gcHNldWRvbGlmZS1tY3AgdXBkYXRlIHdpdGggbmVpdGhlciAtLXNoYWRvdyBub3IgLS1lbmdpbmUNCg==",
+   "window": [
+    1796209314.1839628,
+    1796209314.2162356
+   ],
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {}
+  },
+  "update-shadow-removal-retired": {
+   "home": null,
+   "utc_offset": 39600,
+   "exit": 2,
+   "stdout": "",
+   "stderr": "LS1zaGFkb3cgd2FzIHJldGlyZWQgd2l0aCB0aGUgUHl0aG9uIGRhZW1vbjogc2hhZG93IG1vZGUgcmFuIGEgcmVhZC1vbmx5IFJ1c3QgZGFlbW9uIGJlc2lkZSBhIFB5dGhvbiBvbmUsIG5vIGhvc3QgcnVucyB0aGUgUHl0aG9uIGRhZW1vbiBhbnkgbW9yZSwgYW5kIG5vdGhpbmcgcmVwbGFjZXMgaXQuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIFRvIHJlbW92ZSBhIHNoYWRvdyBjb21wYW5pb24gYW4gZWFybGllciB2ZXJzaW9uIGxlZnQgYmVoaW5kLCBmb2xsb3cgZG9jcy9kZXYvcnVuLXJ1c3QtYmVzaWRlLXB5dGhvbi5tZDsgdG8gdXBkYXRlIHRoZSBkYWVtb24gaXRzZWxmLCBydW4gcHNldWRvbGlmZS1tY3AgdXBkYXRlIHdpdGggbmVpdGhlciAtLXNoYWRvdyBub3IgLS1lbmdpbmUNCg==",
+   "window": [
+    1796209314.2240434,
+    1796209314.2584078
+   ],
+   "files": {
+    "cwd": "dir"
+   },
+   "modes": {}
+  },
   "update-check-current": {
    "home": null,
    "utc_offset": 39600,
@@ -74,6 +104,20 @@
     "cwd": "dir"
    },
    "modes": {}
+  }
+ },
+ "recorded_from_candidate": {
+  "update-shadow-removal-retired": {
+   "commit": "a2ae76ca1de7ed758fb76466e97b5d0c2d3f9ddc",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "15d377bbc25cf780f52e849d2115ce079752160751458684b0c7adb1d311555c"
+  },
+  "update-shadow-start-retired": {
+   "commit": "a2ae76ca1de7ed758fb76466e97b5d0c2d3f9ddc",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "15d377bbc25cf780f52e849d2115ce079752160751458684b0c7adb1d311555c"
   }
  }
 }

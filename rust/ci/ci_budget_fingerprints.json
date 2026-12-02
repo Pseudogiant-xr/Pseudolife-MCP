@@ -9,6 +9,9 @@
       "test-lite-macos": "8aede56c27fd69d8",
       "test-lite-windows": "55b924e8e1c77ca9"
     },
+    "codeql.yml": {
+      "analyze": "ba87f44d391bc522"
+    },
     "python-freeze.yml": {
       "python-freeze": "966b18bec375a6a2"
     },
