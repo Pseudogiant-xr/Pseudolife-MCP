@@ -3923,13 +3923,34 @@ python() { printf 'python %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
 
 
 def _scope_bash() -> str | None:
-    """A bash that runs a script given on stdin here: Git Bash on Windows,
-    never System32's, which starts WSL."""
-    for candidate in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
-        if os.name == "nt" and Path(candidate).is_file():
-            return candidate
-    found = shutil.which("bash")
-    return found if found and "system32" not in found.lower() else None
+    """A bash to run the scope step with, never one inside the batch checkout,
+    whose members choose its files: on Windows, Git for Windows' own (never
+    System32's, which starts WSL, and never a PATH search, which tries the
+    current folder first); elsewhere the PATH's, outside the checkout."""
+    if os.name == "nt":
+        try:
+            # <git>/mingw64/libexec/git-core (or <git>/libexec/git-core) -> <git>/bin/bash.exe
+            core = Path(_out("--exec-path"))
+            roots = [core.parents[2], core.parents[1]]
+        except (Refusal, IndexError):
+            roots = []
+        roots += [Path(r"C:\Program Files\Git")]
+        candidates = [root / "bin" / "bash.exe" for root in roots]
+    else:
+        found = shutil.which("bash")
+        candidates = [Path(found)] if found else []
+    try:
+        checkouts = {Path.cwd().resolve(), Path(_out("rev-parse", "--show-toplevel")).resolve()}
+    except Refusal:
+        checkouts = {Path.cwd().resolve()}
+    for candidate in candidates:
+        if not candidate.is_absolute() or not candidate.is_file():
+            continue
+        resolved = candidate.resolve()
+        if not any(c == resolved or c in resolved.parents for c in checkouts) \
+                and "system32" not in str(resolved).lower():
+            return str(resolved)
+    return None
 
 
 def _rust_only(plan: Plan) -> tuple[bool | None, str]:

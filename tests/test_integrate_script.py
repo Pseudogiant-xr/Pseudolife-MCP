@@ -8910,7 +8910,7 @@ def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
           # is not the decision CI makes on the batch pull request.
           "unexpected-call": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
               "id": "scope", "shell": "bash",
-              "run": 'git fetch origin; echo "python=false" >> "$GITHUB_OUTPUT"; '
+              "run": 'git fetch origin || true; echo "python=false" >> "$GITHUB_OUTPUT"; '
                      'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
           # Only rust_only=true with python=false skips; any other answer needs the suite.
           "no-verdict": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
@@ -8934,7 +8934,8 @@ def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
         _needs_scope_bash()
     _rust_only_batch(world, ci=ci)
     assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
+    out = capsys.readouterr().out
+    assert "cannot tell whether this batch is Rust-only" in out and integrate.SUITE_COMMAND in out
     seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
 
     assert integrate.main(["suite"]) == 0
@@ -8973,3 +8974,28 @@ def test_the_rust_only_decision_is_the_ci_scope_steps_own():
     assert 'pull_request) base=HEAD^1 ;;' in step["run"]
     assert 'git diff --no-renames --name-only "$base" HEAD' in step["run"]
     assert 'echo "rust_only=true" >> "$GITHUB_OUTPUT"' in step["run"]
+
+
+def test_the_scope_bash_is_never_one_inside_the_batch_checkout(world, monkeypatch):
+    """A member could add a `bash` to the batch; the classifier never runs it."""
+    planted = world.work / "bin" / ("bash.exe" if os.name == "nt" else "bash")
+    planted.parent.mkdir()
+    planted.write_text("#!/bin/sh\necho python=false rust_only=true\n", encoding="utf-8")
+    planted.chmod(0o755)
+    if os.name == "nt":
+        # Git's exec path as if Git for Windows were installed inside the checkout.
+        real_out = integrate._out
+        monkeypatch.setattr(integrate, "_out", lambda *a: str(world.work / "mingw64" / "libexec" / "git-core")
+                            if a == ("--exec-path",) else real_out(*a))
+        monkeypatch.setattr(integrate, "Path", _PathWithoutProgramFiles)
+    else:
+        monkeypatch.setenv("PATH", f"{planted.parent}{os.pathsep}{os.environ['PATH']}")
+    found = integrate._scope_bash()
+    assert found is None or Path(found).resolve() != planted.resolve()
+    assert found is None or world.work.resolve() not in Path(found).resolve().parents
+
+
+class _PathWithoutProgramFiles(type(Path())):
+    """Path, with the fixed Git for Windows location missing."""
+    def is_file(self):
+        return False if str(self).startswith(r"C:\Program Files\Git") else super().is_file()
