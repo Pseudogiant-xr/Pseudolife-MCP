@@ -989,6 +989,38 @@ fn an_empty_tunnel_directory_keeps_every_ordinary_diagnostic() {
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
 }
 
+/// The tunnel command was retired: a store an earlier release left gets one
+/// informational pointer at its cleanup, whatever its files hold (none is
+/// read), and never fails the report.
+#[test]
+fn a_leftover_tunnel_store_is_one_pointer_at_the_retired_commands_cleanup() {
+    let home = Home::new();
+    let root = home.0.join(".pseudolife-mcp").join("tunnel");
+    std::fs::create_dir_all(&root).unwrap();
+    // Not a profile this client could ever have read.
+    std::fs::write(root.join("dot.profile.json"), b"{not json").unwrap();
+    std::fs::write(root.join("dot.key"), b"fixture-tunnel-key").unwrap();
+    let fixture = healthy_fixture();
+    let output = diagnose(&home, &fixture.url).output().unwrap();
+    let map = report(&output);
+    assert_ordinary(&map, &output);
+    assert_handshake_passed(&map, &output);
+    let tunnels = map["tunnels"].as_object().expect("one pointer object");
+    assert_eq!(tunnels["state"], json!("retired"), "{tunnels:?}");
+    let detail = tunnels["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("retired tunnel command") && detail.contains("run pseudolife-mcp tunnel"),
+        "{detail}"
+    );
+    assert_eq!(tunnels.len(), 2, "{tunnels:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.contains("fixture-tunnel-key"), "{text}");
+    assert_eq!(
+        std::fs::read(root.join("dot.profile.json")).unwrap(),
+        b"{not json"
+    );
+}
+
 #[cfg(unix)]
 mod tunnel_profiles {
     use super::*;
