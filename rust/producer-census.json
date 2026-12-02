@@ -417,7 +417,7 @@
     "rust/shim/src/cli/doctor/clients.rs": "a2c02cd98d45f4bd6c7a29a1cf0bf2529ba2325796d35f42a3ddb2aa056bd08b",
     "rust/shim/src/cli/doctor/display.rs": "22561290db522be32f9b75b781e6e7d4db42a48886ebb5e1dbef2af27cdc848a",
     "rust/shim/src/cli/doctor/handshake.rs": "54c580f0063e838fab86da2c716894648a425a213697d444509aa100d12a53a0",
-    "rust/shim/src/cli/doctor/mod.rs": "3fe63214023d5f850e5d6f7e4be47ff5f54cdce1dcd7b57fbe45ed62048a2627",
+    "rust/shim/src/cli/doctor/mod.rs": "3d71df8655d8e1c9a8dfc2c5d5937d1e1182b48539a2c0e2cf963524dc23202f",
     "rust/shim/src/cli/doctor/probes.rs": "bb3125030f5b6b696a5cda371ebd108a8ba38198e1dc901ad12c8b2228f5d464",
     "rust/shim/src/cli/doctor/proof.rs": "80fd710f5e6a0d19f4de3c580ed790367c35c7d628fd0e944e72eca354dde0c9",
     "rust/shim/src/cli/doctor/proof_diagnostics.rs": "211bdb9072a840db3aade9033735b3de03e74ac1cae5c880a66e82232004d9f9",
@@ -634,7 +634,7 @@
     "rust/shim/src/extractor_shim/tool_preamble.txt": "bf23e1413f76e349563368df84da07a57ce33cc5dbd795218a32a70b489aacdb",
     "rust/shim/src/extractor_shim/tools.rs": "53fa2e0a24cb81bc14b290179a8c5d5a6745cb23a1efe683d37cb7c2fd6bb8d2",
     "rust/shim/src/lib.rs": "1b6adec7a26e876b3d01366081a1c4b99434b8f450f5e009631e808ef4443db4",
-    "rust/shim/src/lifecycle.rs": "58677c8b5294f2553d3c7a5502bf3b1ef688d8f940858d56785a1b52035dfe8a",
+    "rust/shim/src/lifecycle.rs": "a51e03568f517541f91a61bbdfbe68a5b17b303b953cb9815b9264f7100f4bdb",
     "rust/shim/src/lifecycle_executable.rs": "da0f66066d4e12bd383ce4b505c0882425a8897a2ca6c548a2b6e7b3246f6995",
     "rust/shim/src/main.rs": "303ec1344d8184687389ccf969dfb5e662d1430f99ff20535cc007a68bdb6095",
     "rust/shim/src/maintainer_sent.rs": "26a539f852d669eb93f1a99d4f96f757ea74c548fde1d3830e2dba6dbe661af3",
@@ -5015,7 +5015,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:406",
+          "location": "rust/shim/src/cli/doctor/mod.rs:435",
           "shape": {
             "argv_source": "invite on the daemon host, or the daemon's ops/.env), without extra characters, then retry\"",
             "channel": "argv",
@@ -5149,7 +5149,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:937",
+          "location": "rust/shim/src/lifecycle.rs:949",
           "shape": {
             "argv_source": "invite <name>`, then here `pseudolife-mcp connect {url} --read-code`, which pairs this machine and repoints its clients.\"",
             "channel": "argv",
@@ -9918,7 +9918,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:1295",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1335",
           "shape": {
             "argv_source": "update --clients-only --tag {daemon_version} (the daemon's release as a new shim runtime beside the running one; no session has to close), or update the daemon with pseudolife-mcp update; then start a new session and retry.\"",
             "channel": "argv",
@@ -25384,7 +25384,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1576",
+          "location": "rust/shim/src/lifecycle.rs:1588",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25491,7 +25491,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1576",
+          "location": "rust/shim/src/lifecycle.rs:1588",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -34573,7 +34573,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1230",
+          "location": "rust/shim/src/lifecycle.rs:1242",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36212,7 +36212,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1230",
+          "location": "rust/shim/src/lifecycle.rs:1242",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -38657,7 +38657,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:1014",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1023",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38670,7 +38670,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:1082",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1054",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38683,7 +38683,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:1111",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1122",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38696,7 +38696,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:1266",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1151",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38709,7 +38709,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:765",
+          "location": "rust/shim/src/cli/doctor/mod.rs:1306",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38722,7 +38722,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:949",
+          "location": "rust/shim/src/cli/doctor/mod.rs:794",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38735,7 +38735,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:983",
+          "location": "rust/shim/src/cli/doctor/mod.rs:989",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42602,7 +42602,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1000",
+          "location": "rust/shim/src/lifecycle.rs:1012",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42615,7 +42615,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1106",
+          "location": "rust/shim/src/lifecycle.rs:1118",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45214,7 +45214,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "rust/shim/src/lifecycle.rs:930",
+          "location": "rust/shim/src/lifecycle.rs:942",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46194,7 +46194,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:370",
+          "location": "rust/shim/src/cli/doctor/mod.rs:374",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46207,7 +46207,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:373",
+          "location": "rust/shim/src/cli/doctor/mod.rs:377",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46220,7 +46220,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:400",
+          "location": "rust/shim/src/cli/doctor/mod.rs:417",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46233,7 +46233,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:403",
+          "location": "rust/shim/src/cli/doctor/mod.rs:429",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46246,7 +46246,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:406",
+          "location": "rust/shim/src/cli/doctor/mod.rs:432",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46259,7 +46259,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:415",
+          "location": "rust/shim/src/cli/doctor/mod.rs:435",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46272,7 +46272,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:777",
+          "location": "rust/shim/src/cli/doctor/mod.rs:444",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46285,7 +46285,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:788",
+          "location": "rust/shim/src/cli/doctor/mod.rs:806",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "rust/shim/src/cli/doctor/mod.rs:817",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48609,7 +48622,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "rust/shim/src/lifecycle.rs:930",
+          "location": "rust/shim/src/lifecycle.rs:942",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49472,7 +49485,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:373",
+          "location": "rust/shim/src/cli/doctor/mod.rs:377",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49485,7 +49498,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:400",
+          "location": "rust/shim/src/cli/doctor/mod.rs:413",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "{fixed} Or point that registration's PSEUDOLIFE_MCP_TOKEN_FILE at another owner-only file that holds only the token. Then retry; setting shell variables would only make doctor pass while that client stays broken\"",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "assignment-candidate"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "rust/shim/src/cli/doctor/mod.rs:417",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49498,7 +49524,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:406",
+          "location": "rust/shim/src/cli/doctor/mod.rs:429",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49511,7 +49537,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:415",
+          "location": "rust/shim/src/cli/doctor/mod.rs:435",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49524,7 +49550,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:776",
+          "location": "rust/shim/src/cli/doctor/mod.rs:444",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49537,7 +49563,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/doctor/mod.rs:787",
+          "location": "rust/shim/src/cli/doctor/mod.rs:805",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "rust/shim/src/cli/doctor/mod.rs:816",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49836,7 +49875,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:879",
+          "location": "rust/shim/src/lifecycle.rs:891",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -50311,7 +50350,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:919",
+          "location": "rust/shim/src/lifecycle.rs:931",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50326,7 +50365,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:950",
+          "location": "rust/shim/src/lifecycle.rs:962",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50341,7 +50380,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:951",
+          "location": "rust/shim/src/lifecycle.rs:963",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -52571,7 +52610,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1310",
+          "location": "rust/shim/src/lifecycle.rs:1322",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52584,7 +52623,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1607",
+          "location": "rust/shim/src/lifecycle.rs:1619",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -52768,7 +52807,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/lifecycle.rs:1608",
+          "location": "rust/shim/src/lifecycle.rs:1620",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -61043,7 +61082,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "rust/shim/src/lifecycle.rs:1194",
+          "location": "rust/shim/src/lifecycle.rs:1206",
           "method": null,
           "shape": {
             "channel": "body",
@@ -76027,7 +76066,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1305",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1345",
       "name": "as",
       "shape": {
         "argv_source": "as a stdio shim or finish its MCP handshake. If the daemon is healthy, reinstall this client with pseudolife-mcp update --clients-only --reinstall --tag {installed}, then start a new session and retry.\"",
@@ -80928,7 +80967,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/lifecycle.rs:1005",
+      "location": "rust/shim/src/lifecycle.rs:1017",
       "name": "PSEUDOLIFE_MCP_PYTHON",
       "shape": {
         "channel": "environment",
@@ -80942,7 +80981,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "rust/shim/src/lifecycle.rs:1006",
+      "location": "rust/shim/src/lifecycle.rs:1018",
       "name": "PSEUDOLIFE_MCP_SERVE_COMMAND",
       "shape": {
         "channel": "environment",
@@ -81726,7 +81765,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1010",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1050",
       "method": "GET",
       "name": "/health",
       "shape": {
@@ -81740,7 +81779,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1014",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1054",
       "method": "GET",
       "name": "/health",
       "shape": {
@@ -85340,7 +85379,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1037",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1077",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85354,7 +85393,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1111",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1151",
       "method": null,
       "name": "/health",
       "shape": {
@@ -86110,7 +86149,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/lifecycle.rs:919",
+      "location": "rust/shim/src/lifecycle.rs:931",
       "method": null,
       "name": "/health",
       "shape": {
@@ -86124,7 +86163,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "rust/shim/src/lifecycle.rs:930",
+      "location": "rust/shim/src/lifecycle.rs:942",
       "method": null,
       "name": "/health",
       "shape": {
@@ -115189,61 +115228,67 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1010",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1014",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1023",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1014",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1050",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1037",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1054",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1054",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1082",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1111",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1111",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1077",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1266",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1122",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1295",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1151",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1151",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1306",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1335",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:1305",
+      "location": "rust/shim/src/cli/doctor/mod.rs:1345",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:as"
     },
@@ -115327,109 +115372,121 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:370",
+      "location": "rust/shim/src/cli/doctor/mod.rs:374",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:373",
+      "location": "rust/shim/src/cli/doctor/mod.rs:377",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:373",
+      "location": "rust/shim/src/cli/doctor/mod.rs:377",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:400",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:400",
+      "location": "rust/shim/src/cli/doctor/mod.rs:413",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:403",
+      "location": "rust/shim/src/cli/doctor/mod.rs:417",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:406",
+      "location": "rust/shim/src/cli/doctor/mod.rs:417",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:429",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:429",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:432",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/doctor/mod.rs:435",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:406",
+      "location": "rust/shim/src/cli/doctor/mod.rs:435",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:406",
+      "location": "rust/shim/src/cli/doctor/mod.rs:435",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:415",
+      "location": "rust/shim/src/cli/doctor/mod.rs:444",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:415",
+      "location": "rust/shim/src/cli/doctor/mod.rs:444",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:765",
+      "location": "rust/shim/src/cli/doctor/mod.rs:794",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:776",
+      "location": "rust/shim/src/cli/doctor/mod.rs:805",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:777",
+      "location": "rust/shim/src/cli/doctor/mod.rs:806",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:787",
+      "location": "rust/shim/src/cli/doctor/mod.rs:816",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:788",
+      "location": "rust/shim/src/cli/doctor/mod.rs:817",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:949",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/doctor/mod.rs:983",
+      "location": "rust/shim/src/cli/doctor/mod.rs:989",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
@@ -119824,37 +119881,37 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1000",
+      "location": "rust/shim/src/lifecycle.rs:1012",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1005",
+      "location": "rust/shim/src/lifecycle.rs:1017",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_MCP_PYTHON"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1006",
+      "location": "rust/shim/src/lifecycle.rs:1018",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_MCP_SERVE_COMMAND"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1106",
+      "location": "rust/shim/src/lifecycle.rs:1118",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1194",
+      "location": "rust/shim/src/lifecycle.rs:1206",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/episode/end"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1310",
+      "location": "rust/shim/src/lifecycle.rs:1322",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SHIM_LAUNCHER"
     },
@@ -119866,25 +119923,25 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1576",
+      "location": "rust/shim/src/lifecycle.rs:1588",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1576",
+      "location": "rust/shim/src/lifecycle.rs:1588",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.unattended_clients"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1607",
+      "location": "rust/shim/src/lifecycle.rs:1619",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SHIM_LAUNCHER"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:1608",
+      "location": "rust/shim/src/lifecycle.rs:1620",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SHIM_RUNTIMES"
     },
@@ -120016,7 +120073,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:879",
+      "location": "rust/shim/src/lifecycle.rs:891",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
@@ -120028,31 +120085,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:919",
+      "location": "rust/shim/src/lifecycle.rs:931",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:930",
+      "location": "rust/shim/src/lifecycle.rs:942",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:930",
+      "location": "rust/shim/src/lifecycle.rs:942",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:930",
+      "location": "rust/shim/src/lifecycle.rs:942",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/lifecycle.rs:937",
+      "location": "rust/shim/src/lifecycle.rs:949",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
