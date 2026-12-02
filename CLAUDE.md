@@ -86,11 +86,11 @@ each exists because it was violated at least once.
    adding a job, shard or time bound) and raises a limit only with its reason
    (`rust/ci/test_ci_budget.py`), because every job shares the account's 20
    hosted slots.
-10. **Python is frozen since 14 November 2026:** a change under
-    `pseudolife_memory/` is made in Rust instead, because batch admission
-    (`ops/integrate.py`) and the `Python freeze` check refuse it unless the
-    PR carries the `freeze-exception` label, which marks a maintainer-ruled
-    exception.
+10. **The Python package is deleted (3 December 2026):** product behaviour
+    is changed in Rust under `rust/`, because the native client and daemon
+    are the only engine, and a new consumer of `pseudolife_memory` fails
+    `rust/ci/test_package_consumers.py` until `rust/ci/package_consumers.toml`
+    gives it a reason.
 11. **Committed goldens are Rust regression snapshots:** parity shards
     replay them and no PR, batch, push or nightly job compares against a
     live Python oracle, so a change that moves a golden on purpose updates
@@ -471,8 +471,8 @@ prove are yours.
   contracts, disable each hook and confirm the test goes red (one that never
   does is decoration: say so).
 - **A tuning constant set for a measured reason carries a comment naming
-  the measurement** (what, when, scale; see `recency_boost_enabled` in
-  `pseudolife_memory/utils/config.py`), added as files are touched, no
+  the measurement** (what, when, scale; see `max_searches_per_hop` in
+  `rust/daemon/src/config.rs`), added as files are touched, no
   retrofit sweeps.
 - **Eval- or retrieval-affecting changes run `evals/regression_gate.ps1`
   before commit, and extraction or dream-path changes re-run the ladder

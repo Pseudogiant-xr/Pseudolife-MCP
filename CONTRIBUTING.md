@@ -8,11 +8,8 @@ Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md). The
 project is solo-maintained and best-effort: issues are read and most get an
 answer, but there is no response-time commitment.
 
-The Python package is frozen since 14 November 2026. A pull request that
-changes anything under `pseudolife_memory/` fails the `Python freeze` check
-and is refused by the batch tool, unless it carries the `freeze-exception`
-label, which marks an exception the maintainer ruled on. Fix a defect
-found there in the Rust code under `rust/` instead.
+The Python package was deleted on 3 December 2026: the daemon and the
+client are the Rust code under `rust/`, so fix a defect there.
 
 ## Dev setup
 
@@ -27,12 +24,8 @@ python -m venv .venv
 pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 ```
 
-That is the test tooling CI installs. The few tests listed in
-`rust/ci/package-bound-tests.txt` still import the frozen Python package or
-torch; to run them too, add CPU torch first (so pip never pulls the
-multi-GB CUDA build) and the package:
-`pip install --index-url https://download.pytorch.org/whl/cpu torch` then
-`pip install -e .[dev]`.
+That is the test tooling CI installs; nothing installs from the checkout
+itself, since the Python package it once built is deleted.
 
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
 (`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite

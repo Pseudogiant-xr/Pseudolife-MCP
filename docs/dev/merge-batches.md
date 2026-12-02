@@ -68,21 +68,12 @@ Each change waits for hosted CI once, on its batch:
   (`row:`, `scenario:`) on 30 November 2026; its `golden-row:` and
   `golden-scenario:` selections replay the same rows and scenarios against
   their committed goldens instead.
-- **The `Python freeze` check** (its own workflow, `python-freeze.yml`)
-  refuses an ordinary pull request whose net change touches
-  `pseudolife_memory/`. It decides on the diff's paths and the exact label
-  `freeze-exception`, which marks a change the maintainer ruled an
-  exception (the expose security fix, the last release's update bridge);
-  it reruns when a label is added or removed or the pull request is
-  retargeted. It is early feedback, not the gate: `build` applies master's
-  copy of the guard to what each member's merge changes on the batch
-  branch, and `open` and `merge` judge the whole batch again with the
-  members' labels read afresh. The batch pull request is exempt from the
-  check because `build` judged its members, not because they passed it: a
-  member's own run can be absent, queued or cancelled. A pull request that
-  edits `python-freeze.yml` runs its own edited workflow, which review
-  catches; admission does not depend on it.
-  A version cut that still edits the frozen package requires the label, applied by the maintainer or by the conductor acting on a maintainer ruling. Follow the `release-procedure` skill. Schema changes use the Rust daemon's DDL and plan. The Rust job's `gen_schema_sql.py --check` checks those inputs and the derived metadata.
+- **The Python freeze ended with the package** (3 December 2026): the
+  pull request that deleted `pseudolife_memory/` deleted the `Python
+  freeze` check (`python-freeze.yml`) and its guard
+  (`rust/ci/python_freeze.py`) with it, so no pull request needs the
+  `freeze-exception` label any more. Follow the `release-procedure` skill
+  for a version cut. Schema changes use the Rust daemon's DDL and plan. The Rust job's `gen_schema_sql.py --check` checks those inputs and the derived metadata.
 - **A pull request that edits CI or dependency inputs**
   (`.github/workflows/`, `pyproject.toml`, a lock file, the Rust toolchain
   pin) is ordinary too, since 2026-10-29 (maintainer: only batches spend
@@ -239,11 +230,11 @@ push replaces that head; the failing reason names the red checks. One
 check name is never counted: `Frozen judge probes (report only) / <os>`
 from the `Rust shim` workflow (`REPORT_ONLY_CHECK` in `ops/integrate.py`).
 No workflow produces it since the Python freeze removed that job, so it
-matters only for a head whose run predates that. The script also applies
-the Python freeze itself, with master's copy of `rust/ci/python_freeze.py`
-(it refuses when master has none, except for the batch that introduces it:
-when master's history never held the guard, the members are judged with
-the one copy they carry): a member whose merge changes
+matters only for a head whose run predates that. Until the package's
+deletion the script also applied the Python freeze itself, with master's
+copy of `rust/ci/python_freeze.py`; a master holding neither the package
+nor the guard freezes nothing, and one that lost the guard but still holds
+the package refuses. While a base still has the package: a member whose merge changes
 `pseudolife_memory/` on the batch branch without the `freeze-exception`
 label is dropped with the guard's
 refusal, whatever its `Python freeze` check reported; judged on the merge,
@@ -396,10 +387,7 @@ the batch head (one that landed on master after the cut was folded, or one
 the cut adds) is left out instead, with the fix in its comment, and the
 others batch as usual. Nothing in CI compares a cut with the old Python
 release since the Python freeze, so a cut no longer has to be version-only
-for CI; it still needs `freeze-exception`, a
-label only the maintainer's ruling for that cut puts on it, while it edits
-`pseudolife_memory/compose/docker-compose.yml`, and a cut that changes any
-other package path is refused, label or no label.
+for CI, and since the package's deletion it needs no `freeze-exception`.
 
 ```bash
 python ops/integrate.py status
@@ -744,7 +732,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    their lanes. Unknown commands, options or classifications fail closed.
    Of the workflow files, only `.github/workflows/rust.yml` is read.
    `ci.yml`'s `rust/ci` tests are covered by `RUST_HARNESS`;
-   `python-freeze.yml` and `release.yml` run no Rust tests. Those three
+   `codeql.yml` and `release.yml` run no Rust tests. Those three
    workflow files are not parsed by this reader.
    Every job and `uses:` step in rust.yml is audited. Fixed test selections
    come from `rust`, `parity-checks` and its mirrored `parity-selfhosted` job.
