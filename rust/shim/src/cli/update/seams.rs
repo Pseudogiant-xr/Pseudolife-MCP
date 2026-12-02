@@ -444,6 +444,8 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// below one (`/var` -> `/private/var`, `$TMPDIR` under it); a Linux host may
 /// link `/tmp` too. Windows keeps its path (canonical paths there carry the
 /// `\\?\` prefix other tools refuse, and its redirect check is its own).
+/// Only tests stage files there since shadow mode's role script left.
+#[cfg(test)]
 pub(crate) fn temp_root() -> PathBuf {
     resolved(std::env::temp_dir())
 }
