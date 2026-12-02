@@ -6,7 +6,7 @@ from .rows import update
 
 def test_update_row_names_are_unique_and_use_only_isolated_docker():
     cases = update.cases()
-    assert len({case.id for case in cases}) == len(cases) == 4
+    assert len({case.id for case in cases}) == len(cases) == 6
     assert all(case.env.get("PSEUDOLIFE_DOCKER", "{HOME}").startswith("{HOME}") for case in cases)
     assert all(not case.bank for case in cases)
     assert all("--tag" in case.argv for case in cases if case.daemon)

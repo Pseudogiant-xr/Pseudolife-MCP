@@ -14,13 +14,6 @@
     The installer's refusal for such a host names the same update, quoted,
     says to name the checkout that deployed it if that is another one, and
     says the installer does not take it over.
-  - `--shadow` without an engine or a checkout names the start
-    (`--engine rust --shadow --checkout <repo>`) and the removal
-    (`--engine python --shadow --checkout <repo>`, which still runs). The
-    removal without `--checkout` gets this text too, instead of being told
-    to drop `--engine python`.
-  - Starting a shadow on a host that already runs the Rust daemon says there
-    is nothing to shadow instead of naming a switch back to Python.
   - The bearer handover hint for a Python daemon without a bearer names
     `--tag 0.25.1`, the last release that publishes the Python image, in
     place of a newer release whose Python image does not exist. For a Python

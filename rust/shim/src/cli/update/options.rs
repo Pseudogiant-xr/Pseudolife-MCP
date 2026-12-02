@@ -1,10 +1,15 @@
 use super::{Result, UpdateError};
 use std::{ffi::OsString, path::PathBuf};
 
+/// Shadow mode ran a read-only Rust daemon beside the retired Python one
+/// (retired by the maintainer, 2 December 2026); every spelling of the flag
+/// gets this refusal, which points to the cleanup of a companion left behind
+/// and says a writer update is a different command.
+pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python daemon: shadow mode ran a read-only Rust daemon beside a Python one, no host runs the Python daemon any more, and nothing replaces it. Nothing was changed. To remove a shadow companion an earlier version left behind, follow docs/dev/run-rust-beside-python.md; to update the daemon itself, run pseudolife-mcp update with neither --shadow nor --engine";
+
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub engine: Option<String>,
-    pub shadow: bool,
     pub checkout: Option<PathBuf>,
     pub tag: Option<String>,
     pub rollback_suffix: String,
@@ -45,7 +50,6 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             engine: None,
-            shadow: false,
             checkout: None,
             tag: None,
             rollback_suffix: String::new(),
@@ -118,6 +122,8 @@ impl Options {
                     .ok_or_else(|| UpdateError::usage(format!("{flag} needs a value")))
             };
             match flag {
+                // Ahead of the inline check, so --shadow=<x> is told the same.
+                "--shadow" => return Err(UpdateError::usage(SHADOW_RETIRED)),
                 "--engine" => o.engine = Some(value()?),
                 "--checkout" => o.checkout = Some(value()?.into()),
                 "--tag" => o.tag = Some(value()?),
@@ -133,7 +139,6 @@ impl Options {
                 _ if inline.is_some() => {
                     return Err(UpdateError::usage(format!("unrecognized argument: {arg}")));
                 }
-                "--shadow" => o.shadow = true,
                 "--no-backup" => o.no_backup = true,
                 "--no-cache-prune" => o.no_cache_prune = true,
                 "--force-rollback-tag" => o.force_rollback_tag = true,
@@ -173,7 +178,6 @@ impl Options {
         if self.allow_auth_change
             && (!(checkout_handover || release_handover)
                 || self.engine.is_some()
-                || self.shadow
                 || self.clients_only
                 || self.all_clients
                 || self.unattended
@@ -189,10 +193,7 @@ impl Options {
                 "--allow-auth-change requires an attended release recreation with --env-file <bearer file>, --tag, --reinstall and --daemon-only, or --checkout <repo> --daemon-only --env-file <repo>/ops/.env with bearer declarations. Nothing was changed",
             ));
         }
-        if self.engine.is_some()
-            && self.no_backup
-            && !(self.shadow && self.engine.as_deref() == Some("python"))
-        {
+        if self.engine.is_some() && self.no_backup {
             return Err(UpdateError::usage(
                 "engine changes require a backup; remove --no-backup and retry; nothing was changed",
             ));
@@ -213,16 +214,9 @@ impl Options {
         // release update keeps or moves a host to Rust. A checkout deploy, a
         // contributor tool, builds Python only from a checkout older than the
         // image's retirement (30 November 2026), which still has its build.
-        // `--engine python --shadow` is the shadow removal, so a missing
-        // --checkout gets the shadow refusal below, which names it whole.
-        if self.engine.as_deref() == Some("python") && self.checkout.is_none() && !self.shadow {
+        if self.engine.as_deref() == Some("python") && self.checkout.is_none() {
             return Err(UpdateError::usage(
                 "--engine python is retired for release updates: the Python daemon gets no more fixes, so pseudolife-mcp update keeps or moves this host to the Rust daemon. Drop --engine python. Nothing was changed",
-            ));
-        }
-        if self.shadow && (self.engine.is_none() || self.checkout.is_none()) {
-            return Err(UpdateError::usage(
-                "--shadow needs an engine and a checkout: --engine rust --shadow --checkout <repo> starts a Rust shadow beside a Python daemon, and --engine python --shadow --checkout <repo> removes it, leaving the running daemon as it is; nothing was changed",
             ));
         }
         if self.engine.is_some() && self.unattended {
@@ -230,7 +224,7 @@ impl Options {
                 "--engine cannot be combined with --unattended. Run pseudolife-mcp update --engine <engine> yourself to choose an engine",
             ));
         }
-        if (self.engine.is_some() || self.shadow)
+        if self.engine.is_some()
             && (self.clients_only || self.all_clients || self.unattended || self.schedule.is_some())
         {
             return Err(UpdateError::usage(
@@ -373,20 +367,19 @@ mod checkout_handover_tests {
         assert!(valid.validate().is_ok());
         let other = root.join("other.env");
         std::fs::write(&other, "PSEUDOLIFE_MCP_TOKEN=fixture\n").unwrap();
-        for case in 0..12 {
+        for case in 0..11 {
             let mut invalid = valid.clone();
             match case {
                 0 => invalid.env_file = Some(other.clone()),
                 1 => invalid.daemon_only = false,
                 2 => invalid.no_backup = true,
                 3 => invalid.engine = Some("python".into()),
-                4 => invalid.shadow = true,
-                5 => invalid.all_clients = true,
-                6 => invalid.unattended = true,
-                7 => invalid.schedule = Some("07:05".into()),
-                8 => invalid.check = true,
-                9 => invalid.tag = Some("0.21.0".into()),
-                10 => invalid.reinstall = true,
+                4 => invalid.all_clients = true,
+                5 => invalid.unattended = true,
+                6 => invalid.schedule = Some("07:05".into()),
+                7 => invalid.check = true,
+                8 => invalid.tag = Some("0.21.0".into()),
+                9 => invalid.reinstall = true,
                 _ => invalid.allow_downgrade = true,
             }
             assert!(
@@ -408,46 +401,50 @@ mod retired_route_tests {
     use super::*;
     use crate::cli::update::names_retired_python_step;
 
+    fn parse(args: &[&str]) -> Result<Options> {
+        Options::parse(args.iter().map(OsString::from).collect())
+    }
+
     #[test]
-    fn a_bare_shadow_names_the_start_and_the_removal_that_run() {
-        let message = Options {
-            shadow: true,
-            ..Options::default()
+    fn shadow_is_refused_as_retired_in_every_form() {
+        // The start, the removal, the bare flag and its inline spelling all
+        // get one refusal, ahead of every other validation (the removal's
+        // `--engine python` would otherwise be refused as a retired engine).
+        for args in [
+            &["--engine", "rust", "--shadow", "--checkout", "repo"][..],
+            &["--engine", "python", "--shadow", "--checkout", "repo"],
+            &["--engine", "python", "--shadow"],
+            &["--shadow"],
+            &["--shadow=1"],
+            &["--clients-only", "--shadow"],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert_eq!(error.exit_code, 2, "{args:?}");
+            assert_eq!(error.message, SHADOW_RETIRED, "{args:?}");
         }
-        .validate()
-        .unwrap_err()
-        .message;
-        assert!(!names_retired_python_step(&message), "{message}");
-        assert!(
-            message.contains("--engine rust --shadow --checkout <repo>"),
-            "{message}"
+        assert!(SHADOW_RETIRED.contains("Nothing was changed"));
+        assert!(SHADOW_RETIRED.contains("nothing replaces it"));
+        assert!(SHADOW_RETIRED.contains("follow docs/dev/run-rust-beside-python.md"));
+        // Dropping only --shadow from the old start would deploy the writer,
+        // so the writer update is named as its own command.
+        assert!(SHADOW_RETIRED.contains("with neither --shadow nor --engine"));
+        assert!(!names_retired_python_step(SHADOW_RETIRED));
+    }
+
+    #[test]
+    fn updates_without_shadow_parse_as_before() {
+        // The near misses: a plain update, the Rust checkout engine and a
+        // flag that only starts with --shadow.
+        let plain = parse(&[]).unwrap();
+        assert!(plain.engine.is_none() && plain.checkout.is_none());
+        let checkout = parse(&["--engine", "rust", "--checkout", "repo"]).unwrap();
+        assert_eq!(checkout.engine.as_deref(), Some("rust"));
+        assert_eq!(
+            parse(&["--shadow-x"]).unwrap_err().message,
+            "unrecognized argument: --shadow-x"
         );
-        // The removal still runs on a current checkout (engine::deploy hands
-        // it to shadow::remove before the retired Python build is refused).
-        assert!(
-            message.contains("--engine python --shadow --checkout <repo>"),
-            "{message}"
-        );
-        // The removal without its checkout gets the same text, not the
-        // release-mode "drop --engine python", which would lose the removal.
-        let removal = Options {
-            shadow: true,
-            engine: Some("python".into()),
-            ..Options::default()
-        }
-        .validate()
-        .unwrap_err()
-        .message;
-        assert_eq!(removal, message);
-        // The near miss: --engine python alone in release mode is still
-        // refused as retired.
-        let release = Options {
-            engine: Some("python".into()),
-            ..Options::default()
-        }
-        .validate()
-        .unwrap_err()
-        .message;
+        // --engine python alone in release mode is still refused as retired.
+        let release = parse(&["--engine", "python"]).unwrap_err().message;
         assert!(
             release.starts_with("--engine python is retired"),
             "{release}"

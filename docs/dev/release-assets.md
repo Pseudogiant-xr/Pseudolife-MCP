@@ -93,9 +93,11 @@ the Rust overlay refuses an absent tag and clears the inherited local
 build definition with Compose's `!reset` tag. A failed pull cannot build
 the Python image under a Rust tag. Release updates pull the selected
 image and recreate with `--no-build --no-deps`, after their backup and
-rollback safeguards. The checkout and shadow overlays remain available
-for their respective updater paths; `PSEUDOLIFE_RUST_IMAGE` must be set
-to the selected image when using them with a release.
+rollback safeguards. The checkout overlay remains available for its
+updater path; `PSEUDOLIFE_RUST_IMAGE` must be set to the selected image
+when using it with a release. The shadow overlay is retired with shadow
+mode and ships only because older clients require it in the bundle
+([run-rust-beside-python.md](run-rust-beside-python.md)).
 
 ## How a release is discovered
 
