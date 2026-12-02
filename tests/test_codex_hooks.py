@@ -543,12 +543,13 @@ def test_codex_session_end_fits_the_three_second_cap(tmp_path, context):
     honoured its two-second budget — and a wrapper ``curl`` on PATH cannot
     stand in, because Git's ``bin/bash.exe`` launcher prepends
     ``/mingw64/bin:/usr/bin`` to PATH ahead of anything the test sets."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("codex_hook_setup_cap", ROOT / "ops/setup-codex-hooks.py")
-    setup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(setup)
-    cap = setup.launcher_definitions(tmp_path)["SessionEnd"]["timeout"]
-    assert cap == setup.manual_definitions(tmp_path)["SessionEnd"]["timeout"]
+    import re
+    # The cap the native client's Codex hook step writes: one table gives
+    # the manual and launcher definitions the same timeout per role.
+    definitions = (ROOT / "rust/shim/src/cli/installer/codex_hooks/definitions.rs"
+                   ).read_text(encoding="utf-8")
+    (cap,) = [int(seconds) for seconds in
+              re.findall(r'\("SessionEnd", "session-end\.sh", (\d+)\)', definitions)]
     # Live: a daemon that never answers must not hold the hook past the cap.
     attempts = []  # seconds each attempt's connection stayed open
 
