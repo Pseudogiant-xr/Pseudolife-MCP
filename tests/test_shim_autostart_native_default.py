@@ -234,7 +234,7 @@ def test_ps1_wrapper_python_flag_keeps_the_python_runner(tmp_path, family):
     assert proc.returncode != 0
     assert not (launcher.parent / "launcher-args").exists()
     text = (ROOT / "ops" / (FAMILIES[family] + ".ps1")).read_text(encoding="utf-8")
-    assert "drop -PythonExe to register through the native client" in text
+    assert "-NativeExe <the native client> to register without Python" in text
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh not available")

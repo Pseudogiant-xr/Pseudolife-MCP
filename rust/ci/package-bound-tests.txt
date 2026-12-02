@@ -7,14 +7,6 @@
 # the package. A lane that names a listed file deselects its listed tests;
 # tests/test_ci_package_bound.py checks every entry and every lane.
 #
-# The probes an interpreter that imports the package must pass.
-tests/test_shim_python.py::test_the_probe_accepts_an_interpreter_that_imports_the_package
-tests/test_shim_python.py::test_an_explicit_interpreter_that_imports_is_used_as_named
-tests/test_shim_python.py::test_the_ps1_pick_keeps_an_interpreter_that_imports_the_package
-tests/test_shim_python.py::test_a_relative_explicit_interpreter_is_made_absolute
-# The installed distribution's metadata and install kind.
-tests/test_update_clients.py::test_the_requirements_probe_runs_in_a_real_interpreter
-tests/test_update_clients.py::test_the_install_kind_probe_runs_under_a_real_interpreter
 # pg_fixtures waits for the dream thread by the name the package's dream
 # module gives it (that module imports torch).
 tests/test_fixture_guards_package_absent.py::test_pg_fixtures_waits_for_the_dream_thread_the_package_names

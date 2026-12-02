@@ -348,16 +348,16 @@ jobs:
           python -m pytest -q -n 2 --dist loadfile
           tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_shim_prompt.py tests/test_stop_wake_hook.py
           tests/test_batch_timeline.py tests/test_ci_merge_queue.py
-          tests/test_extractor_model_lists.py tests/test_integrate_script.py
+          tests/test_extractor_model_lists.py tests/test_external_stack_compose.py tests/test_integrate_script.py
           tests/test_integrate_snapshot_admission.py
           tests/test_harness_database_turn.py tests/test_harness_database_turn_native.py tests/test_harness_selection.py
           tests/test_prune_worktrees.py
           tests/test_runner_cleanup.py tests/test_rust_release_image.py
           tests/test_installer_engine_native.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
-          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_ci_package_bound.py tests/test_codex_hook_native_golden.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
+          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_ci_package_bound.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
           tests/test_scheduled_task_lock.py tests/test_fixture_guards_package_absent.py
-          tests/test_suite_lock.py tests/test_ci_windows_lanes.py
+          tests/test_suite_lock.py tests/test_ci_windows_lanes.py tests/test_codex_hooks.py
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
           tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
@@ -708,10 +708,6 @@ jobs:
           tests/test_installer_client_only_ps_native.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
           tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
           tests/test_shim_python.py
-          --deselect tests/test_shim_python.py::test_the_probe_accepts_an_interpreter_that_imports_the_package
-          --deselect tests/test_shim_python.py::test_an_explicit_interpreter_that_imports_is_used_as_named
-          --deselect tests/test_shim_python.py::test_the_ps1_pick_keeps_an_interpreter_that_imports_the_package
-          --deselect tests/test_shim_python.py::test_a_relative_explicit_interpreter_is_made_absolute
           tests/test_shim_cutover.py
           tests/test_shim_autostart_native_default.py
           tests/test_prune_worktrees.py
@@ -923,7 +919,7 @@ jobs:
         # Linux test job's package-bound step installs.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -1060,8 +1056,6 @@ jobs:
           tests/test_memory_changes_hook.py
           tests/test_coordination_turn_digest.py
           tests/test_subagent_board_guard.py
-          tests/test_codex_hook_setup.py
-          tests/test_codex_hook_setup_edges.py
           tests/test_regression_gate_inputs.py
           tests/test_regression_gate_defaults.py
           tests/test_ops_update_wrappers.py

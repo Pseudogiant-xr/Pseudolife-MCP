@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "6ae82f6ee27d41ea",
+  "reason": "The deletion of the Python package (3 December 2026) removes test files from this job's pytest selections and adds two whole files to its Rust-only step (tests/test_codex_hooks.py and tests/test_external_stack_compose.py, which now read rust/ sources); both are seconds-long files already run in the test job, so the measured minutes still hold."
+}

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "55b924e8e1c77ca9",
+  "fingerprint": "47340ff06168a257",
+  "reason": "The deletion of the Python package (3 December 2026) removes test files from this job's pytest selection: the Codex hook tests of the deleted ops/setup-codex-hooks.py (its native golden comparison, setup and edge cases) and the four deselected package-bound tests/test_shim_python.py cases, whose file now tests the autostart scripts' standard-library interpreter check. Fewer and smaller in-process test files; no step, setup or runner change, so the measured minutes can only fall."
+}
