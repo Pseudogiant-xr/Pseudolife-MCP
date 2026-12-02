@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "2474caa650ebc0e0",
+  "reason": "The Rust-only step drops its two package-bound deselects: tests/test_suite_lock.py::test_this_test_session_sees_no_gpu now reads CUDA_VISIBLE_DEVICES instead of importing torch and runs (an in-process assertion), and the fixture-guards dream-thread test is deleted with the background dream wait it covered. No step, install or file is added; the selection's cost is unchanged within noise."
+}
