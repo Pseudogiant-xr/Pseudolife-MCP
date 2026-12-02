@@ -8,19 +8,24 @@ from itertools import permutations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import torch
-import torch.nn.functional as F
+import numpy as np
 
 from startup_fixture import entry_rows
+
+
+def normalize(vectors, axis):
+    """torch.nn.functional.normalize in float32: v / max(||v||, 1e-12)."""
+    norms = np.linalg.norm(vectors, axis=axis, keepdims=True)
+    return vectors / np.maximum(norms, np.float32(1e-12))
 
 
 class SurpriseFixtureTests(unittest.TestCase):
     def test_surprise_fixture_has_strictly_descending_dense_scores(self):
         rows = entry_rows("surprise-real-text-rounding")
-        matrix = torch.tensor([row["embedding"] for row in rows], dtype=torch.float32)
-        query = torch.zeros(matrix.shape[1])
+        matrix = np.array([row["embedding"] for row in rows], dtype=np.float32)
+        query = np.zeros(matrix.shape[1], dtype=np.float32)
         query[0] = 1.0
-        scores = (F.normalize(matrix, dim=1) @ query).tolist()
+        scores = (normalize(matrix, 1) @ query).tolist()
         self.assertTrue(all(left > right for left, right in zip(scores, scores[1:])), scores)
         self.assertEqual([round(score, 4) for score in scores], [1.0, 0.8, 0.6, 0.0])
         self.assertEqual([round(row["surprise"], 4) for row in rows],
@@ -46,16 +51,16 @@ class SurpriseFixtureTests(unittest.TestCase):
             model = Path(directory) / "model"
             create(model, dimension=1024)
             token_ids = Tokenizer.from_file(str(model / "tokenizer.json")).encode("memory").ids
-        weights = torch.from_numpy(fixture_weights(max(token_ids) + 1, 1024))
-        query = F.normalize(weights[token_ids].mean(dim=0), dim=0)
-        matrix = F.normalize(torch.tensor([json.loads(row[1]) for row in rows]), dim=1)
+        weights = fixture_weights(max(token_ids) + 1, 1024).astype(np.float32)
+        query = normalize(weights[token_ids].mean(axis=0), 0)
+        matrix = normalize(np.array([json.loads(row[1]) for row in rows], dtype=np.float32), 1)
         scores = (matrix @ query).tolist()
         self.assertEqual(len(rows), 3)
         self.assertTrue(all(left > right for left, right in zip(scores, scores[1:])), scores)
         self.assertTrue(all(score > 0.25 for score in scores), scores)
         self.assertEqual([row[2] for row in rows], [float(token) for token in fixture.timestamps])
         for order in permutations(range(len(rows))):
-            ranked = torch.topk(torch.tensor(scores)[list(order)], len(rows)).indices.tolist()
+            ranked = np.argsort(-np.array(scores)[list(order)], kind="stable").tolist()
             self.assertEqual([order[index] for index in ranked], [0, 1, 2])
 
 

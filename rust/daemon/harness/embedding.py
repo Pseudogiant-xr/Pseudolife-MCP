@@ -123,17 +123,17 @@ def compare(oracle_data, candidate, max_abs=0., cosine_floor=1.):
 
 def rankings(py, rs, document_op=0, query_op=1, *, recorded_order=None):
     import numpy as np
-    import torch
-    torch.set_num_threads(3)
     def arrays(data):
-        docs = torch.from_numpy(np.array(data["operations"][document_op]["bits"], dtype="<u4").view("<f4"))
-        queries = torch.from_numpy(np.array(data["operations"][query_op]["bits"], dtype="<u4").view("<f4"))
+        docs = np.array(data["operations"][document_op]["bits"], dtype="<u4").view("<f4")
+        queries = np.array(data["operations"][query_op]["bits"], dtype="<u4").view("<f4")
         # The replicated slice's shared dense consumer, cortex.py:1519-1524
-        # and rebuild_contexts.py:114-120: CPU fp32 normalization then mat@q.
+        # and rebuild_contexts.py:114-120: CPU fp32 normalization then mat@q,
+        # in numpy float32 since torch left the tooling (both arms go through
+        # this same consumer, so a near tie still shows as a rank change).
         # This isolates embedding replacement; it does not certify the Rust
         # search scorer, assistant demotion, filters, fusion or floor policy.
-        docs = docs / (docs.norm(dim=1, keepdim=True) + 1e-12)
-        queries = queries / (queries.norm(dim=1, keepdim=True) + 1e-12)
+        docs = docs / (np.linalg.norm(docs, axis=1, keepdims=True) + np.float32(1e-12))
+        queries = queries / (np.linalg.norm(queries, axis=1, keepdims=True) + np.float32(1e-12))
         return [sorted(range(len(docs)), key=lambda i: scores[i], reverse=True)
                 for scores in [(docs @ q).tolist() for q in queries]]
     a, b = arrays(py), arrays(rs)
@@ -266,7 +266,7 @@ def finish_report(report, args):
             errors.append(f"{backend}: replicated slice rank differs")
     report["errors"] = errors
     report["rank_consumer"] = {"name": "cortex/rebuild_contexts dense cosine",
-        "dtype": "float32", "threads": 3, "torch": importlib.metadata.version("torch"),
+        "dtype": "float32", "numpy": importlib.metadata.version("numpy"),
         "excluded": ["assistant demotion", "filters", "score floor", "fusion", "Rust search arithmetic"],
         "comparator_sha256": digest(Path(__file__))}
     args.out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

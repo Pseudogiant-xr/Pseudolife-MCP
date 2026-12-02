@@ -342,7 +342,7 @@ try {
         $at = (& git -C $gate rev-parse HEAD 2>$null)
         if ("$at".Trim() -ne $Head) { $failure = "the harness worktree is at '$("$at".Trim())', not $Head"; break }
 
-        # Editable installs and pytest execute member code. Withhold the SSH
+        # Installing the head's pins and pytest execute member code. Withhold the SSH
         # session's credentials, as the compile far half does, and selection
         # controls inherited from an unrelated run. The services hook supplies
         # its disposable test login afterwards; do not scrub that login away.
@@ -366,8 +366,11 @@ try {
             if (Test-Path -LiteralPath $candidate) { $py = $candidate; break }
         }
         if (-not $py) { $failure = "uv made no Python in $([IO.Path]::GetFileName($venv))"; break }
-        & uv pip install --quiet --python $py --torch-backend cpu -e "$gate[dev]" @requirements
-        if ($LASTEXITCODE -ne 0) { $failure = "the head's dev dependencies did not install (uv exit $LASTEXITCODE)"; break }
+        # The head's own tooling pins (test tooling, the embedded PostgreSQL
+        # and the harness's dependencies), never the frozen package or torch.
+        $pins = foreach ($file in 'tests', 'postgres', 'harness') { '-r'; Join-Path $gate 'rust' 'ci' "requirements-$file.txt" }
+        & uv pip install --quiet --python $py @pins @requirements
+        if ($LASTEXITCODE -ne 0) { $failure = "the head's harness dependencies did not install (uv exit $LASTEXITCODE)"; break }
         $environmentClock.Stop()
         [Console]::Out.WriteLine("rust-harness: fresh environment creation and install: $([math]::Round($environmentClock.Elapsed.TotalSeconds, 3)) s")
 
