@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "76942dd8a8a4d66c",
+  "fingerprint": "465727bbc46a7481",
+  "reason": "The deletion of the Python package (3 December 2026) drops rust/daemon/harness/test_shadow_compare.py from the inventory step's pytest selection: shadow mode was retired on 2 December and its comparer went with the package. One in-process test file fewer; no step, setup or runner change, so the measured minutes can only fall."
+}

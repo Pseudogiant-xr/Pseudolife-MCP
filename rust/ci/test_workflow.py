@@ -2193,7 +2193,6 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      "rust/daemon/harness/test_schema_clocks.py",
                      "rust/daemon/harness/test_schema_generation.py",
                      "rust/daemon/harness/test_schema_guards.py",
-                     "rust/daemon/harness/test_shadow_compare.py",
                      "rust/daemon/harness/test_startup_ci.py",
                      "rust/daemon/harness/test_startup_parts.py",
                      "rust/daemon/harness/test_w2d_rerank_check.py",

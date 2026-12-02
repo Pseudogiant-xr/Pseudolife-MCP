@@ -147,38 +147,36 @@ if ($holder) { throw (New-TaskLockError $holder) }
 $promptPath = Join-Path $repo $PromptFile
 if (-not (Test-Path $promptPath)) { throw "prompt file not found: $promptPath" }
 # >>> shim python >>>
-# The task's interpreter must import pseudolife_memory with its
-# dependencies (the shim imports the dream system prompt from it): the
-# Linux twin registered a unit with a bare python3 that exited 1 in a
-# restart loop (Debian 13, 2026-09-29). ops\shim_python.py picks one (the
-# checkout's .venv, a venv it made earlier, a PATH python that imports the
-# package, else a venv it creates from the checkout; never pipx's
-# pseudolife-mcp venv here, which install.ps1 treats as held by a session
-# while anything runs from it), verifies it the way the task will use it,
-# and says which and why; -PythonExe names one to verify instead.
-$helperPython = (Get-Command python -ErrorAction SilentlyContinue).Source
-if (-not $helperPython -and -not (Get-Command py -ErrorAction SilentlyContinue)) {
-    if ($PythonExe) {
-        throw "no python on PATH to run ops\shim_python.py, which checks the -PythonExe interpreter; put one on PATH, or drop -PythonExe to register through the native client."
-    }
+# The task's interpreter runs only standard-library code (the shims and
+# ops\shim_autostart.py import nothing else), so any Python 3.10 or newer
+# serves: -PythonExe names one, else python or the py launcher on PATH. The
+# interpreter names its own absolute path (sys.executable), so the task never
+# depends on PATH, and a wrong version refuses before anything is written.
+$exe = $null
+$lead = @()
+if ($PythonExe) { $exe = $PythonExe }
+elseif (Get-Command python -ErrorAction SilentlyContinue) { $exe = 'python' }
+elseif (Get-Command py -ErrorAction SilentlyContinue) { $exe = 'py'; $lead = @('-3') }
+if (-not $exe) {
     throw "no python on PATH and no native client answered (pseudolife-mcp.exe under %LOCALAPPDATA%\pseudolife-mcp\bin, or PSEUDOLIFE_SHIM_LAUNCHER): install the native client with ops\install.ps1, or pass -NativeExe <its path>, then re-run."
 }
-$pickerArgs = @((Join-Path $PSScriptRoot "shim_python.py"), "--repo", $repo)
-if ($PythonExe) { $pickerArgs += @("--python", $PythonExe) }
-# The helper prints the path as UTF-8; this shell must decode it the same
-# way, or a profile path with a non-ASCII character names an interpreter
-# that does not exist (review, 2026-09-29).
+# The interpreter prints its path as UTF-8; this shell must decode it the
+# same way, or a profile path with a non-ASCII character names an
+# interpreter that does not exist (review, 2026-09-29).
 $savedOutputEncoding = [Console]::OutputEncoding
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 try {
-    $picked = if ($helperPython) { & $helperPython @pickerArgs } else { & py -3 @pickerArgs }
+    $picked = & $exe @lead -c "import sys; sys.stdout.reconfigure(encoding='utf-8'); print(sys.executable) if sys.version_info >= (3, 10) else sys.exit(1)" 2>$null
+} catch {
+    $picked = $null
 } finally {
     [Console]::OutputEncoding = $savedOutputEncoding
 }
 if ($LASTEXITCODE -ne 0 -or -not $picked) {
-    throw "shim autostart not registered: no interpreter imports pseudolife_memory for the task (see the message above; -PythonExe <interpreter> names one)."
+    throw "shim autostart not registered: $(@($exe) + $lead -join ' ') is not a runnable Python 3.10 or newer; pass -PythonExe <interpreter>, or -NativeExe <the native client> to register without Python."
 }
 $PythonExe = "$picked".Trim()
+Write-Host "The task runs $PythonExe."
 # <<< shim python <<<
 # Absolute up front: the runner would otherwise resolve a relative -LogFile
 # against its WorkingDirectory ($repo) while the verification below resolves

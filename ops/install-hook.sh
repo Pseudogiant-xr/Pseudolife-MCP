@@ -34,7 +34,7 @@ case "$CLIENT" in claude|codex) ;; *)
   echo "invalid --client '$CLIENT' (claude|codex)" >&2; exit 2 ;;
 esac
 if [ -n "$REMOVE_LEGACY" ] && [ "$CLIENT" != claude ]; then
-  echo "--remove-legacy is for Claude Code; ops/setup-codex-hooks.py migrates Codex hooks." >&2
+  echo "--remove-legacy is for Claude Code; the installer migrates Codex hooks." >&2
   exit 2
 fi
 if [ -n "$DRY_RUN" ] && [ -z "$REMOVE_LEGACY" ]; then
@@ -67,7 +67,7 @@ case "$COMMAND" in
 esac
 # Until 2026-09-26 that hook was a static echo of this line on every turn.
 # Kept to replace it: install mode swaps it for the note, --remove-legacy
-# removes it, and ops/setup-codex-hooks.py reads the PowerShell copy.
+# removes it, and the native Codex hook setup reads the PowerShell copy.
 DISCIPLINE_LINE="Memory (PseudoLife) mid-session discipline: before reviewing code, docs, or a PR -> memory_search + memory_lesson_search the target area FIRST, then compare memory against the files and correct drift both ways (fix stale memory via memory_fact_set + memory_outcome; treat memory-vs-file mismatches as review findings). Status or in-progress questions -> memory_search (include sources: status) before or alongside git. Starting work in a new area -> memory_search + memory_lesson_search first. Launching or finishing long-running work -> memory_store a status entry. Outcome landed -> memory_outcome with used_ids."
 UPS_COMMAND="echo '$DISCIPLINE_LINE'"
 # The 2026-08-28..09-05 line ended "-> memory_outcome." Derived, so this file
@@ -77,7 +77,7 @@ LEGACY_UPS_COMMAND="echo '${DISCIPLINE_LINE% with used_ids.}.'"
 # serves it only where this bearer can use the board, so a board that is off
 # costs no failed tool call at every session start. COORDINATION_LINE is the
 # unconditional echo older installers wrote: kept to replace it here, and
-# ops/setup-codex-hooks.py migrates the PowerShell copy of it.
+# the native Codex hook setup migrates the PowerShell copy of it.
 COORDINATION_LINE="Pseudolife coordination: at the first task and on resume, use memory_agents(action=list), then memory_agents(action=update, project=<project>, task=<task>, status=<status>) to show scope. Use memory_message(action=receive); read each full message and memory_message(action=ack, message_id=<id>) after reading. On a pending-message hint, receive again. If unavailable, report that and continue independently."
 case "$COMMAND" in
   *"pseudolife-mcp briefing"*) COORDINATION_COMMAND="$COMMAND --coordination" ;;
@@ -104,7 +104,7 @@ path = os.environ["SETTINGS_PATH"]
 plugin_id = "pseudolife-memory@pseudolife-mcp"
 # Exact commands this script and the installers ever wrote, by event. A
 # substring match would also delete a user's own command that merely
-# mentions one (ops/setup-codex-hooks.py applies the same rule). The
+# mentions one (the native Codex hook setup applies the same rule). The
 # check-in was an unconditional echo on 2026-09-24, then the briefing
 # command with --coordination (COORDINATION_COMMAND above).
 briefings = ("pseudolife-mcp briefing --hook-json",
