@@ -14,10 +14,10 @@ class = "active dependency"
 reason = "The Rust daemon build and native shims use these prompt assets."
 
 [[rules]]
-globs = ["evals/gen_assistant_facts_prompts.py", "evals/gen_shim_prompt.py"]
-kinds = ["path", "python-import"]
-class = "active dependency"
-reason = "Before package deletion, move prompt ownership off the frozen Python constants and switch or retire these generators."
+globs = ["evals/gen_shim_prompt.py"]
+kinds = ["path"]
+class = "historical evidence"
+reason = "The generated shim prompts' headers record that their blocks first shipped in the frozen package's dream.py; the generator reads the daemon's prompt, and rewording the headers would change files that ship."
 
 [[rules]]
 globs = ["evals/README.md", "evals/RUST-DRIVERS.md"]

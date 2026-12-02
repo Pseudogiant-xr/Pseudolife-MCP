@@ -177,11 +177,13 @@ The Sonnet override prompt (`evals/prompts/sonnet_extractor_v5.md`, used
 when you run the shim below) carries all four. A shim launched with
 `--system-prompt-file` **replaces** the shipped prompt with that file —
 keeping only the appended vocab/known-facts hints — so a prompt change made
-in `dream.py` alone never reaches an install whose primary extractor is the
-shim. v4 closed that gap on 2026-09-05: it is the v2 body plus the same
-assistant-facts blocks the shipped prompt carries, composed by
-`evals/gen_shim_prompt.py` from `dream.py`'s own constants so the two paths
-cannot drift in what they ask for. Gated on the ladder `opus-5` rung, v2 vs
+in the daemon's prompt alone never reaches an install whose primary
+extractor is the shim. v4 closed that gap on 2026-09-05: it is the v2 body
+plus the same assistant-facts blocks the shipped prompt carries, composed by
+`evals/gen_shim_prompt.py` from the daemon's own prompt
+(`rust/daemon/src/dream/prompts.rs`; until 3 December 2026 from `dream.py`'s
+constants, which carried the same text) so the two paths cannot drift in
+what they ask for. Gated on the ladder `opus-5` rung, v2 vs
 v4, two replicates per arm, and **re-gated** after the speaker rule was
 rewritten the same day — v4 is generated from that constant, so the file
 changed and the first verdict

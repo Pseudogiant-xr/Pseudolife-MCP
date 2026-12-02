@@ -43,7 +43,6 @@ def test_documentation_fallback_cannot_classify_code(path):
 @pytest.mark.parametrize(("path", "category"), [
     ("evals/prompts/live.md", ledger.ACTIVE),
     ("evals/results/old.md", ledger.HISTORY),
-    ("evals/gen_shim_prompt.py", ledger.ACTIVE),
     ("evals/queue_judge_ladder.py", ledger.ACTIVE),
 ])
 def test_eval_classes(path, category):
@@ -54,7 +53,9 @@ def test_eval_classes(path, category):
     assert rule.category == category
 
 
-@pytest.mark.parametrize("path", ["evals/longmemeval_bench.py", "evals/unresolved_driver.py"])
+@pytest.mark.parametrize("path", ["evals/longmemeval_bench.py", "evals/unresolved_driver.py",
+                                  # The prompt generators read the daemon's prompt now.
+                                  "evals/gen_shim_prompt.py", "evals/gen_assistant_facts_prompts.py"])
 def test_eval_engine_imports_have_no_directory_wide_allowlist(path):
     hit, = ledger.scan(path, "from pseudolife_memory import cli")
     assert ledger.classify([hit], ledger.load_rules(ledger.ROOT))[0] == [hit]
