@@ -411,6 +411,9 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
+A Rust-only batch skips the suite: `suite` says so and exits 0, and `open`
+takes only `--harness` ("Validating it").
+
 A conductor passes the members it intends to `build` (`build --expect
 <PR,PR...>`), because without it a build that leaves one out or takes in
 another still succeeds and gates the wrong set.
@@ -452,7 +455,8 @@ another still succeeds and gates the wrong set.
   creates, pushes and comments on nothing, and only says whether `build`
   would run the Rust compile check.
 - **`open`** publishes a built batch once its full suite passed on it
-  (a batch built `--after-drop` needs no suite result: "After a drop").
+  (a batch built `--after-drop` needs no suite result: "After a drop";
+  nor does a Rust-only batch: "Validating it").
   `--suite` takes the result JSON `ops/remote-suite.ps1` writes (the one
   `suite` names) and refuses unless it tested exactly the batch head,
   exited 0 and ran the real native client built from that head
@@ -708,7 +712,8 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `real_client_commit` the batch head, and a `--suite-note` must say
      `real client: yes`. There is no escape for a batch that "touches
      nothing the real-client tests cover", because no tool can judge that
-     (conductor ruling, 16 November 2026).
+     (conductor ruling, 16 November 2026). A Rust-only batch skips the
+     whole suite instead (below).
    - **A gate that cannot build stops, and the batch does not open.** Under
      8 GB free where the cache lives, the run refuses before building and
      names the space. Without cargo it refuses and names the need. A failed
@@ -725,6 +730,28 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      A dev-profile Linux client is about 300 MB, over the client's 256 MiB
      archive limit; the installer tests pack a debug-stripped copy
      (#1556, #1560).
+   - **A Rust-only batch skips it** (maintainer ruling, 2 December 2026).
+     When CI calls a batch's diff Rust-only, hosted CI skips the Python
+     suite lanes on the batch pull request and on its master push, and the
+     next nightly runs them on master's tip, so a local suite would only
+     check code the batch never touched. `build`, `suite` and `open` decide
+     with CI's own classifier, not a copy: `ci.yml`'s `scope` step
+     ("Classify the change"), read from master, never from the batch head,
+     whose members could rewrite it, and run under bash (Git Bash on
+     Windows) on `git diff --no-renames --name-only <base> <head>`, as it
+     runs on the batch pull request. When it says `rust_only=true`,
+     `build` names only the harness step, `suite` says no local suite is
+     needed and exits 0, and `open` takes no `--suite`, recording "Local
+     full suite: not required, Rust-only batch" with the classifier and
+     range it ran on. A result that is given is still checked, so a red
+     one refuses. When the step cannot run as CI runs it (no workflow or
+     no bash `scope` step on master, no bash, a call other than that one
+     diff, an exit or output it never gives), the batch needs the suite
+     and `suite` says why. A stacked batch decides on its diff from the
+     open parent, and its rebuild decides again. The Rust compile check,
+     the harness and the hosted batch run stay. The real-client tests (the
+     installers run against the built client) then run first in the
+     nightly, as the hosted lanes they mirror do.
 2. `python ops/integrate.py harness` runs the Rust harness Python tests on
    the Windows dev VM at that same head. The full suite collects only
    `tests/`, never these tests under `rust/`. Before any compile or suite,

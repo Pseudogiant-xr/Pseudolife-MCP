@@ -16,6 +16,7 @@ tests"); the walkthrough is `docs/dev/merge-batches.md`.
                                               # again without its dropped culprit,
                                               # no suite ("After a drop")
     python ops/integrate.py suite             # its full suite on the remote machine
+                                              # (none for a Rust-only batch)
     python ops/integrate.py harness
     python ops/integrate.py open --suite <suite.json> --harness <harness.json>
                                               # push it, open its PR
@@ -62,6 +63,7 @@ import functools
 import importlib.util
 import json
 import os
+import shutil
 import re
 import secrets
 import subprocess
@@ -3801,8 +3803,13 @@ def build(args: argparse.Namespace) -> int:
                 "but the census")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
-        next_step = "for local gates" if parent else "then after the suite open"
-        print(f"\n{rust}\nwould build {plan.branch}, {next_step}:\n"
+        verdict, why = _rust_only(plan)
+        suite_gate = (f"no local suite: Rust-only batch ({why})" if verdict else
+                      f"would need the local suite (`{SUITE_COMMAND}`)"
+                      + (f": cannot tell whether it is Rust-only ({why})" if verdict is None else ""))
+        next_step = ("for local gates" if parent else
+                     "then after the harness open" if verdict else "then after the suite open")
+        print(f"\n{rust}\n{suite_gate}\nwould build {plan.branch}, {next_step}:\n"
               f"  {plan.title}\n\n{body(plan)}")
         _report_drops(plan, None, True)
         return 0
@@ -3841,17 +3848,32 @@ def build(args: argparse.Namespace) -> int:
               "this checkout: python ops/integrate.py open; then `merge` once `test` "
               "passes on the new head.")
         return 0
+    note = _rust_only_note(plan)
     if parent:
-        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run `suite` and "
-              f"`harness` here. After #{parent.pr} merges, switch a clean worktree to "
+        gates = "`harness` (no local suite: Rust-only batch)" if note else "`suite` and `harness`"
+        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run {gates} here. "
+              f"After #{parent.pr} merges, switch a clean worktree to "
               f"{REMOTE}/{BASE} and run `build --from-stacked {plan.branch}`.")
+        return 0
+    harness_step = (f"python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} "
+                    "on the Windows dev VM)")
+    if note:
+        print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
+              "has started. Next, on this checkout:\n"
+              f"  -  no local suite: Rust-only batch ({note.removeprefix(RUST_ONLY_SUITE + ': ')}; "
+              "maintainer ruling, 2 December 2026)\n"
+              f"  1. {harness_step}\n"
+              "  2. python ops/integrate.py open --harness <harness.json>\n"
+              "A red harness: bisect locally, drop the culprit, switch back with "
+              f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
+              "again.")
         return 0
     print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
           "has started. Next, on this checkout:\n"
           f"  1. {SUITE_COMMAND}   (the full suite on the remote machine, the batch "
           "head carried as a bundle; writes ~/.pseudolife-mcp/suite-results/*.json;\n"
           f"     {REAL_CLIENT_NOTE}; {SUITE_LOCAL_NOTE})\n"
-          f"  2. python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} on the Windows dev VM)\n"
+          f"  2. {harness_step}\n"
           "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
           "A red suite: bisect locally, drop the culprit, switch back with "
           f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
@@ -3876,6 +3898,97 @@ SUITE_LOCAL_NOTE = ("only while this PC is declared available may it run here in
 # carries it to the remote machine as a git bundle: nothing is pushed for
 # the suite.
 REAL_CLIENT_SAID = "real client: yes"
+
+
+# A batch whose diff CI calls Rust-only skips the hosted Python suite lanes
+# (`test` and the lite lanes) on its pull request and on its master push, and
+# the next nightly runs them on master's tip, so its local suite is skipped
+# too (maintainer ruling, 2 December 2026); the harness gate, the compile
+# check and the hosted batch run stay. The decision is CI's own: ci.yml's
+# scope step, read from master (never the batch head, whose members could
+# rewrite it) and run under bash on the batch's diff with a stand-in for its
+# one `git diff`, as it runs on the batch pull request. Anything it cannot
+# decide needs the suite.
+CI_WORKFLOW = ".github/workflows/ci.yml"
+RUST_ONLY_SUITE = "not required, Rust-only batch"
+_SCOPE_DIFF = "diff --no-renames --name-only HEAD^1 HEAD"
+_SCOPE_STUB = r'''
+git() {
+  if [ "$*" != "$PL_SCOPE_DIFF" ]; then printf 'git %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; fi
+  if [ -n "$PL_FILES" ]; then printf '%s\n' "$PL_FILES"; fi
+}
+python3() { printf 'python3 %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
+python() { printf 'python %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
+'''
+
+
+def _scope_bash() -> str | None:
+    """A bash that runs a script given on stdin here: Git Bash on Windows,
+    never System32's, which starts WSL."""
+    for candidate in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+        if os.name == "nt" and Path(candidate).is_file():
+            return candidate
+    found = shutil.which("bash")
+    return found if found and "system32" not in found.lower() else None
+
+
+def _rust_only(plan: Plan) -> tuple[bool | None, str]:
+    """(True, how) when CI's scope step says `rust_only=true` for this batch's
+    diff, (False, "") when it says the Python lanes run, and (None, why) when
+    it cannot be run as CI runs it, which needs the suite like False."""
+    master = plan.bundle_base
+    try:
+        files = _out("diff", "--no-renames", "--name-only", plan.base_sha, plan.head)
+        jobs = _workflow(_out("show", f"{master}:{CI_WORKFLOW}"), f"{CI_WORKFLOW} at {master[:12]}")["jobs"]
+        steps = (jobs.get("scope") or {}).get("steps") or []
+        step = next((s for s in steps if isinstance(s, dict) and s.get("id") == "scope"), None)
+        if step is None or step.get("shell") != "bash" or not isinstance(step.get("run"), str):
+            raise ValueError(f"{CI_WORKFLOW} at {master[:12]} has no bash scope step")
+        bash = _scope_bash()
+        if bash is None:
+            raise ValueError("no bash to run its scope step (Git Bash on Windows)")
+        with tempfile.TemporaryDirectory(prefix="integrate-scope-") as tmp:
+            output, unexpected = Path(tmp) / "github_output", Path(tmp) / "unexpected"
+            output.write_text("", encoding="utf-8")
+            # The batch pull request's head ref: a stacked batch opens as integrate/*.
+            head_ref = PREFIX + plan.branch.split("/", 1)[-1]
+            env = {**os.environ, "EVENT_NAME": "pull_request", "MERGE_GROUP_BASE_REF": "",
+                   "HEAD_REF": head_ref, "BEFORE": "", "GITHUB_OUTPUT": output.as_posix(),
+                   "PL_UNEXPECTED": unexpected.as_posix(), "PL_FILES": files, "PL_SCOPE_DIFF": _SCOPE_DIFF}
+            # Actions runs a bash step as `bash -e {0}`, with pipefail for `shell: bash`.
+            script = Path(tmp) / "scope.sh"
+            script.write_text("set -eo pipefail\n" + _SCOPE_STUB + step["run"], encoding="utf-8", newline="\n")
+            proc = _run([bash, script.as_posix()], check=False, env=env, timeout=60)
+            said = output.read_text(encoding="utf-8").split()
+            if unexpected.exists():
+                raise ValueError("its scope step made a call other than the batch's diff: "
+                                 + unexpected.read_text(encoding="utf-8").strip().replace("\n", "; "))
+        if proc.returncode:
+            raise ValueError(f"its scope step exited {proc.returncode}: "
+                             + ((proc.stderr or "").strip().splitlines() or ["no output"])[-1])
+    except (Refusal, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
+    # Other outputs the step may add (an older one wrote include_frozen) do not
+    # bear on the lanes; two values for one name, or neither verdict, decide nothing.
+    values = dict(line.partition("=")[::2] for line in said)
+    if len(values) == len(said):
+        if values.get("python") == "false" and values.get("rust_only") == "true":
+            return True, (f"CI's scope step ({CI_WORKFLOW} at {master[:12]}) says `rust_only=true` for "
+                          f"`{plan.base_sha[:12]}..{plan.head[:12]}`, so hosted CI skips the Python "
+                          "suite lanes for it too")
+        if values.get("python") == "true" and "rust_only" not in values:
+            return False, ""
+    return None, f"its scope step said {' '.join(said) or 'nothing'}"
+
+
+def _rust_only_note(plan: Plan) -> str | None:
+    """The suite line for a Rust-only batch, or None (printing why when the
+    classifier could not decide) for one that needs the suite."""
+    verdict, why = _rust_only(plan)
+    if verdict is None:
+        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
+              "suite runs", flush=True)
+    return f"{RUST_ONLY_SUITE}: {why}" if verdict else None
 
 
 def _real_client_refusal(why: str, head: str) -> Refusal:
@@ -3911,6 +4024,17 @@ def suite(args: argparse.Namespace) -> int:
     if plan.rust_check not in RUST_CHECK_OK:
         raise Refusal(f"{_rust_check_refusal(plan)}. The full suite does not run on a "
                       "head that did not pass the Rust compile check")
+    verdict, why = _rust_only(plan)
+    if verdict:
+        print(f"integrate: no local suite for {head[:12]}: Rust-only batch; {why}, and the next "
+              "nightly runs them on master's tip")
+        print(f"keep going with `harness`; `build --from-stacked {branch}` decides again after the "
+              "parent merges" if plan.stacked_parent else
+              "next: python ops/integrate.py open --harness <harness.json>")
+        return 0
+    if verdict is None:
+        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
+              "suite runs", flush=True)
     started = time.time()
     print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
           "real native client; the batch head travels as a bundle, nothing is pushed",
@@ -4192,11 +4316,13 @@ def open_(args: argparse.Namespace) -> int:
     if plan.stacked_source:
         _require_clean_stack(Path.cwd())
     source = _check_stack_reuse(plan)
-    _, _, waived = _after_drop_rulings(None, None, [], plan)
-    skipped = waived[0] if waived else ""
-    # The fast path waives absent evidence, never evidence of a known failure.
-    suite = (skipped if skipped and args.suite is None and args.suite_note is None
-             else _suite_line(args, head, source))
+    _, _, after_drop = _after_drop_rulings(None, None, [], plan)
+    skipped = after_drop[0] if after_drop else ""
+    # The fast path and a Rust-only batch waive absent suite evidence, never
+    # evidence of a known failure; a Rust-only batch still needs its harness.
+    absent = args.suite is None and args.suite_note is None
+    waived = (skipped or _rust_only_note(plan)) if absent else None
+    suite = waived or _suite_line(args, head, source)
     harness = (skipped if skipped and args.harness is None
                else _gate_result_line(args.harness, head, source))
     if plan.after_drop:

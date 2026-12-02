@@ -8823,3 +8823,153 @@ def test_after_drop_judges_a_rust_lane_skip_by_the_rust_workflows_scope():
     # CI's `scope` is not the Rust workflow's.
     assert "scope job did not succeed (missing)" in integrate._after_drop_skipped(
         lane, _keyed(lane, _run("scope")), plan)
+
+
+# -- A Rust-only batch skips the local suite (maintainer ruling, 2 December 2026)
+# CI's own scope step decides, read from master and run on the batch's diff,
+# exactly as on the batch pull request; anything it cannot decide needs the suite.
+
+CI_YML = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+# A scope step a member could write to skip the Python lanes whatever it changes.
+HIJACKED_SCOPE = json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+    "id": "scope", "shell": "bash",
+    "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}})
+
+
+def _needs_scope_bash():
+    if integrate._scope_bash() is None:
+        pytest.skip("needs bash (Git Bash on Windows) to run CI's scope step")
+
+
+def _rust_only_batch(world, extra: dict[str, str] | None = None, *, ci: str | None = CI_YML) -> None:
+    if ci is not None:
+        world.advance_master({".github/workflows/ci.yml": ci})
+    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n",
+                                  "changelog.d/2026-12-02-a.md": "### Fixed\n\n- a\n"}))
+    world.gh.add(21, world.pr(21, {"rust/shim/src/b.rs": "pub fn b() {}\n", **(extra or {})}))
+
+
+def _no_remote_suite(monkeypatch):
+    def run(head):
+        raise AssertionError("a Rust-only batch ran the local suite")
+    monkeypatch.setattr(integrate, "_run_remote_suite", run)
+
+
+def test_a_rust_only_batch_skips_the_local_suite_and_opens_without_it(world, monkeypatch, capsys):
+    _needs_scope_bash()
+    _rust_only_batch(world)
+    assert _build("--dry-run") == 0, capsys.readouterr()
+    assert "no local suite: Rust-only batch" in capsys.readouterr().out
+    assert _build() == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert "no local suite: Rust-only batch" in out and integrate.SUITE_COMMAND not in out
+    assert "python ops/integrate.py open --harness <harness.json>" in out
+    head = _git(world.work, "rev-parse", "HEAD")
+    _no_remote_suite(monkeypatch)
+
+    assert integrate.main(["suite"]) == 0
+    out = capsys.readouterr().out
+    assert f"integrate: no local suite for {head[:12]}: Rust-only batch" in out
+    assert "next: python ops/integrate.py open --harness <harness.json>" in out
+
+    assert integrate.main(["open", *_gate_args(world)]) == 0, capsys.readouterr()
+    (_, body), = world.gh.bodies("create")
+    assert f"- Local full suite: {integrate.RUST_ONLY_SUITE}" in body
+    assert "passed at" not in body.split("- Local full suite:")[1].splitlines()[0]
+
+
+@pytest.mark.parametrize("extra", [
+    {"ops/tool.py": "x = 1\n"},                       # one Python file
+    {"tests/test_tool.py": "def test_x(): pass\n"},
+    {"README.md": "readme, again\n"},
+    # A member that rewrites the classifier itself: master's copy decides.
+    {".github/workflows/ci.yml": HIJACKED_SCOPE},
+], ids=["python-file", "python-test", "docs", "hijacked-classifier"])
+def test_a_batch_that_is_not_rust_only_still_needs_the_suite(world, monkeypatch, tmp_path, capsys, extra):
+    _needs_scope_bash()
+    _rust_only_batch(world, extra)
+    assert _build() == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert integrate.SUITE_COMMAND in out and "Rust-only" not in out
+    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
+
+    assert integrate.main(["suite"]) == 0
+    assert len(seen) == 1 and "Rust-only" not in capsys.readouterr().out
+    assert integrate.main(["open", *_gate_args(world)]) == 2
+    assert "give the local full suite's result" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+@pytest.mark.parametrize("case", ["no-workflow", "no-scope-step", "no-bash", "unexpected-call", "no-verdict",
+                                  "two-verdicts", "step-fails", "not-bash"])
+def test_a_rust_only_diff_needs_the_suite_when_the_classifier_cannot_decide(
+        world, monkeypatch, tmp_path, capsys, case):
+    ci = {"no-workflow": None,
+          "no-scope-step": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": []}}}),
+          # The step may call git only for the batch's diff; anything else
+          # is not the decision CI makes on the batch pull request.
+          "unexpected-call": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "bash",
+              "run": 'git fetch origin; echo "python=false" >> "$GITHUB_OUTPUT"; '
+                     'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
+          # Only rust_only=true with python=false skips; any other answer needs the suite.
+          "no-verdict": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "bash", "run": 'echo "python=false" >> "$GITHUB_OUTPUT"'}]}}}),
+          "two-verdicts": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "bash",
+              "run": 'echo "python=true" >> "$GITHUB_OUTPUT"; echo "python=false" >> "$GITHUB_OUTPUT"; '
+                     'echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}}),
+          "step-fails": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "bash",
+              "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"; '
+                     'exit 3'}]}}}),
+          # A step CI would not run under bash is not run here either.
+          "not-bash": json.dumps({"name": "CI", "on": "push", "jobs": {"scope": {"steps": [{
+              "id": "scope", "shell": "pwsh",
+              "run": 'echo "python=false" >> "$GITHUB_OUTPUT"; echo "rust_only=true" >> "$GITHUB_OUTPUT"'}]}}})
+          }.get(case, CI_YML)
+    if case == "no-bash":
+        monkeypatch.setattr(integrate, "_scope_bash", lambda: None)
+    else:
+        _needs_scope_bash()
+    _rust_only_batch(world, ci=ci)
+    assert _build() == 0, capsys.readouterr()
+    capsys.readouterr()
+    seen, _ = _fake_remote_suite(world, monkeypatch, tmp_path)
+
+    assert integrate.main(["suite"]) == 0
+    out = capsys.readouterr().out
+    assert len(seen) == 1
+    assert "cannot tell whether this batch is Rust-only" in out and "so the full suite runs" in out
+    assert integrate.main(["open", *_gate_args(world)]) == 2
+    assert "give the local full suite's result" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+@pytest.mark.parametrize("given", ["failed", "other-commit", "note"])
+def test_a_rust_only_batch_still_checks_a_suite_result_it_is_given(world, capsys, given):
+    """Only an absent result is waived: a red or wrong one still refuses."""
+    _needs_scope_bash()
+    _rust_only_batch(world)
+    assert _build() == 0, capsys.readouterr()
+    capsys.readouterr()
+    if given == "note":
+        code = integrate.main(["open", "--suite-note", "box, no head named, passed", *_gate_args(world)])
+        expect = "must name the batch head"
+    else:
+        code = _open(world, **({"exit_code": 1} if given == "failed" else {"commit": "0" * 40}))
+        expect = "the suite failed" if given == "failed" else "not this batch head"
+    assert code == 2
+    assert expect in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+
+def test_the_rust_only_decision_is_the_ci_scope_steps_own():
+    """The step `_rust_only` runs is ci.yml's scope classifier, and it calls
+    git exactly as the stand-in expects; a drift fails here, not silently."""
+    import yaml
+    step = next(s for s in yaml.safe_load(CI_YML)["jobs"]["scope"]["steps"] if s.get("id") == "scope")
+    assert step["shell"] == "bash"
+    assert 'pull_request) base=HEAD^1 ;;' in step["run"]
+    assert 'git diff --no-renames --name-only "$base" HEAD' in step["run"]
+    assert 'echo "rust_only=true" >> "$GITHUB_OUTPUT"' in step["run"]
