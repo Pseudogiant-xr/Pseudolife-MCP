@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "55b924e8e1c77ca9",
+  "fingerprint": "1f366e85d8307772",
+  "reason": "Installs rust/ci/requirements-tests.txt and requirements-postgres.txt instead of the editable package with the dev and lite extras, which pulled torch (2.25 min in batch #2117 job 143350875347), and deselects four package-bound test_shim_python cases. Setup gets cheaper. No step is added."
+}
