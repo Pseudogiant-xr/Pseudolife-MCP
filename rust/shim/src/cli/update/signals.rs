@@ -189,7 +189,7 @@ pub(super) fn checkpoint() -> i32 {
     received()
 }
 
-/// A health retry delay remains interruptible while a shadow owns cleanup.
+/// A health retry delay remains interruptible.
 pub(super) fn sleep(duration: Duration) {
     let start = std::time::Instant::now();
     while start.elapsed() < duration && checkpoint() == 0 {
@@ -306,10 +306,10 @@ mod tests {
         let _command = COMMAND.lock().unwrap_or_else(|e| e.into_inner());
         RECEIVED.store(0, Ordering::Relaxed);
         COUNT.store(0, Ordering::Relaxed);
-        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // Interrupt shadow startup.
+        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // Interrupt the owned work.
         let recovery = CleanupSignal::new();
         assert_eq!(received(), 0);
-        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // One more Ctrl+C while removing the shadow.
+        receive(libc::SIGINT, std::ptr::null_mut(), std::ptr::null_mut()); // One more Ctrl+C during its cleanup.
         let mut child = RecordingChild::default();
         tokio::runtime::Builder::new_current_thread()
             .enable_time()

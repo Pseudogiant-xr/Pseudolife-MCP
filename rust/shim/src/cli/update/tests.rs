@@ -1241,7 +1241,6 @@ fn native_update_plain_versions_reject_requirements() {
 fn native_update_option_refusals_precede_effects() {
     for args in [
         vec!["--clients-only", "--daemon-only"],
-        vec!["--shadow"],
         vec!["--checkout", "repo", "--tag", "1.2.3"],
         vec!["--unattended", "--no-backup"],
         vec!["--tag", "1.2;bad"],
@@ -1261,14 +1260,13 @@ fn native_update_option_refusals_precede_effects() {
 fn native_update_engine_is_opt_in() {
     assert!(Options::default().engine.is_none());
     let options = Options::parse(
-        ["--engine", "rust", "--checkout", "repo", "--shadow"]
+        ["--engine", "rust", "--checkout", "repo"]
             .into_iter()
             .map(OsString::from)
             .collect(),
     )
     .unwrap();
     assert_eq!(options.engine.as_deref(), Some("rust"));
-    assert!(options.shadow);
     // Release mode selects the published Rust image (G2-A).
     let release = Options::parse(
         ["--engine", "rust", "--tag", "1.2.3"]
@@ -1642,98 +1640,6 @@ fn native_update_rollback_records_commit_after_recreation() {
     assert!(tag < command.find("docker compose").unwrap());
     assert!(command[tag..].contains("1.2.3"));
 }
-struct FaultFile {
-    data: Cursor<Vec<u8>>,
-    limit: usize,
-    fail_after: usize,
-    writes: usize,
-    fail_sync: bool,
-}
-impl Read for FaultFile {
-    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-        self.data.read(b)
-    }
-}
-impl Seek for FaultFile {
-    fn seek(&mut self, s: SeekFrom) -> std::io::Result<u64> {
-        self.data.seek(s)
-    }
-}
-impl Write for FaultFile {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.writes += 1;
-        if self.writes > self.fail_after {
-            return Err(std::io::Error::from_raw_os_error(28));
-        }
-        self.data.write(&b[..b.len().min(self.limit)])
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        panic!("buffered flush after ENOSPC is forbidden")
-    }
-}
-impl shadow::AppendFile for FaultFile {
-    fn truncate(&mut self, len: u64) -> std::io::Result<()> {
-        self.data.get_mut().truncate(len as usize);
-        Ok(())
-    }
-    fn sync(&mut self) -> std::io::Result<()> {
-        if self.fail_sync {
-            self.fail_sync = false;
-            Err(std::io::Error::from_raw_os_error(28))
-        } else {
-            Ok(())
-        }
-    }
-}
-#[test]
-fn native_update_enospc_append_restores_bytes_without_retry() {
-    for limit in [0, 3, usize::MAX] {
-        let original = b"# foreign owner and access retained\r\n";
-        let mut file = FaultFile {
-            data: Cursor::new(original.to_vec()),
-            limit,
-            fail_after: if limit == usize::MAX { 0 } else { 1 },
-            writes: 0,
-            fail_sync: false,
-        };
-        assert!(shadow::append_checked(&mut file, original, b"\nPASSWORD=fixture\n").is_err());
-        assert_eq!(file.data.get_ref(), original);
-        assert_eq!(file.writes, if limit == 3 { 2 } else { 1 });
-    }
-}
-#[test]
-fn native_update_short_writes_and_sync_failure_are_recoverable() {
-    let original = b"existing\r\n";
-    let mut file = FaultFile {
-        data: Cursor::new(original.to_vec()),
-        limit: 3,
-        fail_after: usize::MAX,
-        writes: 0,
-        fail_sync: false,
-    };
-    shadow::append_checked(&mut file, original, b"added").unwrap();
-    assert_eq!(file.data.get_ref(), b"existing\r\nadded");
-    let original = file.data.get_ref().clone();
-    file.fail_sync = true;
-    assert!(shadow::append_checked(&mut file, &original, b"not-committed").is_err());
-    assert_eq!(file.data.get_ref(), &original);
-    shadow::append_checked(&mut file, &original, b"retry").unwrap();
-    assert!(file.data.get_ref().ends_with(b"retry"));
-}
-#[test]
-fn native_update_intervening_env_edits_survive() {
-    let mut file = FaultFile {
-        data: Cursor::new(b"intervening".to_vec()),
-        limit: 3,
-        fail_after: usize::MAX,
-        writes: 0,
-        fail_sync: false,
-    };
-    assert!(shadow::append_checked(&mut file, b"original", b"addition").is_err());
-    assert_eq!(file.data.get_ref(), b"intervening");
-    assert_eq!(file.writes, 0);
-}
-
 #[test]
 fn native_update_panic_persists_failure_and_clears_stale_codex_result() {
     let temp = Temp::new();
@@ -1853,7 +1759,7 @@ fn maintainer_check_and_interactive_setup_keep_the_selected_target() {
 fn native_update_gate_names_the_check_that_failed() {
     let ok = json!({"status":"ok","version":"0.21.0","schema":58});
     let gate = |health: Option<&Value>, read: bool| {
-        release::gate_failure(health, Some("0.21.0"), Some(58), true, false, || read)
+        release::gate_failure(health, Some("0.21.0"), Some(58), true, || read)
     };
     assert_eq!(gate(None, true).unwrap(), "/health did not answer");
     assert_eq!(
@@ -1887,18 +1793,14 @@ fn native_update_gate_names_the_check_that_failed() {
     assert!(gate(Some(&ok), true).is_none());
     // The bank read is attempted only after every other check passed.
     let mut read = false;
-    let _ = release::gate_failure(Some(&other), Some("0.21.0"), Some(58), true, false, || {
+    let _ = release::gate_failure(Some(&other), Some("0.21.0"), Some(58), true, || {
         read = true;
         true
     });
     assert!(!read);
-    // A plain update skips the counters check; a shadow also checks readiness.
+    // A plain update skips the counters check.
     assert!(
-        release::gate_failure(Some(&other), Some("0.21.0"), None, false, false, || true).is_none()
-    );
-    assert_eq!(
-        release::gate_failure(Some(&ok), None, None, true, true, || true).unwrap(),
-        "the shadow is not ready read-only (read_only=null, ready=null, db=null)"
+        release::gate_failure(Some(&other), Some("0.21.0"), None, false, || true).is_none()
     );
 }
 
@@ -1975,7 +1877,7 @@ fn private_scratch_resolves_a_symlinked_temporary_folder() {
         fs::metadata(&made).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    // The root the shadow role script is written under is resolved too.
+    // The temporary root is resolved too.
     assert_eq!(
         seams::temp_root(),
         fs::canonicalize(std::env::temp_dir()).unwrap()
@@ -2015,17 +1917,18 @@ fn the_retired_python_runtime_option_is_refused() {
 }
 
 #[test]
-fn the_retired_python_step_check_spares_the_routes_that_still_run() {
+fn the_retired_python_step_check_spares_the_rust_route() {
     // A switch back to the Python daemon: a current checkout refuses it.
     assert!(names_retired_python_step(
         "use --engine python --checkout <repo> to switch back"
     ));
     assert!(names_retired_python_step("Rerun with --engine python."));
-    // The near misses: the Rust checkout engine and the shadow removal run.
+    // The retired shadow removal names the Python engine too.
+    assert!(names_retired_python_step(
+        "remove it with update --engine python --shadow --checkout <repo>"
+    ));
+    // The near miss: the Rust checkout engine runs.
     assert!(!names_retired_python_step(
         "use --engine rust --checkout <repo> to activate the Rust daemon"
-    ));
-    assert!(!names_retired_python_step(
-        "remove it with update --engine python --shadow --checkout <repo>"
     ));
 }

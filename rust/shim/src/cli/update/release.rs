@@ -1708,7 +1708,6 @@ impl Update {
                 Some(IMPORT_VERSION),
                 Some(IMPORT_SCHEMA),
                 true,
-                false,
                 || true,
             ) {
                 return Err(UpdateError::new(format!(
@@ -2066,7 +2065,7 @@ impl Update {
                 return Err(UpdateError::new("daemon recreate failed"));
             }
             let health = if let Some(token) = token {
-                self.wait_health(Some(version), schema, &token, false)?
+                self.wait_health(Some(version), schema, &token)?
             } else {
                 self.wait_plain_health(Some(version))?
             };
@@ -2105,19 +2104,17 @@ impl Update {
         version: Option<&str>,
         schema: Option<i64>,
         token: &str,
-        shadow: bool,
     ) -> Result<Value> {
-        self.wait_health_with(version, schema, Some(token), shadow)
+        self.wait_health_with(version, schema, Some(token))
     }
     fn wait_plain_health(&mut self, version: Option<&str>) -> Result<Value> {
-        self.wait_health_with(version, None, None, false)
+        self.wait_health_with(version, None, None)
     }
     fn wait_health_with(
         &mut self,
         version: Option<&str>,
         schema: Option<i64>,
         token: Option<&str>,
-        shadow: bool,
     ) -> Result<Value> {
         self.step("waiting for the daemon to report healthy...");
         let mut reason = "/health did not answer".to_owned();
@@ -2135,7 +2132,6 @@ impl Update {
                 version,
                 schema,
                 token.is_some(),
-                shadow,
                 || token.is_none_or(|token| seams::authenticated_read(&self.o.daemon_url, token)),
             );
             if let Some(failed) = failed {
@@ -2183,16 +2179,11 @@ impl Update {
         } else {
             "the daemon did not report healthy at the expected version at the configured endpoint; inspect docker logs and use the rollback commands below; the client side was not moved".to_owned()
         };
-        // Shadow verification uses its temporary endpoint, not the main daemon's port.
-        let ports = if !shadow {
-            self.maintainer_context.as_ref().and_then(|(compose, env)| {
-                let daemon = engine::container(self, compose, Some(env), DAEMON_SERVICE).ok()?;
-                let (code, out) = self.docker_call(&["port", &daemon, "8765/tcp"]);
-                (code == 0).then_some(out)
-            })
-        } else {
-            None
-        };
+        let ports = self.maintainer_context.as_ref().and_then(|(compose, env)| {
+            let daemon = engine::container(self, compose, Some(env), DAEMON_SERVICE).ok()?;
+            let (code, out) = self.docker_call(&["port", &daemon, "8765/tcp"]);
+            (code == 0).then_some(out)
+        });
         Err(UpdateError::new(format!(
             "{failure}\n{}",
             health_endpoint_hint(ports.as_deref().unwrap_or(""))
@@ -2426,7 +2417,6 @@ pub(super) fn gate_failure(
     version: Option<&str>,
     schema: Option<i64>,
     counters: bool,
-    shadow: bool,
     read: impl FnOnce() -> bool,
 ) -> Option<String> {
     let Some(health) = health.filter(|h| h.is_object()) else {
@@ -2450,12 +2440,6 @@ pub(super) fn gate_failure(
     }
     if counters && truthy(&health["counters_import_required"]) {
         return Some("counters_import_required: the daemon has not imported its counters".into());
-    }
-    if shadow && !(health["read_only"] == true && health["ready"] == true && health["db"] == "ok") {
-        return Some(format!(
-            "the shadow is not ready read-only (read_only={}, ready={}, db={})",
-            health["read_only"], health["ready"], health["db"]
-        ));
     }
     if !read() {
         return Some("the authenticated bank read was refused".into());

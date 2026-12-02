@@ -1108,9 +1108,6 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             .unwrap_or_else(|| u.selected_engine.clone());
     let tree = tree_state(&repo);
     let env = compose_environment(std::slice::from_ref(&env_file), &build_environment(&tree));
-    if u.o.shadow && choice == "python" {
-        return shadow::remove(u, &ops, &base, &env);
-    }
     // The Python candidate below builds ops/Dockerfile.daemon, which left the
     // checkout with the retired Python daemon image; an older checkout has it.
     if choice == "python" && !ops.join("Dockerfile.daemon").is_file() {
@@ -1149,7 +1146,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
     // Check the running daemon's mounts against the configuration that holds
     // its model volume: the checkout Rust overlay. A Rust-to-Rust update keeps
     // that volume, and a switch back to Python only leaves the model cache.
-    let identity = if (choice == "rust" && !u.o.shadow) || labels[ENGINE_LABEL] == "rust" {
+    let identity = if choice == "rust" || labels[ENGINE_LABEL] == "rust" {
         // Named explicitly, not through compose_args: a checkout without its
         // overlay is refused here, before the rollback tag.
         let mut args = base.clone();
@@ -1244,12 +1241,6 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
         return Err(UpdateError::usage(
             "the restored bank is newer than this checkout; update the checkout before retrying; nothing was deployed",
         ));
-    }
-    if u.o.shadow {
-        return shadow::start(
-            u, &repo, &ops, &base, &env, &tree, &config, &running, &pg, user, db, &token, &version,
-            schema,
-        );
     }
     if !stopped_handover {
         // The backup stages in both containers' /tmp: refuse before the build.
@@ -1385,7 +1376,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             if u.command(&args, Some(&env), 120, true).0 != 0 {
                 return Err(UpdateError::new("engine recreate failed"));
             }
-            let health = u.wait_health(Some(&version), Some(schema), &token, false)?;
+            let health = u.wait_health(Some(&version), Some(schema), &token)?;
             if choice == "rust" {
                 write_overlay(&selected, &service)?;
             } else {

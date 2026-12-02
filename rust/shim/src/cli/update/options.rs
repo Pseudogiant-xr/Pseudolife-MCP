@@ -9,7 +9,6 @@ pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python da
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub engine: Option<String>,
-    pub shadow: bool,
     pub checkout: Option<PathBuf>,
     pub tag: Option<String>,
     pub rollback_suffix: String,
@@ -50,7 +49,6 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             engine: None,
-            shadow: false,
             checkout: None,
             tag: None,
             rollback_suffix: String::new(),
@@ -123,6 +121,8 @@ impl Options {
                     .ok_or_else(|| UpdateError::usage(format!("{flag} needs a value")))
             };
             match flag {
+                // Ahead of the inline check, so --shadow=<x> is told the same.
+                "--shadow" => return Err(UpdateError::usage(SHADOW_RETIRED)),
                 "--engine" => o.engine = Some(value()?),
                 "--checkout" => o.checkout = Some(value()?.into()),
                 "--tag" => o.tag = Some(value()?),
@@ -138,7 +138,6 @@ impl Options {
                 _ if inline.is_some() => {
                     return Err(UpdateError::usage(format!("unrecognized argument: {arg}")));
                 }
-                "--shadow" => o.shadow = true,
                 "--no-backup" => o.no_backup = true,
                 "--no-cache-prune" => o.no_cache_prune = true,
                 "--force-rollback-tag" => o.force_rollback_tag = true,
@@ -178,7 +177,6 @@ impl Options {
         if self.allow_auth_change
             && (!(checkout_handover || release_handover)
                 || self.engine.is_some()
-                || self.shadow
                 || self.clients_only
                 || self.all_clients
                 || self.unattended
@@ -194,10 +192,7 @@ impl Options {
                 "--allow-auth-change requires an attended release recreation with --env-file <bearer file>, --tag, --reinstall and --daemon-only, or --checkout <repo> --daemon-only --env-file <repo>/ops/.env with bearer declarations. Nothing was changed",
             ));
         }
-        if self.engine.is_some()
-            && self.no_backup
-            && !(self.shadow && self.engine.as_deref() == Some("python"))
-        {
+        if self.engine.is_some() && self.no_backup {
             return Err(UpdateError::usage(
                 "engine changes require a backup; remove --no-backup and retry; nothing was changed",
             ));
@@ -218,16 +213,9 @@ impl Options {
         // release update keeps or moves a host to Rust. A checkout deploy, a
         // contributor tool, builds Python only from a checkout older than the
         // image's retirement (30 November 2026), which still has its build.
-        // `--engine python --shadow` is the shadow removal, so a missing
-        // --checkout gets the shadow refusal below, which names it whole.
-        if self.engine.as_deref() == Some("python") && self.checkout.is_none() && !self.shadow {
+        if self.engine.as_deref() == Some("python") && self.checkout.is_none() {
             return Err(UpdateError::usage(
                 "--engine python is retired for release updates: the Python daemon gets no more fixes, so pseudolife-mcp update keeps or moves this host to the Rust daemon. Drop --engine python. Nothing was changed",
-            ));
-        }
-        if self.shadow && (self.engine.is_none() || self.checkout.is_none()) {
-            return Err(UpdateError::usage(
-                "--shadow needs an engine and a checkout: --engine rust --shadow --checkout <repo> starts a Rust shadow beside a Python daemon, and --engine python --shadow --checkout <repo> removes it, leaving the running daemon as it is; nothing was changed",
             ));
         }
         if self.engine.is_some() && self.unattended {
@@ -235,7 +223,7 @@ impl Options {
                 "--engine cannot be combined with --unattended. Run pseudolife-mcp update --engine <engine> yourself to choose an engine",
             ));
         }
-        if (self.engine.is_some() || self.shadow)
+        if self.engine.is_some()
             && (self.clients_only || self.all_clients || self.unattended || self.schedule.is_some())
         {
             return Err(UpdateError::usage(
@@ -378,20 +366,19 @@ mod checkout_handover_tests {
         assert!(valid.validate().is_ok());
         let other = root.join("other.env");
         std::fs::write(&other, "PSEUDOLIFE_MCP_TOKEN=fixture\n").unwrap();
-        for case in 0..12 {
+        for case in 0..11 {
             let mut invalid = valid.clone();
             match case {
                 0 => invalid.env_file = Some(other.clone()),
                 1 => invalid.daemon_only = false,
                 2 => invalid.no_backup = true,
                 3 => invalid.engine = Some("python".into()),
-                4 => invalid.shadow = true,
-                5 => invalid.all_clients = true,
-                6 => invalid.unattended = true,
-                7 => invalid.schedule = Some("07:05".into()),
-                8 => invalid.check = true,
-                9 => invalid.tag = Some("0.21.0".into()),
-                10 => invalid.reinstall = true,
+                4 => invalid.all_clients = true,
+                5 => invalid.unattended = true,
+                6 => invalid.schedule = Some("07:05".into()),
+                7 => invalid.check = true,
+                8 => invalid.tag = Some("0.21.0".into()),
+                9 => invalid.reinstall = true,
                 _ => invalid.allow_downgrade = true,
             }
             assert!(

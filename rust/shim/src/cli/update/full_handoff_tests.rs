@@ -575,13 +575,12 @@ fn no_full_hand_off_to_the_running_version_or_older_or_outside_a_release_update(
         });
         assert_eq!(u.full_handoff_target(), None, "{target}");
     }
-    let tweaks: [fn(&mut Options); 6] = [
+    let tweaks: [fn(&mut Options); 5] = [
         |o| o.checkout = Some(PathBuf::from("/repo")),
         |o| o.clients_only = true,
         |o| o.check = true,
         |o| o.schedule = Some("03:00".into()),
         |o| o.unschedule = true,
-        |o| o.shadow = true,
     ];
     for tweak in tweaks {
         let mut u = update();
