@@ -16,6 +16,12 @@
   reports one `tunnels` / `tunnel` entry with state `retired` pointing at
   `pseudolife-mcp tunnel` for the cleanup; it reads only the directory
   listing and does not fail the update.
+- An updater that refreshes saved tunnels itself (the native client 0.22 to
+  0.24, or the Python client) runs this release's `tunnel update`, which now
+  refuses. While a tunnel process record is saved (native client) or a tunnel
+  runs (Python client), that one update therefore reports its tunnel step
+  failed and exits 5, after the new client is already installed; the next
+  update runs this release's steps and passes.
 - The installers' `--tunnel` / `-Tunnel` refusal now says the tunnel was
   retired and nothing was changed, and the install summary no longer offers
   ChatGPT access.

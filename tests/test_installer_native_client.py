@@ -513,8 +513,8 @@ def test_a_registered_tunnel_service_refuses_before_anything_changes(tmp_path):
         "cannot be installed: a tunnel is registered to start by itself through this machine's Python client, "
         "and the native client retired the tunnel command, so that registration would only fail. "
         "Remove the autostart with the command the line above names, then rerun the installer. "
-        "That ends the tunnel for good, since the native client does not run tunnels; after the install, "
-        "pseudolife-mcp tunnel prints the rest of the cleanup."
+        "That ends the tunnel for good, since the native client does not run tunnels; "
+        "docs/guide/tunnels.md has the rest of the cleanup."
     ) in line
     assert "PSEUDOLIFE_SHIM_ENGINE" not in line
     assert ("cannot run " "a tunnel yet") not in result.stderr

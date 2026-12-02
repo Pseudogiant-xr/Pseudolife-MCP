@@ -20,6 +20,9 @@ Deleting local files does not revoke anything, so do this first:
 3. Remove the ChatGPT developer app that uses it
    ([ChatGPT apps](https://chatgpt.com/plugins)).
 
+Keep any of these another machine still uses, such as a tunnel you moved to
+another host.
+
 ## Autostart and private storage
 
 Remove the autostart, if `tunnel service install` registered one; this also
@@ -50,13 +53,20 @@ names the service and these commands; once it is gone, move the client with
 machine already on the native client, `update` warns about the leftover
 service and prints the same commands.
 
-A tunnel still running in a terminal stops when you end that
-`pseudolife-mcp tunnel run` and the tunnel-client process it started.
+A tunnel still running without an autostart, in a terminal or in the
+background from `tunnel start`, stops when you end its `tunnel run` process
+and the tunnel-client process it started.
 
-Then delete the profile directory: `~/.pseudolife-mcp/tunnel`
-(`%USERPROFILE%\.pseudolife-mcp\tunnel` on Windows), or the `--profile-dir`
-you used. It holds the saved profiles, the runtime keys, logs, the
+Then delete the profile directory: `~/.pseudolife-mcp/tunnel` (on Windows
+`%USERPROFILE%\.pseudolife-mcp\tunnel`, or `$env:USERPROFILE\.pseudolife-mcp\tunnel`
+in PowerShell). It holds the saved profiles, the runtime keys, logs, the
 downloaded tunnel-client and the Python client's service records
-(`pseudolife-tunnel-<profile>.service-owner`). While the default directory
-still holds anything, `pseudolife-mcp doctor` and `update` name it as left
-from the retired command; neither reads the files in it.
+(`pseudolife-tunnel-<profile>.service-owner`). A `--profile-dir` you chose
+may hold other files, so there delete only the tunnel's: `<profile>.profile.json`,
+`<profile>.key`, the other `<profile>.*` records and logs, `tunnel-client-v*`
+and `.bridges`.
+
+While the default directory still holds anything, `pseudolife-mcp doctor`
+and `update` name it as left from the retired command, from its listing
+alone. Until it is deleted, `update` also reads the process records in it,
+so it keeps the client runtime a still-running tunnel uses.

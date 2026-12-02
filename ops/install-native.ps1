@@ -618,7 +618,7 @@ function Initialize-NativeClient {
         $says = $says -replace '; to stay on it, rerun the installer [^.]*\.', '.' -replace ' \(or keep the Python client: rerun the installer [^)]*\)', ''
         if ($check.Code -eq 3) {
             if ($says) { [Console]::Error.WriteLine($says) }
-            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
+            Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
         } elseif (($check.Code -eq 0) -and $says) {
             [Console]::Error.WriteLine($says)
         }
@@ -700,7 +700,7 @@ function Install-NativeClient {
         if ($script:nativeHostChanging) {
             Stop-NativeInstall "$NativeTunnelCause, so the native client was not installed" "Remove the autostart with the command the line above names (that ends the tunnel for good, since the native client does not run tunnels)."
         }
-        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
+        Stop-NativeInstall $NativeTunnelCause "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
     }
     if (($installExit -ne 0) -or (-not $launcher)) { return $null }
     $launcher = "$launcher".Trim()

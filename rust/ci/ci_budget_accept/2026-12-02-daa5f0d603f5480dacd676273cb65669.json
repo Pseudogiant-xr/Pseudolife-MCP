@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "d40612b599e68410",
+  "fingerprint": "ea94aab60943604a",
+  "reason": "rust/ci/parity_scope.py: the retired tunnel's cli/tunnel/ became cli/tunnel.rs, mapped to its own row plus UPDATE_CYCLE because doctor and update import its leftover-store helpers, and tunnel leaves UPDATE_CYCLE since nothing it imports is in the cycle any more; no suite, shard, part or budget entry changes (the tunnel row stays in w1c-connection, which the cycle reaches through move, expose and console), and the tunnel row shrinks from 123 to 11 refusal cases, so the measured minutes hold or fall"
+}

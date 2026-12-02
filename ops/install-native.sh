@@ -790,7 +790,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
         -e 's/ (or keep the Python client: rerun the installer [^)]*)//')"
     if [ "$native_check_status" = 3 ]; then
         printf '%s\n' "$native_check_says" >&2
-        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
+        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
     elif [ "$native_check_status" = 124 ]; then
         echo "  the tunnel-service check did not answer in $NATIVE_PROBE_SECONDS s; runtime install checks again later" >&2
     elif [ "$native_check_status" = 0 ] && [ -n "$native_check_says" ]; then
@@ -827,7 +827,7 @@ native_install() {
         if [ -n "$NATIVE_HOST_CHANGING" ]; then
             native_refuse "$NATIVE_TUNNEL_CAUSE, so the native client was not installed" "Remove the autostart with the command the line above names (that ends the tunnel for good, since the native client does not run tunnels)."
         fi
-        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; after the install, pseudolife-mcp tunnel prints the rest of the cleanup."
+        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
     fi
     [ "$native_install_status" = 0 ] || return 1
     native_launcher="$(printf '%s\n' "$native_install_out" | tail -1)"
