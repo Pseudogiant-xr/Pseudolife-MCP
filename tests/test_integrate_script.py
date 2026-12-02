@@ -8829,7 +8829,8 @@ def test_after_drop_judges_a_rust_lane_skip_by_the_rust_workflows_scope():
         lane, _keyed(lane, _run("scope")), plan)
 
 
-# -- A Rust-only batch skips the local suite (maintainer ruling, 2 December 2026)
+# -- A Rust-only batch runs only its real-client tests locally (maintainer ruling,
+# 3 December 2026)
 # CI's own scope step decides, read from master and run on the batch's diff,
 # exactly as on the batch pull request; anything it cannot decide needs the suite.
 

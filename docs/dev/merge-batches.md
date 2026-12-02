@@ -732,7 +732,7 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      archive limit; the installer tests pack a debug-stripped copy
      (#1556, #1560).
    - **A Rust-only batch runs only its real-client tests** (maintainer
-     ruling, 2 December 2026). When CI calls a batch's diff Rust-only,
+     ruling, 3 December 2026). When CI calls a batch's diff Rust-only,
      hosted CI skips the Python suite lanes on the batch pull request and
      on its master push, and the next nightly runs them on master's tip.
      The rest of the suite would only check Python the batch never

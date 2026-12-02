@@ -3875,7 +3875,7 @@ def build(args: argparse.Namespace) -> int:
               f"  1. {SUITE_COMMAND}   (Rust-only batch: "
               f"{note.removeprefix(RUST_ONLY_SUITE + ': ')}; so only the {len(selection)} test "
               f"files the real native client reaches ({REAL_CLIENT_CHANNEL}), on the remote "
-              "machine with the client built from this head; maintainer ruling, 2 December 2026)\n"
+              "machine with the client built from this head; maintainer ruling, 3 December 2026)\n"
               f"  2. {harness_step}\n"
               "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
               "A red run: bisect locally, drop the culprit, switch back with "
@@ -3917,7 +3917,7 @@ REAL_CLIENT_SAID = "real client: yes"
 # A batch whose diff CI calls Rust-only skips the hosted Python suite lanes
 # (`test` and the lite lanes) on its pull request and on its master push, and
 # the next nightly runs them on master's tip, so its local suite runs only
-# the real-client tests no hosted lane runs for it (maintainer ruling, 2
+# the real-client tests no hosted lane runs for it (maintainer ruling, 3
 # December 2026); the harness gate, the compile check and the hosted batch
 # run stay. The decision is CI's own: ci.yml's
 # scope step, read from master (never the batch head, whose members could
