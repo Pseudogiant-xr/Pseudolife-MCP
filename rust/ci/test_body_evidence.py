@@ -281,6 +281,9 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
     if family == "w2d_search":
         monkeypatch.setattr(module, "seed_template", lambda *args: None)
         monkeypatch.setattr(module, "pg", SimpleNamespace(name=lambda name: name))
+    if family == "board.run":
+        # The board runner replays recordings only; its live mode refuses.
+        monkeypatch.setattr(module, "recorded_scenarios", lambda: ["first", "second"])
     count = 0
 
     def scenario(*args, **kwargs):
@@ -293,7 +296,8 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
 
     monkeypatch.setattr(module, "run_scenario", scenario)
     output = tmp_path / "partial.json"
-    monkeypatch.setattr(sys, "argv", [family, "live", "--rust-bin", str(tmp_path / "daemon"),
+    mode = "golden" if family == "board.run" else "live"
+    monkeypatch.setattr(sys, "argv", [family, mode, "--rust-bin", str(tmp_path / "daemon"),
                                       "--out", str(output), "--only", "first", "second"])
     with pytest.raises(RuntimeError, match="second scenario failed"):
         module.main()

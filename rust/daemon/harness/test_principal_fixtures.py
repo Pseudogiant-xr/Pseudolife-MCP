@@ -65,7 +65,6 @@ def test_health_golden_host_adjustment_without_package(blocked):
 
 
 def test_seed_paths_without_package_or_connections(blocked, monkeypatch):
-    import mcp_run
     import principal_fixtures as fixtures
     from rust.harness_support import bank_fixture, database_guard, schema
     conn = MagicMock()
@@ -81,7 +80,6 @@ def test_seed_paths_without_package_or_connections(blocked, monkeypatch):
     for name in ("tokens", "pairing", "stamped", "json-float-shortest-ties", "null-embedding",
                  "unconstrained-dims", "console-signin", "console-passkey-signin"):
         run.SCENARIOS[name]().prepare_template("dbname=" + bank)
-    mcp_run.seed_stored("dbname=pl_cf_w2g_fixture")
     assert conn.execute.called
 
 
@@ -113,9 +111,8 @@ def test_fixture_guards_precede_connections_and_writes(blocked, monkeypatch):
     conn.execute.assert_called_once_with("SELECT current_database()")
 
 
-@pytest.mark.parametrize("entry", ["prepare_bank", "seed_principal", "seed_stored"])
+@pytest.mark.parametrize("entry", ["prepare_bank", "seed_principal"])
 def test_principal_seed_refuses_bench_before_writing(entry, monkeypatch):
-    import mcp_run
     import principal_fixtures as fixtures
     from rust.harness_support import bank_fixture, schema
 
@@ -129,10 +126,8 @@ def test_principal_seed_refuses_bench_before_writing(entry, monkeypatch):
     with pytest.raises(ValueError, match="require a disposable harness database"):
         if entry == "prepare_bank":
             fixtures.prepare_bank("dbname=pl_cf_w1a_fixture")
-        elif entry == "seed_principal":
-            fixtures.seed_principal(conn, "fixture")
         else:
-            mcp_run.seed_stored("dbname=pl_cf_w2g_fixture")
+            fixtures.seed_principal(conn, "fixture")
     conn.execute.assert_called_once_with("SELECT current_database()")
     ensure_schema.assert_not_called()
 

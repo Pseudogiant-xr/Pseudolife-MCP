@@ -1,27 +1,30 @@
-# Board differential harness (slice W2-F)
+# Board harness (slice W2-F)
 
-Runs the Python daemon (the oracle) and the Rust daemon side by side, each on
-its own disposable bank (`pl_cf_w2f_*`, created through the test login), and
-plays the same scripted scenario against both. The contract is the
-"coordination board" section of `../../spec.md`.
+Replays the Python daemon's recorded answers against the Rust daemon on a
+disposable bank (`pl_cf_w2f_*`, created through the test login), one scripted
+scenario at a time. The contract is the "coordination board" section of
+`../../spec.md`. Only scenarios with a recording under `goldens/` replay;
+today that is `mail`.
 
 ```
 cd rust/daemon/harness
-python -m board.run live    --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
-python -m board.run golden  --rust-bin PATH [--only NAME ...]
-python -m board.run mutants --rust-bin PATH_BUILT_WITH_--features_mutants
+python -m board.run golden  --rust-bin PATH [--only NAME ...] [--out FILE]
 python -m pytest board/test_norm.py board/test_run.py
 python -m board.boundary
 python -m board.boundary --shared-clock
 python -m board.boundary --json-keys
 ```
 
+The `live` and `mutants` modes, `--record` and the `mixed` chain ran the
+Python daemon beside the Rust one. They left with the frozen Python package
+(#2127) and now refuse, naming golden mode. The scenario descriptions below
+are the corpus those modes ran; scenarios without a recording have no runner.
+
 The `lease_recovery` scenarios cover missed-grant retry, live and stale waiters,
 notice recovery across refused pages, accepted acquisitions and short renewals,
 obsolete grants, all three privileged peer-budget exclusions and interleaved peer
 bells for Codex and non-Codex listeners. They are registered in the complete
-board corpus; the explicit offline adapter is
-`lease_recovery_live.py::test_live_lease_recovery`.
+board corpus.
 
 `conductor-wake` and `conductor-wake-fences` cover ordinary conductor mail,
 need and done parks, nightly-cap exemption, the sender's own cap, and
@@ -31,15 +34,10 @@ explicit receipt expectations, so equal refusals do not pass as delivery.
 authority and peer messages produce new offers and keep separate budgets.
 The four `unserved-*` scenarios interleave a conductor or signed maintainer
 message between peer messages, with parked and unparked Codex recipients.
-They are included in the complete `board.run` corpus used by body-evidence CI.
-For the hosted stress lane, select
-`rust/daemon/harness/board/conductor_wake_live.py::test_live_conductor_wake`.
-It runs all eight scenarios against both engines with the offline embedding
-fixture and requires the lane's `PL_SECURITY_RELEASE_MUTANTS_BIN` candidate.
 
-The signed Console actions run with
-`--only maintainer-enrol maintainer-roles maintainer-mail maintainer-refusals`.
-These scenarios additionally compare `maintainer_passkeys`,
+The signed Console actions were the live selection
+`--only maintainer-enrol maintainer-roles maintainer-mail maintainer-refusals`
+(no recording, so golden mode refuses them). These scenarios additionally compare `maintainer_passkeys`,
 `maintainer_bootstrap` and `maintainer_nonces` after each request. They cover
 bootstrap and approved enrolment, quarantine cancellation, self-revocation,
 conductor and coordinator changes (including legacy purposes), signed mail
@@ -60,7 +58,7 @@ signed fields and authenticator counters remain compared. Maintainer clocks
 must match the captured request windows, including the 24-hour quarantine.
 Comparator checks are in `python -m pytest board/test_maintainer.py`.
 
-Additional boundary scenarios are selectable separately:
+Additional boundary scenarios, also without a recording:
 `maintainer-bootstrap-refusals`, `maintainer-key-refusals`,
 `maintainer-recipient-refusals`, `maintainer-mail-refusals`,
 `maintainer-assertion-refusals` and `maintainer-zero-counter-replay`.
@@ -112,9 +110,9 @@ on both arms identically (the audit log is hashed and stays as written).
 
 Linux runs go to the slice's lane box with its own test PostgreSQL on
 127.0.0.1:5434 (`PSEUDOLIFE_TEST_PG_HOST_PORT`, `PSEUDOLIFE_TEST_PG_LOGIN_FILE`);
-both daemons need the embedding model (`ORT_DYLIB_PATH`, `PSEUDOLIFE_DAEMON_ONNX_DIR` and the
-reranker directory for the Rust arm), because a `send` ticks the service clock, which only the
-initialized service holds (W2F-SHARED-HLC). Both daemons must expose `db: ok` and finish embedding
+the daemon needs the embedding model (`ORT_DYLIB_PATH`, `PSEUDOLIFE_DAEMON_ONNX_DIR` and the
+reranker directory), because a `send` ticks the service clock, which only the
+initialized service holds (W2F-SHARED-HLC). The daemon must expose `db: ok` and finish embedding
 warmup before the first step (the runner waits for these tiers).
 
 
@@ -123,13 +121,12 @@ byte for byte outside version control (archive SHA-256
 `6cd2bf2fa9c44986289514379f7269d6f234211033e24eecc1db5a1e695f9c92`). The mail scenario's one-second activity window makes its standalone
 replay sensitive to elapsed time between calls; see `W2F-MAIL-PACING` in
 `../../divergences.md`. Replay reports those differences and exits nonzero;
-they are not normalized away. The live comparison and mutant controls remain
-separate evidence from this timing-limited recording.
+they are not normalized away. The retired live comparison and mutant
+controls were separate evidence from this timing-limited recording.
 
 They are not admitted as portable checked-in expectations: the capture lacks
-the elapsed input schedule needed to reproduce its activity decisions. A
-local `--record` run writes fresh recordings to `board/goldens/`; recording
-is separate from proving replay parity.
+the elapsed input schedule needed to reproduce its activity decisions. With
+the Python daemon gone, nothing records new board goldens.
 
 `goldens/mail-activity.json` records the exact unparked activity boundary.
 The archived rows were reproduced byte-for-byte from the frozen Python
@@ -154,12 +151,11 @@ reseed a restart runs reads back from the board's stored high-water mark.
 
 CI runs `test_norm.py` and `test_run.py` on Linux and Windows; the existing
 daemon checks compile the board unconditionally and build the `mutants` feature.
-The live corpus and eight controls currently run on the development test service.
-Hosted live coverage remains a follow-up: the proven runner warms both arms
-with a cached model, while a portable offline fixture has not yet been
-integrated and validated for this board runner (`board.boundary --shared-clock`
-uses the four-dimension fixture for its one Cargo test). The original timing-sensitive
-goldens remain strict failing evidence, not CI expectations.
+The live corpus and its controls ran on the development test service until
+the Python daemon left; no hosted lane ever ran them (`board.boundary
+--shared-clock` uses the four-dimension fixture for its one Cargo test). The
+original timing-sensitive goldens remain strict failing evidence, not CI
+expectations.
 
 The foundation `tokens` scenario now compares the implemented board routes;
 its Console timestamp is checked against the captured request window. The
@@ -170,11 +166,3 @@ The board harness CI tests cover their comparator behavior independently.
 `--json-keys` registers the serde-reserved capability key, updates the agent,
 and checks byte-identical capabilities through roster and Console reads. Board
 JSON/JSONB decoding uses the protected HTTP JSON parser for every JSON column.
-
-Mutant mode first clears any inherited mutation and requires a live baseline
-with zero response, state and chain differences. A broken baseline returns
-failure before any control runs; the caller’s original mutation environment
-is restored on every exit.
-
-The lease recovery adapter also restarts each engine with a committed grant and
-requires startup to deliver its notice without any board request.
