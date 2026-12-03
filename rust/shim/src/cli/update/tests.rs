@@ -1925,3 +1925,411 @@ fn the_retired_python_step_check_spares_the_rust_route() {
         "use --engine rust --checkout <repo> to activate the Rust daemon"
     ));
 }
+
+/// Rollback-tag retention (`Update::prune_rollbacks`) runs after a deploy
+/// takes its rollback tag and before it recreates the daemon. Every failure
+/// in it warns and hands control back to its caller (#2133). These tests
+/// drive the function itself inside `run_with`, not a whole deploy; Docker is
+/// answered by a scripted fake that refuses any call it was not given.
+mod rollback_retention {
+    use super::*;
+    use std::cell::RefCell;
+
+    const REPO: &str = release::RUST_IMAGE;
+    /// A step the test takes once retention returns, standing in for the
+    /// caller's next step; reaching it means retention handed control back.
+    const NEXT: &str = "the caller's next step";
+    const REFUSED: &str = "Error response from daemon: synthetic failure";
+
+    #[derive(Default)]
+    struct Docker {
+        calls: Vec<Vec<String>>,
+        /// The one listing call that fails: "ps", "inspect" or "ls".
+        fail: Option<&'static str>,
+        fail_rmi: Vec<String>,
+        /// (container id, image id) of each running container.
+        running: Vec<(String, String)>,
+        /// (reference, created, image id) of each local image tag.
+        images: Vec<(String, String, String)>,
+    }
+
+    thread_local! {
+        static DOCKER: RefCell<Docker> = RefCell::default();
+    }
+
+    fn answer(args: &[String]) -> (i32, String) {
+        DOCKER.with(|docker| {
+            let mut docker = docker.borrow_mut();
+            docker.calls.push(args.to_vec());
+            let refused = (1, REFUSED.to_owned());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            match args.as_slice() {
+                ["ps", "-q"] if docker.fail == Some("ps") => refused,
+                ["ps", "-q"] => (
+                    0,
+                    docker
+                        .running
+                        .iter()
+                        .map(|(container, _)| format!("{container}\n"))
+                        .collect(),
+                ),
+                ["inspect", "--format", "{{.Image}}", ..] if docker.fail == Some("inspect") => {
+                    refused
+                }
+                ["inspect", "--format", "{{.Image}}", ids @ ..] => (
+                    0,
+                    ids.iter()
+                        .map(|id| {
+                            let (_, image) = docker
+                                .running
+                                .iter()
+                                .find(|(container, _)| container == id)
+                                .unwrap_or_else(|| panic!("inspect of an unlisted container {id}"));
+                            format!("{image}\n")
+                        })
+                        .collect(),
+                ),
+                ["image", "ls", _, "--format", "{{.Repository}}:{{.Tag}}"]
+                    if docker.fail == Some("ls") =>
+                {
+                    refused
+                }
+                ["image", "ls", repository, "--format", "{{.Repository}}:{{.Tag}}"] => (
+                    0,
+                    docker
+                        .images
+                        .iter()
+                        .filter(|(reference, ..)| {
+                            reference.strip_prefix(repository).is_some_and(|rest| rest.starts_with(':'))
+                        })
+                        .map(|(reference, ..)| format!("{reference}\n"))
+                        .collect(),
+                ),
+                ["image", "inspect", "--format", "{{.Created}}|{{.Id}}", reference] => docker
+                    .images
+                    .iter()
+                    .find(|(tag, ..)| tag == reference)
+                    .map_or_else(
+                        || (1, format!("Error: No such image: {reference}")),
+                        |(_, created, id)| (0, format!("{created}|{id}\n")),
+                    ),
+                ["rmi", reference] if docker.fail_rmi.iter().any(|tag| tag == reference) => (
+                    1,
+                    format!("Error response from daemon: conflict: unable to remove repository reference \"{reference}\""),
+                ),
+                ["rmi", reference] => {
+                    docker.images.retain(|(tag, ..)| tag != reference);
+                    (0, format!("Untagged: {reference}\n"))
+                }
+                _ => panic!("unscripted docker call: {args:?}"),
+            }
+        })
+    }
+
+    fn calls() -> Vec<String> {
+        DOCKER.with(|docker| {
+            docker
+                .borrow()
+                .calls
+                .iter()
+                .map(|call| call.join(" "))
+                .collect()
+        })
+    }
+
+    fn rmi_attempts() -> Vec<String> {
+        DOCKER.with(|docker| {
+            docker
+                .borrow()
+                .calls
+                .iter()
+                .filter(|call| call[0] == "rmi")
+                .map(|call| call[1].clone())
+                .collect()
+        })
+    }
+
+    fn present(reference: &str) -> bool {
+        DOCKER.with(|docker| {
+            docker
+                .borrow()
+                .images
+                .iter()
+                .any(|(tag, ..)| tag == reference)
+        })
+    }
+
+    /// An update whose project scope is verified the way every deploy path
+    /// verifies it, keeping `keep` rollback tags.
+    fn scoped(keep: usize) -> Update {
+        fresh_docker();
+        let mut update = Update::new(Options {
+            as_json: true,
+            keep_rollbacks: keep,
+            ..Options::default()
+        });
+        update.command_probe = Some(answer);
+        update
+            .set_rollback_scope(
+                &json!({"name": "pseudolife-mcp"}),
+                &json!({"Mounts": [{"Destination": "/data", "Name": "pseudolife-mcp_data"}]}),
+            )
+            .unwrap();
+        update
+    }
+
+    /// libtest and nextest give each test its own thread, so this only
+    /// guards against a runner that reuses one.
+    fn fresh_docker() {
+        DOCKER.with(|docker| *docker.borrow_mut() = Docker::default());
+    }
+
+    /// A rollback tag this project's deploys take, stamped `stamp`.
+    fn own(update: &Update, version: &str, stamp: &str) -> String {
+        let scope = update.rollback_scope.as_deref().unwrap();
+        format!("{REPO}:{version}-pre-update-pl-{scope}-{stamp}")
+    }
+
+    fn image(reference: &str, created: &str, id: &str) -> (String, String, String) {
+        (reference.into(), created.into(), id.into())
+    }
+
+    /// Runs retention inside `run_with`, as the update runs its steps, then
+    /// the stand-in for the caller's next step.
+    fn retain(update: &mut Update) -> u8 {
+        update.run_with(|update| {
+            update.prune_rollbacks(REPO);
+            update.step(NEXT);
+            Ok(())
+        })
+    }
+
+    /// Retention handed control back: exit 0, the stand-in next step ran
+    /// after it, and its only warning, if any, is `warning`.
+    fn assert_handed_back(update: &Update, code: u8, warning: Option<&str>) {
+        assert_eq!(code, 0, "steps: {:?}", update.report.steps);
+        assert!(update.report.ok);
+        assert_eq!(update.report.exit_code, 0);
+        assert_eq!(update.report.steps.last().map(String::as_str), Some(NEXT));
+        let warnings: Vec<_> = update
+            .report
+            .steps
+            .iter()
+            .filter(|step| step.starts_with("WARNING: "))
+            .cloned()
+            .collect();
+        assert_eq!(
+            warnings,
+            warning
+                .map(|text| vec![format!("WARNING: {text}")])
+                .unwrap_or_default()
+        );
+    }
+
+    /// A host where a fall-through past a failed listing would remove
+    /// something: with nothing kept, the running daemon's own rollback tag is
+    /// protected only by the running-image check, and an old tag is due.
+    fn host_with_due_tags(update: &Update) -> (String, String) {
+        let in_use = own(update, "0.26.0", "20261120-000000");
+        let old = own(update, "0.25.0", "20261101-000000");
+        DOCKER.with(|docker| {
+            let mut docker = docker.borrow_mut();
+            docker.running = vec![
+                ("c0ffee-daemon".into(), "sha256:running".into()),
+                ("c0ffee-postgres".into(), "sha256:postgres".into()),
+            ];
+            docker.images = vec![
+                image(&in_use, "2026-11-20T00:00:00Z", "sha256:running"),
+                image(&old, "2026-11-01T00:00:00Z", "sha256:old"),
+            ];
+        });
+        (in_use, old)
+    }
+
+    #[test]
+    fn retention_cannot_hand_the_deploy_an_error() {
+        // Every caller runs retention as a statement between taking the
+        // rollback tag and recreating the daemon. A retention that returned
+        // a Result could be `?`-ed into an aborted deploy; change this only
+        // with a test that drives that caller through its health check.
+        let _: fn(&mut Update, &str) = Update::prune_rollbacks;
+    }
+
+    #[test]
+    fn no_verified_scope_skips_retention_and_hands_back() {
+        fresh_docker();
+        let mut update = Update::new(Options {
+            as_json: true,
+            keep_rollbacks: 0,
+            ..Options::default()
+        });
+        update.command_probe = Some(answer);
+        let code = retain(&mut update);
+        assert_handed_back(
+            &update,
+            code,
+            Some("rollback-tag retention skipped: no verified project scope"),
+        );
+        assert_eq!(calls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn unlistable_containers_skip_retention_and_hands_back() {
+        let mut update = scoped(0);
+        let (in_use, old) = host_with_due_tags(&update);
+        DOCKER.with(|docker| docker.borrow_mut().fail = Some("ps"));
+        let code = retain(&mut update);
+        assert_handed_back(
+            &update,
+            code,
+            Some("rollback-tag retention skipped: cannot inspect running containers"),
+        );
+        // Without the running images nothing is safe to remove.
+        assert_eq!(calls(), ["ps -q"]);
+        assert!(present(&in_use) && present(&old));
+    }
+
+    #[test]
+    fn uninspectable_running_images_skip_retention_and_hands_back() {
+        let mut update = scoped(0);
+        let (in_use, old) = host_with_due_tags(&update);
+        DOCKER.with(|docker| docker.borrow_mut().fail = Some("inspect"));
+        let code = retain(&mut update);
+        assert_handed_back(
+            &update,
+            code,
+            Some("rollback-tag retention skipped: cannot inspect running images"),
+        );
+        assert_eq!(
+            calls(),
+            [
+                "ps -q",
+                "inspect --format {{.Image}} c0ffee-daemon c0ffee-postgres"
+            ]
+        );
+        assert!(present(&in_use) && present(&old));
+    }
+
+    #[test]
+    fn unlistable_rollback_tags_fail_retention_and_hands_back() {
+        let mut update = scoped(0);
+        let (in_use, old) = host_with_due_tags(&update);
+        DOCKER.with(|docker| docker.borrow_mut().fail = Some("ls"));
+        let code = retain(&mut update);
+        assert_handed_back(
+            &update,
+            code,
+            Some("rollback-tag retention failed (deploy continues)"),
+        );
+        assert_eq!(
+            calls(),
+            [
+                "ps -q".to_owned(),
+                "inspect --format {{.Image}} c0ffee-daemon c0ffee-postgres".into(),
+                format!("image ls {REPO} --format {{{{.Repository}}}}:{{{{.Tag}}}}"),
+            ]
+        );
+        assert!(present(&in_use) && present(&old));
+    }
+
+    #[test]
+    fn a_failed_removal_is_left_and_the_rest_are_still_removed() {
+        let mut update = scoped(0);
+        let (in_use, old) = host_with_due_tags(&update);
+        let older = own(&update, "0.24.0", "20261001-000000");
+        DOCKER.with(|docker| {
+            let mut docker = docker.borrow_mut();
+            docker
+                .images
+                .push(image(&older, "2026-10-01T00:00:00Z", "sha256:older"));
+            docker.fail_rmi = vec![old.clone()];
+        });
+        let code = retain(&mut update);
+        let warning = format!("rollback retention: docker rmi {old} failed; leaving it");
+        assert_handed_back(&update, code, Some(&warning));
+        // Newest first: the refused removal does not stop the next one.
+        assert_eq!(rmi_attempts(), [old.clone(), older.clone()]);
+        assert!(present(&in_use) && present(&old) && !present(&older));
+    }
+
+    #[test]
+    fn retention_keeps_the_newest_the_new_rollback_and_running_images() {
+        let mut update = scoped(1);
+        // Image creation time orders the tags, not the stamp in the name.
+        let newest = own(&update, "0.26.0", "20261101-000000");
+        let due = own(&update, "0.25.0", "20261202-000000");
+        let older = own(&update, "0.23.0", "20261001-000000");
+        let in_use = own(&update, "0.24.0", "20261115-000000");
+        // The tag this deploy just took (the report names it). Its image is
+        // made not to run, so only the current-tag check protects it.
+        let taken = format!("{REPO}:0.26.1-{}", update.rollback_suffix());
+        update.report.rollback = json!({"tag": taken, "state": "tagged"});
+        // Never this project's to remove: another project's scope, a tag
+        // from before scoping, an operator's suffix, and the deployed tag.
+        let scope = update.rollback_scope.clone().unwrap();
+        let other = format!(
+            "{REPO}:0.24.0-pre-update-pl-{}-20261101-000000",
+            "0".repeat(64)
+        );
+        let legacy = format!("{REPO}:0.21.0-pre-update-20000101-000000");
+        let manual = format!("{REPO}:0.24.0-pre-update-pl-{scope}-20261101-000000-keep");
+        let deployed = format!("{REPO}:0.26.1");
+        DOCKER.with(|docker| {
+            let mut docker = docker.borrow_mut();
+            docker.running = vec![("c0ffee-daemon".into(), "sha256:in-use".into())];
+            docker.images = vec![
+                image(&due, "2026-10-15T00:00:00Z", "sha256:due"),
+                image(&newest, "2026-12-01T00:00:00Z", "sha256:newest"),
+                image(&taken, "2026-08-01T00:00:00Z", "sha256:taken"),
+                image(&older, "2026-07-01T00:00:00Z", "sha256:older"),
+                image(&in_use, "2026-09-01T00:00:00Z", "sha256:in-use"),
+                image(&other, "2020-01-01T00:00:00Z", "sha256:other"),
+                image(&legacy, "2020-01-01T00:00:00Z", "sha256:legacy"),
+                image(&manual, "2020-01-01T00:00:00Z", "sha256:manual"),
+                image(&deployed, "2020-01-01T00:00:00Z", "sha256:deployed"),
+            ];
+        });
+        let code = retain(&mut update);
+        assert_handed_back(&update, code, None);
+        assert_eq!(rmi_attempts(), [due.clone(), older.clone()]);
+        assert!(update.report.steps.contains(&format!(
+            "rollback retention: keeping {in_use} (image in use by a running container)"
+        )));
+        for kept in [
+            &newest, &taken, &in_use, &other, &legacy, &manual, &deployed,
+        ] {
+            assert!(present(kept), "{kept} was removed");
+        }
+        // Only this project's complete stamps are inspected as candidates.
+        let mut inspected: Vec<_> = calls()
+            .into_iter()
+            .filter_map(|call| {
+                call.strip_prefix("image inspect --format {{.Created}}|{{.Id}} ")
+                    .map(str::to_owned)
+            })
+            .collect();
+        inspected.sort();
+        let mut candidates = vec![due, newest, taken, older, in_use];
+        candidates.sort();
+        assert_eq!(inspected, candidates);
+    }
+
+    #[test]
+    fn retention_keeps_as_many_tags_as_asked() {
+        let mut update = scoped(2);
+        let newest = own(&update, "0.26.0", "20261201-000000");
+        let second = own(&update, "0.25.0", "20261101-000000");
+        let third = own(&update, "0.24.0", "20261001-000000");
+        DOCKER.with(|docker| {
+            docker.borrow_mut().images = vec![
+                image(&third, "2026-10-01T00:00:00Z", "sha256:third"),
+                image(&newest, "2026-12-01T00:00:00Z", "sha256:newest"),
+                image(&second, "2026-11-01T00:00:00Z", "sha256:second"),
+            ];
+        });
+        let code = retain(&mut update);
+        assert_handed_back(&update, code, None);
+        assert_eq!(rmi_attempts(), [third]);
+        assert!(present(&newest) && present(&second));
+    }
+}
