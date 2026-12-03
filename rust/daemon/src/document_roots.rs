@@ -303,7 +303,8 @@ pub(crate) fn unreadable_folder(shown: &str, folder: &Path, error: &str) -> Stri
     format!(
         "{UNREADABLE}: {shown} is inside a documents directory, but the daemon cannot search \
          the folder {} on the way to it ({error}); make that folder readable and searchable by \
-         the daemon's account (with Docker on Linux: chmod a+rx on it), then ingest it again",
+         the daemon's account (with Docker on Linux, run chmod a+rx on that folder {ON_THE_HOST}), \
+         then ingest it again",
         folder.display()
     )
 }
@@ -313,10 +314,27 @@ pub(crate) fn unreadable_folder(shown: &str, folder: &Path, error: &str) -> Stri
 pub(crate) fn unreadable(shown: &str, error: &str) -> String {
     format!(
         "{UNREADABLE}: {shown} is inside a documents directory, but the daemon cannot read it \
-         ({error}); make the file readable by the daemon's account (with Docker on Linux: \
-         chmod a+r on the file and a+rx on the folders above it), then ingest it again"
+         ({error}); make the file readable by the daemon's account (with Docker on Linux, run \
+         chmod a+r on the file and a+rx on the folders above it {ON_THE_HOST}), then ingest it \
+         again"
     )
 }
+
+/// The refusal text for a path inside a documents directory that the
+/// daemon cannot resolve for a reason other than permission (a name too
+/// long for the filesystem, say): the OS error is the cause.
+pub(crate) fn unresolvable(shown: &str, error: &str) -> String {
+    format!(
+        "{UNREADABLE}: {shown} is inside a documents directory, but the daemon cannot reach it \
+         ({error}); change the path so that error no longer applies (for example, shorten a \
+         name that is too long), then ingest it again"
+    )
+}
+
+/// Where a permission fix is made with Docker: the container's documents
+/// folder is a read-only mount of a host folder (`ops/docker-compose.rust-ghcr.yml`).
+const ON_THE_HOST: &str = "on the host, where /documents is ~/.pseudolife-mcp/documents unless \
+                           you mounted another folder";
 
 /// What an admitted request reads: the resolved path, that it does not
 /// exist, or that the daemon cannot reach it (each inside a root, so saying
@@ -329,10 +347,11 @@ pub(crate) enum Admitted {
         roots: Vec<PathBuf>,
     },
     Missing,
-    /// A folder on the way cannot be searched: that folder, as the request
-    /// spells it, and the OS error, for the message.
+    /// The path cannot be resolved: the OS error, for the message, and,
+    /// when the OS refused permission, the folder on the way that cannot be
+    /// searched, as the request spells it.
     Unreadable {
-        folder: PathBuf,
+        folder: Option<PathBuf>,
         error: String,
     },
 }
@@ -360,17 +379,17 @@ pub(crate) fn opened_inside(file: &std::fs::File, roots: &[PathBuf]) -> bool {
 }
 
 /// The resolved form of a path `canonicalize` refused: its deepest
-/// resolvable ancestor, with the remaining names appended, and, when a
-/// refusal on the way was not a missing name, that ancestor as `path`
-/// spells it (the folder the daemon cannot search) with the first such
-/// refusal. `None` when a component that exists is a link that cannot be
-/// resolved (a dangling or looping link). The path is lexical (no `.` or
-/// `..`).
+/// resolvable ancestor, with the remaining names appended, and the first
+/// refusal on the way that was not a missing name, with, when that refusal
+/// was permission, the ancestor as `path` spells it (the folder the daemon
+/// cannot search). `None` when a component that exists is a link that
+/// cannot be resolved (a dangling or looping link). The path is lexical
+/// (no `.` or `..`).
 #[allow(clippy::type_complexity)]
 fn resolve_missing(
     path: &Path,
     look: &dyn Fn(&Path),
-) -> Option<(PathBuf, Option<(PathBuf, String)>)> {
+) -> Option<(PathBuf, Option<(Option<PathBuf>, String)>)> {
     let mut missing = Vec::new();
     let mut current = path.to_path_buf();
     let mut problem = None;
@@ -382,7 +401,10 @@ fn resolve_missing(
                 for name in missing.iter().rev() {
                     out.push(name);
                 }
-                return Some((out, problem.map(|error| (current, error))));
+                let problem = problem.map(|(permission, error): (bool, String)| {
+                    (permission.then_some(current), error)
+                });
+                return Some((out, problem));
             }
             Err(e) => {
                 // It exists but cannot be resolved: a link to nowhere, or
@@ -397,7 +419,10 @@ fn resolve_missing(
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                     )
                 {
-                    problem = Some(e.to_string());
+                    problem = Some((
+                        e.kind() == std::io::ErrorKind::PermissionDenied,
+                        e.to_string(),
+                    ));
                 }
                 missing.push(current.file_name()?.to_os_string());
                 current = current.parent()?.to_path_buf();

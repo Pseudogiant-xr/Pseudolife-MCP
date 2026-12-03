@@ -434,7 +434,7 @@ fn a_file_below_an_unsearchable_folder_is_named_unreadable() {
         Ok(Admitted::Unreadable { folder, error }) => {
             assert!(error.contains("ermission"), "{error}");
             // The folder that cannot be searched, as the request spells it.
-            assert_eq!(folder, PathBuf::from(t.at("root/locked")));
+            assert_eq!(folder, Some(PathBuf::from(t.at("root/locked"))));
         }
         other => panic!("expected unreadable, got {other:?}"),
     }
@@ -451,7 +451,7 @@ fn a_file_below_an_unsearchable_folder_is_named_unreadable() {
     assert!(
         text.starts_with(UNREADABLE)
             && text.contains("the folder /documents/locked on the way")
-            && text.contains("chmod a+rx on it")
+            && text.contains("chmod a+rx on that folder on the host")
             && !text.contains("the file"),
         "{text}"
     );
@@ -487,7 +487,7 @@ fn the_unsearchable_folder_is_the_one_named() {
     .unwrap();
     match got {
         Ok(Admitted::Unreadable { folder, .. }) => {
-            assert_eq!(folder, PathBuf::from(t.at("root/sub/locked")))
+            assert_eq!(folder, Some(PathBuf::from(t.at("root/sub/locked"))))
         }
         other => panic!("expected unreadable, got {other:?}"),
     }
