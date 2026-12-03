@@ -1,8 +1,9 @@
 """The native installers' memory check (#1860): Docker's memory, read once the
-extractor is final, against the reference points #1860 measured. A sidecar
-mode on a host the size of the one that crash-looped (4 GiB) is refused
-before anything is pulled or started; the sizes nobody measured get a note,
-not a refusal; an unreadable reading checks nothing. Each case runs the real
+extractor is final, against the reference points #1860 measured. The default
+sidecar on a host the size of the one that crash-looped (4 GiB) is refused
+before anything is pulled or started; a sidecar mode the user chose, or an
+earlier run recorded, gets a warning; the sizes nobody measured get a note;
+an unreadable reading checks nothing. Each case runs the real
 extractor-modes block and stage 3 (extractor choice through the check) with a
 docker that answers ``docker info`` from the fixture.
 """
@@ -16,9 +17,10 @@ BEGIN = "# >>> pseudolife-mcp install (managed block — installer rewrites betw
 END = "# <<< pseudolife-mcp install <<<"
 MIB = 1024 * 1024
 GIB = 1024 * MIB
-# What docker info reports is a little under a guest's nominal size (the
-# kernel's own reservations): a 4 GiB guest reports under 4 GiB, a 10 GiB one
-# under 10 GiB. These readings stand for the hosts #1860 measured.
+# These readings stand for the hosts #1860 measured. They assume a VM guest
+# reports a little under its nominal size (kernel reservations); that offset
+# was not measured (the Linux dev box, a container, reports its exact limit),
+# which is why the installers round to the nearest GiB.
 FOUR_GIB_HOST = 4 * GIB - 200 * MIB
 TEN_GIB_HOST = 10 * GIB - 250 * MIB
 SIX_GIB_HOST = 6 * GIB - 150 * MIB
@@ -84,20 +86,42 @@ SCRIPTS = pytest.mark.parametrize("script", ["install-native.sh", "install-nativ
 
 
 @SCRIPTS
-@pytest.mark.parametrize("extractor", ["", "sidecar", "claude-fallback", "openai-fallback"],
-                         ids=["unattended-default", "sidecar", "claude-fallback", "openai-fallback"])
-def test_a_sidecar_mode_on_a_4_gib_host_is_refused_before_anything_starts(tmp_path, script, extractor):
-    proc, output, calls = _run(tmp_path, script, extractor=extractor, memtotal=str(FOUR_GIB_HOST))
+@pytest.mark.parametrize("staged", [True, False], ids=["first-install-staged", "nothing-staged"])
+def test_the_default_sidecar_on_a_4_gib_host_is_refused_before_anything_starts(tmp_path, script, staged):
+    # #1860's own reproduction: an unattended install with no --extractor
+    # picks the sidecar by itself. A first install has staged the native
+    # client by now, so its refusal says the download is kept.
+    proc, output, calls = _run(tmp_path, script, memtotal=str(FOUR_GIB_HOST), staged=staged)
     assert proc.returncode == 2, output
     assert "AFTER:" not in output, output
-    mode = extractor or "sidecar"
-    assert f"Docker on this host has about 4 GiB of memory, too little for extractor mode {mode}" in output, output
+    assert ("Docker on this host has about 4 GiB of memory, too little for the default extractor mode, sidecar"
+            in output), output
     assert "crash-looped on a 4 GiB host and held on a 10 GiB one" in output, output
-    for fix in ("claude-only", "openai-only", "endpoint"):
+    for fix in ("claude-only", "openai-only", "endpoint", "sidecar"):
         assert _flag(script, fix) in output, output
-    assert output.rstrip().endswith("Nothing was changed."), output
+    if staged:
+        assert "Nothing else was changed: the download in" in output and "is kept for a rerun" in output, output
+    else:
+        assert output.rstrip().endswith("Nothing was changed."), output
     # The one docker call is the reading: nothing pulled, created or started.
     assert [call for call in calls if call.startswith("docker|")] == ["docker|info --format {{.MemTotal}}"], calls
+
+
+@SCRIPTS
+@pytest.mark.parametrize("extractor,restored", [
+    ("sidecar", False), ("claude-fallback", False), ("openai-fallback", False), ("sidecar", True),
+], ids=["sidecar-flag", "claude-fallback-flag", "openai-fallback-flag", "recorded-sidecar"])
+def test_a_chosen_or_recorded_sidecar_on_a_4_gib_host_goes_on_with_a_warning(tmp_path, script, extractor, restored):
+    # Not refused: a host with swap or a lighter sidecar model
+    # (docs/guide/dreaming.md) was not measured, the refusal itself names
+    # --extractor sidecar as the way through, and a repair rerun of an
+    # existing install must not be blocked.
+    proc, output, _ = _run(tmp_path, script, extractor=extractor, restored=restored, memtotal=str(FOUR_GIB_HOST))
+    assert proc.returncode == 0, output
+    assert f"AFTER:{extractor}" in output, output
+    assert "Docker on this host has about 4 GiB of memory." in output, output
+    assert "Going on, because this mode was chosen" in output, output
+    assert _flag(script, "claude-only") in output, output
 
 
 @SCRIPTS
@@ -148,35 +172,19 @@ def test_a_client_only_install_reads_no_memory(tmp_path, script):
     assert not [call for call in calls if call.startswith("docker|")], calls
 
 
-@SCRIPTS
-def test_a_recorded_sidecar_is_refused_and_the_named_fix_passes(tmp_path, script):
-    # A rerun restores the recorded mode, so the check sees it like a flag;
-    # the refusal's own fix (an explicit no-sidecar mode) then passes.
-    proc, output, _ = _run(tmp_path, script, extractor="sidecar", restored=True, memtotal=str(FOUR_GIB_HOST))
-    assert proc.returncode == 2, output
-    assert "AFTER:" not in output and _flag(script, "claude-only") in output, output
-    again, again_output, _ = _run(tmp_path / "fix", script, extractor="claude-only", memtotal=str(FOUR_GIB_HOST))
-    assert again.returncode == 0, again_output
-    assert "AFTER:claude-only" in again_output, again_output
-
-
-@SCRIPTS
-def test_a_rerun_refusal_keeps_the_staged_download(tmp_path, script):
-    proc, output, _ = _run(tmp_path, script, extractor="sidecar", restored=True, staged=True,
-                           memtotal=str(FOUR_GIB_HOST))
-    assert proc.returncode == 2, output
-    assert "Nothing else was changed: the download in" in output and "is kept for a rerun" in output, output
-
-
-@pytest.mark.parametrize("answer,expected", [("", "refused"), ("3", "refused"), ("1", "claude-only")],
+@pytest.mark.parametrize("answer,expected", [("", "refused"), ("3", "warned"), ("1", "claude-only")],
                          ids=["enter", "sidecar", "claude-only"])
 def test_the_powershell_menu_answer_reaches_the_check(tmp_path, answer, expected):
     # Bash's menu needs a terminal, which these fixtures do not have; it ends
-    # in the same block as every other route to the extractor.
+    # in the same block as every other route to the extractor. Enter takes
+    # the default, as the unattended run does; "3" chooses the sidecar.
     proc, output, _ = _run(tmp_path, "install-native.ps1", memtotal=str(FOUR_GIB_HOST), answer=answer)
     if expected == "refused":
         assert proc.returncode == 2, output
-        assert "too little for extractor mode sidecar" in output and "AFTER:" not in output, output
+        assert "too little for the default extractor mode, sidecar" in output and "AFTER:" not in output, output
+    elif expected == "warned":
+        assert proc.returncode == 0, output
+        assert "AFTER:sidecar" in output and "Going on, because this mode was chosen" in output, output
     else:
         assert proc.returncode == 0, output
         assert f"AFTER:{expected}" in output and "GiB of memory" not in output, output

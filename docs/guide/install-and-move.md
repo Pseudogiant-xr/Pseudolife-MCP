@@ -28,11 +28,16 @@ in turn) and a 10 GiB host held; without it (`claude-only`, `openai-only`,
 load from extraction or dreams, and swap were not measured. The installers
 read Docker's memory before anything is pulled (`docker info`, which under
 Docker Desktop is its VM's memory, the limit that applies), rounded to the
-nearest GiB. A sidecar mode (`sidecar` or any `-fallback` mode) on a host of
-4 GiB or less is refused before anything changes, naming the modes that run
-no sidecar; between 4 and 10 GiB the install goes on with a one-line note,
-and so does a daemon-only install below 4 GiB. A host whose memory Docker
-does not report is not checked.
+nearest GiB. On a host of 4 GiB or less, an install that would take the
+default `sidecar` because no mode was given is refused before anything
+changes, naming the modes that run no sidecar, or `--extractor sidecar`
+(`-Extractor sidecar`) for a host that can carry it (swap, or a lighter
+sidecar model as [Dreaming](dreaming.md) describes). A sidecar mode
+(`sidecar` or any `-fallback` mode) given by flag, chosen in the menu or
+recorded by an earlier run goes on with a warning instead. Between 4 and
+10 GiB a sidecar install goes on with a one-line note, and so does a
+daemon-only install below 4 GiB. A host whose memory Docker does not report
+is not checked.
 
 A new Docker install runs the Rust daemon, from the image the checkout's
 release publishes: it checks free disk space, pulls that image and
@@ -250,7 +255,7 @@ message, then rerun the original installer:
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
-| A sidecar extractor mode (the default `sidecar`, or a `-fallback` mode) on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory ([Memory](#daemon-engine)). |
+| No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
 | An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
