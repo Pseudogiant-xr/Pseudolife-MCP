@@ -121,7 +121,7 @@ ignore the field.
 
 ## What the extractor captures
 
-The tier-2 prompt (`_SYSTEM_PROMPT` in `pseudolife_memory/memory/dream.py`,
+The tier-2 prompt (`SYSTEM_PROMPT` in `rust/daemon/src/dream/prompts.rs`,
 shared by the bundled sidecar and any endpoint you point the daemon at)
 asks for four things and deliberately skips the rest — narrative,
 opinions, meta-chat about the conversation, and values a later note already

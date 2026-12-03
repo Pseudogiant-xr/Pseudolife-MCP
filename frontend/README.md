@@ -73,5 +73,6 @@ that a Windows build and the Linux CI build produce the same bytes.
   written by an agent is linked only when it is plain http(s)
   (`src/lib/safe.ts`). The 3D galaxy's tooltips are DOM nodes for the same
   reason (`tests/test_console_source_guards.py`).
-- The Board is read-only. It reads `GET /api/agents?view=coordination`;
-  message bodies are never served to the Console and there is no compose.
+- The Board reads `GET /api/agents?view=coordination`. A maintainer signed
+  in with a passkey can also read a role's thread with them and send or
+  withdraw passkey-signed messages there (`/api/maintainer`).

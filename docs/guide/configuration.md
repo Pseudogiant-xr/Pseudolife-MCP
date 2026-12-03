@@ -3250,9 +3250,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   second copy of the bank), and search latency grows with the bank, since
   the BM25 pool is rebuilt over every entry per query.
 - **No NLI scorer.** The `cross-encoder/nli-deberta-v3-xsmall`
-  contradiction model (~278 MB) is an unwired seam, not a switch: the
-  `[nli]` extra and `memory.nli.*` exist for library callers who inject a
-  scorer themselves, and no daemon path constructs one. The four-path
+  contradiction model (~278 MB) is not wired in: the daemon reads no
+  `memory.nli.*` setting and no daemon path constructs a scorer. The four-path
   detector — slot identity, negation asymmetry, affirmative replacement,
   state transition — is what actually runs.
 - **Cross-encoder reranker off** — wired into the pipeline but disabled by
@@ -3344,8 +3343,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `memory.traces.retention_boost` is the separate Phase-2 MTT-retention
   weight this same cross-index feeds: the daemon runs `1.0` unless the key
   is set (a reinforced entry resists eviction by
-  `retention_boost * log1p(reinforcements)`), while the library default is
-  `0.0`, eviction unchanged.
+  `retention_boost * log1p(reinforcements)`); `0.0` leaves eviction
+  unchanged.
 - **No HyDE / no reflection** — both rely on an LLM callback. Claude *is*
   the LLM, so the natural way to reflect is for Claude to call
   `memory_store` with a self-composed summary.
@@ -3424,11 +3423,9 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the value offers them again. A chosen bound (the retry lifetime the old
   30-day retention implied), not a measured one. `0` offers pending
   signals for the whole retention window.
-- **Slot-index shadow verification on** (`memory.slot_index_shadow_rate =
-  0.01`) — ~1% of slot-pool queries recompute the index from scratch and
-  compare; divergences land in `stats()` as
-  `slot_index_shadow_divergences`. `0.0` disables, `1.0` checks every
-  query (dev/debug).
+- **No slot-index shadow verification.** The Rust daemon reads no
+  `memory.slot_index_shadow_rate` and runs no shadow check;
+  `stats()` reports `slot_index_shadow_divergences` as `0`.
 - **A null on an off-at-zero cap means off.** On twelve caps, triggers and
   alert thresholds both daemons read `null` (or an empty value) as `0`,
   which turns that limit off: `memory.delete_confirm_threshold`;
@@ -3925,7 +3922,9 @@ MCP call that cannot read the token fails as `credential_unavailable`, and
 its message names the folder and the one fix when a folder above the file
 is the cause. Its `operation_outcome` is `not_dispatched` when the call was
 never sent and `unknown` when it may have reached the daemon, so check that
-call's result before retrying it. It never prints the token. The reasons,
+call's result before retrying it. It never prints the token.
+`pseudolife-mcp doctor` gives the same fix when it cannot use the token
+file that the shell or a client registration names. The reasons,
 and the fix for each:
 
 | Reason | Fix |
@@ -4076,8 +4075,9 @@ its own and an update never replaces a folder a session is using:
   itself 14 days later, once no running session marks it `.in_use`
   (Claude Code 2.1.283; the sweep runs at most once a day).
 - The plugin's release, which the SessionStart hook reports to the daemon
-  for the version handshake, is in `plugin/release.json`, pinned to
-  `pyproject.toml` by `tests/test_plugin_packaging.py`.
+  for the version handshake, is in `plugin/release.json`, pinned to the
+  release version (`rust/ci/release_version.py`) by
+  `tests/test_plugin_packaging.py`.
 
 Until 2026-09-30 the manifest carried the release version. Every plugin
 change on master then landed on the same folder name: `/plugin update`
@@ -4765,8 +4765,8 @@ refused with a pointer to
 ## Updating: `pseudolife-mcp update`
 
 The installed shim carries the update: the native client's own updater,
-or on a machine still on the Python client its frozen
-`pseudolife_memory/update_cli.py` ([The native client](#the-native-client)).
+or on a machine still on the Python client the frozen Python updater
+that client shipped ([The native client](#the-native-client)).
 It needs no checkout. `ops/update.ps1` and `ops/update.sh` are thin wrappers
 for a checkout that always run the installed native client's
 `pseudolife-mcp update --checkout <repo>`; without a native client that runs
@@ -4800,7 +4800,7 @@ print.
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
 | `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
 | `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
-| `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`, unless one of that runtime's installed requirements is outside the range its own `pseudolife-mcp` declares, as an mcp 2.1 runtime left by a 0.18.1 update is: then it installs again and says why); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
+| `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
 | `--env-file <path>` | the compose env file, when the one the container was created with is gone (without it the recreate would reset the Postgres password, the volume names and the bearer, so it stops instead) |
 | `--allow-auth-change` | explicit attended bearer handover only, with the required options [below](#changing-daemon-bearer-settings); ordinary and scheduled updates preserve the guard |
@@ -4850,11 +4850,14 @@ then retry `pseudolife-mcp update --checkout <repo>`. Copying `.env.example`
 would replace the original password, bearer and volume settings with
 defaults and is deliberately refused.
 
-Where things come from: the compose files are the ones the running daemon
-container was created with (its `com.docker.compose.project.*` labels),
-plus `docker-compose.ghcr.yml` beside them; when they are gone the
-package's bundled copies (pinned byte-equal to `ops/`) are written under
-`~/.pseudolife-mcp/compose/`. The backup is the checkout's `ops/backup.*`
+Where things come from: every release update downloads the release's
+Compose bundle, checks it against the release's `SHA256SUMS` and writes it
+under `%LOCALAPPDATA%\pseudolife-mcp\compose\<version>\` on Windows or
+`~/.local/share/pseudolife-mcp/compose/<version>/` elsewhere. Its files
+replace the packaged copies among the files the running daemon container
+was created with (its `com.docker.compose.project.*` labels); any other
+labelled file, such as a stack manager's own `docker-compose.yml` or an
+override, is kept in label order. The backup is the checkout's `ops/backup.*`
 when the compose project's working directory is still a checkout — that
 one keeps the row-count gate and the mirror — else the built-in one: a
 `pg_dump -Z9` inside the Postgres container, copied out and checked for
@@ -5019,6 +5022,14 @@ on the Docker host:
 pseudolife-mcp update --env-file <bearer-file> --tag <version> --reinstall --daemon-only --allow-auth-change
 ```
 
+On a Rust daemon, `<version>` is a release that publishes the Rust daemon
+image. On a host still running the Python daemon the handover stays on
+Python, so `<version>` must be a release that publishes the Python daemon
+image: `--tag 0.25.1`, the last one. No later release publishes it, and a
+newer tag fails at the pull with nothing changed. A Python daemon newer than
+0.25.1 was built from a checkout: run the checkout form below from a
+checkout at that daemon's own version tag.
+
 The env file is authoritative over bearer variables inherited by Compose.
 This option requires an attended daemon-only recreation; it cannot be
 used with scheduled or unattended updates, client updates, checks or
@@ -5171,7 +5182,7 @@ status update, a lease, sending or receiving mail; a heartbeat alone does
 not count) is within the last hour (`ACTIVE_WINDOW`, 3600 seconds), or
 within the last three hours (`ATTACHED_IDLE_WINDOW`, `STATUS_STALE_AFTER`
 of two hours plus `ACTIVE_WINDOW`) while it holds a live attachment lease;
-both are in `pseudolife_memory/storage/coordination.py`. Anything quieter
+both are in `rust/daemon/src/board/store.rs`. Anything quieter
 is counted as idle and does not hold the update off.
 
 What the run needs: a Docker-tier daemon on this host and the bearer
@@ -5422,7 +5433,7 @@ The milestones:
 | v22 | `edges(dst_id)` index (dst-side graph lookups no longer sequential-scan) |
 | v23 | `facts.freshness_class` — read-time currency on personal cortex facts (evergreen default, so existing facts are unchanged; mark transient ones `volatile` and they decay and flag `stale`) |
 | v24 | `entity_kinds` (one `artifact`/`system`/`concept` kind per entity) — `freshness_class` now defaults to inferring from the entity's kind instead of a fixed default; only `system` entities can resolve `volatile`, and an empty table resolves everything to `evergreen`, so behaviour is unchanged until it is populated |
-| v25 | `entries`/`facts`/`world_facts`/`lessons.embedding` move from `vector(384)` to `vector(1024)` — default embedding backbone swaps to Qwen/Qwen3-Embedding-0.6B (measured R@10 0.809 vs shipped MiniLM's 0.572). Qwen3-Embedding is instruction-asymmetric — see [asymmetric query/document encoding](retrieval.md#asymmetric-query-and-document-encoding) — so similarity-threshold semantics shift too. `ensure_schema` refuses to start against an existing v24-dimensioned bank rather than attempting an in-place ALTER; migrate first with `ops/migrate_embeddings.py` (dry-run by default; `--apply --backup-verified` to commit) |
+| v25 | `entries`/`facts`/`world_facts`/`lessons.embedding` move from `vector(384)` to `vector(1024)` — default embedding backbone swaps to Qwen/Qwen3-Embedding-0.6B (measured R@10 0.809 vs shipped MiniLM's 0.572). Qwen3-Embedding is instruction-asymmetric — see [asymmetric query/document encoding](retrieval.md#asymmetric-query-and-document-encoding) — so similarity-threshold semantics shift too. `ensure_schema` refuses to start against an existing v24-dimensioned bank rather than attempting an in-place ALTER; migrate first with the v0.23.1 release's `ops/migrate_embeddings.py` (dry-run by default; `--apply --backup-verified` to commit; [runbook](../runbooks/embedding-v25-migration.md)) |
 | v26 | `facts.kind` (`scalar` \| `member`) and `facts.value_norm` — set-valued cortex slots (many concurrently-current members per `(entity, attribute)`, not one NOW value). The per-slot current-uniqueness constraint splits by kind (`facts_slot_current_scalar_uq` keeps one live scalar row per slot; `facts_member_current_uq` allows several current members on the same slot); the daemon-start duplicate-healing pass is scoped to `kind = 'scalar'` so it never demotes member rows. Additive/idempotent; every existing fact defaults to `kind='scalar'` and dedupes exactly as before. See [Set-valued slots](memory-model.md#set-valued-slots-schema-v26) |
 | v27 | `dream_runs` + `dream_run_slots` — every dream pass that pulls entries records a run row (cursor movement, tallies, lifecycle status) and a per-claim pre-image journal (what each slot held before the write, `NULL` = slot absent). The journal is what `memory_dream(action="rollback")` replays, and it survives superseded-row compaction by construction (own tables, own newest-N retention via `memory.dream.runs_keep`). `dream_run_slots.src_entry_id` deliberately carries no FK — entries are evictable. Additive/idempotent |
 | v28 | `chronicle_events` — dated occurrences as first-class records beside facts (`occurred_at` = event time, nullable and never fabricated; `occurred_phrase` = the source's verbatim wording; `recorded_at` = transaction time). Additive-only: contradiction handling sets `invalidated_at`, never deletes; event writes journal into `dream_run_slots` (new nullable `chronicle_event_id` column) so rollback can delete them by exact id. No FKs — `src_entry_id` references evictable entries. Extraction into the table (`memory.dream.chronicle`) shipped off by default and flipped on 2026-08-12 after its preregistered gates and a production soak both passed. Additive/idempotent |
