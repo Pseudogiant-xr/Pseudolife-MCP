@@ -552,15 +552,15 @@ class RuntimeAccountTest(unittest.TestCase):
         self.assertLess(entry.index("exec setpriv"), entry.index("provision models --if-missing"))
         self.assertIn(f"chown {uid}:{gid} /models /data", dockerfile)
         self.assertIn('ENTRYPOINT ["/usr/local/bin/provision-daemon-models"]', dockerfile)
-        for base_path, overlay_path in ((ROOT / "ops/docker-compose.yml", ROOT / "ops/docker-compose.rust-ghcr.yml"),):
-            base, overlay = service(base_path), service(overlay_path)
-            # A `user:` would skip the bootstrap and fail on root-owned volumes;
-            # the bootstrap needs exactly the base file's four capabilities.
-            for key in ("user", "cap_add", "cap_drop", "security_opt", "entrypoint"):
-                self.assertNotIn(f"    {key}:", [line.split(":")[0] + ":" for line in overlay], overlay_path)
-            self.assertEqual(items(base, "cap_drop"), ["ALL"])
-            self.assertEqual(sorted(items(base, "cap_add")), ["CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"])
-            self.assertIn("no-new-privileges:true", items(base, "security_opt"))
+        overlay_path = ROOT / "ops/docker-compose.rust-ghcr.yml"
+        base, overlay = service(ROOT / "ops/docker-compose.yml"), service(overlay_path)
+        # A `user:` would skip the bootstrap and fail on root-owned volumes;
+        # the bootstrap needs exactly the base file's four capabilities.
+        for key in ("user", "cap_add", "cap_drop", "security_opt", "entrypoint"):
+            self.assertNotIn(f"    {key}:", [line.split(":")[0] + ":" for line in overlay], overlay_path)
+        self.assertEqual(items(base, "cap_drop"), ["ALL"])
+        self.assertEqual(sorted(items(base, "cap_add")), ["CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"])
+        self.assertIn("no-new-privileges:true", items(base, "security_opt"))
 
     @unittest.skipIf(os.name == "nt", "the image entrypoint runs on Linux")
     def test_bootstrap_transfers_root_owned_state_then_execs_as_the_daemon_account(self):
