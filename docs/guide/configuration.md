@@ -4848,12 +4848,14 @@ then retry `pseudolife-mcp update --checkout <repo>`. Copying `.env.example`
 would replace the original password, bearer and volume settings with
 defaults and is deliberately refused.
 
-Where things come from: the compose files are the ones the running daemon
-container was created with (its `com.docker.compose.project.*` labels),
-plus `docker-compose.ghcr.yml` beside them; when they are gone the
-release's Compose bundle, downloaded and checked against its `SHA256SUMS`,
-is written under `%LOCALAPPDATA%\pseudolife-mcp\compose\<version>\` on
-Windows or `~/.local/share/pseudolife-mcp/compose/<version>/` elsewhere. The backup is the checkout's `ops/backup.*`
+Where things come from: every release update downloads the release's
+Compose bundle, checks it against the release's `SHA256SUMS` and writes it
+under `%LOCALAPPDATA%\pseudolife-mcp\compose\<version>\` on Windows or
+`~/.local/share/pseudolife-mcp/compose/<version>/` elsewhere. Its files
+replace the packaged copies among the files the running daemon container
+was created with (its `com.docker.compose.project.*` labels); any other
+labelled file, such as a stack manager's own `docker-compose.yml` or an
+override, is kept in label order. The backup is the checkout's `ops/backup.*`
 when the compose project's working directory is still a checkout — that
 one keeps the row-count gate and the mirror — else the built-in one: a
 `pg_dump -Z9` inside the Postgres container, copied out and checked for

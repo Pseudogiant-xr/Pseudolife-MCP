@@ -1877,10 +1877,10 @@ CI rebuilds the frontend and checks it against the committed build.
 | Provenance contenders | Tier-rank guard `user > action > agent > assistant`; `memory_fact_resolve` |
 | Fact currency | Every cortex fact is dated (`asserted_at` / `age`); `freshness_class` (`evergreen` / `slow` / `volatile`) decays `effective_confidence` and flags `stale`. Left `auto`, the class is inferred from the entity's kind (schema v24 `entity_kinds`) — only `system` entities can rot; artifacts and concepts stay evergreen |
 | Write-time labels | `authority` (`directive` / `observation` / `quoted` — the speech act, orthogonal to the `origin` tier) and `distortion_tolerance` (`constraint` / `procedural` / `belief` / `preference` / `episodic`) on entries and facts, set at write time (explicit, or a deterministic heuristic under `auto`) and inherited through supersession unless restated. A `constraint` source is carried verbatim through the dream (with a post-dream guard) and pinned ahead of cosine in `memory_search`'s cortex block and `memory_recall` when the query names its entity; a `quoted` source is low-trust for the two-man rule (schema v35) |
-| Knowledge graph | Typed entities/edges, closed relation vocab, on-read closure (Postgres + NetworkX, no AGE/Cypher) |
+| Knowledge graph | Typed entities/edges, closed relation vocab, on-read closure (Postgres, read model built in the daemon, no AGE/Cypher) |
 | World cortex | `memory_world_*` — cited external facts + age-decayed freshness (manual ingest) |
 | Procedural memory | `memory_outcome` (signals) → dream-synthesised lessons via `memory_lesson_search`; `prefers`/`avoids` graph edges; single-writer |
-| Sense of time + multi-writer | Per-write stamp (tx/valid time, HLC ordering, writer/session); `memory_history`; relative `age` on reads; `write_mode` seam (snapshot live, occ Phase-2) |
+| Sense of time + multi-writer | Per-write stamp (tx/valid time, HLC ordering, writer/session); `memory_history`; relative `age` on reads; one serialised writer, with a dormant per-slot `version` column for optimistic concurrency (not selectable yet) |
 | Episodes + tags | Session episodes daemon-owned, keyed by a resolved five-tier session identity; hook eager-open or lazy-open on first store + idle reaper + prune-empty + resume-after-reap; nested sub-episodes with subtree-expanded recall; multi-valued `tags=[...]` |
 | Session briefing | SessionStart hook injects lessons + verified world facts + last-session recap once per conversation (resume/compact get the episode handle only); the plugin's per-turn note speaks only when lessons or other sessions' status notes changed (`pseudolife-mcp briefing` adds the unsure-graph section) |
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
@@ -3366,13 +3366,13 @@ weak model can't fragment the graph with `depends_on`/`dependsOn`
 variants: common forms normalize automatically, true unknowns are
 rejected *with suggestions*. Soft type hints warn but never reject.
 Transitive closure and inverse mirroring are computed **on read** by
-NetworkX inside `memory_graph`; derived edges arrive marked
+the daemon inside `memory_graph`; derived edges arrive marked
 `derived: true` with rule provenance, so multi-hop conclusions read as
 plain facts — the server reasons, the model reads.
 
-The graph store is Postgres `entities` hub as source of truth, with a
-NetworkX derived read-model built on demand — behind a swappable
-`GraphStore` interface. There is no AGE/Cypher dependency; `memory_graph`
+The graph store is Postgres `entities` hub as source of truth, with an
+in-memory derived read-model built on demand behind the daemon's
+`GraphStore` read boundary (`rust/daemon/src/storage/graph.rs`). There is no AGE/Cypher dependency; `memory_graph`
 serves multi-hop queries (neighborhood + derived/inverse edges + shortest
 path).
 
@@ -10193,12 +10193,14 @@ then retry `pseudolife-mcp update --checkout <repo>`. Copying `.env.example`
 would replace the original password, bearer and volume settings with
 defaults and is deliberately refused.
 
-Where things come from: the compose files are the ones the running daemon
-container was created with (its `com.docker.compose.project.*` labels),
-plus `docker-compose.ghcr.yml` beside them; when they are gone the
-release's Compose bundle, downloaded and checked against its `SHA256SUMS`,
-is written under `%LOCALAPPDATA%\pseudolife-mcp\compose\<version>\` on
-Windows or `~/.local/share/pseudolife-mcp/compose/<version>/` elsewhere. The backup is the checkout's `ops/backup.*`
+Where things come from: every release update downloads the release's
+Compose bundle, checks it against the release's `SHA256SUMS` and writes it
+under `%LOCALAPPDATA%\pseudolife-mcp\compose\<version>\` on Windows or
+`~/.local/share/pseudolife-mcp/compose/<version>/` elsewhere. Its files
+replace the packaged copies among the files the running daemon container
+was created with (its `com.docker.compose.project.*` labels); any other
+labelled file, such as a stack manager's own `docker-compose.yml` or an
+override, is kept in label order. The backup is the checkout's `ops/backup.*`
 when the compose project's working directory is still a checkout — that
 one keeps the row-count gate and the mirror — else the built-in one: a
 `pg_dump -Z9` inside the Postgres container, copied out and checked for

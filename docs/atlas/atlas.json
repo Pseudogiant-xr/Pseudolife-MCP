@@ -484,7 +484,7 @@
     "Views: Observatory · Cortex · World · Lessons · Stream · Recall · Graph (3D galaxy) · Review · Insight · Board · Episodes · Settings",
     "Source in frontend/ (Vite + Svelte 5 + TypeScript). The Rust daemon image ships the committed build. CI rebuilds and compares it.",
     "Hash-routed, REST-only; pre-v3 hash ids (#/console, #/atlas, #/coordination) alias onto the new views",
-    "A checkout or ordinary editable install of the Python daemon returns 404 at /ui/. For frontend development, use the Vite workflow backed by web/devserver.py and FixtureService."
+    "For frontend development, npm run dev in frontend/ proxies /api and /health to a disposable local daemon on 127.0.0.1:8770 (frontend/README.md)."
    ]
   },
   {
@@ -1280,7 +1280,7 @@
     "TRUST_BIND=1 is safe: compose publishes loopback-only — the port publish is the security boundary",
     "Override file: swap extractor GGUF or disable the sidecar (profiles)",
     "Daemon mem_limit 6g (memswap pinned equal - no swap; 4g OOM-killed it 2026-09-23); MALLOC_ARENA_MAX=2",
-    "ops/docker-compose.ghcr.yml overlays the GHCR pg image and the retired Python daemon image (no longer published from 0.26.0; releases from 0.26.0 use docker-compose.rust-ghcr.yml on top of it, with PSEUDOLIFE_IMAGE_TAG); byte-equal copies ship in pseudolife_memory/compose/ for an update with no checkout"
+    "ops/docker-compose.ghcr.yml overlays the GHCR pg image and the retired Python daemon image (no longer published from 0.26.0; releases from 0.26.0 use docker-compose.rust-ghcr.yml on top of it, with PSEUDOLIFE_IMAGE_TAG); a release update takes the shipped files from the release's checksum-verified Compose bundle"
    ]
   },
   {
@@ -1364,7 +1364,7 @@
    "p": "pyproject.toml",
    "d": [
     "Holds only the test configuration since the package was deleted (3 December 2026)",
-    "Wheel ships the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)",
+    "The 0.27.0 wheel shipped the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)",
     "Frozen at 0.27.0, the last wheel: no release publishes to PyPI"
    ]
   },

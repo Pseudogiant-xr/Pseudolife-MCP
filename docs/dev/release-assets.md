@@ -221,7 +221,8 @@ move that refuses before its backup (no bearer, a pending counters import,
 a newer bank schema, a configuration the Rust image refuses) stops with its
 refusal and leaves the Python daemon running untouched. On a Python host
 an unattended run holds for an attended one, `--no-backup` is refused, and
-only the bearer handover (`--allow-auth-change`) runs on Python. Release
+only the bearer handover (`--allow-auth-change`, with `--tag 0.25.1`, the
+last release that publishes the Python image) runs on Python. Release
 mode refuses `--engine python`, and so does checkout mode unless the
 checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
 a current checkout builds only the Rust daemon.
