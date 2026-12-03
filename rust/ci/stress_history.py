@@ -93,8 +93,8 @@ def assess(document, rows: list[dict], os_name: str = "windows-latest") -> dict:
 # The fields GitHub gives its copy of a job that a re-run attempt did not
 # re-run. A re-run of only the report job lists every iteration job again
 # under the new attempt with these changed and the run record (start and
-# completion times, steps, conclusion, runner) unchanged: run 46952241143,
-# attempts 1 and 2, read 4 December 2026.
+# completion times, steps, conclusion, runner name) unchanged: run
+# 46952241143, attempts 1 and 2, read 4 December 2026.
 COPY_FIELDS = frozenset({"id", "run_attempt", "created_at", "node_id", "url", "html_url",
                          "check_run_url", "runner_group_id"})
 
@@ -142,6 +142,9 @@ def collect(get, run_id: int, attempt: int, head_sha: str) -> dict:
                     if _run_record(origin) != _run_record(job):
                         raise ValueError(f"{job['name']}: attempt {number} copied a job from attempt "
                                          f"{origin['run_attempt']} with a different run record")
+                    # Known, so a repeat is a duplicate and a later carry of
+                    # this copy matches it; never counted as an execution.
+                    known[job_id] = job
                     continue
                 known[job_id] = job
                 if isinstance(key[1], str):

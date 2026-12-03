@@ -162,6 +162,35 @@ def test_a_rerun_iteration_is_not_mistaken_for_a_copy():
     assert history.collect(get, 12, 2, SHA)["jobs"] == [failed, rerun]
 
 
+def test_a_copy_listed_twice_in_one_attempt_is_a_duplicate():
+    original = timed(job())
+
+    def get(path):
+        jobs = [original] if "/attempts/1/" in path else [copied(original, 555), copied(original, 555)]
+        return {"jobs": jobs, "total_count": len(jobs)}
+
+    with pytest.raises(ValueError, match="duplicate"):
+        history.collect(get, 12, 2, SHA)
+
+
+def test_a_second_report_only_rerun_carries_the_first_copy():
+    original = timed(job())
+    first_copy = copied(original, 555)
+
+    def get(path):
+        if "/attempts/1/" in path:
+            jobs = [original]
+        elif "/attempts/2/" in path:
+            jobs = [first_copy]
+        else:
+            jobs = [first_copy, copied(original, 556, attempt=3)]
+        return {"jobs": jobs, "total_count": len(jobs)}
+
+    collected = history.collect(get, 12, 3, SHA)
+    assert collected["jobs"] == [original]
+    assert history.assess(collected, rows(1))["clean"]
+
+
 def test_a_copy_whose_record_differs_from_its_original_is_refused():
     original = timed(job())
     changed = copied(original, 557)

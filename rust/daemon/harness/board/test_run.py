@@ -204,8 +204,7 @@ def test_failed_scenarios_clean_up_every_owned_bank(monkeypatch, tmp_path, failu
 @pytest.mark.parametrize("selection", [["identitiy"], ["identity"], []])
 def test_invalid_selection_fails_before_any_scenario(monkeypatch, selection):
     """A misspelt or unrecorded scenario refuses, naming the recorded ones."""
-    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused",
-                                      *(["--only", *selection] if selection is not None else [])])
+    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused", "--only", *selection])
     monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
     monkeypatch.setattr(run, "run_scenario", lambda *args: pytest.fail("invalid selection ran a scenario"))
     with pytest.raises(SystemExit) as raised:
@@ -232,6 +231,16 @@ def test_retired_python_modes_refuse_naming_golden_mode(monkeypatch, capsys, arg
     err = capsys.readouterr().err
     assert f"{what} ran the retired Python daemon" in err
     assert "python -m board.run golden --rust-bin PATH" in err and "mail" in err
+
+
+def test_golden_with_no_recording_refuses_instead_of_passing_empty(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "GOLDENS", tmp_path / "goldens")
+    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused"])
+    monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
+    with pytest.raises(SystemExit) as raised:
+        run.main()
+    assert raised.value.code == 2
+    assert "nothing to replay" in capsys.readouterr().err
 
 
 def test_golden_replays_every_recorded_scenario_by_default(monkeypatch, tmp_path):

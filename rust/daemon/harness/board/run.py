@@ -610,8 +610,10 @@ def main() -> int:
                else "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
     if retired:
         ap.error(RETIRED.format(what=retired, recorded=", ".join(recorded)))
-    names = args.only or recorded
-    unrecorded = [n for n in names if n not in recorded]
+    if not recorded:
+        ap.error(f"no scenario has a recording under {GOLDENS}: golden mode has nothing to replay")
+    planned = args.only or recorded
+    unrecorded = [n for n in planned if n not in recorded]
     if unrecorded:
         ap.error(f"no recording for {', '.join(unrecorded)}: golden mode replays only "
                  f"{', '.join(recorded)}")
@@ -630,11 +632,11 @@ def main() -> int:
 
     def checkpoint():
         if args.out:
-            args.out.write_text(json.dumps({"complete": False, "planned_scenarios": names,
+            args.out.write_text(json.dumps({"complete": False, "planned_scenarios": planned,
                                            "results": results}, default=str), encoding="utf-8")
 
     checkpoint()
-    for n in names:
+    for n in planned:
         results.append(run_scenario(S.SCENARIOS[n](), args.rust_bin, root))
         checkpoint()
     steps, diff_steps, state, chain = summarize(results)
@@ -652,7 +654,7 @@ def main() -> int:
                "chain_problems": chain, "scenarios": len(results)}
     print(json.dumps(summary))
     if args.out:
-        args.out.write_text(json.dumps({"complete": True, "planned_scenarios": names,
+        args.out.write_text(json.dumps({"complete": True, "planned_scenarios": planned,
                                        "summary": summary, "results": results}, indent=1,
                                        default=str), encoding="utf-8")
     return 1 if diff_steps or state or chain else 0
