@@ -13,7 +13,8 @@ a follow-up at `81057402a`. On 18 November 2026, the installer engine selection,
 native dispatch, command rows changed by the sweeps, remaining `move` and
 `tunnel` paths, the lite-bank refusal and D8 were re-read at master
 `690bc4402`; the `tunnel` rows were updated on 3 December 2026
-for the tunnel's retirement (#2121). The other release, CI and package-removal claims retain their
+for the tunnel's retirement (#2121), and the lite-bank and `doctor` rows on
+4 December 2026 (#2009, #1865). The other release, CI and package-removal claims retain their
 earlier audit. This is a source audit. Installed acceptance is a separate
 gate below.
 
