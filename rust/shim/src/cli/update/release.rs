@@ -2666,8 +2666,10 @@ pub(super) fn unsupported_daemon_host(os: &str, arch: &str) -> Option<String> {
     })
 }
 
-/// Why a scheduled run holds on a Python host.
-pub(super) const PYTHON_RETIRED_HOLD: &str = "The Python daemon is retired, and moving this host to the Rust daemon needs an attended update: run pseudolife-mcp update in a terminal.";
+/// Why a scheduled run holds on a Python host. A cause only: the hold's
+/// notice names the one command that makes the move (issue #2064).
+pub(super) const PYTHON_RETIRED_HOLD: &str =
+    "The Python daemon is retired, and this host still runs it.";
 
 impl Update {
     /// The Python daemon is retired (maintainer, 27 November 2026): a release
