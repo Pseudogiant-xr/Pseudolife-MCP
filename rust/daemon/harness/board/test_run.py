@@ -98,9 +98,10 @@ def test_scenario_clock_errors_reach_the_harness_result(
         monkeypatch, tmp_path, retained_days, snapshot_at, has_problem):
     monkeypatch.setattr(run.pg, "create", lambda name: name)
     monkeypatch.setattr(run.pg, "drop", lambda name: None)
-    monkeypatch.setattr(run, "seed_live_bank_identity", lambda dsn: None)
     monkeypatch.setattr(run, "start", lambda side, *args: SimpleNamespace(port=side, stop=lambda: None))
     monkeypatch.setattr(run, "wait_ready", lambda *args, **kw: None)
+    monkeypatch.setattr(run, "load_golden", lambda name: {"responses": {"0": {"status": 200}},
+                                                          "states": {}})
     monkeypatch.setattr(run, "dump", lambda dsn: {})
     monkeypatch.setattr(run, "credential_check", lambda *args: [])
     monkeypatch.setattr(run, "chain_check", lambda dsn: [])
@@ -118,20 +119,16 @@ def test_scenario_clock_errors_reach_the_harness_result(
     monkeypatch.setattr(run.Arm, "run", response)
     scenario = SimpleNamespace(name="retention", config_yaml="coordination:\n  audit_retention_days: 7\n",
                                steps=lambda: [SimpleNamespace(kind="http", name="history", write=False)])
-    result = run.run_scenario(scenario, Path("unused"), tmp_path, "live", False)
+    result = run.run_scenario(scenario, Path("unused"), tmp_path)
     assert bool(run.summarize([result])[3]) is has_problem
 
 
-@pytest.mark.parametrize("mode", ["live", "golden"])
-def test_every_arm_waits_for_storage_before_board_reads(monkeypatch, tmp_path, mode):
+def test_the_daemon_waits_for_storage_before_board_reads(monkeypatch, tmp_path):
     ready = set()
-    seeded = set()
     monkeypatch.setattr(run.pg, "create", lambda name: name)
     monkeypatch.setattr(run.pg, "drop", lambda name: None)
-    monkeypatch.setattr(run, "seed_live_bank_identity", seeded.add)
 
     def start(side, scenario, binary, root, dsn, tag):
-        assert (dsn in seeded) == (mode == "live")
         return SimpleNamespace(port=side, stop=lambda: None)
 
     monkeypatch.setattr(run, "start", start)
@@ -142,13 +139,11 @@ def test_every_arm_waits_for_storage_before_board_reads(monkeypatch, tmp_path, m
 
     def check(dsn):
         assert "rust" in ready, "Rust storage was read before readiness"
-        if mode == "live":
-            assert "python" in ready
         return []
 
     monkeypatch.setattr(run, "chain_check", check)
     scenario = SimpleNamespace(name="startup", config_yaml=None, steps=lambda: [])
-    run.run_scenario(scenario, Path("unused"), tmp_path, mode, False)
+    run.run_scenario(scenario, Path("unused"), tmp_path)
 
 
 @pytest.mark.parametrize("require_embedder,expected_calls", [(False, 2), (True, 4)])
@@ -172,12 +167,12 @@ def test_readiness_requires_healthy_storage_and_the_requested_tier(
     assert len(calls) == expected_calls
 
 
-@pytest.mark.parametrize("failure", ["readiness", "second_start", "stop"])
+@pytest.mark.parametrize("failure", ["readiness", "start", "stop"])
 def test_failed_scenarios_clean_up_every_owned_bank(monkeypatch, tmp_path, failure):
     created, dropped, stopped = [], [], []
     monkeypatch.setattr(run.pg, "create", lambda name: created.append(name) or name)
     monkeypatch.setattr(run.pg, "drop", dropped.append)
-    monkeypatch.setattr(run, "seed_live_bank_identity", lambda dsn: None)
+    monkeypatch.setattr(run, "load_golden", lambda name: {"responses": {}, "states": {}})
     monkeypatch.setattr(run, "dump", lambda _: {})
     monkeypatch.setattr(run, "credential_check", lambda *args: [])
     monkeypatch.setattr(run, "chain_check", lambda _: [])
@@ -188,7 +183,7 @@ def test_failed_scenarios_clean_up_every_owned_bank(monkeypatch, tmp_path, failu
             raise RuntimeError("fixture stop")
 
     def start(side, *args):
-        if failure == "second_start" and side == "rust":
+        if failure == "start":
             raise RuntimeError("fixture startup")
         return SimpleNamespace(port=side, stop=lambda: stop(side))
 
@@ -200,86 +195,50 @@ def test_failed_scenarios_clean_up_every_owned_bank(monkeypatch, tmp_path, failu
     monkeypatch.setattr(run, "wait_ready", ready)
     scenario = SimpleNamespace(name="cleanup", config_yaml=None, steps=lambda: [])
     with pytest.raises(RuntimeError, match="fixture"):
-        run.run_scenario(scenario, Path("unused"), tmp_path, "live", False)
+        run.run_scenario(scenario, Path("unused"), tmp_path)
     assert set(dropped) == set(created)
-    assert len(dropped) == len(created) == 2
-    assert set(stopped) == ({"python"} if failure == "second_start" else {"python", "rust"})
+    assert len(dropped) == len(created) == 1
+    assert set(stopped) == (set() if failure == "start" else {"rust"})
 
 
-@pytest.mark.parametrize("mode,selection", [
-    ("live", ["identitiy"]), ("golden", ["identitiy"]),
-    ("mutants", ["identitiy"]), ("golden", ["mixed"]), ("live", []),
-])
-def test_invalid_selection_fails_before_any_scenario(monkeypatch, mode, selection):
-    monkeypatch.setattr(sys, "argv", ["board.run", mode, "--rust-bin", "unused", "--only", *selection])
-    monkeypatch.setattr(run.daemons, "scratch_root", lambda: Path("unused"))
+@pytest.mark.parametrize("selection", [["identitiy"], ["identity"], []])
+def test_invalid_selection_fails_before_any_scenario(monkeypatch, selection):
+    """A misspelt or unrecorded scenario refuses, naming the recorded ones."""
+    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused",
+                                      *(["--only", *selection] if selection is not None else [])])
+    monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
     monkeypatch.setattr(run, "run_scenario", lambda *args: pytest.fail("invalid selection ran a scenario"))
     with pytest.raises(SystemExit) as raised:
         run.main()
     assert raised.value.code == 2
 
 
-@pytest.mark.parametrize("difference", ["response", "state", "chain"])
-def test_mutants_refuse_a_broken_unmutated_baseline(monkeypatch, tmp_path, difference):
-    calls = []
-    monkeypatch.setenv("PSEUDOLIFE_DAEMON_MUTANT", "inherited-control")
-    monkeypatch.setattr(sys, "argv", ["board.run", "mutants", "--rust-bin", "unused", "--only", "identity"])
+@pytest.mark.parametrize("argv,what", [
+    (["live"], "live mode"),
+    (["live", "--only", "identity"], "live mode"),
+    (["mutants", "--only", "identity"], "mutants mode"),
+    (["golden", "--record", "--only", "mail"], "--record"),
+    (["golden", "--only", "mixed"], "the mixed chain (--only mixed)"),
+])
+def test_retired_python_modes_refuse_naming_golden_mode(monkeypatch, capsys, argv, what):
+    monkeypatch.setattr(sys, "argv", ["board.run", argv[0], "--rust-bin", "unused", *argv[1:]])
+    monkeypatch.setattr(run, "_DATABASE_TURN_MARKER", SimpleNamespace(exists=lambda: pytest.fail(
+        "refused after taking the database turn")))
+    monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
+    monkeypatch.setattr(run, "run_scenario", lambda *args: pytest.fail("a retired mode ran a scenario"))
+    with pytest.raises(SystemExit) as raised:
+        run.main()
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert f"{what} ran the retired Python daemon" in err
+    assert "python -m board.run golden --rust-bin PATH" in err and "mail" in err
+
+
+def test_golden_replays_every_recorded_scenario_by_default(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused"])
     monkeypatch.setattr(run.daemons, "scratch_root", lambda: tmp_path)
-
-    def scenario(*args):
-        calls.append(run.os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"))
-        return {"steps": [{"diffs": ["baseline"] if difference == "response" else []}],
-                "state_diffs": ["baseline"] if difference == "state" else [],
-                "chain": ["baseline"] if difference == "chain" else []}
-
-    monkeypatch.setattr(run, "run_scenario", scenario)
-    assert run.main() == 1, "a broken baseline was credited as a mutant kill"
-    assert calls == [None], "mutants ran before a clean unmutated baseline"
-    assert run.os.environ["PSEUDOLIFE_DAEMON_MUTANT"] == "inherited-control"
-
-
-def test_mutants_require_the_control_to_differ_after_a_clean_baseline(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setenv("PSEUDOLIFE_DAEMON_MUTANT", "inherited-control")
-    monkeypatch.setattr(sys, "argv", ["board.run", "mutants", "--rust-bin", "unused", "--only", "identity"])
-    monkeypatch.setattr(run.daemons, "scratch_root", lambda: tmp_path)
-
-    def scenario(*args):
-        calls.append(run.os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"))
-        return {"steps": [{"diffs": []}], "state_diffs": [], "chain": []}
-
-    monkeypatch.setattr(run, "run_scenario", scenario)
-    assert run.main() == 1, "disabled controls must survive"
-    # A REST scenario runs the REST mutants; the MCP tool mutants live in
-    # mcp-tools and run only with it.
-    assert calls == [None, *(m for m in run.MUTANTS if m not in run.MCP_MUTANTS)]
-    assert run.os.environ["PSEUDOLIFE_DAEMON_MUTANT"] == "inherited-control"
-
-
-def test_mcp_tools_runs_only_its_own_mutants(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(sys, "argv", ["board.run", "mutants", "--rust-bin", "unused", "--only", "mcp-tools"])
-    monkeypatch.setattr(run.daemons, "scratch_root", lambda: tmp_path)
-
-    def scenario(*args):
-        calls.append(run.os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"))
-        return {"steps": [{"diffs": []}], "state_diffs": [], "chain": []}
-
-    monkeypatch.setattr(run, "run_scenario", scenario)
-    run.main()
-    assert calls == [None, *(m for m in run.MUTANTS if m in run.MCP_MUTANTS)]
-
-
-def test_a_mixed_selection_runs_both_mutant_groups(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(sys, "argv", ["board.run", "mutants", "--rust-bin", "unused",
-                                      "--only", "identity", "mcp-tools"])
-    monkeypatch.setattr(run.daemons, "scratch_root", lambda: tmp_path)
-
-    def scenario(*args):
-        calls.append(run.os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"))
-        return {"steps": [{"diffs": []}], "state_diffs": [], "chain": []}
-
-    monkeypatch.setattr(run, "run_scenario", scenario)
-    run.main()
-    assert set(calls) - {None} == set(run.MUTANTS)
+    monkeypatch.setattr(run, "run_scenario", lambda scenario, *args: ran.append(scenario.name) or {
+        "scenario": scenario.name, "steps": [], "state_diffs": [], "chain": []})
+    assert run.main() == 0
+    assert ran == run.recorded_scenarios() == ["mail"]

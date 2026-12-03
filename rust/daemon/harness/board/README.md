@@ -1,27 +1,30 @@
-# Board differential harness (slice W2-F)
+# Board harness (slice W2-F)
 
-Runs the Python daemon (the oracle) and the Rust daemon side by side, each on
-its own disposable bank (`pl_cf_w2f_*`, created through the test login), and
-plays the same scripted scenario against both. The contract is the
-"coordination board" section of `../../spec.md`.
+Replays the Python daemon's recorded answers against the Rust daemon on a
+disposable bank (`pl_cf_w2f_*`, created through the test login), one scripted
+scenario at a time. The contract is the "coordination board" section of
+`../../spec.md`. Only scenarios with a recording under `goldens/` replay;
+today that is `mail`.
 
 ```
 cd rust/daemon/harness
-python -m board.run live    --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
-python -m board.run golden  --rust-bin PATH [--only NAME ...]
-python -m board.run mutants --rust-bin PATH_BUILT_WITH_--features_mutants
+python -m board.run golden  --rust-bin PATH [--only NAME ...] [--out FILE]
 python -m pytest board/test_norm.py board/test_run.py
 python -m board.boundary
 python -m board.boundary --shared-clock
 python -m board.boundary --json-keys
 ```
 
+The `live` and `mutants` modes, `--record` and the `mixed` chain ran the
+Python daemon beside the Rust one. They left with the frozen Python package
+(#2127) and now refuse, naming golden mode. The scenario descriptions below
+are the corpus those modes ran; scenarios without a recording have no runner.
+
 The `lease_recovery` scenarios cover missed-grant retry, live and stale waiters,
 notice recovery across refused pages, accepted acquisitions and short renewals,
 obsolete grants, all three privileged peer-budget exclusions and interleaved peer
 bells for Codex and non-Codex listeners. They are registered in the complete
-board corpus; the explicit offline adapter is
-`lease_recovery_live.py::test_live_lease_recovery`.
+board corpus.
 
 `conductor-wake` and `conductor-wake-fences` cover ordinary conductor mail,
 need and done parks, nightly-cap exemption, the sender's own cap, and
@@ -31,11 +34,6 @@ explicit receipt expectations, so equal refusals do not pass as delivery.
 authority and peer messages produce new offers and keep separate budgets.
 The four `unserved-*` scenarios interleave a conductor or signed maintainer
 message between peer messages, with parked and unparked Codex recipients.
-They are included in the complete `board.run` corpus used by body-evidence CI.
-For the hosted stress lane, select
-`rust/daemon/harness/board/conductor_wake_live.py::test_live_conductor_wake`.
-It runs all eight scenarios against both engines with the offline embedding
-fixture and requires the lane's `PL_SECURITY_RELEASE_MUTANTS_BIN` candidate.
 
 The signed Console actions run with
 `--only maintainer-enrol maintainer-roles maintainer-mail maintainer-refusals`.
@@ -170,11 +168,3 @@ The board harness CI tests cover their comparator behavior independently.
 `--json-keys` registers the serde-reserved capability key, updates the agent,
 and checks byte-identical capabilities through roster and Console reads. Board
 JSON/JSONB decoding uses the protected HTTP JSON parser for every JSON column.
-
-Mutant mode first clears any inherited mutation and requires a live baseline
-with zero response, state and chain differences. A broken baseline returns
-failure before any control runs; the caller’s original mutation environment
-is restored on every exit.
-
-The lease recovery adapter also restarts each engine with a committed grant and
-requires startup to deliver its notice without any board request.
