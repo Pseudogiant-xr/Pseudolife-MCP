@@ -171,14 +171,13 @@ permanent since 2026-10-19.
 CI's full-suite lane runs this exact invocation
 (`-n 2 --dist loadfile` shards whole files across two workers so
 module-scoped fixtures keep their semantics): the `test` lane, on the test
-tooling alone. A new
-test file adds its line to `tests/suite_classes.txt`. Two more
-lanes run narrower fixed file lists: `test-lite-windows` for the product
-paths that differ on Windows, and `test-lite-macos` for the plugin hooks
-and installers under macOS's bash 3.2 and BSD tools. The process-spawning
-Windows plumbing (installers, hooks, board, suite lock) runs in
-`test-windows-nightly`, which is not a merge gate and retries a failure
-once while keeping the first attempt on record;
+tooling alone. A new test file adds its line to `tests/suite_classes.txt`.
+Two more lanes run narrower fixed file lists: `test-lite-windows` for the
+product paths that differ on Windows, and `test-lite-macos` for the plugin
+hooks and installers under macOS's bash 3.2 and BSD tools. The
+process-spawning Windows plumbing (installers, hooks, board, suite lock)
+runs in `test-windows-nightly`, which is not a merge gate and retries a
+failure once while keeping the first attempt on record;
 `tests/test_ci_windows_lanes.py` keeps each test in one Windows lane and
 fails when a file with a Windows-only test is in neither. If you add
 behavior, add a test; if you fix a bug, add the test that would have
