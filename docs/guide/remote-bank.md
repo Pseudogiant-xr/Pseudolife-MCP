@@ -63,11 +63,12 @@ the shim still exits with the recovery commands.
 - The daemon binds `127.0.0.1` by default and **refuses a non-loopback bind
   without a token** (`PSEUDOLIFE_MCP_TOKEN` or a `PSEUDOLIFE_MCP_TOKENS` map;
   `PSEUDOLIFE_MCP_TRUST_BIND` is the explicit escape hatch for a container
-  whose boundary is enforced outside it). See `pseudolife_memory/daemon.py`.
+  whose boundary is enforced outside it). See the bind check in
+  `rust/daemon/src/main.rs` and `PSEUDOLIFE_MCP_TRUST_BIND` in `rust/daemon/src/config.rs`.
 - With a token configured, `/mcp` accepts any `Host` header, so a tailnet
   name, a LAN address or a reverse-proxy hostname works. Without one, `/mcp`
   serves loopback `Host` values only and answers `421 Invalid Host header`
-  (`transport_security_for` in `pseudolife_memory/mcp_server.py`).
+  (`rust/daemon/src/mcp/mod.rs`).
 - In the Docker install the container binds `0.0.0.0`, but
   `ops/docker-compose.yml` publishes `127.0.0.1:8765` only. The real exposure
   switch is therefore outside the daemon: a tunnel, a proxy or a port publish.
@@ -376,7 +377,7 @@ clients on one machine.
 
 The board admits only principals listed under
 `coordination.allowed_principals` in the daemon's `config.yaml`
-(`CoordinationConfig` in `pseudolife_memory/utils/config.py`). In the Docker
+(`CoordinationConfig` in `rust/daemon/src/config.rs`). In the Docker
 install that file is `/data/config.yaml` inside the daemon container. Keep
 `default` if the local sessions should stay on the board:
 

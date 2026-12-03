@@ -942,11 +942,11 @@ default record carries `asserted_at`/`age`, `last_confirmed` and the
 freshness flags, which is what a caller acts on. The REST/Console reads
 (`service.*`) are unchanged.
 
-> **Writer topology.** The live path is a single daemon with a coarse lock
-> (`write_mode=snapshot`) — correct by construction. The schema also lays a
-> dormant `write_mode=occ` seam (a `version` column + per-row
-> compare-and-swap) for a future multi-process writer; selecting it raises
-> `NotImplementedError` until that Phase-2 path is built.
+> **Writer topology.** The live path is a single daemon that serialises its
+> writes behind one write lock — correct by construction. The schema also
+> lays a dormant per-slot `version` column (an optimistic-concurrency
+> counter) for a future multi-process writer; no setting selects that
+> path yet.
 >
 > **Collision fix (v0.4) + AGE removal.** The DB role is `pseudolife`; the
 > old Apache AGE graph was also named `pseudolife`, which made AGE create a

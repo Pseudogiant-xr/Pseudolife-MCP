@@ -210,8 +210,7 @@ publication. Installers and pinned updates still treat an asset as
 unavailable until the release actually carries it (a 404 or a missing
 `SHA256SUMS` line refuses with nothing changed).
 
-Release-mode `pseudolife-mcp update --engine rust` (both the Python and the
-native updater) pulls `pseudolife-daemon-rust:<target>` with
+Release-mode `pseudolife-mcp update --engine rust` pulls `pseudolife-daemon-rust:<target>` with
 `docker-compose.rust-ghcr.yml` applied after `docker-compose.ghcr.yml`. When
 the target release has no such image, the pull fails before any backup or
 rollback tag and the host is unchanged. The Python daemon is retired

@@ -1340,12 +1340,10 @@ everything else; a larger body gets HTTP 413 `{"error":
 build committed under `frontend/dist/` with vendored OFL fonts
 and a vendored 3D engine, served straight from the daemon, so the daemon
 image does not need Node. The released daemon image ships the build. For UI
-development, the [Vite fixture-server workflow](frontend/README.md#develop)
-serves the Console at `http://localhost:5173/ui/` against canned data
-without Postgres or torch. Its payloads self-announce
-(`"fixtures": true` on `/health`), and the
-topbar shows a "Demo data, not a real bank" chip. CI rebuilds the frontend
-and checks it against the committed build.
+development, `npm run dev` in `frontend/` serves the Console at
+`http://localhost:5173/ui/` and proxies `/api` and `/health` to a disposable
+local daemon on port 8770 ([frontend/README.md](frontend/README.md#develop)).
+CI rebuilds the frontend and checks it against the committed build.
 
 ## Capabilities at a glance
 

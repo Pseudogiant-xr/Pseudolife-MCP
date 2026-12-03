@@ -1,7 +1,7 @@
 # Runbook — Docker-tier PostgreSQL 16 → 18 migration
 
 Applies to Docker-tier installs created before 2026-08-14 (image
-`pseudolife-pg:16`). New installs and the lite tier already run
+`pseudolife-pg:16`). New installs already run
 PostgreSQL 18 and need nothing from this page.
 
 ## Why this is a manual step
