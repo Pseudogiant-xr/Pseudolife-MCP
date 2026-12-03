@@ -5019,6 +5019,14 @@ on the Docker host:
 pseudolife-mcp update --env-file <bearer-file> --tag <version> --reinstall --daemon-only --allow-auth-change
 ```
 
+On a Rust daemon, `<version>` is a release that publishes the Rust daemon
+image. On a host still running the Python daemon the handover stays on
+Python, so `<version>` must be a release that publishes the Python daemon
+image: `--tag 0.25.1`, the last one. No later release publishes it, and a
+newer tag fails at the pull with nothing changed. A Python daemon newer than
+0.25.1 was built from a checkout: run the checkout form below from a
+checkout at that daemon's own version tag.
+
 The env file is authoritative over bearer variables inherited by Compose.
 This option requires an attended daemon-only recreation; it cannot be
 used with scheduled or unattended updates, client updates, checks or

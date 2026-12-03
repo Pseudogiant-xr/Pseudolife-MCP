@@ -223,7 +223,9 @@ a newer bank schema, a configuration the Rust image refuses) stops with its
 refusal and leaves the Python daemon running untouched. On a Python host
 an unattended run holds for an attended one, `--no-backup` is refused, and
 only the bearer handover (`--allow-auth-change`) runs on Python. Release
-mode refuses `--engine python`; checkout mode still builds either engine.
+mode refuses `--engine python`, and so does checkout mode unless the
+checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
+a current checkout builds only the Rust daemon.
 On a Rust host an update without `--engine` keeps Rust, so a release published without its Rust image stops
 that host's updates at the pull (nothing changed) until the image exists. The overlay keeps the
 pinned models in the project volume `pseudolife_rust_models` at `/models`,
