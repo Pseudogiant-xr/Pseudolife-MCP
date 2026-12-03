@@ -72,9 +72,8 @@ function Get-PluginVersion {
 
 # A digest of the hook scripts beside this one, so the daemon can tell
 # a cached plugin at its own version apart from its own hooks (the version
-# only moves with a release). Same function as hooks_digest in
-# rust/daemon/src/health.rs and session-start.sh: SHA-256 over
-# `name NUL bytes NUL`, CRLF read as LF.
+# only moves with a release). Same function as pseudolife_memory.plugin_hooks
+# and session-start.sh: SHA-256 over `name NUL bytes NUL`, CRLF read as LF.
 function Get-PluginHooksDigest {
     $names = @('lifecycle.ps1', 'session-start.sh', 'user-prompt-submit.sh', 'coordination-start.sh', 'coordination-prompt.sh', 'session-end.sh', 'stop-wake.sh', 'subagent-board-guard.sh', 'subagent-board.sh')
     $stream = New-Object IO.MemoryStream
@@ -92,9 +91,8 @@ function Get-PluginHooksDigest {
     } catch { return '' }
 }
 
-# The native launcher when it exists and PATH does not find it, else '', as
-# launcher_query in rust/shim/src/cli/briefing_hook.rs decides. The
-# installers do not put its directory on PATH.
+# The shim launcher (pseudolife_memory/runtimes.py) when it exists and PATH
+# does not find it, else ''. The installers do not put its directory on PATH.
 function Get-ShimLauncherOffPath {
     try {
         $launcher = if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { $env:PSEUDOLIFE_SHIM_LAUNCHER }

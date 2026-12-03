@@ -344,9 +344,8 @@ PLUGIN_VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9A-Za-z.+-]
     "${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/release.json" 2>/dev/null | head -1)
 # A digest of the hook scripts beside this one, so the daemon can tell
 # a cached plugin at its own version apart from its own hooks (the version
-# only moves with a release). Same function as hooks_digest in
-# rust/daemon/src/health.rs and lifecycle.ps1: SHA-256 over
-# `name NUL bytes NUL`, CRLF read as LF.
+# only moves with a release). Same function as pseudolife_memory.plugin_hooks
+# and lifecycle.ps1: SHA-256 over `name NUL bytes NUL`, CRLF read as LF.
 hooks_digest() {  # $1 = directory
     local name
     for name in lifecycle.ps1 session-start.sh user-prompt-submit.sh coordination-start.sh coordination-prompt.sh session-end.sh stop-wake.sh subagent-board-guard.sh subagent-board.sh; do
@@ -370,11 +369,10 @@ fi
 if [ -n "$PLUGIN_HOOKS_DIGEST" ]; then
     QS="${QS:-?}${QS:+&}plugin_hooks_digest=${PLUGIN_HOOKS_DIGEST}"
 fi
-# The native launcher, when PATH does not find it (as launcher_query in
-# rust/shim/src/cli/briefing_hook.rs decides): the installers do not put
-# its directory on PATH, so the served update notices name it by its path
-# instead of a bare `pseudolife-mcp`. The daemon shape-checks it before it
-# reaches the model's context.
+# The shim launcher (pseudolife_memory/runtimes.py), when PATH does not find
+# it: the installers do not put its directory on PATH, so the served update
+# notices name it by its path instead of a bare `pseudolife-mcp`. The daemon
+# shape-checks it before it reaches the model's context.
 # Git Bash on Windows (Claude Code runs the .sh hooks there) finds it under
 # %LOCALAPPDATA%, as private_path_trusted() above does, and names it by its
 # drive path with forward slashes (cygpath -m), which runs as typed in both
