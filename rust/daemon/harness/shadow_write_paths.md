@@ -46,11 +46,11 @@ DELETE or TRUNCATE rights on any hydrated table, including column grants,
 and names the shadow DSN as the fix. The role script checks every bank table and asserts that no
 memberships survived revocation. This is defense in depth, not the
 absence-of-writes proof: swallowed
-permission errors do not count as success. `test_shadow_mode.py` snapshots
+permission errors do not count as success. `test_shadow_mode.py`, now retired with the Python daemon, snapshotted
 every non-system table and sequence before Rust startup and after a burst
-of reads, refused writes and clean shutdown while Python holds the lease.
-During that interval only, the owned Python process is paused so queued
-auth telemetry cannot pollute the snapshot; it resumes for the comparator.
+of reads, refused writes and clean shutdown while Python held the lease.
+During that interval only, the owned Python process was paused so queued
+auth telemetry could not pollute the snapshot; it resumed for the comparator.
 No columns or tables are normalized away. Required MCP reads must succeed;
 the comparator separately records Console refusals and response differences.
 

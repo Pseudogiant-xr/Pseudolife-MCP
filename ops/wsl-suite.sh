@@ -837,7 +837,8 @@ set -- "${run_args[@]}"
 # as CI's Linux test lane does, since this environment holds the test
 # tooling only: rust/ci/package-bound-tests.txt, read as
 # rust/ci/package_bound.py reads it (blank and # lines skipped, a node id
-# deselected, a file ignored). Chosen arguments go to pytest unchanged.
+# deselected, a file ignored). Chosen arguments go to pytest unchanged, so
+# an explicit `-- tests/` runs those rows too and they fail here.
 if [[ "$run_note" != pass && -f "$root/rust/ci/package-bound-tests.txt" ]]; then
     while IFS= read -r row || [[ -n "$row" ]]; do
         row="${row//$'\r'/}"
