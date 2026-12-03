@@ -66,7 +66,7 @@ static LEFTOVER: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// `_userinfo_tokens`: the password an admin URL carries, raw and decoded.
-fn userinfo_tokens(url: Option<&str>) -> Vec<String> {
+pub(crate) fn userinfo_tokens(url: Option<&str>) -> Vec<String> {
     let Some(url) = url.filter(|url| !url.is_empty()) else {
         return Vec::new();
     };

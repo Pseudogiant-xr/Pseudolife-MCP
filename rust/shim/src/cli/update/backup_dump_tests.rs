@@ -3,24 +3,43 @@
 //! `dump_bank` through the update's Docker command seam.
 
 use super::*;
+use std::cell::RefCell;
 
 const DSN_PASSWORD: &str = "dsn-Pa55word";
 const PG_PASSWORD: &str = "container-Pa55word";
 
+thread_local! {
+    /// Every Docker call the probe answered on this test's thread.
+    static CALLS: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn environment(daemon: &[String], postgres: &[String], user: &str, db: &str) -> DumpSecrets {
+    DumpSecrets::of(
+        &json!({"Config": {"Env": daemon}}),
+        &json!({"Config": {"Env": postgres}}),
+        user,
+        db,
+    )
+}
+
 fn secrets() -> DumpSecrets {
-    let daemon = json!({"Config": {"Env": [
-        format!("PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom:{DSN_PASSWORD}@pseudolife-pg:5432/bank"),
-    ]}});
-    let postgres = json!({"Config": {"Env": [
-        format!("POSTGRES_PASSWORD={PG_PASSWORD}"),
-        "POSTGRES_USER=custom",
-    ]}});
-    DumpSecrets::of(&daemon, &postgres)
+    environment(
+        &[format!(
+            "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom:{DSN_PASSWORD}@pseudolife-pg:5432/bank"
+        )],
+        &[
+            format!("POSTGRES_PASSWORD={PG_PASSWORD}"),
+            "POSTGRES_USER=custom".into(),
+        ],
+        "custom",
+        "bank",
+    )
 }
 
 /// The refusal `dump_bank` returns when the dump exec answers as `probe`
-/// does. Every other Docker call (the partial file's removal) succeeds.
-fn refusal(probe: fn(&[String]) -> (i32, String)) -> String {
+/// does, with `secrets` as the containers' environment.
+fn refusal_with(probe: fn(&[String]) -> (i32, String), secrets: &DumpSecrets) -> String {
+    CALLS.with(|calls| calls.borrow_mut().clear());
     let mut update = Update::new(Options::default());
     update.command_probe = Some(probe);
     let error = update
@@ -30,33 +49,53 @@ fn refusal(probe: fn(&[String]) -> (i32, String)) -> String {
             "5432",
             "custom",
             "dbname='bank'",
-            &secrets(),
+            secrets,
         )
         .expect_err("a failed dump is refused");
     assert_eq!(error.exit_code, 1);
-    assert!(
-        error.message.ends_with("nothing was deployed"),
-        "{}",
-        error.message
-    );
-    error.message
+    let message = error.message;
+    assert!(message.ends_with("; nothing was deployed"), "{message}");
+    // Engine changes and legacy imports refuse --no-backup, so it is never
+    // offered as the way on.
+    assert!(!message.contains("--no-backup"), "{message}");
+    // The partial dump is removed whatever the failure.
+    let calls = CALLS.with(|calls| calls.borrow().clone());
+    let removal = [
+        "exec",
+        "fixture-pg",
+        "rm",
+        "-f",
+        "/tmp/pl_backup-fixture.sql.gz",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert!(calls.contains(&removal), "{calls:?}");
+    message
 }
 
-fn is_dump(args: &[String]) -> bool {
-    args.first().is_some_and(|a| a == "exec") && args.iter().any(|a| a == "timeout")
+fn refusal(probe: fn(&[String]) -> (i32, String)) -> String {
+    refusal_with(probe, &secrets())
+}
+
+/// Records the call; answers the dump exec with `(code, output)` and every
+/// other call with success.
+fn answer(args: &[String], code: i32, output: &str) -> (i32, String) {
+    CALLS.with(|calls| calls.borrow_mut().push(args.to_vec()));
+    if args.first().is_some_and(|a| a == "exec") && args.iter().any(|a| a == "timeout") {
+        (code, output.to_owned())
+    } else {
+        (0, String::new())
+    }
 }
 
 #[test]
 fn a_dump_that_exits_one_shows_its_own_error_and_no_timeout() {
     let message = refusal(|args| {
-        if is_dump(args) {
-            (
-                1,
-                "pg_dump: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  role \"custom\" does not exist\n".into(),
-            )
-        } else {
-            (0, String::new())
-        }
+        answer(
+            args,
+            1,
+            "pg_dump: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  role \"custom\" does not exist\n",
+        )
     });
     assert!(
         message.contains("FATAL:  role \"custom\" does not exist"),
@@ -68,13 +107,7 @@ fn a_dump_that_exits_one_shows_its_own_error_and_no_timeout() {
 
 #[test]
 fn a_dump_past_its_limit_says_it_ran_out_of_time_and_names_the_limit() {
-    let message = refusal(|args| {
-        if is_dump(args) {
-            (124, String::new())
-        } else {
-            (0, String::new())
-        }
-    });
+    let message = refusal(|args| answer(args, 124, ""));
     assert!(
         message.contains("did not finish within its 3500-second limit"),
         "{message}"
@@ -85,13 +118,7 @@ fn a_dump_past_its_limit_says_it_ran_out_of_time_and_names_the_limit() {
 
 #[test]
 fn a_forced_kill_names_both_the_limit_and_memory() {
-    let message = refusal(|args| {
-        if is_dump(args) {
-            (137, String::new())
-        } else {
-            (0, String::new())
-        }
-    });
+    let message = refusal(|args| answer(args, 137, ""));
     assert!(message.contains("exit 137"), "{message}");
     assert!(message.contains("3500-second limit"), "{message}");
     assert!(message.contains("ran out of memory"), "{message}");
@@ -100,14 +127,11 @@ fn a_forced_kill_names_both_the_limit_and_memory() {
 #[test]
 fn a_missing_program_says_so_and_shows_which() {
     let message = refusal(|args| {
-        if is_dump(args) {
-            (
-                127,
-                "OCI runtime exec failed: exec failed: unable to start container process: exec: \"timeout\": executable file not found in $PATH: unknown\n".into(),
-            )
-        } else {
-            (0, String::new())
-        }
+        answer(
+            args,
+            127,
+            "OCI runtime exec failed: exec failed: unable to start container process: exec: \"timeout\": executable file not found in $PATH: unknown\n",
+        )
     });
     assert!(
         message.contains("was not found in the PostgreSQL container (exit 127)"),
@@ -121,45 +145,89 @@ fn a_missing_program_says_so_and_shows_which() {
 
 #[test]
 fn an_unrunnable_program_says_so() {
-    let message = refusal(|args| {
-        if is_dump(args) {
-            (126, "sh: 1: pg_dump: Permission denied\n".into())
-        } else {
-            (0, String::new())
-        }
-    });
+    let message = refusal(|args| answer(args, 126, "sh: 1: pg_dump: Permission denied\n"));
     assert!(message.contains("could not be run (exit 126)"), "{message}");
+    assert!(
+        message.contains("Docker could not start the dump"),
+        "{message}"
+    );
     assert!(message.contains("pg_dump: Permission denied"), "{message}");
+    assert!(message.contains("fix what that output names"), "{message}");
+}
+
+#[test]
+fn overlapping_passwords_are_hidden_whole() {
+    // PGPASSWORD is part of the DSN's longer password: the longer one must
+    // go first, or its other characters would be shown.
+    let secrets = environment(
+        &[
+            "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom:big-overlap-word@pseudolife-pg/bank"
+                .into(),
+            "PGPASSWORD=overlap".into(),
+        ],
+        &[],
+        "custom",
+        "bank",
+    );
+    let message = refusal_with(
+        |args| answer(args, 1, "tried big-overlap-word and overlap\n"),
+        &secrets,
+    );
+    assert!(!message.contains("big-"), "{message}");
+    assert!(!message.contains("-word"), "{message}");
+    assert!(message.contains("tried *** and ***"), "{message}");
 }
 
 #[test]
 fn the_host_deadline_is_told_apart_from_the_dump_failing() {
-    let message = refusal(|args| {
-        if is_dump(args) {
-            (1, "command timed out".into())
-        } else {
-            (0, String::new())
-        }
-    });
+    let message = refusal(|args| answer(args, 1, "command timed out"));
     assert!(message.contains("3600-second limit"), "{message}");
     assert!(!message.contains("exit status 1"), "{message}");
 }
 
 #[test]
+fn an_interrupted_update_says_so() {
+    let message = refusal(|args| answer(args, 130, "command interrupted"));
+    assert!(message.contains("interrupted by a signal"), "{message}");
+    assert!(!message.contains("exit status"), "{message}");
+}
+
+#[test]
+fn a_host_runner_failure_is_not_blamed_on_the_container() {
+    let message = refusal(|args| answer(args, 1, "missing executable"));
+    assert!(
+        message.contains("docker could not be run or waited for on this host (missing executable)"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("PostgreSQL container failed"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_failure_with_no_output_points_at_the_container_log() {
+    let message = refusal(|args| answer(args, 2, ""));
+    assert!(message.contains("exit status 2"), "{message}");
+    assert!(
+        message.contains("check `docker logs fixture-pg` for the cause"),
+        "{message}"
+    );
+    assert!(!message.contains("Its last output"), "{message}");
+}
+
+#[test]
 fn no_password_from_the_dsn_the_container_or_the_output_is_echoed() {
     let message = refusal(|args| {
-        if is_dump(args) {
-            (
-                1,
-                format!(
-                    "pg_dump: error: password authentication failed (tried {DSN_PASSWORD})\n\
-                     connecting to postgresql://other:url-Pa55word@db.example.com/bank\n\
-                     using password=keyword-Pa55word and PGPASSWORD={PG_PASSWORD}\n"
-                ),
-            )
-        } else {
-            (0, String::new())
-        }
+        answer(
+            args,
+            1,
+            &format!(
+                "pg_dump: error: password authentication failed (tried {DSN_PASSWORD} then {PG_PASSWORD})\n\
+                 connecting to postgresql://other:url-Pa55word@db.example.com/bank\n\
+                 using password=keyword-Pa55word and PGPASSWORD={PG_PASSWORD}\n"
+            ),
+        )
     });
     for secret in [
         DSN_PASSWORD,
@@ -174,20 +242,90 @@ fn no_password_from_the_dsn_the_container_or_the_output_is_echoed() {
         message.contains("password authentication failed"),
         "{message}"
     );
-    assert!(message.contains("***"), "{message}");
+    assert!(message.contains("(tried *** then ***)"), "{message}");
+}
+
+#[test]
+fn the_default_install_keeps_its_role_and_database_names_readable() {
+    // ops/docker-compose.yml defaults the password to the role name, which
+    // is also part of the database name.
+    let secrets = environment(
+        &["PSEUDOLIFE_MCP_DATABASE_URL=postgresql://pseudolife:pseudolife@pseudolife-pg:5432/pseudolife_memory".into()],
+        &["POSTGRES_PASSWORD=pseudolife".into()],
+        "pseudolife",
+        "pseudolife_memory",
+    );
+    let message = refusal_with(
+        |args| {
+            answer(
+                args,
+                1,
+                "pg_dump: error: FATAL:  database \"pseudolife_memory\" does not exist\n\
+                 role \"pseudolife\" with password=pseudolife at postgresql://pseudolife:pseudolife@db/x\n",
+            )
+        },
+        &secrets,
+    );
+    assert!(
+        message.contains("FATAL:  database \"pseudolife_memory\" does not exist"),
+        "{message}"
+    );
+    assert!(message.contains("role \"pseudolife\""), "{message}");
+    assert!(message.contains("password=***"), "{message}");
+    assert!(
+        message.contains("postgresql://pseudolife:***@db/x"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_password_that_contains_the_role_name_is_still_hidden() {
+    let secrets = environment(
+        &["PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom@pseudolife-pg/bank".into()],
+        &["POSTGRES_PASSWORD=custom-secret-word".into()],
+        "custom",
+        "bank",
+    );
+    let message = refusal_with(
+        |args| answer(args, 1, "tried custom-secret-word for role custom\n"),
+        &secrets,
+    );
+    assert!(!message.contains("secret-word"), "{message}");
+    assert!(message.contains("tried *** for role custom"), "{message}");
+}
+
+#[test]
+fn percent_encoded_and_keyword_dsn_passwords_are_hidden() {
+    for (dsn, shown) in [
+        (
+            "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom:p%40ss-word9@pseudolife-pg/bank",
+            "p@ss-word9",
+        ),
+        (
+            "PSEUDOLIFE_MCP_DATABASE_URL=host=pseudolife-pg user=custom dbname=bank password=kw-only-secret9",
+            "kw-only-secret9",
+        ),
+    ] {
+        let secrets = environment(&[dsn.into()], &[], "custom", "bank");
+        let redacted = output_tail(&format!("tried {shown} and p%40ss-word9\n"), &secrets);
+        assert!(!redacted.contains(shown), "{redacted}");
+        assert!(redacted.starts_with("tried *** and "), "{redacted}");
+    }
 }
 
 #[test]
 fn only_the_last_lines_of_a_long_output_are_shown() {
     let message = refusal(|args| {
-        if is_dump(args) {
-            let lines: Vec<String> = (1..=40).map(|n| format!("pg_dump: line {n}")).collect();
-            (1, lines.join("\n"))
-        } else {
-            (0, String::new())
-        }
+        let lines: Vec<String> = (1..=40).map(|n| format!("pg_dump: line {n}")).collect();
+        answer(args, 1, &lines.join("\n"))
     });
     assert!(message.contains("pg_dump: line 40"), "{message}");
     assert!(message.contains("pg_dump: line 36"), "{message}");
     assert!(!message.contains("pg_dump: line 35"), "{message}");
+}
+
+#[test]
+fn a_long_multibyte_line_is_cut_on_a_character_boundary() {
+    let tail = output_tail(&format!("{}\n", "é".repeat(700)), &secrets());
+    assert_eq!(tail, format!("...{}", "é".repeat(600)));
 }
