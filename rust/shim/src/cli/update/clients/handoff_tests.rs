@@ -613,7 +613,14 @@ mod python_updater {
 #[test]
 fn the_contract_matches_the_python_updater() {
     assert_eq!(python_updater::CLIENT_HANDOFF, CLIENT_HANDOFF);
-    assert!(probe_text().lines().nth(1).unwrap().split(' ').any(|p| p == python_updater::CLIENT_HANDOFF));
+    assert!(
+        probe_text()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .any(|p| p == python_updater::CLIENT_HANDOFF)
+    );
     assert_eq!(python_updater::HANDOFF_ENV, HANDOFF_ENV);
     assert_eq!(python_updater::HANDOFF_REPORT_ENV, HANDOFF_REPORT_ENV);
     assert_eq!(python_updater::HANDOFF_RUNTIME_ENV, HANDOFF_RUNTIME_ENV);
@@ -639,13 +646,22 @@ fn the_contract_matches_the_python_updater() {
         env,
         [
             (python_updater::HANDOFF_ENV.to_owned(), OsString::from("77")),
-            (python_updater::HANDOFF_REPORT_ENV.to_owned(), OsString::from("r.json")),
-            (python_updater::HANDOFF_RUNTIME_ENV.to_owned(), OsString::from("rt")),
+            (
+                python_updater::HANDOFF_REPORT_ENV.to_owned(),
+                OsString::from("r.json")
+            ),
+            (
+                python_updater::HANDOFF_RUNTIME_ENV.to_owned(),
+                OsString::from("rt")
+            ),
         ]
     );
     // The report fields a Python parent reads from a native child's report.
     let report = serde_json::to_value(crate::cli::update::Report::default()).unwrap();
-    for key in python_updater::REPORT_READS.into_iter().chain(["exit_code"]) {
+    for key in python_updater::REPORT_READS
+        .into_iter()
+        .chain(["exit_code"])
+    {
         assert!(report.get(key).is_some(), "native report lacks {key}");
     }
 }
