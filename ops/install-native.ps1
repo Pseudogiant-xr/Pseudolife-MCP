@@ -1849,6 +1849,49 @@ function Invoke-EndpointPreflight {
 }
 # <<< endpoint preflight <<<
 if ($Extractor -in "endpoint", "endpoint-fallback") { Invoke-EndpointPreflight }
+# >>> memory check >>>
+# Docker's memory, read before anything is pulled or started (#1860). The
+# reference points were measured on fresh Linux x64 guests (2 CPUs, no swap,
+# release v0.24.0, the Rust daemon image), each watched for ten minutes after
+# the installer exited 0, in November 2026: with the bundled sidecar
+# extractor a 4 GiB guest crash-looped (the kernel killed the daemon and
+# llama-server 26 times each) and a 10 GiB guest held; with no sidecar the
+# daemon alone held on 4 GiB. Sizes in between were not measured, so they
+# get a note, not a refusal. docker info reports a guest's total a little
+# under its nominal size, so the reading is rounded to the nearest GiB
+# before it is compared. An unreadable reading checks nothing. Docker
+# Desktop reports its VM's memory, which is the limit that applies.
+$MemorySidecarFailedGib = 4
+$MemorySidecarHeldGib = 10
+$MemoryDaemonHeldGib = 4
+function Get-DockerMemoryGib {
+    $text = ""
+    try { $text = "$(& docker info --format '{{.MemTotal}}' 2>$null)".Trim() } catch { return $null }
+    $bytes = [long]0
+    if (-not [long]::TryParse($text, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$bytes)) { return $null }
+    if ($bytes -le 0) { return $null }
+    return [long][Math]::Floor(($bytes + 536870912) / 1073741824)
+}
+if (-not $ClientOnly) {
+    $memoryGib = Get-DockerMemoryGib
+    if ($null -ne $memoryGib) {
+        if (-not (Test-ExtractorDisablesSidecar)) {
+            if ($memoryGib -le $MemorySidecarFailedGib) {
+                $memoryLeft = "Nothing was changed."
+                if ($script:nativeStaged -and $script:nativeDownloads) {
+                    $memoryLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
+                }
+                [Console]::Error.WriteLine("Docker on this host has about $memoryGib GiB of memory, too little for extractor mode $Extractor, which runs the bundled sidecar model beside the daemon: that stack crash-looped on a 4 GiB host and held on a 10 GiB one. Rerun with a mode that runs no sidecar (the daemon alone held on 4 GiB): -Extractor claude-only, -Extractor openai-only, or -Extractor endpoint -ExtractorUrl <url> -Model <name>; or give Docker more memory. $memoryLeft")
+                exit 2
+            } elseif ($memoryGib -lt $MemorySidecarHeldGib) {
+                Write-Host "Note: Docker on this host has about $memoryGib GiB of memory. Extractor mode $Extractor runs the bundled sidecar model, which held on a 10 GiB host and crash-looped on a 4 GiB one; sizes in between are not measured. If the daemon keeps restarting, rerun with -Extractor claude-only, openai-only or endpoint, which run no sidecar."
+            }
+        } elseif ($memoryGib -lt $MemoryDaemonHeldGib) {
+            Write-Host "Note: Docker on this host has about $memoryGib GiB of memory. The daemon alone held on a 4 GiB host; smaller hosts are not measured."
+        }
+    }
+}
+# <<< memory check <<<
 
 # -- 3b. dreamer model choice (Claude-shim modes only) ---------------------------
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
