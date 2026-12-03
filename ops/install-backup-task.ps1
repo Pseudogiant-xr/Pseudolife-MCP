@@ -87,16 +87,33 @@ function Assert-LockedIfWorktree([string]$Dir) {
 }
 
 function Resolve-PwshForTaskScheduler {
-    # Same resolution as ops\install-cache-retention.ps1, which records why:
-    # a bare "pwsh.exe" dies with 0x80070002 on a Store/MSIX install, and
-    # the versioned package path moves on every Store update, so the
-    # per-user app-execution alias wins when present.
+    # Task Scheduler resolves a bare "pwsh.exe" against the MACHINE path,
+    # which a Store/MSIX install of PowerShell 7 is absent from (0x80070002
+    # on every run, observed 2026-08-20), so an absolute path is registered.
+    # The same order as ops\install-cache-retention.ps1 (#1650); a test
+    # keeps this copy and the other task installer's identical.
+    #
+    # The MSI install's path wins when it exists: it stays the same across
+    # every 7.x update and does not depend on a Store package. A task
+    # registered with the per-user Store alias failed with 0x80070002 again
+    # once the host replaced the Store install with the MSI one (observed
+    # 2026-11-16), because the alias left with the Store package (#1659).
+    # Separator-free joins: the tests drive this under pwsh on Linux CI.
+    if ($env:ProgramFiles) {
+        $msi = Join-Path $env:ProgramFiles 'PowerShell' '7' 'pwsh.exe'
+        if (Test-Path -LiteralPath $msi -PathType Leaf) { return $msi }
+    }
+    # For an MSIX install Get-Command resolves into the versioned package
+    # directory (...\WindowsApps\Microsoft.PowerShell_<ver>_...), which
+    # changes on every Store update; the per-user app-execution alias is the
+    # stable spelling of the same executable, so it wins when present. The
+    # caller refuses a result that does not exist.
     $cmd = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     $source = if ($cmd) { $cmd.Source } else { [Environment]::ProcessPath }
     if ($source -match '\\WindowsApps\\Microsoft\.PowerShell_' -and $env:LOCALAPPDATA) {
-        $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
-        if (Test-Path $alias) { return $alias }
+        $alias = Join-Path $env:LOCALAPPDATA 'Microsoft' 'WindowsApps' 'pwsh.exe'
+        if (Test-Path -LiteralPath $alias) { return $alias }
     }
     return $source
 }
@@ -121,6 +138,13 @@ if ($ScriptCheckout) {
                "-ScriptCheckout <worktree>. Or run this installer from the main checkout.")
     }
     Assert-LockedIfWorktree $checkout
+}
+$execute = Resolve-PwshForTaskScheduler
+if (-not $execute -or -not (Test-Path -LiteralPath $execute)) {
+    throw ("Refusing: the pwsh to register ($execute) does not exist, so every " +
+           "scheduled run would fail with 0x80070002 and make no backup. Nothing " +
+           "was registered. Install PowerShell 7 (https://aka.ms/powershell) or " +
+           "run this script from the pwsh you want the task to use.")
 }
 # Always the main checkout's folder, passed explicitly: backup.ps1 would
 # otherwise default to the data\backups beside itself, which for a
@@ -175,7 +199,7 @@ $inner = $template.Replace('@LOG@', ($log -replace "'", "''")).
     Replace('@WAIT@', [string]$DockerWaitSeconds)
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
 
-$action = New-ScheduledTaskAction -Execute (Resolve-PwshForTaskScheduler) `
+$action = New-ScheduledTaskAction -Execute $execute `
     -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
 # StartWhenAvailable is the point: a desktop is often off at 03:00, and a
