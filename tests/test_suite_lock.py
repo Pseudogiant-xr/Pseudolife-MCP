@@ -1998,19 +1998,22 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
             handle.close()
 
 
-def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lease):
-    # The check saw a free lease, then another hold here took the lease and
-    # its lock first: this run's hold ends with 75, and the run waits for that
-    # holder as the first check would have, instead of starting beside it
-    # (conductor review of #2127).
+def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lease, monkeypatch):
+    # The check saw a free lease, but another hold here owns the lease lock:
+    # this run's hold waits out its --timeout and ends with 75, and once the
+    # winner's record reaches the board the run waits for that holder as the
+    # first check would have, instead of starting beside it (conductor review
+    # of #2127). The 75 comes from the fake's own lock wait, as the real
+    # client's does.
+    monkeypatch.setattr(suite_lock, "HOLD_LOCK_TIMEOUT", "2s")
     (fake_lease.leases / "instance.id").write_text("0123456789ab\n", encoding="ascii")
-    fake_lease.show(FREE_BOARD, hold_exit=75)
     handle = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
     mirror = fake_lease.mirror()
     try:
-        assert not mirror.admitted(0.01)  # free: this run's hold starts
+        assert suite_lock._try_lock(handle)  # the winner's lease lock
+        fake_lease.show(FREE_BOARD)
+        assert not mirror.admitted(0.01)  # free: this run's hold starts and waits
         assert len(fake_lease.calls("hold")) == 1
-        assert suite_lock._try_lock(handle)
         fake_lease.show({"available": True, "queued": 0, "holder": {
             "label": "lease-hold@0123456789ab", "name": "",
             "purpose": "pytest pid 7 in other"}})
@@ -2028,6 +2031,58 @@ def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lea
     finally:
         mirror.release(20)
         handle.close()
+
+
+@pytest.mark.parametrize("lock", ["free", "held"])
+def test_fail_mode_refuses_a_live_hold_here_but_not_this_machines_leftover_record(
+        fake_lease, lock):
+    # PSEUDOLIFE_SUITE_LOCK=fail refuses a live holder only. A record under
+    # this machine's own label while no `lease hold` of the lease runs here is
+    # an earlier hold's leftover, which does not stop the run: its hold waits
+    # for the grant and the run starts once the board shows it. The same
+    # record with the lease lock held here is a live hold, refused (conductor
+    # review of #2127).
+    (fake_lease.leases / "instance.id").write_text("0123456789ab\n", encoding="ascii")
+    fake_lease.show({"available": True, "queued": 0, "holder": {
+        "label": "lease-hold@0123456789ab", "name": "", "purpose": "pytest pid 7 in wt"}})
+    handle = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+    mirror = fake_lease.mirror()
+    out = io.StringIO()
+    grant = threading.Timer(1.5, lambda: fake_lease.show({
+        "available": True, "queued": 0, "holder": {
+            "label": "lease-hold@0123456789ab", "name": "",
+            "purpose": "pytest pid 1 in wt"}}))
+    try:
+        if lock == "held":
+            assert suite_lock._try_lock(handle)
+            with pytest.raises(suite_lock.SuiteLockBusy,
+                               match="held by lease-hold@0123456789ab"):
+                suite_lock._await_board(mirror, "fail", poll=0.01, notice_every=60.0,
+                                        out=out, check=None)
+            assert fake_lease.calls("hold") == []
+        else:
+            grant.start()
+            suite_lock._await_board(mirror, "fail", poll=0.01, notice_every=60.0,
+                                    out=out, check=None)
+            assert mirror.admitted(0.01)
+            assert len(fake_lease.calls("hold")) == 1
+            assert mirror._hold is not None and mirror._hold.poll() is None
+    finally:
+        grant.cancel()
+        if grant.ident is not None:  # started
+            grant.join()
+        mirror.release(20)
+        if lock == "held":
+            suite_lock._unlock(handle)
+        handle.close()
+
+
+def test_the_answer_window_outlasts_the_holds_lock_timeout():
+    # _confirm tells a live hold under this machine's own label from a
+    # leftover record only because this run's hold ends with 75 once its lock
+    # timeout passes, well before the answer window admits the run on the
+    # local lock (conductor review of #2127).
+    assert float(suite_lock.HOLD_LOCK_TIMEOUT.rstrip("s")) * 2 <= suite_lock.ANSWER_WINDOW
 
 
 def test_the_shared_fallback_label_is_never_taken_for_this_machines_leftover(fake_lease):
