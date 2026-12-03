@@ -1977,6 +1977,39 @@ mod docker_tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "spawns a real child; run by hand on Unix (#2116)"]
+    fn a_stalled_sink_does_not_hold_up_the_timeout() {
+        // A user's stderr that stops draining (a paused terminal, a pipe
+        // nobody reads) must not keep the runner from timing the child out
+        // or forwarding an interrupt: the child here is killed at its 2 s
+        // timeout although the sink stalls for 6 s on the first line.
+        let marks = std::env::temp_dir().join(format!("w170-stall-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&marks);
+        fs::create_dir_all(&marks).unwrap();
+        let script = format!(
+            "echo first >&2; i=1; while [ $i -le 10 ]; do sleep 1; : > '{}/m'$i; i=$((i+1)); done",
+            marks.display()
+        );
+        let argv: Vec<String> = vec!["sh".into(), "-c".into(), script];
+        let (code, out) =
+            super::super::update::seams::run_cli_tee_stderr(&argv, None, 2, &mut |_: &[u8]| {
+                std::thread::sleep(std::time::Duration::from_secs(6))
+            });
+        assert_eq!((code, out.as_str()), (1, "command timed out"));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let left: Vec<String> = fs::read_dir(&marks)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        let _ = fs::remove_dir_all(&marks);
+        assert!(
+            !left.iter().any(|name| name == "m4"),
+            "the child outlived its timeout: {left:?}"
+        );
+    }
+
     #[test]
     fn backup_directory_reads_both_report_forms() {
         assert_eq!(

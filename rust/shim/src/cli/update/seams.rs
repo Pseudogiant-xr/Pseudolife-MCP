@@ -81,14 +81,37 @@ pub(crate) fn run_cli(
 }
 
 /// `run_cli`'s capture, which also hands each chunk of the child's stderr
-/// to `sink` as it arrives, so a long job's own words are shown live.
+/// to `sink` as it arrives, so a long job's own words are shown live. The
+/// sink runs on its own thread: one that blocks (a terminal or pipe that
+/// stopped draining) never delays the child's timeout or an interrupt's
+/// forwarding, and the call returns once the sink has seen every chunk.
 pub(crate) fn run_cli_tee_stderr(
     argv: &[String],
     env: Option<&Environment>,
     timeout: u64,
     sink: &mut StderrSink<'_>,
 ) -> (i32, String) {
-    run_cli_output(argv, env, timeout, false, false, Some(sink))
+    let (send, receive) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            for chunk in receive {
+                sink(&chunk);
+            }
+        });
+        let result = run_cli_output(
+            argv,
+            env,
+            timeout,
+            false,
+            false,
+            Some(&mut |chunk: &[u8]| {
+                let _ = send.send(chunk.to_vec());
+            }),
+        );
+        drop(send);
+        let _ = writer.join();
+        result
+    })
 }
 
 /// Preserve interactive stdout while keeping only a bounded stderr diagnostic.
