@@ -703,3 +703,37 @@ def test_identifier_guard_catches_tailnet_ipv6_addresses():
         hits = []
         _scan_identifiers("x.md", text, hits)
         assert not hits, (text, hits)
+
+
+def _last_python_release() -> str:
+    source = (_README.parent / "rust" / "shim" / "src" / "cli" / "update" / "release.rs").read_text(encoding="utf-8")
+    match = re.search(r'const LAST_PYTHON_RELEASE: &str = "([0-9.]+)";', source)
+    assert match, "LAST_PYTHON_RELEASE not found in rust/shim/src/cli/update/release.rs"
+    return match.group(1)
+
+
+def test_python_bearer_handover_names_the_last_python_image_tag() -> None:
+    """#2109: no release after LAST_PYTHON_RELEASE publishes the Python daemon
+    image, and the bearer handover stays on Python, so both guide passages
+    about it must name that tag rather than leave `<version>` to a guess."""
+    tag = f"--tag {_last_python_release()}"
+    configuration = " ".join((_DOCS_GUIDE / "configuration.md").read_text(encoding="utf-8").split())
+    section = configuration.split("### Changing daemon bearer settings", 1)[1].split("### ", 1)[0]
+    assert tag in section, f"configuration.md's bearer handover must name {tag}"
+    install = " ".join((_DOCS_GUIDE / "install-and-move.md").read_text(encoding="utf-8").split())
+    handover = install.split("The one run that stays on Python is the explicit bearer handover", 1)
+    assert len(handover) == 2, "install-and-move.md lost its Python bearer handover passage"
+    assert tag in handover[1][:600], f"install-and-move.md's Python bearer handover must name {tag}"
+
+
+def test_no_doc_says_checkout_mode_builds_either_engine() -> None:
+    """#2109: a current checkout refuses the Python build (`retired_python_build`
+    in rust/shim/src/cli/update/engine.rs), so no page under docs/ may say a
+    checkout deploy builds or takes either engine."""
+    offenders = sorted(
+        str(path.relative_to(_README.parent))
+        for path in (_README.parent / "docs").rglob("*")
+        if path.suffix in {".md", ".json"}
+        and re.search(r"(builds|takes) either engine", " ".join(path.read_text(encoding="utf-8").split()))
+    )
+    assert not offenders, f"a current checkout builds only the Rust daemon: {offenders}"
