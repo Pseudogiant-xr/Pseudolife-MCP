@@ -296,7 +296,19 @@ fn not_absolute(shown: &str, roots: &[String]) -> ToolError {
     )
 }
 
-/// The refusal text for a path inside a documents directory that the
+/// The refusal text for a folder on the way to `shown`, inside a documents
+/// directory, that the daemon cannot search (`error` names why), with the
+/// fix for a folder rather than a file.
+pub(crate) fn unreadable_folder(shown: &str, folder: &Path, error: &str) -> String {
+    format!(
+        "{UNREADABLE}: {shown} is inside a documents directory, but the daemon cannot search \
+         the folder {} on the way to it ({error}); make that folder readable and searchable by \
+         the daemon's account (with Docker on Linux: chmod a+rx on it), then ingest it again",
+        folder.display()
+    )
+}
+
+/// The refusal text for a file inside a documents directory that the
 /// daemon cannot read (`error` names why), with the fix.
 pub(crate) fn unreadable(shown: &str, error: &str) -> String {
     format!(
@@ -317,8 +329,12 @@ pub(crate) enum Admitted {
         roots: Vec<PathBuf>,
     },
     Missing,
-    /// A folder on the way cannot be searched: the OS error, for the message.
-    Unreadable(String),
+    /// A folder on the way cannot be searched: that folder, as the request
+    /// spells it, and the OS error, for the message.
+    Unreadable {
+        folder: PathBuf,
+        error: String,
+    },
 }
 
 /// Whether the file `file` has open lies inside one of `roots` (resolved),
@@ -344,12 +360,17 @@ pub(crate) fn opened_inside(file: &std::fs::File, roots: &[PathBuf]) -> bool {
 }
 
 /// The resolved form of a path `canonicalize` refused: its deepest
-/// resolvable ancestor, with the remaining names appended, and the first
-/// refusal on the way that was not a missing name (a folder the daemon
-/// cannot search). `None` when a component that exists is a link that
-/// cannot be resolved (a dangling or looping link). The path is lexical
-/// (no `.` or `..`).
-fn resolve_missing(path: &Path, look: &dyn Fn(&Path)) -> Option<(PathBuf, Option<String>)> {
+/// resolvable ancestor, with the remaining names appended, and, when a
+/// refusal on the way was not a missing name, that ancestor as `path`
+/// spells it (the folder the daemon cannot search) with the first such
+/// refusal. `None` when a component that exists is a link that cannot be
+/// resolved (a dangling or looping link). The path is lexical (no `.` or
+/// `..`).
+#[allow(clippy::type_complexity)]
+fn resolve_missing(
+    path: &Path,
+    look: &dyn Fn(&Path),
+) -> Option<(PathBuf, Option<(PathBuf, String)>)> {
     let mut missing = Vec::new();
     let mut current = path.to_path_buf();
     let mut problem = None;
@@ -361,7 +382,7 @@ fn resolve_missing(path: &Path, look: &dyn Fn(&Path)) -> Option<(PathBuf, Option
                 for name in missing.iter().rev() {
                     out.push(name);
                 }
-                return Some((out, problem));
+                return Some((out, problem.map(|error| (current, error))));
             }
             Err(e) => {
                 // It exists but cannot be resolved: a link to nowhere, or
@@ -466,7 +487,7 @@ pub(crate) fn admit_observed(
             roots: usable.into_iter().map(|r| r.resolved).collect(),
         },
         Err(None) => Admitted::Missing,
-        Err(Some(problem)) => Admitted::Unreadable(problem),
+        Err(Some((folder, error))) => Admitted::Unreadable { folder, error },
     })
 }
 

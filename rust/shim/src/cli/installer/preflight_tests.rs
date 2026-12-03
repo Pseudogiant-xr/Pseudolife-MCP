@@ -8,6 +8,9 @@ use std::cell::RefCell;
 
 const BEGIN_LINE: &str = BEGIN;
 const END_LINE: &str = END;
+/// How the lite-bank refusal opens: the tests below tell it from the port
+/// check's own refusal by this.
+const LITE_REFUSED: &str = "An initialized lite bank exists at";
 
 struct Fake {
     root: PathBuf,
@@ -486,8 +489,23 @@ fn initialized_lite_bank_refuses_before_docker_takes_the_free_port() {
     let bank = initialized_bank(&fake.home.join(".pseudolife-mcp"));
     fake.write_env("# keep this environment\n");
     let message = fake.refused();
-    assert!(message.contains("pseudolife-mcp backup --data-dir"));
+    assert!(message.contains(LITE_REFUSED));
     assert!(message.contains(&bank.display().to_string()));
+    // #2014 item 2: the backup runs with the pip release the guide installs,
+    // because the native client refuses a lite bank; no step names a bare
+    // `pseudolife-mcp backup` that the native client on PATH would refuse.
+    assert!(!message.contains("pseudolife-mcp backup"), "{message}");
+    assert!(
+        message.contains("pip release that still opens it")
+            && message.contains("0.23.x")
+            && message.contains("own virtualenv")
+            && message.contains("the native client refuses a lite bank"),
+        "{message}"
+    );
+    assert!(
+        message.contains(crate::cli::retired::MOVE_GUIDE),
+        "{message}"
+    );
     assert!(
         message.contains("restore")
             && message.contains("configuration.md#move-a-lite-bank-to-docker")
@@ -505,7 +523,7 @@ fn active_lite_bank_gets_migration_advice_before_generic_busy_port() {
     let mut fake = lite_fake();
     initialized_bank(&fake.home.join(".pseudolife-mcp"));
     fake.busy.insert(8765);
-    assert!(fake.refused().contains("pseudolife-mcp backup --data-dir"));
+    assert!(fake.refused().contains(LITE_REFUSED));
 }
 
 #[test]
@@ -594,7 +612,7 @@ fn own_stopped_docker_does_not_excuse_active_lite_port() {
     fake.write_env(&format!("{BEGIN_LINE}\n{END_LINE}\n"));
     fake.containers.push(lite_daemon(false));
     fake.busy.insert(8765);
-    assert!(fake.refused().contains("backup --data-dir"));
+    assert!(fake.refused().contains(LITE_REFUSED));
 }
 
 #[test]
@@ -607,7 +625,7 @@ fn docker_publication_on_another_address_does_not_excuse_active_lite() {
         daemon["NetworkSettings"]["Ports"]["8765/tcp"][0]["HostIp"] = json!(host_ip);
         fake.containers.push(daemon);
         fake.busy.insert(8765);
-        assert!(fake.refused().contains("backup --data-dir"));
+        assert!(fake.refused().contains(LITE_REFUSED));
     }
 }
 
@@ -621,7 +639,7 @@ fn own_recorded_volumes_allow_rerun_after_compose_down_unless_lite_port_is_busy(
             .extend(["pseudolife-mcp-bank".into(), "pseudolife-mcp-state".into()]);
         if active_lite {
             fake.busy.insert(8765);
-            assert!(fake.refused().contains("backup --data-dir"));
+            assert!(fake.refused().contains(LITE_REFUSED));
         } else {
             fake.check().unwrap();
         }
@@ -662,7 +680,7 @@ fn own_udp_publication_does_not_excuse_a_busy_tcp_lite_bank() {
     daemon["NetworkSettings"]["Ports"] = json!({"8765/udp": [{"HostPort": "8765"}]});
     fake.containers.push(daemon);
     fake.busy.insert(8765);
-    assert!(fake.refused().contains("backup --data-dir"));
+    assert!(fake.refused().contains(LITE_REFUSED));
     assert!(lite_refusal(&fake, &fake.containers, true, false).is_some());
 }
 
@@ -1016,7 +1034,7 @@ fn leftovers_on_the_lite_port_are_not_an_active_lite_bank() {
         .extend(["pseudolife-mcp-bank".into(), "pseudolife-mcp-state".into()]);
     fake.unbindable.insert(8765);
     let message = fake.refused();
-    assert!(!message.contains("backup --data-dir"), "{message}");
+    assert!(!message.contains(LITE_REFUSED), "{message}");
     assert!(message.contains("Rerun in about a minute"), "{message}");
 }
 

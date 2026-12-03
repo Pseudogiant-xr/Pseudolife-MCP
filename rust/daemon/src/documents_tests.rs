@@ -344,10 +344,54 @@ fn an_unreadable_file_is_named_with_its_fix() {
         }
         match extract_text(path.to_str().unwrap(), name) {
             Err(ToolError::Invalid(m)) => {
-                assert!(m.starts_with("document_unreadable: "), "{name}: {m}")
+                assert!(m.starts_with("document_unreadable: "), "{name}: {m}");
+                assert!(m.contains("make the file readable"), "{name}: {m}");
             }
             other => panic!("{name}: {other:?}"),
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// #2070: when what the daemon cannot read is a folder on the way to the
+// file, the refusal names that folder and the fix for a folder (read and
+// search), not the file.
+#[cfg(unix)]
+#[test]
+fn a_folder_the_daemon_cannot_search_is_named_as_a_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!(
+        "pl-documents-locked-folder-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let locked = root.join("locked");
+    std::fs::create_dir_all(locked.join("inner")).unwrap();
+    std::fs::write(locked.join("inner").join("f.txt"), b"text").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let restore = || {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    };
+    if std::fs::metadata(locked.join("inner")).is_ok() {
+        restore();
+        eprintln!("skipped: this account searches any folder (root)");
+        return;
+    }
+    let roots = vec![root.to_str().unwrap().to_string()];
+    let shown = locked.join("inner").join("f.txt");
+    let got = admitted_file(shown.to_str().unwrap(), &roots);
+    restore();
+    match got {
+        Err(ToolError::Invalid(m)) => {
+            assert!(m.starts_with("document_unreadable: "), "{m}");
+            assert!(
+                m.contains(&format!("the folder {}", locked.display())),
+                "{m}"
+            );
+            assert!(m.contains("chmod a+rx"), "{m}");
+            assert!(!m.contains("make the file readable"), "{m}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

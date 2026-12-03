@@ -431,7 +431,11 @@ fn a_file_below_an_unsearchable_folder_is_named_unreadable() {
     let got = admit(&t.at("root/locked/f.txt"), &t.roots());
     std::fs::set_permissions(t.at("root/locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
     match got {
-        Ok(Admitted::Unreadable(why)) => assert!(why.contains("ermission"), "{why}"),
+        Ok(Admitted::Unreadable { folder, error }) => {
+            assert!(error.contains("ermission"), "{error}");
+            // The folder that cannot be searched, as the request spells it.
+            assert_eq!(folder, PathBuf::from(t.at("root/locked")));
+        }
         other => panic!("expected unreadable, got {other:?}"),
     }
     let text = unreadable("/documents/locked/f.txt", "Permission denied (os error 13)");
@@ -439,6 +443,54 @@ fn a_file_below_an_unsearchable_folder_is_named_unreadable() {
         text.starts_with(UNREADABLE) && text.contains("chmod a+r"),
         "{text}"
     );
+    let text = unreadable_folder(
+        "/documents/locked/f.txt",
+        Path::new("/documents/locked"),
+        "Permission denied (os error 13)",
+    );
+    assert!(
+        text.starts_with(UNREADABLE)
+            && text.contains("the folder /documents/locked on the way")
+            && text.contains("chmod a+rx on it")
+            && !text.contains("the file"),
+        "{text}"
+    );
+}
+
+/// #2070: a folder deeper than the first unsearchable one (and missing
+/// names below it) still names the unsearchable folder, not the file.
+#[cfg(unix)]
+#[test]
+fn the_unsearchable_folder_is_the_one_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Tree::new("locked-deep");
+    std::fs::create_dir_all(t.at("root/sub/locked/inner")).unwrap();
+    std::fs::set_permissions(
+        t.at("root/sub/locked"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    if std::fs::metadata(t.at("root/sub/locked/inner")).is_ok() {
+        std::fs::set_permissions(
+            t.at("root/sub/locked"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        eprintln!("skipped: this account searches any folder (root)");
+        return;
+    }
+    let got = admit(&t.at("root/sub/locked/inner/no-such.txt"), &t.roots());
+    std::fs::set_permissions(
+        t.at("root/sub/locked"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    match got {
+        Ok(Admitted::Unreadable { folder, .. }) => {
+            assert_eq!(folder, PathBuf::from(t.at("root/sub/locked")))
+        }
+        other => panic!("expected unreadable, got {other:?}"),
+    }
 }
 
 #[cfg(windows)]

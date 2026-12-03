@@ -672,7 +672,7 @@ fn admitted_file(
     shown: &str,
     roots: &[String],
 ) -> Result<(String, Vec<std::path::PathBuf>), ToolError> {
-    use crate::document_roots::{Admitted, admit, unreadable};
+    use crate::document_roots::{Admitted, admit, unreadable_folder};
     match admit(shown, roots)? {
         Admitted::File { path, roots } => match path.to_str() {
             Some(path) => Ok((path.to_string(), roots)),
@@ -681,7 +681,9 @@ fn admitted_file(
         Admitted::Missing => Err(ToolError::FileNotFound(format!(
             "Not found on the server's filesystem: {shown}. The path resolves where the              daemon runs (with Docker, inside the container, e.g. a mounted volume), not on              the client."
         ))),
-        Admitted::Unreadable(why) => Err(ToolError::Invalid(unreadable(shown, &why))),
+        Admitted::Unreadable { folder, error } => Err(ToolError::Invalid(unreadable_folder(
+            shown, &folder, &error,
+        ))),
     }
 }
 
