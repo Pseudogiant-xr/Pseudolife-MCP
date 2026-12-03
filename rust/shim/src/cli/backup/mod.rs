@@ -169,7 +169,8 @@ fn default_data_dir() -> Result<PathBuf, u8> {
     }
 }
 
-/// `backup failed: <message>`, exit 2: a refusal before anything is written.
+/// `backup failed: <message>`, exit 2: a refusal that leaves no backup file
+/// of this run behind.
 fn refused(message: &str) -> u8 {
     let _ = write_stream(false, &format!("backup failed: {message}\n"));
     2
@@ -358,28 +359,22 @@ fn main(arguments: Vec<OsString>) -> u8 {
             "cannot read the local time for the backup's name; check the system clock and TZ, then retry. No backup was written",
         );
     };
-    // Python's Windows rename refuses an existing target after writing the
-    // partial; elsewhere it replaces it, as this backup does.
-    if cfg!(windows) {
-        for name in [
-            format!("{STATE_PREFIX}{ts}.tar.gz"),
-            format!("{DUMP_PREFIX}{ts}.sql.gz"),
-        ] {
-            let path = bdir.join(&name);
-            match path.try_exists() {
-                Ok(false) => {}
-                Ok(true) => {
-                    return refused(&format!(
-                        "a backup named for {ts} already exists in {} (two backups in one second); wait a second, then retry. No backup was written",
-                        bdir.display()
-                    ));
-                }
-                Err(error) => {
-                    return refused(&format!(
-                        "cannot check whether {} exists ({error}); restore access to the backup directory or choose another --out, then retry. No backup was written",
-                        path.display()
-                    ));
-                }
+    // A backup never replaces another's files (#2073). This early check
+    // saves a dump that could not be kept; `private::publish` is the
+    // guarantee, for a backup that takes the name while this one runs.
+    for name in [
+        format!("{STATE_PREFIX}{ts}.tar.gz"),
+        format!("{DUMP_PREFIX}{ts}.sql.gz"),
+    ] {
+        let path = bdir.join(&name);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => return refused(&taken_refusal(&ts, &bdir)),
+            Err(error) => {
+                return refused(&format!(
+                    "cannot check whether {} exists ({error}); restore access to the backup directory or choose another --out, then retry. No backup was written",
+                    path.display()
+                ));
             }
         }
     }
@@ -393,17 +388,20 @@ fn main(arguments: Vec<OsString>) -> u8 {
         return 1;
     }
     let dump = match (&dsn, pg_dump) {
-        (Some(dsn), Some(Ok(Some(pg_dump)))) => match dump::write(dsn, &pg_dump, &bdir, &ts) {
-            Ok(path) => Some(path),
-            Err(message) => return failed(&message),
-        },
+        (Some(dsn), Some(Ok(Some(pg_dump)))) => {
+            let (bdir, ts) = (&bdir, &ts);
+            Some(move || dump::write(dsn, &pg_dump, bdir, ts))
+        }
         (Some(_), _) => {
             return failed("pg_dump not found — install the PostgreSQL client tools.");
         }
         (None, _) => None,
     };
-    let state = match archive::write(&data_dir, &bdir, &ts) {
-        Ok(path) => path,
+    let (dump, state) = match write_pair(&data_dir, &bdir, &ts, dump) {
+        Ok(pair) => pair,
+        Err(error) if private::name_taken(&error) => {
+            return refused(&taken_refusal(&ts, &bdir));
+        }
         Err(error) => return failed(&error.to_string()),
     };
     let pruned = match rotate(&bdir, args.keep_days, dump.is_some()) {
@@ -426,6 +424,43 @@ fn main(arguments: Vec<OsString>) -> u8 {
     } else {
         120
     }
+}
+
+/// Publish this run's dump (written by `dump`, when it has one) and its
+/// state archive under one stamp as a pair. A run whose archive name another
+/// backup took removes the dump it published, so no directory is left
+/// holding one run's dump beside another run's archive.
+fn write_pair<D: FnOnce() -> io::Result<PathBuf>>(
+    data_dir: &Path,
+    bdir: &Path,
+    ts: &str,
+    dump: Option<D>,
+) -> io::Result<(Option<PathBuf>, PathBuf)> {
+    let dump = dump.map(|write| write()).transpose()?;
+    match archive::write(data_dir, bdir, ts) {
+        Ok(state) => Ok((dump, state)),
+        Err(error) if private::name_taken(&error) => {
+            if let Some(path) = &dump
+                && let Err(removal) = fs::remove_file(path)
+            {
+                return Err(io::Error::other(format!(
+                    "another backup took the state archive name for {ts} in {} after this run published its dump, and that dump could not be removed ({removal}); delete {}, which does not belong with the state archive beside it",
+                    bdir.display(),
+                    path.display()
+                )));
+            }
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The refusal when a backup of this stamp already exists in `bdir`.
+fn taken_refusal(ts: &str, bdir: &Path) -> String {
+    format!(
+        "a backup stamped {ts} already exists in {}, and a backup never replaces another's files; retry in a second (up to an hour later if the clocks just went back), or choose another --out. No backup was written",
+        bdir.display()
+    )
 }
 
 fn failed(message: &str) -> u8 {
@@ -585,6 +620,9 @@ fn rotate_before(bdir: &Path, cutoff: f64, include_dumps: bool) -> io::Result<Ve
     }
     Ok(pruned)
 }
+
+#[cfg(test)]
+mod same_stamp_tests;
 
 #[cfg(test)]
 mod glob_tests {

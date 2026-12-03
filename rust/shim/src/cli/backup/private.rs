@@ -78,6 +78,187 @@ pub(super) fn partial_path(target: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The cause `publish` gives when a file of the final name already exists.
+#[derive(Debug)]
+pub(super) struct NameTaken;
+
+impl std::fmt::Display for NameTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a file of that name already exists")
+    }
+}
+
+impl std::error::Error for NameTaken {}
+
+/// Whether `error` is `publish` refusing a name another file already holds.
+pub(super) fn name_taken(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|cause| cause.is::<NameTaken>())
+}
+
+/// Give `partial` its final name `target`, never replacing a file already
+/// there, so a backup started in the same second (or in a repeated local
+/// hour) cannot replace another's finished file. A taken name is a
+/// [`NameTaken`] error and leaves `partial` in place for the caller.
+pub(super) fn publish(partial: &Path, target: &Path) -> io::Result<()> {
+    publish_with(partial, target, rename_exclusive, |from, to| {
+        fs::hard_link(from, to)
+    })
+}
+
+/// `publish` with its two atomic steps injectable. A filesystem without an
+/// exclusive rename (NFS, some FUSE mounts) publishes by hard link; one
+/// without hard links either (FAT, some SMB mounts) first claims the name
+/// with an exclusive create, then renames over its own empty claim.
+pub(super) fn publish_with(
+    partial: &Path,
+    target: &Path,
+    exclusive: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let taken = || io::Error::new(io::ErrorKind::AlreadyExists, NameTaken);
+    match exclusive(partial, target) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(taken()),
+        Err(error) if unsupported(&error) => {}
+        other => return other,
+    }
+    match link(partial, target) {
+        Ok(()) => {
+            remove_staging_name(partial, target);
+            return Ok(());
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            // NFS can answer a retransmitted LINK that already succeeded with
+            // EEXIST; then the partial file, this run's alone, has two names.
+            if linked_twice(partial) {
+                remove_staging_name(partial, target);
+                return Ok(());
+            }
+            return Err(taken());
+        }
+        Err(error) if unsupported(&error) || link_refused(&error) => {}
+        Err(error) => return Err(error),
+    }
+    // An exclusive create is atomic even where rename and link are not, so
+    // only one run can claim the name; that run then replaces its own claim.
+    match create_file(target) {
+        Ok(claim) => drop(claim),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(taken()),
+        Err(error) => return Err(error),
+    }
+    fs::rename(partial, target).inspect_err(|_| {
+        let _ = fs::remove_file(target);
+    })
+}
+
+/// After a hard-link publication, drop the partial name. One left behind
+/// keeps a whole backup that rotation never removes, so say where it is.
+fn remove_staging_name(partial: &Path, target: &Path) {
+    if let Err(error) = fs::remove_file(partial) {
+        eprintln!(
+            "warning: {} was published, but its staging name {} could not be removed ({error}); delete {} by hand, since rotation will not",
+            target.display(),
+            partial.display(),
+            partial.display()
+        );
+    }
+}
+
+#[cfg(unix)]
+fn linked_twice(partial: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(partial).is_ok_and(|meta| meta.nlink() >= 2)
+}
+
+#[cfg(not(unix))]
+fn linked_twice(_: &Path) -> bool {
+    false
+}
+
+/// The filesystem or kernel lacks the operation (not a refusal of this file).
+fn unsupported(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        return [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code);
+    }
+    false
+}
+
+/// Linux FAT and some SMB mounts refuse every hard link with EPERM.
+fn link_refused(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EPERM) {
+        return true;
+    }
+    let _ = error;
+    false
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub(super) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        from,
+        rustix::fs::CWD,
+        to,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(Into::into)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(super) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    // Verbatim paths, as std's own file calls use, so long paths work too.
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let path = std::path::absolute(path)?;
+        let units: Vec<_> = path.as_os_str().encode_wide().collect();
+        if units.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut out: Vec<_> = match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Verbatim(_) | Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _) => units,
+                Prefix::Disk(_) => r"\\?\".encode_utf16().chain(units).collect(),
+                Prefix::UNC(_, _) => r"\\?\UNC\"
+                    .encode_utf16()
+                    .chain(units.into_iter().skip(2))
+                    .collect(),
+                _ => return Err(io::ErrorKind::Unsupported.into()),
+            },
+            _ => return Err(io::ErrorKind::Unsupported.into()),
+        };
+        out.push(0);
+        Ok(out)
+    }
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: both NUL-terminated buffers live throughout the call. Flags
+    // zero never replace an existing destination, a racing creator's
+    // included (ERROR_ALREADY_EXISTS, which std maps to AlreadyExists).
+    if unsafe {
+        windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0)
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+)))]
+pub(super) fn rename_exclusive(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Create a new file only its owner can read or write (owner-only on Unix;
 /// Windows files inherit the folder's access list as before). An existing
 /// file of that name is an error, never reused.
