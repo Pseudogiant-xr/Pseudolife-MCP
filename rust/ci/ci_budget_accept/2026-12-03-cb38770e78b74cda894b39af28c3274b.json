@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "e48e7d7adfa137fe",
+  "fingerprint": "8c210158844a44e4",
+  "reason": "Drops httpx from the pip install of the 'Check port inventories and producer census' step (#2135): nothing in that step's pytest selection imports it since the Python package was deleted. One package fewer to download and install on both runners; no step, test file, setup or runner change, so the measured minutes can only fall."
+}
