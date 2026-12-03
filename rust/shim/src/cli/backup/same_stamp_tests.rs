@@ -200,6 +200,50 @@ fn a_hard_link_that_landed_despite_eexist_counts_as_published() {
     assert!(!partial.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_partial_with_a_second_name_never_takes_another_backups_file() {
+    // A hard-link snapshot of the backup directory (rsnapshot, `cp -al`) can
+    // give this run's partial a second name; a genuine EEXIST is still a
+    // taken name, and the other backup's file stays as it was.
+    let scratch = Scratch::new();
+    let out = scratch.out();
+    let target = out.join("pseudolife_lite_memory-x.sql.gz");
+    fs::write(&target, "another backup").unwrap();
+    let partial = private::partial_path(&target);
+    fs::write(&partial, "mine").unwrap();
+    fs::hard_link(&partial, scratch.0.join("snapshot-of-partial")).unwrap();
+    let error = private::publish_with(&partial, &target, unsupported, |from, to| {
+        fs::hard_link(from, to)
+    })
+    .unwrap_err();
+    assert!(private::name_taken(&error), "{error}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "another backup");
+    assert!(partial.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn einval_from_the_exclusive_rename_falls_back_to_a_hard_link() {
+    // Linux NFS and CIFS refuse RENAME_NOREPLACE with EINVAL; that is a
+    // missing feature, never a reason to fail the backup.
+    let scratch = Scratch::new();
+    let out = scratch.out();
+    let target = out.join("pseudolife_lite_state-x.tar.gz");
+    let einval = |_: &Path, _: &Path| Err(io::Error::from_raw_os_error(libc::EINVAL));
+    let first = private::partial_path(&target);
+    fs::write(&first, "first").unwrap();
+    private::publish_with(&first, &target, einval, |from, to| fs::hard_link(from, to)).unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "first");
+    assert!(!first.exists());
+    let second = private::partial_path(&target);
+    fs::write(&second, "second").unwrap();
+    let error = private::publish_with(&second, &target, einval, |from, to| fs::hard_link(from, to))
+        .unwrap_err();
+    assert!(private::name_taken(&error), "{error}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "first");
+}
+
 #[test]
 fn a_failure_that_is_not_a_taken_name_is_reported_as_itself() {
     let scratch = Scratch::new();

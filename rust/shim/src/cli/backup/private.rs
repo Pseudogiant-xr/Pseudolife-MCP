@@ -128,8 +128,9 @@ pub(super) fn publish_with(
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             // NFS can answer a retransmitted LINK that already succeeded with
-            // EEXIST; then the partial file, this run's alone, has two names.
-            if linked_twice(partial) {
+            // EEXIST; only the very file at the target proves it landed (a
+            // snapshot tool may have given the partial another name).
+            if same_file(partial, target) {
                 remove_staging_name(partial, target);
                 return Ok(());
             }
@@ -154,23 +155,31 @@ pub(super) fn publish_with(
 /// keeps a whole backup that rotation never removes, so say where it is.
 fn remove_staging_name(partial: &Path, target: &Path) {
     if let Err(error) = fs::remove_file(partial) {
-        eprintln!(
-            "warning: {} was published, but its staging name {} could not be removed ({error}); delete {} by hand, since rotation will not",
-            target.display(),
-            partial.display(),
-            partial.display()
+        // A closed stderr loses the warning, never the published backup.
+        let _ = super::write_stream(
+            false,
+            &format!(
+                "warning: {} was published, but its staging name {} could not be removed ({error}); delete {} by hand, since rotation will not\n",
+                target.display(),
+                partial.display(),
+                partial.display()
+            ),
         );
     }
 }
 
+/// Whether `a` and `b` name the very same file (device and inode).
 #[cfg(unix)]
-fn linked_twice(partial: &Path) -> bool {
+fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(partial).is_ok_and(|meta| meta.nlink() >= 2)
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 #[cfg(not(unix))]
-fn linked_twice(_: &Path) -> bool {
+fn same_file(_: &Path, _: &Path) -> bool {
     false
 }
 
