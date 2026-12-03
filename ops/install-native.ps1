@@ -45,7 +45,7 @@
 # stdin also enables it. Omitted -Client detects installed CLIs (else generic);
 # omitted -Extractor uses sidecar, the local CPU default.
 # -NoToken (switch): open-loopback install - mint no bearer token, so the
-#   agent board stays off.
+#   agent board stays off. -NoToken:$false clears one an earlier run recorded.
 # -Engine rust: the Docker daemon, the release's published Rust image (the
 #   default; the Python daemon is retired, and a host still on it moves to
 #   Rust through pseudolife-mcp update).
@@ -1178,7 +1178,7 @@ function Invoke-BankLocationQuestion {
                 "2" { $remote = $true }
                 "3" {
                     if ($script:NoToken) {
-                        Write-Host "-NoToken installs a bank without a bearer token, and an unauthenticated bank must never be exposed to other machines (docs/guide/remote-bank.md). Drop -NoToken, or answer 1"
+                        Write-Host "-NoToken installs a bank without a bearer token, and an unauthenticated bank must never be exposed to other machines (docs/guide/remote-bank.md). Drop -NoToken (-NoToken:`$false clears one an earlier run recorded), or answer 1"
                         exit 2
                     }
                     $script:bankLocation = "shared"
@@ -1391,7 +1391,7 @@ if ($Engine -and $ClientOnly) {
 $envHasToken = [bool]"$env:PSEUDOLIFE_MCP_TOKEN$env:PSEUDOLIFE_MCP_TOKENS" -or ((Test-Path $envFile) -and [bool](Select-String -LiteralPath $envFile -Pattern '^PSEUDOLIFE_MCP_TOKENS?=\S' -Quiet))
 $rustBearer = -not ($NoToken -or ($Transport -eq 'http' -and -not $envHasToken))
 if ($Engine -eq 'rust' -and -not $rustBearer) {
-    [Console]::Error.WriteLine("-Engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (-NoToken, or -Transport http with no token in ops/.env). Drop that option. Nothing was changed.")
+    [Console]::Error.WriteLine("-Engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (-NoToken, or -Transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or clear a recorded one with -NoToken:`$false or -Transport shim. Nothing was changed.")
     exit 2
 }
 # <<< engine flag <<<
@@ -2167,7 +2167,7 @@ if ($ClientOnly) {
 # follows the bearer this stage actually produced, not the one stage 4b
 # predicted (a mint can still fail).
 if ($composeEngine -eq 'rust' -and $tokenState -notin 'minted', 'present') {
-    [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install has none ($tokenState): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without -NoToken and -Transport http so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun.")
+    [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install has none ($tokenState): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun with -NoToken:`$false -Transport shim so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun.")
     exit 2
 }
 # <<< engine token <<<
@@ -4206,7 +4206,7 @@ if ($script:shimPathNotes.Count -gt 0) {
 # token file (else the daemon's singular token): on, or off and why.
 # >>> board line >>>
 $boardHint = switch ($tokenState) {
-    "opted-out" { " (installed with -NoToken; re-run without it to turn the board on)" }
+    "opted-out" { " (installed with -NoToken; rerun with -NoToken:`$false to turn the board on)" }
     "http" { " (-Transport http registrations cannot carry a token file)" }
     default { "" }
 }
