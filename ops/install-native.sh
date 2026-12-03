@@ -62,6 +62,8 @@
 #   --no-art                         plain output (no banner, no color)
 #   --no-token                       open-loopback install: mint no bearer
 #                                    token, so the agent board stays off
+#   --no-token=0                     clear a --no-token an earlier run
+#                                    recorded, so this run mints a token
 #   --engine rust                    the Docker daemon: the release's published
 #                                    Rust image, the default (the Python daemon
 #                                    is retired; a host still on it moves to
@@ -170,6 +172,7 @@ TRANSPORT=shim
 NO_ART=""
 YES=""
 NO_TOKEN=""
+NO_TOKEN_CLEARED=""
 TUNNEL=""
 TEST_LOGIN=""
 DAEMON_URL=""
@@ -206,6 +209,10 @@ while [ $# -gt 0 ]; do
         --yes) YES=1; shift ;;
         --no-art) NO_ART=1; shift ;;
         --no-token) NO_TOKEN=1; shift ;;
+        # The bash spelling of PowerShell's -NoToken:$false: an earlier run's
+        # recorded --no-token is replayed until a run clears it.
+        --no-token=0) NO_TOKEN_CLEARED=1; shift ;;
+        --no-token=*) echo "--no-token takes no value; --no-token=0 clears a --no-token an earlier run recorded. Nothing was changed." >&2; exit 2 ;;
         --tunnel) TUNNEL=1; shift ;;
         --test-login) TEST_LOGIN=1; shift ;;
         --daemon-url) DAEMON_URL="$2"; shift 2 ;;
@@ -219,6 +226,10 @@ while [ $# -gt 0 ]; do
         *) echo "unknown argument: $1" >&2; usage ;;
     esac
 done
+if [ -n "$NO_TOKEN" ] && [ -n "$NO_TOKEN_CLEARED" ]; then
+    echo "--no-token and --no-token=0 contradict each other: pass --no-token to install without a bearer token, or --no-token=0 to clear a recorded one. Nothing was changed." >&2
+    exit 2
+fi
 if [ -n "$TUNNEL" ]; then
     echo 'The tunnel was retired, so --tunnel does nothing. Nothing was changed. Rerun without --tunnel.' >&2
     exit 1
@@ -951,7 +962,7 @@ if [ -z "${CLIENT_ONLY:-}${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] && [ -
             CLAUDE_PLUGIN) case " $EXPLICIT_ARGS " in *" --claude-plugin "*) ;; *) CLAUDE_PLUGIN="$choice_value" ;; esac ;;
             CLAUDE_LEGACY_HOOKS) case " $EXPLICIT_ARGS " in *" --claude-legacy-hooks "*) ;; *) CLAUDE_LEGACY_HOOKS="$choice_value" ;; esac ;;
             TRANSPORT) case " $EXPLICIT_ARGS " in *" --transport "*) ;; *) TRANSPORT="$choice_value" ;; esac ;;
-            NO_TOKEN) case " $EXPLICIT_ARGS " in *" --no-token "*) ;; *) [ "$choice_value" != 1 ] || NO_TOKEN=1 ;; esac ;;
+            NO_TOKEN) case " $EXPLICIT_ARGS " in *" --no-token "*|*" --no-token=0 "*) ;; *) [ "$choice_value" != 1 ] || NO_TOKEN=1 ;; esac ;;
         esac
     done <<< "$recorded_choices"
     if [ -n "$restored_client$restored_extractor" ]; then
@@ -1328,7 +1339,7 @@ choose_bank_location() {
                 2) break ;;
                 3)
                     if [ -n "$NO_TOKEN" ]; then
-                        echo "--no-token installs a bank without a bearer token, and an unauthenticated bank must never be exposed to other machines (docs/guide/remote-bank.md). Drop --no-token, or answer 1" >&2
+                        echo "--no-token installs a bank without a bearer token, and an unauthenticated bank must never be exposed to other machines (docs/guide/remote-bank.md). Drop --no-token (--no-token=0 clears one an earlier run recorded), or answer 1" >&2
                         exit 2
                     fi
                     BANK_LOCATION=shared; return 0 ;;
@@ -1499,6 +1510,7 @@ if [ -n "$CLIENT_ONLY" ]; then
     [ -z "$MODEL" ] || local_flags="$local_flags --model"
     [ "$SHIM_PORT" = 0 ] || local_flags="$local_flags --shim-port"
     [ -z "$NO_TOKEN" ] || local_flags="$local_flags --no-token"
+    [ -z "${NO_TOKEN_CLEARED:-}" ] || local_flags="$local_flags --no-token=0"
     [ -z "${TEST_LOGIN:-}" ] || local_flags="$local_flags --test-login"
     [ "$TRANSPORT" = shim ] || local_flags="$local_flags --transport http"
     if [ -n "$local_flags" ]; then
@@ -1543,7 +1555,7 @@ if [ -n "$NO_TOKEN" ] || { [ "$TRANSPORT" = http ] && [ -z "${PSEUDOLIFE_MCP_TOK
     RUST_BEARER=""
 fi
 if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
-    echo "--engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (--no-token, or --transport http with no token in ops/.env). Drop that option. Nothing was changed." >&2
+    echo "--engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (--no-token, or --transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or rerun with --no-token=0 --transport shim, which clears both if an earlier run recorded them. Nothing was changed." >&2
     exit 2
 fi
 # <<< engine flag <<<
@@ -2129,7 +2141,7 @@ if [ -z "$CLIENT_ONLY" ]; then
         if [ "$INSTALLED_ENGINE" = rust-unaccepted ]; then
             engine_helper foreign --repo "$repo" || { [ $? = 2 ] || exit 1; }
         fi
-        echo "The Rust daemon needs its bearer token, and this install cannot mint one (--no-token, or --transport http, whose registrations cannot carry a token file): rerun with --transport shim and without --no-token, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun without --no-token. Nothing was pulled or started." >&2
+        echo "The Rust daemon needs its bearer token, and this install cannot mint one (--no-token, or --transport http with no token, given now or recorded in ops/.env by an earlier run): rerun with --no-token=0 --transport shim, or set PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun with --no-token=0. Nothing was pulled or started." >&2
         exit 2
     fi
     # An unavailable Rust image or models refuse here with the helper's own
@@ -2295,7 +2307,7 @@ fi
 # follows the bearer this stage actually produced, not the one stage 4b
 # predicted (a mint can still fail).
 if [ "${COMPOSE_ENGINE:-}" = rust ] && [ "$TOKEN_STATE" != minted ] && [ "$TOKEN_STATE" != present ]; then
-    echo "The Rust daemon needs its bearer token, and this install has none ($TOKEN_STATE): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun without --no-token and --transport http so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun." >&2
+    echo "The Rust daemon needs its bearer token, and this install has none ($TOKEN_STATE): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun with --no-token=0 --transport shim so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun." >&2
     exit 2
 fi
 # <<< engine token <<<
@@ -4400,7 +4412,7 @@ echo ""
 # >>> board line >>>
 board_hint=""
 case "$TOKEN_STATE" in
-    opted-out) board_hint=" (installed with --no-token; re-run without it to turn the board on)" ;;
+    opted-out) board_hint=" (installed with --no-token; rerun with --no-token=0 to turn the board on)" ;;
     http)      board_hint=" (--transport http registrations cannot carry a token file)" ;;
 esac
 board_file="${CLAUDE_TOKEN_FILE:-${GEMINI_TOKEN_FILE:-${CODEX_CREDENTIAL_FILE:-${TOKEN_FILE:-}}}}"

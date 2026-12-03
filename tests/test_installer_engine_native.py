@@ -18,7 +18,7 @@ import pytest
 from rust.ci import release_version
 from tests.installer_fragments import ROOT, _bash_variants
 from tests.native_helper_standin import require_native_binary
-from tests.test_installer_client_only_native import _Shell
+from tests.test_installer_client_only_native import _Shell, _block
 from tests.test_installer_client_only_ps_native import _PowerShell, _output
 
 # The daemon container's labels (rust/shim/src/cli/update/engine.rs).
@@ -93,6 +93,9 @@ def test_a_bearer_the_install_cannot_mint_is_decided_before_anything_is_pulled(t
         # A recorded opt-out is cleared only by an explicit -NoToken:$false,
         # printed literally (not PowerShell's expanded "False").
         assert "rerun with -NoToken:$false -Transport shim" in output, output
+    else:
+        # #1983: bash's recorded opt-out is cleared only by --no-token=0.
+        assert "rerun with --no-token=0 --transport shim" in output, output
     assert "pipx" not in output and "pip-capable" not in output, output
     assert [call for call in calls if "prepare" in call] == []
 
@@ -130,6 +133,10 @@ def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script
         assert "needs its bearer token" in output and "Nothing was started" in output
         assert "--engine python" not in output and "-Engine python" not in output, output
         assert "after the install" not in output, output
+        # The fix it names clears a recorded opt-out, which a rerun
+        # "without" the flag would replay (#1983).
+        clear = "-NoToken:$false -Transport shim" if script.endswith(".ps1") else "--no-token=0 --transport shim"
+        assert f"rerun with {clear}" in output and "rerun without" not in output, output
         return
     assert proc.returncode == 0, output
     result = next(line for line in output.splitlines() if line.startswith("RESULT:"))
@@ -692,3 +699,129 @@ def test_an_unreleased_checkout_is_refused_before_anything_is_pulled(tmp_path):
     assert "check out a release tag" in proc.stderr and "Nothing was started" in proc.stderr, proc.stderr
     assert calls and all(call.startswith("docker|inspect") for call in calls), calls
     assert not (tmp_path / "data" / "update-engine" / "docker-compose.engine-installer.yml").exists()
+
+
+# #1983 / #1950: a --no-token an earlier bash run recorded in ops/.env is
+# replayed on every rerun, so the clearing flag has to reach the replay. Each
+# case runs the installer's own argument loop, recorded-choices replay
+# (answered by the built native client), engine-flag block and stage 4b in
+# order, with no bearer flag injected, so the refusal comes from the recorded
+# choice itself.
+NO_TOKEN_RECORD = {"PSEUDOLIFE_INSTALL_EXTRACTOR": "sidecar", "PSEUDOLIFE_INSTALL_MODEL": "",
+                   "PSEUDOLIFE_INSTALL_EXTRACTOR_URL": "", "PSEUDOLIFE_INSTALL_SHIM_PORT": "8082",
+                   "PSEUDOLIFE_INSTALL_CLIENT": "codex", "PSEUDOLIFE_INSTALL_BANK_LOCATION": "local",
+                   "PSEUDOLIFE_INSTALL_INSTRUCTIONS": "skip", "PSEUDOLIFE_INSTALL_CODEX_HOOKS": "skip",
+                   "PSEUDOLIFE_INSTALL_CLAUDE_PLUGIN": "skip", "PSEUDOLIFE_INSTALL_CLAUDE_LEGACY_HOOKS": "keep",
+                   "PSEUDOLIFE_INSTALL_TRANSPORT": "shim", "PSEUDOLIFE_INSTALL_NO_TOKEN": "1"}
+MANAGED_BEGIN = "# >>> pseudolife-mcp install (managed block — installer rewrites between markers) >>>"
+MANAGED_END = "# <<< pseudolife-mcp install <<<"
+
+
+def _rerun_through_stage_4b(shell, env, args, *, native=True):
+    source = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
+    parse = source[source.index('\nEXTRACTOR=""\nEXTRACTOR_URL=""\n'):source.index("# >>> unattended mode >>>")]
+    get_env = next(line for line in source.splitlines() if line.startswith("get_env() {"))
+    stage = _stage("install-native.sh", "# ── 4b. daemon engine", "# ── 4c. create volumes")
+    stage = stage.replace(next(line for line in stage.splitlines() if line.startswith("engine_helper()")), "")
+    stub = ('engine_helper() { printf "helper|%s\\n" "$*" >>"$CALL_LOG"; '
+            'case "$1" in detect) echo rust ;; prepare) echo /fixture/engine.yml ;; esac; }\n')
+    words = " ".join(f"'{arg}'" for arg in args)
+    body = (f"set -- {words}\n" + parse
+            + f"env_file='{shell.path(env)}'\nENV_BEGIN='{MANAGED_BEGIN}'\nENV_END='{MANAGED_END}'\n"
+            # The restored extractor is checked by the real check, which the
+            # recorded-choices tests cover; here it is a recorded sidecar.
+            + "check_extractor_args() { :; }\n"
+            + _block("recorded choices") + 'echo "REPLAYED:NO_TOKEN=${NO_TOKEN}"\n'
+            + _block("engine flag") + get_env + "\n" + stub + stage
+            # The managed block this run writes is what the next run replays.
+            + "CLIENT_LIST=codex\nWRITER_ID=codex\nBANK_LOCATION=local\n"
+            + _block("extractor env") + _block("managed configuration") + 'echo "PASSED-4B"\n')
+    # A run refused while its arguments are read never reaches a native step.
+    extra = {"PSEUDOLIFE_NATIVE_TEST_BINARY": str(require_native_binary())} if native else {}
+    proc = shell.run(body, strict="set -euo pipefail", extra_env=extra)
+    return proc, proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("args,token,expected", [
+    ([], False, "refused"), (["--no-token=0"], False, "cleared"), (["--no-token"], False, "refused"),
+    (["--no-token=0"], True, "cleared"),
+    (["--no-token", "--no-token=0"], False, "contradiction"), (["--no-token=1"], False, "valued"),
+], ids=["recorded-replays", "recorded-cleared", "explicit-no-token", "token-set-and-cleared", "both-flags",
+        "unknown-value"])
+def test_a_recorded_no_token_is_cleared_only_by_no_token_0(tmp_path, args, token, expected):
+    variants = _bash_variants()
+    if not variants:
+        pytest.skip("Bash unavailable")
+    env = tmp_path / ".env"
+    # token-set-and-cleared is #1983's repro: a token set in ops/.env after
+    # the opt-out was recorded, then the refusal's own fix ("set
+    # PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun with --no-token=0").
+    env.write_text("POSTGRES_PASSWORD=fixture-only\n" + ("PSEUDOLIFE_MCP_TOKEN=fixture-token\n" if token else "")
+                   + "\n".join([MANAGED_BEGIN, *(f"{key}={value}" for key, value in NO_TOKEN_RECORD.items()),
+                                MANAGED_END]) + "\n", encoding="utf-8")
+    shell = _Shell(variants[0], tmp_path)
+    parse_time = expected in ("contradiction", "valued")
+    proc, output = _rerun_through_stage_4b(shell, env, args, native=not parse_time)
+    prepared = [call for call in shell.logged() if "prepare" in call]
+    assert "fixture-token" not in output, output
+    if parse_time:
+        # Refused while the arguments are read: nothing is replayed or pulled.
+        assert proc.returncode == 2, output
+        assert "REPLAYED:" not in output and prepared == [], output
+        assert "--no-token=0" in output and "Nothing was changed" in output, output
+        return
+    if expected == "refused":
+        # The near miss: with no clearing flag the recorded choice still
+        # replays, and the refusal names the flag that clears it.
+        assert proc.returncode == 2, output
+        assert "REPLAYED:NO_TOKEN=1" in output, output
+        assert "rerun with --no-token=0 --transport shim" in output, output
+        assert "rerun without --no-token" not in output, output
+        assert prepared == [] and "PASSED-4B" not in output, output
+        assert "PSEUDOLIFE_INSTALL_NO_TOKEN=1" in env.read_text(encoding="utf-8")
+        return
+    assert proc.returncode == 0, output
+    assert "REPLAYED:NO_TOKEN=" + "\n" in output.replace("\r", ""), output
+    assert "PASSED-4B" in output and len(prepared) == 1, output
+    # The clear is recorded, so the next run with no flags mints too.
+    assert "PSEUDOLIFE_INSTALL_NO_TOKEN=0" in env.read_text(encoding="utf-8")
+    again, again_output = _rerun_through_stage_4b(shell, env, [])
+    assert again.returncode == 0, again_output
+    assert "REPLAYED:NO_TOKEN=" + "\n" in again_output.replace("\r", ""), again_output
+    assert "PASSED-4B" in again_output, again_output
+
+
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
+@pytest.mark.parametrize("clear", [True, False], ids=["clear-refused", "no-flag"])
+def test_a_client_only_install_refuses_the_no_token_clear(tmp_path, script, clear):
+    # A client-only install neither replays nor writes the local daemon's
+    # choices, so clearing --no-token there would do nothing: it is refused
+    # with the other local-daemon flags. The near miss: the same install
+    # without it goes on.
+    remote = "http://pl.example.invalid:8765"
+    block = _stage(script, "# >>> client-only mode >>>", "# <<< client-only mode <<<")
+    if script.endswith(".ps1"):
+        ps = _PowerShell(tmp_path)
+        proc = ps.run("function Invoke-Fixture { param([switch]$NoToken)\n"
+                      f"$PairingCode = ''\n$DaemonUrl = '{remote}'\n$ReadToken = [switch]$false\n"
+                      "$ClientOnly = [switch]$false\n$TokenFile = ''\n$Extractor = ''\n$Model = ''\n"
+                      "$ShimPort = 0\n$Transport = 'shim'\n$TestLogin = [switch]$false\n"
+                      + block + "\nWrite-Output \"CLIENT_ONLY=$([bool]$ClientOnly)\"\n}\n"
+                      + ("Invoke-Fixture -NoToken:$false\n" if clear else "Invoke-Fixture\n"))
+        output, flag = _output(proc), "-NoToken:$false"
+    else:
+        variants = _bash_variants()
+        if not variants:
+            pytest.skip("Bash unavailable")
+        shell = _Shell(variants[0], tmp_path)
+        proc = shell.run(f"DAEMON_URL='{remote}'\nCLIENT_ONLY=''\nREAD_TOKEN=''\nTOKEN_FILE=''\nEXTRACTOR=''\n"
+                         "MODEL=''\nSHIM_PORT=0\nNO_TOKEN=''\nTRANSPORT=shim\n"
+                         f"NO_TOKEN_CLEARED='{'1' if clear else ''}'\n" + block
+                         + "\nprintf 'CLIENT_ONLY=%s\\n' \"$CLIENT_ONLY\"\n")
+        output, flag = proc.stdout + proc.stderr, "--no-token=0"
+    if clear:
+        assert proc.returncode == 2, output
+        assert "do not apply" in output and flag in output, output
+    else:
+        assert proc.returncode == 0, output
+        assert "CLIENT_ONLY=" in output and "do not apply" not in output, output
