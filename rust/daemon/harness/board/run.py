@@ -1,19 +1,22 @@
-"""Board differential harness (slice W2-F): the Python daemon against the
-Rust daemon, one scripted scenario at a time, each arm on its own
+"""Board golden replay (slice W2-F): the Rust daemon against the Python
+daemon's recorded answers, one scripted scenario at a time, on its own
 disposable bank.
 
 usage (from rust/daemon/harness):
-  python -m board.run live    --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
   python -m board.run golden  --rust-bin PATH [--only NAME ...] [--out FILE]
-  python -m board.run mutants --rust-bin PATH_BUILT_WITH_FEATURE_MUTANTS [--only NAME ...]
 
-A scenario is a list of steps; each runs on the Python arm and then on the
-Rust arm, and a step can use what earlier steps returned on its own arm
-(credentials, ids). Per step it compares the status, the headers clients
-read and the body by value after the rule-based normalizers in ``norm.py``.
-After every write it dumps the board's tables on both arms and diffs them
-row for row. After every scenario the harness checks each arm's audit chain,
-recomputes the row hashes, and requires byte-identical canonical payload text.
+A scenario is a list of steps, and a step can use what earlier steps
+returned (credentials, ids). Per step it compares the status, the headers
+clients read and the body by value with the recording, after the rule-based
+normalizers in ``norm.py``. After every write it dumps the board's tables and
+diffs them row for row with the recorded state. After every scenario it
+checks the audit chain, recomputes the row hashes, and requires
+byte-identical canonical payload text. Only scenarios with a recording under
+``goldens/`` can replay.
+
+The ``live`` and ``mutants`` modes, ``--record`` and the ``mixed`` chain ran
+the retired Python daemon beside the Rust one; they refuse and name golden
+mode.
 
 Exit status: 0 only when no step, no state and no chain check differs.
 """
@@ -65,14 +68,12 @@ BOARD_TABLES = ("coordination_agents", "coordination_messages", "coordination_ev
 SEQUENCES = ("coordination_lease_fence", "coordination_lease_waiters_ticket_seq",
              "coordination_wakes_wake_id_seq")
 META_KEYS = ("coordination_bank_id", "coordination_hlc_highwater")
-MUTANTS = ["board-chain-skip-seq", "board-clock-behind", "board-lease-never-expires",
-           "board-canonical-unsorted", "board-urgent-cap-off", "board-no-read-event",
-           "board-receipt-path-live", "board-park-default-ttl",
-           "mcp-agents-no-file-claim", "mcp-agents-no-awareness",
-           "mcp-agents-awareness-self", "mcp-agents-awareness-order"]
-# The MCP tool mutants live in the mcp-tools scenario; the rest in the REST ones.
-MCP_MUTANTS = {"mcp-agents-no-file-claim", "mcp-agents-no-awareness",
-               "mcp-agents-awareness-self", "mcp-agents-awareness-order"}
+# The modes and selections that needed the retired Python daemon.
+RETIRED = ("{what} ran the retired Python daemon beside the Rust one and left with it, and "
+           "board.run has no candidate recorder; replay the recordings instead: "
+           "python -m board.run golden --rust-bin PATH [--only NAME ...] "
+           "(scenarios with a recording: {recorded})")
+
 
 
 # ---- HTTP -----------------------------------------------------------------------
@@ -497,18 +498,15 @@ def start(kind: str, scn: S.Scenario, binary: Path, root: Path, dsn: str, tag: s
            "PSEUDOLIFE_MCP_DATABASE_URL": dsn, **scn.env}
     env = daemons.base_env(home, env)
     port = daemons.free_port()
-    if kind == "python":
-        d = daemons.python_daemon(home, port, env)
-    else:
-        env["PSEUDOLIFE_DAEMON_DEBUG_BOARD"] = "1"
-        # base_env scrubs these; the warmed-up scenarios need the model.
-        for key in ("ORT_DYLIB_PATH", "PSEUDOLIFE_DAEMON_ONNX_DIR", "PSEUDOLIFE_DAEMON_RERANK_DIR",
-                    "PSEUDOLIFE_DAEMON_ORT_THREADS"):
-            if os.environ.get(key):
-                env[key] = os.environ[key]
-        if os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"):
-            env["PSEUDOLIFE_DAEMON_MUTANT"] = os.environ["PSEUDOLIFE_DAEMON_MUTANT"]
-        d = daemons.rust_daemon(binary, home, port, env)
+    env["PSEUDOLIFE_DAEMON_DEBUG_BOARD"] = "1"
+    # base_env scrubs these; the warmed-up scenarios need the model.
+    for key in ("ORT_DYLIB_PATH", "PSEUDOLIFE_DAEMON_ONNX_DIR", "PSEUDOLIFE_DAEMON_RERANK_DIR",
+                "PSEUDOLIFE_DAEMON_ORT_THREADS"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    if os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"):
+        env["PSEUDOLIFE_DAEMON_MUTANT"] = os.environ["PSEUDOLIFE_DAEMON_MUTANT"]
+    d = daemons.rust_daemon(binary, home, port, env)
     # The board's own tiers come after (wait_ready below).
     return d.start(240, stages=("principals",))
 
@@ -531,34 +529,16 @@ def wait_ready(port: int, timeout: float = 600.0, *, require_embedder: bool = Tr
     raise RuntimeError("the daemon did not reach the required readiness tier")
 
 
-def seed_live_bank_identity(dsn: str) -> None:
-    """Keep startup bookkeeping outside the live Python/Rust comparison."""
-    import psycopg
-    from rust.harness_support.bank_fixture import assert_fixture_database
-    from rust.harness_support.schema import ensure_schema
-
-    with psycopg.connect(dsn) as conn:
-        assert_fixture_database(conn)
-        ensure_schema(conn)
-        conn.execute(
-            "INSERT INTO public.meta (key, value) "
-            "VALUES ('coordination_bank_id', to_jsonb(%s::text)) "
-            "ON CONFLICT (key) DO NOTHING",
-            ("00000000-0000-4000-8000-000000000001",),
-        )
-
-
-def run_scenario(scn: S.Scenario, binary: Path, root: Path, mode: str, record: bool) -> dict:
+def run_scenario(scn: S.Scenario, binary: Path, root: Path) -> dict:
     import yaml
     import dbstate
 
     config = yaml.safe_load(scn.config_yaml or "") or {}
     retention_days = config.get("coordination", {}).get("audit_retention_days", 90)
     tag = scn.name.replace("-", "_")
-    names = {side: pg.name(f"pl_cf_w2f_{tag}_{suffix}")
-             for side, suffix in (("python", "py"), ("rust", "rs"))}
-    sides = ["rust"] if mode == "golden" else ["python", "rust"]
-    golden = load_golden(scn.name) if mode == "golden" else None
+    names = {"rust": pg.name(f"pl_cf_w2f_{tag}_rs")}
+    sides = ["rust"]
+    golden = load_golden(scn.name)
     arms: dict[str, Arm] = {}
     rows, state_diffs, procs = [], [], {}
     with ExitStack() as cleanup:
@@ -568,90 +548,41 @@ def run_scenario(scn: S.Scenario, binary: Path, root: Path, mode: str, record: b
             # Read the base (if any) before the first response is normalized,
             # which recognises the base's own clocks by it.
             dbstate._base_hashes(dsn)
-            if mode == "live" and not record:
-                seed_live_bank_identity(dsn)
             procs[side] = start(side, scn, binary, root, dsn, tag)
             cleanup.callback(procs[side].stop)
             arms[side] = Arm(side, procs[side], dsn, retention_days)
             if hasattr(scn, "normalizer"):
                 arms[side].norm = scn.normalizer(arms[side].windows, retention_days)
         for side, proc in procs.items():
-            # Both arms finish initializing: a send ticks the service clock,
-            # which only the initialized service holds (W2F-SHARED-HLC), and
-            # Python's embedding warmup holds its service lock.
+            # The daemon finishes initializing: a send ticks the service
+            # clock, which only the initialized service holds (W2F-SHARED-HLC).
             wait_ready(proc.port)
-        recorded = {"responses": {}, "states": {}}
         for i, step in enumerate(scn.steps()):
             out = {side: arms[side].run(step) for side in sides}
             if step.kind not in ("http", "mcp") or not getattr(step, "compare", True):
                 continue
             extra = getattr(scn, "extra_tables", ())
-            py = (normalize_response(out["python"], arms["python"].norm, extra) if "python" in out
-                  else golden["responses"][str(i)])
+            py = golden["responses"][str(i)]
             rs = normalize_response(out["rust"], arms["rust"].norm, extra)
             diffs = diff_values(py, rs)
             rows.append({"step": i, "name": step.name, "python_status": py["status"],
                          "rust_status": rs["status"], "diffs": diffs})
-            if record:
-                recorded["responses"][str(i)] = py
             if step.write:
                 states = {side: normalize_state(dump(arms[side].dsn, getattr(scn, "extra_tables", ())),
                                                 arms[side].norm) for side in sides}
-                ref = states.get("python") or golden["states"].get(str(i))
-                if record:
-                    recorded["states"][str(i)] = states["python"]
+                ref = golden["states"].get(str(i))
                 for d in diff_state(ref, states["rust"]) if ref is not None else []:
                     state_diffs.append(f"after step {i} ({step.name}): {d}")
         chain = {side: chain_check(arms[side].dsn) for side in sides}
         creds = {side: credential_check(arms[side].responses, dump(arms[side].dsn)) for side in sides}
-    if record:
-        save_golden(scn.name, recorded)
     problems = [f"{side} chain: {p}" for side, ps in chain.items() for p in ps]
     problems += [f"{side}: {p}" for side in sides for p in sorted(set(arms[side].norm.problems))]
     problems += [f"{side}: {p}" for side, ps in creds.items() for p in ps]
     return {"scenario": scn.name, "steps": rows, "state_diffs": state_diffs, "chain": problems}
 
 
-def run_mixed(binary: Path, root: Path, first: str) -> dict:
-    """One bank, two writers: ``first`` appends, stops, the other appends
-    to the same chain, and Python's verifier must accept the whole chain."""
-    scn = S.MIXED
-    name = pg.name(f"pl_cf_w2f_mixed_{first}")
-    dsn = pg.create(name)
-    problems = []
-    try:
-        for kind in ((first, "rust" if first == "python" else "python")):
-            d = start(kind, scn, binary, root, dsn, f"mixed-{first}")
-            arm = Arm(kind, d, dsn)
-            try:
-                for step in scn.steps():
-                    r = arm.run(step)
-                    if step.kind == "http" and r["status"] != 200:
-                        problems.append(f"{kind} {step.name}: {r['status']} {r.get('json')}")
-            finally:
-                d.stop()
-        problems += chain_check(dsn)
-        import psycopg
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            n = conn.execute("SELECT count(*) FROM coordination_events").fetchone()[0]
-        if n < 8:
-            problems.append(f"only {n} events written")
-    finally:
-        pg.drop(name)
-    return {"scenario": f"mixed-chain ({first} first)", "steps": [], "state_diffs": [],
-            "chain": problems}
-
-
 def load_golden(name: str) -> dict:
     return json.loads((GOLDENS / f"{name}.json").read_text(encoding="utf-8"))
-
-
-def save_golden(name: str, data: dict) -> None:
-    GOLDENS.mkdir(exist_ok=True)
-    data = {"normalizers": "board/norm.py (ids by first appearance, T<step>+<offset>, H<step>)",
-            **data}
-    (GOLDENS / f"{name}.json").write_text(json.dumps(data, indent=1, sort_keys=True) + "\n",
-                                          encoding="utf-8", newline="\n")
 
 
 def summarize(results) -> tuple[int, int, int, int]:
@@ -662,14 +593,31 @@ def summarize(results) -> tuple[int, int, int, int]:
     return steps, diff_steps, state, chain
 
 
+def recorded_scenarios() -> list[str]:
+    return sorted(n for n in S.SCENARIOS if (GOLDENS / f"{n}.json").is_file())
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["live", "golden", "mutants"])
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    # live, mutants, --record and the mixed chain are parsed only to refuse.
+    ap.add_argument("mode", choices=["golden", "live", "mutants"])
     ap.add_argument("--rust-bin", required=True, type=Path)
     ap.add_argument("--only", nargs="+", choices=[*S.SCENARIOS, "mixed"])
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--record", action="store_true")
+    ap.add_argument("--record", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    recorded = recorded_scenarios()
+    retired = (f"{args.mode} mode" if args.mode != "golden" else "--record" if args.record
+               else "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
+    if retired:
+        ap.error(RETIRED.format(what=retired, recorded=", ".join(recorded)))
+    if not recorded:
+        ap.error(f"no scenario has a recording under {GOLDENS}: golden mode has nothing to replay")
+    planned = args.only or recorded
+    unrecorded = [n for n in planned if n not in recorded]
+    if unrecorded:
+        ap.error(f"no recording for {', '.join(unrecorded)}: golden mode replays only "
+                 f"{', '.join(recorded)}")
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[4])
@@ -680,70 +628,18 @@ def main() -> int:
             require_turn(holder="standalone database harness", contain=True)
         finally:
             _turn_sys.path.remove(_turn_root)
-    names = args.only or list(S.SCENARIOS) + ["mixed"]
-    if args.mode == "golden" and not any(n in S.SCENARIOS for n in names):
-        ap.error("golden mode requires at least one recorded scenario")
     root = daemons.scratch_root()
-    planned = [n for n in names if n in S.SCENARIOS]
-    if "mixed" in names and args.mode != "golden":
-        planned += ["mixed-chain (python first)", "mixed-chain (rust first)"]
+    results = []
 
-    def checkpoint(results):
-        if args.out and args.mode != "mutants":
+    def checkpoint():
+        if args.out:
             args.out.write_text(json.dumps({"complete": False, "planned_scenarios": planned,
                                            "results": results}, default=str), encoding="utf-8")
 
-    def one_pass(mode: str):
-        results = []
-        checkpoint(results)
-        for n in names:
-            if n in S.SCENARIOS:
-                results.append(run_scenario(S.SCENARIOS[n](), args.rust_bin, root, mode, args.record))
-                checkpoint(results)
-        if "mixed" in names and mode != "golden":
-            for first in ("python", "rust"):
-                results.append(run_mixed(args.rust_bin, root, first))
-                checkpoint(results)
-        return results
-
-    if args.mode == "mutants":
-        outcome = {}
-        original = os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-        try:
-            baseline_results = one_pass("live")
-            steps, diff_steps, state, chain = summarize(baseline_results)
-            baseline = {"steps": steps, "diff_steps": diff_steps, "state_diffs": state, "chain": chain}
-            print("unmutated baseline:", baseline, flush=True)
-            if diff_steps or state or chain:
-                if args.out:
-                    args.out.write_text(json.dumps({"baseline": baseline,
-                        "baseline_results": baseline_results, "mutants": {}, "survivors": [],
-                        "error": "unmutated_baseline_differs"}, indent=1, default=str), encoding="utf-8")
-                return 1
-            only = set(args.only or [])
-            for m in MUTANTS:
-                # Each group runs when any of its scenarios was selected.
-                wanted = ("mcp-tools" in only) if m in MCP_MUTANTS else bool(only - {"mcp-tools"})
-                if only and not wanted:
-                    continue
-                os.environ["PSEUDOLIFE_DAEMON_MUTANT"] = m
-                steps, diff_steps, state, chain = summarize(one_pass("live"))
-                outcome[m] = {"diff_steps": diff_steps, "state_diffs": state, "chain": chain}
-                print(f"mutant {m}: {diff_steps} step diffs, {state} state diffs, {chain} chain problems",
-                      flush=True)
-        finally:
-            if original is None:
-                os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-            else:
-                os.environ["PSEUDOLIFE_DAEMON_MUTANT"] = original
-        survivors = [m for m, o in outcome.items() if not any(o.values())]
-        if args.out:
-            args.out.write_text(json.dumps({"baseline": baseline, "mutants": outcome,
-                                           "survivors": survivors}, indent=1), encoding="utf-8")
-        print("survivors:", survivors or "none")
-        return 1 if survivors else 0
-
-    results = one_pass(args.mode)
+    checkpoint()
+    for n in planned:
+        results.append(run_scenario(S.SCENARIOS[n](), args.rust_bin, root))
+        checkpoint()
     steps, diff_steps, state, chain = summarize(results)
     for r in results:
         for s in r["steps"]:

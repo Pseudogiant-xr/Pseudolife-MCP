@@ -31,7 +31,7 @@ from mcp_wire import ACCEPT, PROTOCOL, Session, header, request, sse_data, sse_e
 
 TOK = {"default": "tok-default-0001", "alice": "tok-alice-0001", "bob": "tok-bob-0001",
        "carol": "tok-carol-0001",
-       # Stored principals seeded by mcp_run.py: dave minimal, erin no tier, frank full.
+       # Stored principals the retired mcp_run.py seeded: dave minimal, erin no tier, frank full.
        "dave": "tok-dave-0001", "erin": "tok-erin-0001", "frank": "tok-frank-0001"}
 JSON_HDRS = [("Content-Type", "application/json"), ("Accept", ACCEPT)]
 # Free text after these prefixes (spec M-free): pydantic and jiter wording.
@@ -536,7 +536,7 @@ def rebinding_edges(port):
                   # The SDK matches a prefix, so any text after the colon passes;
                   # no browser sends a Host or Origin like these. Since 27 November
                   # 2026 the Rust daemon accepts only digits there and refuses both
-                  # (421, 403): MCP-PORT-DIGITS, declared in mcp_ci.TOKENLESS_DECLARED.
+                  # (421, 403): MCP-PORT-DIGITS (rust/daemon/divergences).
                   [("Host", "127.0.0.1:notaport")],
                   [good, ("Origin", "http://localhost:x")],
                   # Duplicate Host headers: the first one counts.
@@ -589,7 +589,7 @@ def open_lists(port):
 
 def config_lists(port):
     """PSEUDOLIFE_WRITER_ID keys the default principal's tier; the default tier
-    and tier map parse leniently (mcp_run.py --config2)."""
+    and tier map parse leniently (the retired mcp_run.py --config2)."""
     out = []
     for who, extra in [("default", {}), ("default", {"X-PL-Writer": "writer-x"}),
                        ("alice", {}), ("bob", {}), ("carol", {})]:

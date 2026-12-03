@@ -1980,6 +1980,53 @@ endpoint_preflight() {
 }
 # <<< endpoint preflight <<<
 case "$EXTRACTOR" in endpoint|endpoint-fallback) endpoint_preflight ;; esac
+# >>> memory check >>>
+# Docker's memory, read before anything is pulled or started (#1860). The
+# reference points were measured on fresh Linux x64 guests (2 CPUs, no swap,
+# release v0.24.0, the Rust daemon image), each watched for ten minutes after
+# the installer exited 0, in November 2026: with the bundled sidecar
+# extractor a 4 GiB guest crash-looped (the kernel killed the daemon and
+# llama-server 26 times each) and a 10 GiB guest held; with no sidecar the
+# daemon alone held on 4 GiB. Sizes in between were not measured, so they
+# get a note, not a refusal. Only the case #1860 reproduced is refused: the
+# default sidecar this run picked by itself. A sidecar mode chosen by flag,
+# menu answer or an earlier run gets a warning, because a host with swap or
+# a lighter sidecar model (docs/guide/dreaming.md) was not measured, and a
+# repair rerun must not be blocked. The reading is rounded to the nearest
+# GiB, on the assumption (not measured: the Linux dev box, a container,
+# reports its exact limit) that a VM guest reports a little under its
+# nominal size. An unreadable reading checks nothing.
+MEMORY_SIDECAR_FAILED_GIB=4
+MEMORY_SIDECAR_HELD_GIB=10
+MEMORY_DAEMON_HELD_GIB=4
+docker_memory_gib() {  # Docker's total memory, rounded to GiB; nothing when unreadable
+    local bytes
+    bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null | tr -d '[:space:]')" || bytes=""
+    case "$bytes" in ""|*[!0-9]*) return 0 ;; esac
+    [ "${#bytes}" -le 18 ] || return 0
+    [ "$bytes" -gt 0 ] || return 0
+    echo $(( (bytes + 536870912) / 1073741824 ))
+}
+if [ -z "${CLIENT_ONLY:-}" ]; then
+    memory_gib="$(docker_memory_gib)"
+    if [ -n "$memory_gib" ]; then
+        if ! extractor_disables_sidecar; then
+            if [ "$memory_gib" -le "$MEMORY_SIDECAR_FAILED_GIB" ] && [ -z "${extractor_requested:-}${restored_extractor:-}" ]; then
+                memory_left="Nothing was changed."
+                [ -z "${NATIVE_STAGED:-}" ] || memory_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "Docker on this host has about $memory_gib GiB of memory, too little for the default extractor mode, sidecar, which runs the bundled sidecar model beside the daemon: that stack crash-looped on a 4 GiB host and held on a 10 GiB one. Rerun with a mode that runs no sidecar (the daemon alone held on 4 GiB): --extractor claude-only, --extractor openai-only, or --extractor endpoint --extractor-url <url> --model <name>; or give Docker more memory; or, if this host can carry it (swap, or a lighter sidecar model as docs/guide/dreaming.md describes), rerun with --extractor sidecar to install it anyway. $memory_left" >&2
+                exit 2
+            elif [ "$memory_gib" -le "$MEMORY_SIDECAR_FAILED_GIB" ]; then
+                echo "Warning: Docker on this host has about $memory_gib GiB of memory. Extractor mode $EXTRACTOR runs the bundled sidecar model beside the daemon, and with the default model that stack crash-looped on a 4 GiB host and held on a 10 GiB one. Going on, because this mode was chosen; if the daemon keeps restarting, rerun with --extractor claude-only, openai-only or endpoint, which run no sidecar." >&2
+            elif [ "$memory_gib" -lt "$MEMORY_SIDECAR_HELD_GIB" ]; then
+                echo "Note: Docker on this host has about $memory_gib GiB of memory. Extractor mode $EXTRACTOR runs the bundled sidecar model, which held on a 10 GiB host and crash-looped on a 4 GiB one; sizes in between are not measured. If the daemon keeps restarting, rerun with --extractor claude-only, openai-only or endpoint, which run no sidecar."
+            fi
+        elif [ "$memory_gib" -lt "$MEMORY_DAEMON_HELD_GIB" ]; then
+            echo "Note: Docker on this host has about $memory_gib GiB of memory. The daemon alone held on a 4 GiB host; smaller hosts are not measured."
+        fi
+    fi
+fi
+# <<< memory check <<<
 
 # ── 3b. dreamer model choice (Claude-shim modes only) ──────────────────────
 # Opus is the recommended family per the 2026-08-02 same-harness comparison

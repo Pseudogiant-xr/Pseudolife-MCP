@@ -4,9 +4,10 @@ The sweep compared the Rust binder with the frozen Python server's binder in
 process, case by case, and left with that server: ``main`` refuses. Its
 corpus (``cases_for``: argument variants for every parameter of every tool in
 the committed binding table, `src/mcp/binding.json`, plus unknown-name and
-missing-parameter cases), its type-strict ``same`` and its ``MUTANTS`` list
-stay for ``mcp_compare.py`` and ``test_mcp_binding.py``. The Rust binder's
-own cases are unit tests in ``src/mcp/binding.rs``.
+missing-parameter cases) and its type-strict ``same`` stay for
+``mcp_compare.py`` and ``test_mcp_binding.py``. The Rust binder's own cases
+are unit tests in ``src/mcp/binding.rs``; no harness runs its ``mcp-bind-*``
+deliberate breaks since the sweep left.
 
 The corpus holds no naive `as_of` instant before 1970: on Windows, Python's
 `timestamp()` raises OSError for one, where the Linux daemon converts it
@@ -69,13 +70,6 @@ COMPOUND = [
     '{"b":1,"a":[1,2],"c":{"z":null,"y":1.5}}', '[{"b":1,"a":2},{"d":"x","c":true}]',
     "1" + "0" * 400, "-1" + "0" * 400,
 ]
-MUTANTS = (
-    "mcp-no-hint", "mcp-bind-no-preparse", "mcp-bind-text-preparse",
-    "mcp-bind-strict-bool", "mcp-bind-length-bytes",
-    "mcp-bind-no-default", "mcp-bind-loc-join", "mcp-bind-no-alias",
-    "mcp-bind-int-no-string", "mcp-bind-float-int", "mcp-bind-ascii-strip",
-    "mcp-bind-asof-lenient", "mcp-bind-asof-offset-range", "mcp-bind-no-infinity",
-)
 UNKNOWN_SETS = [
     {"limit": 3}, {"content": "x"}, {"note": "x"}, {"notes": "x"},
     {"text": "x"}, {"zzz": 1}, {"zzz": 1, "yyy": 2}, {"Query": "x"},

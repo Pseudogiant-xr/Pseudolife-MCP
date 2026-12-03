@@ -699,7 +699,7 @@ fn lite_refusal(
     }
     let bank = bank.display();
     Some(format!(
-        "An initialized lite bank exists at {bank}. Docker installation would not migrate it. Migrate it first: stop the lite daemon and clients, run pseudolife-mcp backup --data-dir \"{bank}\" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, move only embedded_pg to a preserved sibling, install Docker, then explicitly restore both artifacts; the complete sequence is docs/guide/configuration.md#move-a-lite-bank-to-docker (https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#move-a-lite-bank-to-docker). Keep the lite bank and its backups until the Docker bank is verified. Nothing changed."
+        "An initialized lite bank exists at {bank}. Docker installation would not migrate it. Migrate it first with \"Move a lite bank to Docker\" (docs/guide/configuration.md#move-a-lite-bank-to-docker, https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#move-a-lite-bank-to-docker): stop the lite daemon and clients, back the stopped bank up with the pip release that still opens it (pseudolife-mcp 0.23.x, installed into its own virtualenv as the guide shows, because the native client refuses a lite bank): run that virtualenv's pseudolife-mcp backup --data-dir \"{bank}\" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, move only embedded_pg to a preserved sibling, install Docker, then explicitly restore both artifacts. Keep the lite bank and its backups until the Docker bank is verified. Nothing changed."
     ))
 }
 

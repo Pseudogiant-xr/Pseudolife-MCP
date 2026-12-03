@@ -90,9 +90,27 @@ def assess(document, rows: list[dict], os_name: str = "windows-latest") -> dict:
     return result
 
 
+# The fields GitHub gives its copy of a job that a re-run attempt did not
+# re-run. A re-run of only the report job lists every iteration job again
+# under the new attempt with these changed and the run record (start and
+# completion times, steps, conclusion, runner name) unchanged: run
+# 46952241143, attempts 1 and 2, read 4 December 2026.
+COPY_FIELDS = frozenset({"id", "run_attempt", "created_at", "node_id", "url", "html_url",
+                         "check_run_url", "runner_group_id"})
+
+
+def _run_record(job: dict) -> dict:
+    return {key: value for key, value in job.items() if key not in COPY_FIELDS}
+
+
 def collect(get, run_id: int, attempt: int, head_sha: str) -> dict:
-    """Read every attempt, excluding jobs carried over from earlier attempts."""
-    jobs, known = [], {}
+    """Read every attempt, excluding jobs carried over from earlier attempts.
+
+    A carried job keeps its id, or is a copy under a new id whose name and
+    start time match a job an earlier attempt ran; a copy must carry that
+    job's run record unchanged. A job that really ran again starts after its
+    attempt began, so it never matches an earlier start."""
+    jobs, known, started = [], {}, {}
     for number in range(1, attempt + 1):
         page, seen, total = 1, 0, None
         while True:
@@ -118,7 +136,19 @@ def collect(get, run_id: int, attempt: int, head_sha: str) -> dict:
                     continue
                 if job_id in known:
                     raise ValueError("duplicate job in attempt history")
+                key = (job["name"], job.get("started_at"))
+                origin = started.get(key) if isinstance(key[1], str) else None
+                if origin is not None and origin["run_attempt"] < number:
+                    if _run_record(origin) != _run_record(job):
+                        raise ValueError(f"{job['name']}: attempt {number} copied a job from attempt "
+                                         f"{origin['run_attempt']} with a different run record")
+                    # Known, so a repeat is a duplicate and a later carry of
+                    # this copy matches it; never counted as an execution.
+                    known[job_id] = job
+                    continue
                 known[job_id] = job
+                if isinstance(key[1], str):
+                    started.setdefault(key, job)
                 if JOB.fullmatch(job["name"]):
                     jobs.append(job)
             seen += len(batch)

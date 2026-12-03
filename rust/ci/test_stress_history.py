@@ -125,6 +125,84 @@ def test_collect_keeps_known_carried_jobs_without_counting_them_twice():
     assert history.collect(get, 12, 2, SHA) == document([original, replacement])
 
 
+def copied(original, new_id, attempt=2):
+    """GitHub's copy of a job a re-run attempt did not re-run (run 46952241143,
+    attempt 2): a new id, the new attempt number and creation time, the same
+    run record (start, completion, steps, conclusion)."""
+    return {**original, "id": new_id, "run_attempt": attempt, "created_at": "2026-12-02T20:04:10Z",
+            "node_id": f"CR_{new_id}", "url": f"https://api.example.com/jobs/{new_id}"}
+
+
+def timed(job_record, started="2026-12-02T19:41:52Z", completed="2026-12-02T19:43:34Z"):
+    return {**job_record, "started_at": started, "completed_at": completed}
+
+
+def test_a_report_only_rerun_reads_copied_iterations_as_the_originals():
+    original = timed(job())
+    report = {**job(2), "id": 900, "name": "Stress report", "started_at": "2026-12-02T20:04:14Z"}
+
+    def get(path):
+        jobs = [original] if "/attempts/1/" in path else [copied(original, 555), report]
+        return {"jobs": jobs, "total_count": len(jobs)}
+
+    collected = history.collect(get, 12, 2, SHA)
+    assert collected["jobs"] == [original]
+    result = history.assess(collected, rows(1))
+    assert result["clean"], result["reason"]
+
+
+def test_a_rerun_iteration_is_not_mistaken_for_a_copy():
+    failed = timed(job(conclusion="failure", test="skipped"))
+    rerun = {**timed(job(2), started="2026-12-02T20:05:00Z", completed="2026-12-02T20:07:00Z"), "id": 556}
+
+    def get(path):
+        jobs = [failed] if "/attempts/1/" in path else [rerun]
+        return {"jobs": jobs, "total_count": 1}
+
+    assert history.collect(get, 12, 2, SHA)["jobs"] == [failed, rerun]
+
+
+def test_a_copy_listed_twice_in_one_attempt_is_a_duplicate():
+    original = timed(job())
+
+    def get(path):
+        jobs = [original] if "/attempts/1/" in path else [copied(original, 555), copied(original, 555)]
+        return {"jobs": jobs, "total_count": len(jobs)}
+
+    with pytest.raises(ValueError, match="duplicate"):
+        history.collect(get, 12, 2, SHA)
+
+
+def test_a_second_report_only_rerun_carries_the_first_copy():
+    original = timed(job())
+    first_copy = copied(original, 555)
+
+    def get(path):
+        if "/attempts/1/" in path:
+            jobs = [original]
+        elif "/attempts/2/" in path:
+            jobs = [first_copy]
+        else:
+            jobs = [first_copy, copied(original, 556, attempt=3)]
+        return {"jobs": jobs, "total_count": len(jobs)}
+
+    collected = history.collect(get, 12, 3, SHA)
+    assert collected["jobs"] == [original]
+    assert history.assess(collected, rows(1))["clean"]
+
+
+def test_a_copy_whose_record_differs_from_its_original_is_refused():
+    original = timed(job())
+    changed = copied(original, 557)
+    changed["conclusion"] = "failure"
+
+    def get(path):
+        return {"jobs": [original] if "/attempts/1/" in path else [changed], "total_count": 1}
+
+    with pytest.raises(ValueError, match="copied"):
+        history.collect(get, 12, 2, SHA)
+
+
 def test_post_test_artifact_failure_is_retained():
     original = job(conclusion="failure")
     original["steps"][-1]["conclusion"] = "failure"
