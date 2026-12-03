@@ -436,7 +436,7 @@ impl Default for RecallConfig {
             // 25.25 s; at 6 per hop, 12.40 searches and 4.166 s with no
             // expected target lost. 31 = 1 + 6 x 5 hops, so the ceiling never
             // cuts a request the tool accepts. 20 s sits above the 7.51 s
-            // worst capped call. `utils/config.py:986-1022` has the full note.
+            // worst capped call.
             max_searches_per_hop: 6,
             max_total_searches: 31,
             time_budget_seconds: 20.0,

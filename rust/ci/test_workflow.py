@@ -2193,7 +2193,6 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      "rust/daemon/harness/test_schema_clocks.py",
                      "rust/daemon/harness/test_schema_generation.py",
                      "rust/daemon/harness/test_schema_guards.py",
-                     "rust/daemon/harness/test_shadow_compare.py",
                      "rust/daemon/harness/test_startup_ci.py",
                      "rust/daemon/harness/test_startup_parts.py",
                      "rust/daemon/harness/test_w2d_rerank_check.py",
@@ -2204,7 +2203,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      # included: on a pull request's own checks, not only in
                      # the batch's cli shard.
                      "rust/cli_harness/test_cli_harness.py",), PYTEST_FILTERS)
-    assert "httpx" in step["run"]  # test_cli_harness.py's mail cases import it
+    assert "httpx" in step["run"]  # until #2135 drops it
 
 
 def test_rust_job_fits_a_cold_cache():

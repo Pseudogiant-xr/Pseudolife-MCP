@@ -8,7 +8,7 @@ import pytest
 import ci_budget
 from ci_budget import BUDGET, load, problems, pull_request_reachable, reachable_names
 
-WORKFLOWS = ("rust.yml", "ci.yml", "python-freeze.yml", "codeql.yml")
+WORKFLOWS = ("rust.yml", "ci.yml", "codeql.yml")
 
 
 def budget(*, legacy=False):
@@ -46,7 +46,8 @@ def test_a_full_rust_run_is_what_a_batch_starts():
     names = reachable_names(workflow)
     assert "Parity checks / windows-latest / cli-store" in names
     assert not [name for name in names if "h5-" in name or "cli-live" in name or "judges" in name]
-    assert pull_request_reachable(load("python-freeze.yml")) == ["python-freeze"]
+    # The Python freeze workflow left with the package (3 December 2026).
+    assert not (ci_budget.WORKFLOWS / "python-freeze.yml").exists()
     # CodeQL (2 December 2026): its one matrix job runs on a batch pull request and the master push.
     assert pull_request_reachable(load("codeql.yml")) == ["analyze"]
     # test-lite-linux left with the lite tier (the Python freeze, 14 November 2026).
@@ -275,11 +276,14 @@ def test_an_uncertain_runner_may_collide_with_a_known_platform_cache():
 
 
 def test_a_heavy_install_must_skip_byte_compiling():
+    # The parity shards install requirement files only (no checkout or
+    # torch), so the rule is checked on a heavy install added to that step.
     workflow, raw = rust()
+    assert not any("without --no-compile" in problem for problem in check(workflow, raw))
     for target in (workflow, raw):
         step = next(s for s in target["jobs"]["parity-checks"]["steps"]
                     if s.get("name") == "Install checkout and test dependencies")
-        step["run"] = step["run"].replace("--no-compile -e", "-e")
+        step["run"] += 'python -m pip install -e ".[dev]"\n'
     assert any("without --no-compile" in problem for problem in check(workflow, raw))
 
 

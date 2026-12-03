@@ -9,6 +9,7 @@ offers, or the reverse, so every list is parsed here and compared as a set.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 
@@ -95,9 +96,11 @@ def _console_models() -> set[str]:
 
 
 def _panel_suggestions() -> set[str]:
-    block = _read("pseudolife_memory/web/config_io.py").split(
-        '"path": "memory.dream.extractor_model_override"', 1)[1].split('"help"', 1)[0]
-    return set(re.findall(rf'"({MODEL})"', block))
+    """The Extractor panel's suggestions: the knob table the daemon embeds
+    (``rust/daemon/src/config_io.rs`` includes this file)."""
+    knobs = json.loads(_read("rust/daemon/harness/goldens/config-knobs.json"))["knobs"]
+    (item,) = [k["item"] for k in knobs if k["item"]["path"] == "memory.dream.extractor_model_override"]
+    return {name for name in item["suggestions"] if re.fullmatch(MODEL, name)}
 
 
 def _shim_models(rel: str = "evals/claude_shim.py") -> set[str]:
@@ -123,7 +126,7 @@ def test_the_claude_model_list_is_one_list():
         "ops/install-shim-autostart.ps1 help": _autostart("ops/install-shim-autostart.ps1"),
         "docs/guide/dreaming.md": _guide_models("Claude"),
         "dreamer.ts DREAMER_MODELS": _family(_console_models(), "claude-"),
-        "config_io extractor_model_override": _family(_panel_suggestions(), "claude-"),
+        "config-knobs extractor_model_override": _family(_panel_suggestions(), "claude-"),
         "evals/claude_shim.py /models": _shim_models(),
         "native Claude /models": _native_models("Claude"),
     }
@@ -145,7 +148,7 @@ def test_the_openai_model_list_is_one_list():
             "ops/install-codex-shim-autostart.ps1", "OpenAI"),
         "docs/guide/dreaming.md": _guide_models("OpenAI"),
         "dreamer.ts DREAMER_MODELS": _family(_console_models(), "gpt-"),
-        "config_io extractor_model_override": _family(_panel_suggestions(), "gpt-"),
+        "config-knobs extractor_model_override": _family(_panel_suggestions(), "gpt-"),
         "evals/codex_shim.py /models": _shim_models("evals/codex_shim.py"),
         "native Codex /models": _native_models("Codex"),
     }

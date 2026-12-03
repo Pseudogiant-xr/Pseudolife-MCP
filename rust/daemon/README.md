@@ -33,14 +33,11 @@ and `PSEUDOLIFE_PLUGIN_DIR` at the plugin tree for `hooks_digest`.
 
 ## The harness
 
-MCP tool argument binding has an in-process sweep that needs no database,
-model or daemon (pinned pydantic 2.14.0 / core 2.50.0, as in CI). The binding
-table it reads (`src/mcp/binding.json`) was generated from the frozen Python
-server by `mcp_binding_table.py`, which left with the Python oracle:
-
-```bash
-python rust/daemon/harness/mcp_binding_sweep.py --rust-bin <pseudolife-daemon built with --features mutants> --mutants
-```
+MCP tool argument binding was swept in process against the frozen Python
+server's binder; that sweep left with the package, and the Rust binder's cases
+are unit tests in `src/mcp/binding.rs`. The binding table
+(`src/mcp/binding.json`) was generated from the frozen Python server by
+`mcp_binding_table.py`, which left with the Python oracle too.
 
 The W2-F coordination board's live, golden and mutant modes are documented in
 [`harness/board/README.md`](harness/board/README.md).
@@ -214,6 +211,8 @@ if the capture included the 78 replicated-eval bank dumps. Vectors compare
 exactly by default. Use `--model-root <dir>` when the recorded model files
 are now at a different local path. `--accepted-fp32` uses the artifact-specific bounds in
 `spec-embedding.md` and keeps exact token, cache and rank comparisons.
+Ranks are scored in numpy float32 (normalize, then matrix times query), the
+Python consumer's arithmetic without torch.
 An unavailable arm still fails unless the declared Qwen ONNX
 `position_ids` exception applies. `--fixture --golden
 harness/goldens/embedding-fixture.json` compares the native pipeline against

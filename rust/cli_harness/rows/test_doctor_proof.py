@@ -1,9 +1,7 @@
 """Native proof admission checks and the explicit live actual-adapter proof.
 
 Native reports are compared with literals: the frozen Python doctor's
-reports, transcribed or captured and named where they are defined. The one
-test marked ``only_frozen_python`` runs the frozen Python proof against the
-same literal while the package is present; it is deleted with the package.
+reports, transcribed or captured and named where they are defined.
 """
 from __future__ import annotations
 
@@ -17,7 +15,6 @@ import sys
 import pytest
 
 from rust.harness_support.database_guard import refuse_production_database
-from ..frozen_python import only_frozen_python
 
 
 # The report a successful actual-adapter proof prints once its run-specific
@@ -249,46 +246,6 @@ def test_actual_adapter_proof_reports_the_recorded_proof(tmp_path, authenticatio
     assert not list(temp.iterdir()), "native fixture files must be removed"
 
     assert _normalized_proof(native, "disposable_http_actual_adapter") == ACTUAL_ADAPTER_PROOF
-
-
-@only_frozen_python
-@pytest.mark.skipif(os.environ.get("PSEUDOLIFE_DOCTOR_LIVE_PROOF") != "1",
-                    reason="explicit disposable server required")
-def test_frozen_actual_adapter_proof_reports_the_recorded_proof(monkeypatch, capsys):
-    """The frozen Python proof, run through its ASGI app on a bank of the
-    stream's namespace, reports ``ACTUAL_ADAPTER_PROOF`` too."""
-    from contextlib import contextmanager
-    import uuid
-    import psycopg
-    from psycopg import sql
-    from psycopg.conninfo import make_conninfo
-    from pseudolife_memory import coordination_proof, doctor_cli
-
-    dsn, admin_dsn, banks = _live_proof_server()
-
-    @contextmanager
-    def own_bank(explicit_dsn):
-        assert explicit_dsn == dsn
-        name = "r2_doctor_oracle_" + uuid.uuid4().hex
-        with psycopg.connect(admin_dsn, autocommit=True) as connection:
-            connection.execute("SET statement_timeout = '5s'")
-            connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        try:
-            yield make_conninfo(dsn, dbname=name, connect_timeout=5)
-        finally:
-            with psycopg.connect(admin_dsn, autocommit=True) as connection:
-                connection.execute("SET statement_timeout = '300s'")
-                connection.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-
-    before = banks()
-    monkeypatch.setattr(coordination_proof, "_disposable_bank", own_bank)
-    monkeypatch.setattr(sys, "argv", ["cli.py", "doctor", "--disposable-proof"])
-    with pytest.raises(SystemExit) as exited:
-        doctor_cli.run_doctor()
-    assert exited.value.code == 0
-    oracle = json.loads(capsys.readouterr().out)
-    assert banks() == before
-    assert _normalized_proof(oracle, "disposable_asgi_actual_adapter") == ACTUAL_ADAPTER_PROOF
 
 
 def test_proof_never_uses_saved_agent_state(tmp_path):

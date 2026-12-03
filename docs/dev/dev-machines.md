@@ -70,7 +70,8 @@ it dispatches to.
   for `systemd-run`, or `NOPASSWD: ALL`). No agent session runs on a box:
   the agent controller hosts them and dispatches work here; a run started on the
   box by hand (`python -m pytest tests/`) takes the same one-suite lock.
-- **The Windows VM** uses the `[lite]` extra's embedded PostgreSQL on
+- **The Windows VM** uses `pg0-embedded`'s PostgreSQL
+  (`rust/ci/requirements-postgres.txt`) on
   loopback inside the VM, started for each test run by a wrapper kept in
   the VM's private config. A Windows SSH session's child processes end
   with the session, so a server started by hand dies when you disconnect.

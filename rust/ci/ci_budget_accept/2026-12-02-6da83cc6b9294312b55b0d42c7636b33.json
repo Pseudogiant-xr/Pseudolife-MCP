@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "9d11ed33050f3d77",
+  "reason": "The guards list adds tests/test_codex_hooks_native.py, which reads rust/ since #2127's port (tests/test_suite_classes.py requires it here), and drops tests/test_ci_package_bound.py, deleted with the package-bound machinery. The added file uses the native-client stub, not a build: 58 tests in 37 s serially on the maintainer's Windows host (3 December 2026), under -n 2 here, well inside the job's 25 min."
+}

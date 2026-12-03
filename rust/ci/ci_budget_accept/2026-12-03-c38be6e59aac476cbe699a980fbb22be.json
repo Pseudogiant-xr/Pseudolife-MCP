@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "b9194fbc9f9f7fdf",
+  "fingerprint": "7da8b2a5c05af529",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master 96e634c07 and #2127's final head dc25d32fc, the job is exactly as accept da52 recorded it (fingerprint 7da8b2a5). Only the recorded baseline moved, so that reasoning holds: the selection loses the deleted Codex hook setup tests and the package-bound test_shim_python deselects, so it runs fewer tests and its cost does not rise."
+}

@@ -66,7 +66,8 @@ def test_the_analyses_keep_default_setups_languages_build_mode_and_categories():
     assert init["uses"] == "github/codeql-action/init@v4" and analyze["uses"] == "github/codeql-action/analyze@v4"
     assert init["with"]["languages"] == "${{ matrix.language }}"
     assert init["with"]["build-mode"] == "none"
-    assert init["with"]["config"].split() == ["paths-ignore:", "-", "pseudolife_memory"]
+    # No paths-ignore: the frozen package it left out is deleted.
+    assert "config" not in init["with"]
     assert analyze["with"] == {"category": "/language:${{ matrix.language }}"}
 
 

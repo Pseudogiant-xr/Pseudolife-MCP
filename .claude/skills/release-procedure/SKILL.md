@@ -1,6 +1,6 @@
 ---
 name: release-procedure
-description: Use when cutting a release or publishing anything to a public surface — GitHub release, the GHCR container images, or the Claude Code plugin marketplace (PyPI and the MCP registry are frozen at 0.27.0, the last wheel). Covers the docs currency pass, the eight-file version cut, the release workflow and its one approval, and verification.
+description: Use when cutting a release or publishing anything to a public surface — GitHub release, the GHCR container images, or the Claude Code plugin marketplace (PyPI and the MCP registry are frozen at 0.27.0, the last wheel). Covers the docs currency pass, the five-file version cut, the release workflow and its one approval, and verification.
 ---
 
 # Release / publish procedure (three live public surfaces)
@@ -68,39 +68,33 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    with the cut. Fragments landed since 2026-10-09 exist only there until this
    runs.
 
-   **Version cut touches eight files together**: the CHANGELOG (`## [N.N.N]`
+   **Version cut touches five files together**: the CHANGELOG (`## [N.N.N]`
    header over `[Unreleased]` — one fragile line; the tag↔section guard test
-   exists because an adjacent edit once deleted it silently), `pyproject.toml`,
-   the daemon image tag in **both** compose files (`ops/docker-compose.yml`
-   and the packaged copy `pseudolife_memory/compose/docker-compose.yml`,
-   so, as nothing under the package may change, the cut PR is an exception: the maintainer rules it for each cut, and only then does it carry the `freeze-exception` label, applied by the maintainer or by the conductor after that ruling),
+   exists because an adjacent edit once deleted it silently), the daemon
+   image tag in `ops/docker-compose.yml`,
    the Rust daemon image's default tag in the stack-manager file
    `ops/docker-compose.stack.yml` (`${PSEUDOLIFE_IMAGE_TAG:-N.N.N}`: that
    image is published under its release version only),
-   **both** version fields in `server.json`,
-   `plugin/release.json` (pinned to pyproject by
+   `plugin/release.json` (pinned to the release version by
    `tests/test_plugin_packaging.py`; the release the hooks report for the
    version handshake. `plugin/.claude-plugin/plugin.json` carries no
    version: Claude Code keys its cache by it, and the marketplace ships the
    plugin from every master commit), and
    `docs/atlas/atlas.json` `meta` (pinned by `tests/test_atlas_currency.py`;
    re-verify the map's claims, don't just renumber it — update
-   `meta.verified` to the date you actually checked). `server.json` (both
-   fields), the `ops/docker-compose.yml` daemon image tag and the stack
-   file's default tag are also pinned locally by
-   `tests/test_plugin_packaging.py::test_server_json_versions_match_pyproject`
+   `meta.verified` to the date you actually checked). The
+   `ops/docker-compose.yml` daemon image tag and the stack file's default
+   tag are also pinned locally by
+   `tests/test_plugin_packaging.py::test_compose_image_tags_match_the_native_release`
    (issue #185) — run it as part of the cut, before tagging, so a missed
-   field fails in the suite rather than mid-CI. Nothing pins the packaged
-   compose copy's tag to the version: check it by hand.
+   field fails in the suite rather than mid-CI.
 
    The release version's home is `[package] version` in
    `rust/shim/Cargo.toml`; before tagging, run
    `python rust/ci/release_version.py check --tag v<version>`, which names
-   any version field the cut missed. `pyproject.toml` and `server.json` are
-   not among them, because no release job reads them since 0.27.0; the cut
-   still writes them only because `tests/test_plugin_packaging.py` and
-   `tests/test_external_stack_compose.py` pin them to the release version
-   until the package deletion removes them.
+   any version field the cut missed. `pyproject.toml` carries no version
+   since the package's deletion (3 December 2026), and `server.json` went
+   with it.
 
    **The same PR also bumps the native crates** (#751 did it for 0.18.1): the
    `version` in `rust/shim/Cargo.toml` and in `rust/daemon/Cargo.toml`
@@ -123,11 +117,6 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    fragment unfolded on the batch head (one that landed on master after the
    fold, or one the cut adds), saying so: merge master forward, run
    `python ops/assemble_changelog.py` again and rerun the pinned tests.
-   The cut also carries `freeze-exception`, once the maintainer has ruled
-   it for this cut, while it edits the packaged compose copy, or `build`
-   drops it with the guard's refusal. Inside the package a cut may change
-   only that file: `build` refuses a cut that changes any other package
-   path, label or no label, naming the path.
    Tag `vN.N.N` at the exact commit the artifacts build from.
 2. **No wheel since 0.27.0.** No release builds, inspects or uploads a
    wheel or sdist, and PyPI stays at 0.27.0. A 0.27.1 bridge wheel, if one is

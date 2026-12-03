@@ -40,8 +40,6 @@ evals/results/*.log
 # Per-question fact-bank dumps (diagnostic, regenerable, ~MBs)
 evals/results/banks/
 
-# Cortex Console dev-server scratch (fixture config writes)
-pseudolife_memory/web/.devdata/
 *.bak
 
 # Tee'd deploy-script output from working sessions — regenerable scratch.
@@ -50,7 +48,6 @@ deploy-*.log
 # UI QA scratch (screenshots, browser-driver output)
 .qa/
 .playwright-mcp/
-pseudolife_memory/web/.devserver.log
 
 # IDE
 .vscode/

@@ -4,9 +4,9 @@ import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 // The daemon serves the committed dist/ build under /ui/.
-// The images and Python wheel can ship it without installing Node.
+// The daemon image ships it without installing Node.
 // public/ (the vendored 3D galaxy bundle) is copied into the output as is.
-const DAEMON = "http://127.0.0.1:8770"; // python -m pseudolife_memory.web.devserver
+const DAEMON = "http://127.0.0.1:8770"; // a disposable local daemon (README "Develop")
 
 // The vendored Geist fonts are SIL OFL 1.1: ship the license beside them.
 function fontLicense(): Plugin {

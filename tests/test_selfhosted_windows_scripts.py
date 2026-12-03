@@ -103,7 +103,7 @@ def test_the_runner_finds_python_in_a_seeded_tool_cache():
     body = re.search(r"^function Write-RunnerConfig \{.*?^\}\n", text, re.S | re.M).group(0)
     assert '"RUNNER_TOOL_CACHE=$toolcache",' in body
     assert '"AGENT_TOOLSDIRECTORY=$toolcache",' in body
-    seeding = text[text.index("$toolcache = Join-Path $Root 'toolcache'"):text.index("& $uv tool install")]
+    seeding = text[text.index("$toolcache = Join-Path $Root 'toolcache'"):text.index("# The lease gate's client")]
     assert '$seed = Join-Path $toolcache "Python\\$full\\x64"' in seeding
     # The version directory must be full semver (3.11.17): @actions/tool-cache
     # skips a "3.11" directory, and setup-python falls back to its installer.
@@ -115,6 +115,26 @@ def test_the_runner_finds_python_in_a_seeded_tool_cache():
     # Read and execute only on the cache's files.
     assert "Grant $toolcache @('/grant', \"*${sid}:(OI)(CI)(RX)\")" in seeding
     assert text.index("$toolcache = Join-Path") < text.index("function Write-RunnerConfig")
+
+
+def test_the_lease_gate_client_is_the_checked_native_release():
+    # The gate runs the native client's `lease check`, not the frozen PyPI
+    # wheel: each script fetches the release archive, refuses it unless its
+    # SHA-256 is the pinned one, and only then unpacks the binary.
+    windows = SETUP.read_text(encoding="utf-8")
+    assert "uv tool install" not in windows.replace("installed with `uv tool install`", "")
+    checked = windows.index("Get-FileHash -LiteralPath $clientArchive -Algorithm SHA256")
+    assert checked < windows.index("ExtractToFile($entry, $gate, $true)")
+    assert "Fail \"the native client archive $clientName does not match" in windows
+    assert windows.index("& $uv tool uninstall pseudolife-mcp") < checked
+    assert re.search(r"\$ClientSha256 = '[0-9a-f]{64}'", windows)
+    linux = (OPS / "setup-linux-runner.sh").read_text(encoding="utf-8")
+    assert "uv tool install" not in linux.replace("installed with `uv tool install`", "")
+    verified = linux.index('sha256sum -c --quiet - || { rm -f "$client_archive.part"')
+    assert verified < linux.index('tar -xzf "$client_archive"')
+    assert re.search(r"^CLIENT_SHA256_X86_64=[0-9a-f]{64}$", linux, re.M)
+    assert linux.index("run_as uv tool uninstall pseudolife-mcp") < linux.index(
+        'run_as install -m 0755 "$client_dir/pseudolife-mcp"')
 
 
 FILTER = OPS / "setup-vm-egress-filter.sh"

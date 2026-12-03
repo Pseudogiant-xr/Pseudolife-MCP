@@ -60,3 +60,11 @@ def token_file_status(path: Path) -> str:
     except checks.CredentialError:
         return "failed"
     return "failed" if token.startswith(BOM) else "ready"
+
+
+def read_token(path: Path) -> str:
+    """The token the shim reads from ``path`` (``CredentialProvider.snapshot``),
+    through the frozen client's own reader, which refuses a file that is not
+    owner-only, a link or another account's file."""
+    token, _ = checks._open_token(Path(os.path.abspath(Path(path).expanduser())))
+    return token

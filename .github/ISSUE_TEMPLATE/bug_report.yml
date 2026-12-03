@@ -62,7 +62,7 @@ body:
     attributes:
       label: Install tier
       options:
-        - lite (pip install "pseudolife-mcp[lite]", embedded Postgres)
+        - lite (the retired pip package "pseudolife-mcp[lite]", embedded Postgres)
         - Docker (ops/install.sh / ops/install.ps1, compose stack)
         - host process (Postgres in Docker, daemon on host Python)
         - file mode (no Postgres — /health says storage "files")

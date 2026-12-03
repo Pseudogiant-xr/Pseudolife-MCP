@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "8aede56c27fd69d8",
+  "fingerprint": "7da8b2a5c05af529",
+  "reason": "Merging #2127: the selection drops tests/test_codex_hook_setup_edges.py and the --deselect lines for tests/test_shim_python.py cases this branch deletes, and its install comment changes. It runs fewer tests, so its cost does not rise."
+}

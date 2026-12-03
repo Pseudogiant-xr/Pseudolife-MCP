@@ -40,7 +40,7 @@ if (-not $SettingsPath) {
 # The unconditional check-in echo older installers wrote (install mode
 # replaces it, -RemoveLegacy removes it), and the static every-turn
 # discipline line the memory-change hook replaced on 2026-09-26 (install mode
-# swaps it, -RemoveLegacy removes it, ops/setup-codex-hooks.py reads it here).
+# swaps it, -RemoveLegacy removes it, the native Codex hook setup reads it here).
 $coordinationLine = "Pseudolife coordination: at the first task and on resume, use memory_agents(action=list), then memory_agents(action=update, project=<project>, task=<task>, status=<status>) to show scope. Use memory_message(action=receive); read each full message and memory_message(action=ack, message_id=<id>) after reading. On a pending-message hint, receive again. If unavailable, report that and continue independently."
 $disciplineLine = "Memory (PseudoLife) mid-session discipline: before reviewing code, docs, or a PR -> memory_search + memory_lesson_search the target area FIRST, then compare memory against the files and correct drift both ways (fix stale memory via memory_fact_set + memory_outcome; treat memory-vs-file mismatches as review findings). Status or in-progress questions -> memory_search (include sources: status) before or alongside git. Starting work in a new area -> memory_search + memory_lesson_search first. Launching or finishing long-running work -> memory_store a status entry. Outcome landed -> memory_outcome with used_ids."
 # Exactly as the installers wrote it: the 2026-08-28..09-05 line ended
@@ -58,7 +58,7 @@ if ($DryRun -and -not $RemoveLegacy) {
 }
 if ($RemoveLegacy) {
     if ($Client -ne "claude") {
-        [Console]::Error.WriteLine("-RemoveLegacy is for Claude Code; ops/setup-codex-hooks.py migrates Codex hooks.")
+        [Console]::Error.WriteLine("-RemoveLegacy is for Claude Code; the installer migrates Codex hooks.")
         exit 2
     }
     # .NET file calls resolve relative paths against the process directory,
@@ -67,7 +67,7 @@ if ($RemoveLegacy) {
     $pluginId = "pseudolife-memory@pseudolife-mcp"
     # Exact commands this script and the installers ever wrote, by event. A
     # substring match would also delete a user's own command that merely
-    # mentions one (ops/setup-codex-hooks.py applies the same rule). The
+    # mentions one (the native Codex hook setup applies the same rule). The
     # check-in was an unconditional echo on 2026-09-24, then the briefing
     # command with --coordination ($coordinationCommand below). The prompt
     # hook was the static discipline echo until 2026-09-26, then the
@@ -303,7 +303,7 @@ if (-not $hasBriefing) {
 # serves it only where this bearer can use the board, so a board that is off
 # costs no failed tool call at every session start. $coordinationLine (defined
 # at the top) is the unconditional echo older installers wrote: kept to
-# replace it here, and ops/setup-codex-hooks.py reads it to migrate Codex
+# replace it here, and the native Codex hook setup reads it to migrate Codex
 # installs.
 $coordinationCommand = if ($Command -like "*pseudolife-mcp briefing*") {
     "$Command --coordination"

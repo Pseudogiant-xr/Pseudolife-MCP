@@ -576,67 +576,92 @@ fn a_handed_off_run_borrows_the_update_lock_from_its_parent_only() {
     assert!(!taken.borrowed(), "a free lock is taken, not borrowed");
 }
 
+/// What the frozen Python updater (`pseudolife_memory/update_cli.py`, which
+/// installed 0.23.x hosts run) sends to and reads from a native child. The
+/// package is deleted, so its side is pinned here, copied from that file as
+/// master c053b9cab had it (blob 5af557bea686, last changed in fc728b06c).
+mod python_updater {
+    /// `CLIENT_HANDOFF`: the protocol a Python parent looks for in the probe.
+    pub const CLIENT_HANDOFF: &str = "client-handoff-v1";
+    /// `HANDOFF_ENV`: the parent's pid, `str(os.getpid())`. A Python child
+    /// honours it only when `handoff_from.isdigit()`.
+    pub const HANDOFF_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF";
+    /// `HANDOFF_REPORT_ENV`: the path the child writes its report to.
+    pub const HANDOFF_REPORT_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_REPORT";
+    /// `HANDOFF_RUNTIME_ENV`: the runtime the parent runs from.
+    pub const HANDOFF_RUNTIME_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_RUNTIME";
+    /// The hand-off argv after `python -c <bootstrap> pseudolife_memory.cli`,
+    /// token for token, with its two values as `{version}` and `{url}`.
+    pub const ARGV: [&str; 6] = [
+        "update",
+        "--clients-only",
+        "--tag",
+        "{version}",
+        "--daemon-url",
+        "{url}",
+    ];
+    /// Appended when the parent was given it.
+    pub const DOWNGRADE: &str = "--allow-downgrade";
+    /// The fields a Python parent reads from its child's report
+    /// (`child.get(...)`).
+    pub const REPORT_READS: [&str; 4] = ["steps", "codex_reapproval", "clients", "ok"];
+}
+
 /// The frozen Python updater is what installed 0.23.x hosts run: the names
-/// it sends and reads must stay the ones this module sends and reads.
+/// it sends and reads (pinned in `python_updater`) must stay the ones this
+/// module sends and reads.
 #[test]
 fn the_contract_matches_the_python_updater() {
-    let source = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pseudolife_memory/update_cli.py"),
-    )
-    .expect("the Python updater beside the Rust tree");
-    let constant = |name: &str| -> String {
-        let line = source
+    assert_eq!(python_updater::CLIENT_HANDOFF, CLIENT_HANDOFF);
+    assert!(
+        probe_text()
             .lines()
-            .find(|l| l.starts_with(&format!("{name} = \"")))
-            .unwrap_or_else(|| panic!("{name} not found"));
-        line.split('"').nth(1).unwrap().to_owned()
-    };
-    assert_eq!(constant("CLIENT_HANDOFF"), CLIENT_HANDOFF);
-    assert_eq!(constant("HANDOFF_ENV"), HANDOFF_ENV);
-    assert_eq!(constant("HANDOFF_REPORT_ENV"), HANDOFF_REPORT_ENV);
-    assert_eq!(constant("HANDOFF_RUNTIME_ENV"), HANDOFF_RUNTIME_ENV);
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .any(|p| p == python_updater::CLIENT_HANDOFF)
+    );
+    assert_eq!(python_updater::HANDOFF_ENV, HANDOFF_ENV);
+    assert_eq!(python_updater::HANDOFF_REPORT_ENV, HANDOFF_REPORT_ENV);
+    assert_eq!(python_updater::HANDOFF_RUNTIME_ENV, HANDOFF_RUNTIME_ENV);
     // What a Python parent runs after its interpreter and bootstrap, token
     // for token, is what a native parent runs after the executable.
-    let flat: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    let python_argv = "\"pseudolife_memory.cli\", \"update\", \"--clients-only\", \"--tag\", version, \"--daemon-url\", self.o.daemon_url]";
-    assert!(flat.contains(python_argv), "Python hand-off argv changed");
-    assert!(flat.contains("if self.o.allow_downgrade: argv.append(\"--allow-downgrade\")"));
-    assert_eq!(
-        child_args("V", "U", true),
-        [
-            "update",
-            "--clients-only",
-            "--tag",
-            "V",
-            "--daemon-url",
-            "U",
-            "--allow-downgrade"
-        ]
-    );
-    // The pid a Python child honours (`handoff_from.isdigit()`) and the
-    // values a Python parent sends.
-    assert!(flat.contains("if handoff_from and handoff_from.isdigit():"));
-    assert!(flat.contains("HANDOFF_ENV: str(os.getpid()), HANDOFF_REPORT_ENV: str(report_file),"));
+    let python_argv = |downgrade: bool| -> Vec<String> {
+        let mut argv: Vec<String> = python_updater::ARGV
+            .iter()
+            .map(|t| t.replace("{version}", "V").replace("{url}", "U"))
+            .collect();
+        if downgrade {
+            argv.push(python_updater::DOWNGRADE.to_owned());
+        }
+        argv
+    };
+    assert_eq!(child_args("V", "U", true), python_argv(true));
+    assert_eq!(child_args("V", "U", false), python_argv(false));
+    // The values a native parent sends, under the names a Python child
+    // reads: a decimal pid (what `isdigit()` accepts), the report path and
+    // the runtime.
     let env = child_env(77, Path::new("r.json"), Some(Path::new("rt")));
     assert_eq!(
         env,
         [
-            (HANDOFF_ENV.to_owned(), OsString::from("77")),
-            (HANDOFF_REPORT_ENV.to_owned(), OsString::from("r.json")),
-            (HANDOFF_RUNTIME_ENV.to_owned(), OsString::from("rt")),
+            (python_updater::HANDOFF_ENV.to_owned(), OsString::from("77")),
+            (
+                python_updater::HANDOFF_REPORT_ENV.to_owned(),
+                OsString::from("r.json")
+            ),
+            (
+                python_updater::HANDOFF_RUNTIME_ENV.to_owned(),
+                OsString::from("rt")
+            ),
         ]
     );
-    // The report fields each side reads from the other's.
-    for read in [
-        "child.get(\"steps\")",
-        "child.get(\"codex_reapproval\")",
-        "child.get(\"clients\")",
-        "child.get(\"ok\")",
-    ] {
-        assert!(flat.contains(read), "{read}");
-    }
+    // The report fields a Python parent reads from a native child's report.
     let report = serde_json::to_value(crate::cli::update::Report::default()).unwrap();
-    for key in ["steps", "codex_reapproval", "clients", "ok", "exit_code"] {
+    for key in python_updater::REPORT_READS
+        .into_iter()
+        .chain(["exit_code"])
+    {
         assert!(report.get(key).is_some(), "native report lacks {key}");
     }
 }

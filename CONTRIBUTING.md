@@ -8,11 +8,8 @@ Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md). The
 project is solo-maintained and best-effort: issues are read and most get an
 answer, but there is no response-time commitment.
 
-The Python package is frozen since 14 November 2026. A pull request that
-changes anything under `pseudolife_memory/` fails the `Python freeze` check
-and is refused by the batch tool, unless it carries the `freeze-exception`
-label, which marks an exception the maintainer ruled on. Fix a defect
-found there in the Rust code under `rust/` instead.
+The Python package was deleted on 3 December 2026: the daemon and the
+client are the Rust code under `rust/`, so fix a defect there.
 
 ## Dev setup
 
@@ -27,12 +24,8 @@ python -m venv .venv
 pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 ```
 
-That is the test tooling CI installs. The few tests listed in
-`rust/ci/package-bound-tests.txt` still import the frozen Python package or
-torch; to run them too, add CPU torch first (so pip never pulls the
-multi-GB CUDA build) and the package:
-`pip install --index-url https://download.pytorch.org/whl/cpu torch` then
-`pip install -e .[dev]`.
+That is the test tooling CI installs; nothing installs from the checkout
+itself, since the Python package it once built is deleted.
 
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
 (`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
@@ -109,10 +102,7 @@ The documented invocation:
 python -m pytest -q -n 2 --dist loadfile
 ```
 
-The suite loads no embedding model. Without the frozen package installed,
-leave out the tests in `rust/ci/package-bound-tests.txt` the way CI's
-`test` lane does: add the arguments `python rust/ci/package_bound.py
-leave-out` prints. CI runs those tests in a step of their own.
+The suite loads no embedding model and needs only the test tooling.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse
@@ -181,14 +171,13 @@ permanent since 2026-10-19.
 CI's full-suite lane runs this exact invocation
 (`-n 2 --dist loadfile` shards whole files across two workers so
 module-scoped fixtures keep their semantics): the `test` lane, on the test
-tooling alone, with the package-bound tests in a step of their own. A new
-test file adds its line to `tests/suite_classes.txt`. Two more
-lanes run narrower fixed file lists: `test-lite-windows` for the product
-paths that differ on Windows, and `test-lite-macos` for the plugin hooks
-and installers under macOS's bash 3.2 and BSD tools. The process-spawning
-Windows plumbing (installers, hooks, board, suite lock) runs in
-`test-windows-nightly`, which is not a merge gate and retries a failure
-once while keeping the first attempt on record;
+tooling alone. A new test file adds its line to `tests/suite_classes.txt`.
+Two more lanes run narrower fixed file lists: `test-lite-windows` for the
+product paths that differ on Windows, and `test-lite-macos` for the plugin
+hooks and installers under macOS's bash 3.2 and BSD tools. The
+process-spawning Windows plumbing (installers, hooks, board, suite lock)
+runs in `test-windows-nightly`, which is not a merge gate and retries a
+failure once while keeping the first attempt on record;
 `tests/test_ci_windows_lanes.py` keeps each test in one Windows lane and
 fails when a file with a Windows-only test is in neither. If you add
 behavior, add a test; if you fix a bug, add the test that would have

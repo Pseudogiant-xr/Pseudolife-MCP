@@ -6,11 +6,13 @@ component, the typed edges between them, and the six end-to-end flows
 and is distinct from — the Cortex Console's Graph view, which visualizes the
 *memory bank's* knowledge graph; this atlas describes the *codebase*.
 
-> **Out of date since the Python retirement (1 December 2026).** Most cards
-> still map files in the frozen Python package `pseudolife_memory/`, which
-> no longer runs: the daemon and client that ship are the Rust ones under
-> `rust/`. Read a card's behaviour as a description of the system, and find
-> the code under `rust/`; re-mapping the cards to `rust/` is separate work.
+> **Card text predates the Rust sources.** Since the Python package was
+> deleted (3 December 2026) every node's path names the Rust source that
+> replaced its Python module, under `rust/`, but most cards' bullets were
+> written for the Python package and are not yet re-verified against those
+> sources. Read a card's behaviour as a description of the system and check
+> it against the code its path names; re-verifying the cards is separate
+> work.
 
 - **`atlas.json`** — the canonical data: `meta`, `groups`, `nodes`, `edges`,
   `flows`. Machine-readable; agents can consume it directly.

@@ -200,7 +200,7 @@ def test_every_logon_trigger_is_for_this_user_with_a_limited_principal() -> None
     every registration passes an explicit Interactive, Limited principal:
     the one shape checked unelevated on a real desktop."""
     scripts = [ROOT / "ops" / name for name in
-               ("install-shim-autostart.ps1", "install-codex-shim-autostart.ps1", "install-autostart.ps1")]
+               ("install-shim-autostart.ps1", "install-codex-shim-autostart.ps1")]
     scripts.append(NATIVE)
     for path in scripts:
         text = _read(path)
@@ -443,7 +443,7 @@ def test_the_python_era_scripts_refuse_a_locked_task_before_anything(tmp_path: P
                                                                     names: list[str]) -> None:
     """The Python-era scripts never follow a locked task: one Administrators
     own or another account's is refused, marked so the installer prints only
-    its line, before the interpreter pick (which may build a venv), the log
+    its line, before the interpreter pick, the log
     directory, ops/.env, any task change or any process stop. The Claude
     script also refuses, at the same point, a port held by anything but the
     shim the runner recorded."""
@@ -453,13 +453,13 @@ def test_the_python_era_scripts_refuse_a_locked_task_before_anything(tmp_path: P
     claude = "codex" not in script
     kind, port = ("claude", 8082) if claude else ("codex", 8086)
     config = 'ops\\shim_autostart.py") config claude' if claude else 'ops\\shim_autostart.py") @configArgs'
-    effects = (config, "Unregister-ScheduledTask", "Register-ScheduledTask", "shim_python.py",
+    effects = (config, "Unregister-ScheduledTask", "Register-ScheduledTask", "# >>> shim python >>>",
                "New-Item -ItemType Directory", "Stop-RecordedShim $recorded", "Start-ScheduledTask -TaskPath")
     for later in effects:
         assert later in text, later
         # After the whole block, not merely after its first line.
         assert end < text.index(later), later
-    for effect in ("New-Item", "shim_python.py", "shim_autostart.py", "Unregister-", "Register-ScheduledTask",
+    for effect in ("New-Item", "shim python", "shim_autostart.py", "Unregister-", "Register-ScheduledTask",
                    "Stop-RecordedShim", "Stop-Process", "Start-ScheduledTask"):
         assert effect not in check, effect
     # Every refusal, in or after the block, comes before the log directory.
@@ -471,7 +471,7 @@ def test_the_python_era_scripts_refuse_a_locked_task_before_anything(tmp_path: P
     assert f"[int]$Port = {port}" in text
     # The lock is read again right before the unregister.
     recheck = text.index("Assert-TaskUnlocked $taskName", end)
-    assert text.index("shim_python.py", end) < recheck < text.index("Unregister-ScheduledTask")
+    assert text.index("# >>> shim python >>>", end) < recheck < text.index("Unregister-ScheduledTask")
     assert "followsFile" not in text and "Test-TaskRunsRunner" not in text and "Get-TaskRunnerMismatch" not in text
     task = names[0]
 
@@ -786,7 +786,7 @@ def test_no_product_text_asks_for_elevation_to_register_these_tasks() -> None:
     banned = re.compile(r"needs an ELEVATED|admin pwsh|usually elevation|from an elevated PowerShell fresh|"
                         r"run --unschedule again from an elevated|or an elevated PowerShell on Windows", re.I)
     for rel in ("ops/install-native.ps1", "ops/install-shim-autostart.ps1",
-                "ops/install-codex-shim-autostart.ps1", "ops/install-autostart.ps1", "ops/shim_autostart.py",
+                "ops/install-codex-shim-autostart.ps1", "ops/shim_autostart.py",
                 "rust/shim/src/extractor_shim/autostart.rs", "rust/shim/src/extractor_shim/autostart.ps1",
                 "rust/shim/src/cli/update/unattended/schedule.rs",
                 "docs/guide/dreaming.md", "docs/guide/configuration.md"):

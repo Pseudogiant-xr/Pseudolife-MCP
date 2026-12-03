@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "codeql.yml",
+  "job": "analyze",
+  "before": "ba87f44d391bc522",
+  "fingerprint": "69df153203c7db30",
+  "reason": "The init step drops its paths-ignore config for pseudolife_memory/, which this branch deletes: no file matched it any more, so each language analyses the same files as before and the cost is unchanged. No step, language or install is added."
+}

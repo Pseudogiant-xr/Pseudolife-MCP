@@ -19,7 +19,6 @@ live test_ci_budget_integration.py
 live test_ci_failure_lines.py
 live test_ci_merge_queue.py
 live test_ci_native_client.py
-live test_ci_package_bound.py
 live test_ci_push_passed.py
 live test_ci_windows_lanes.py
 live test_claude_md_citations.py
@@ -29,11 +28,7 @@ live test_claude_shim_windows_prompt.py
 live test_client_environment.py
 live test_client_install_ux.py
 live test_client_install_ux_native.py
-live test_codex_coordination_setup.py
 live test_codex_hook_launcher.py
-live test_codex_hook_native_golden.py
-live test_codex_hook_setup.py
-live test_codex_hook_setup_edges.py
 live test_codex_hooks.py
 live test_codex_hooks_native.py
 live test_codex_installer_connection_native.py
@@ -114,7 +109,6 @@ live test_mcp_stdio_errlog.py
 live test_memory_changes_hook.py
 live test_misleading_recall_probe.py
 live test_nomem_arm.py
-live test_onnx_model_provision.py
 live test_op_prompt_artifact.py
 live test_ops_backup_integrity.py
 live test_ops_daemon_memory.py
@@ -153,7 +147,6 @@ live test_rust_release_image.py
 live test_scheduled_task_lock.py
 live test_schema_version.py
 live test_selfhosted_windows_scripts.py
-live test_service_lock_discipline.py
 live test_shim_autostart.py
 live test_shim_autostart_native_default.py
 live test_shim_cutover.py
@@ -170,7 +163,6 @@ live test_suite_profile_plugin.py
 live test_suite_profile_summary.py
 live test_taubench_adapter.py
 live test_taubench_plugin.py
-live test_update_clients.py
 live test_wall_clock_budgets.py
 live test_windowless_children.py
 live test_wsl_suite_launcher.py

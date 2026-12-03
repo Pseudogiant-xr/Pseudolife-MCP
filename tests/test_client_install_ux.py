@@ -591,21 +591,18 @@ def test_shim_autostart_installer_replaces_the_running_tree_and_verifies_the_bin
     assert after.index("throw") < after.index("Registered + started")
 
 
-def test_shim_autostart_scripts_pick_an_interpreter_that_imports_the_package() -> None:
-    """Both shims import the dream system prompt from ``pseudolife_memory``,
-    which pulls in torch. On a Docker-tier Linux host with no checkout
-    ``.venv`` the autostart scripts fell back to a bare ``python3`` and
-    registered ``pseudolife-codex-shim.service`` with an ExecStart that
-    exited 1 in a restart loop until it was re-registered with ``--python``
-    (Debian 13, 2026-09-29). All four scripts now ask ``ops/shim_python.py``
-    for an interpreter (the checkout's venv, pipx's venv, a venv it made
-    earlier, a PATH python that imports the package, else a venv it creates
-    from the checkout — each verified before the unit is written), say
-    which one was chosen, and refuse rather than register a unit that
-    cannot start."""
+def test_shim_autostart_scripts_check_the_interpreter_before_registering() -> None:
+    """On a Docker-tier Linux host the autostart scripts once fell back to a
+    bare ``python3`` and registered ``pseudolife-codex-shim.service`` with an
+    ExecStart that exited 1 in a restart loop (Debian 13, 2026-09-29). The
+    shims now import only the standard library, so all four scripts take
+    ``--python`` / ``-PythonExe`` or the Python on PATH, check it runs and is
+    3.10 or newer (the ``shim python`` block, exercised by
+    ``tests/test_shim_python.py``), say which one was chosen, and refuse
+    rather than register a unit that cannot start."""
     for rel in ("ops/install-shim-autostart.sh", "ops/install-codex-shim-autostart.sh"):
         sh = _read(rel)
-        assert "shim_python.py" in sh, rel
+        assert "# >>> shim python >>>" in sh and "shim autostart not registered" in sh, rel
         assert "--python" in sh, rel                       # the override stays
         assert 'PYTHON_EXE="$(command -v python3)"' not in sh, rel   # the old fallback
         # Quoted in ExecStart: systemd splits an unquoted path with a space,
@@ -615,7 +612,7 @@ def test_shim_autostart_scripts_pick_an_interpreter_that_imports_the_package() -
         assert "Registered + started" in sh and "$PYTHON_EXE" in sh.split("Registered + started", 1)[1], rel
     for rel in ("ops/install-shim-autostart.ps1", "ops/install-codex-shim-autostart.ps1"):
         ps = _read(rel)
-        assert "shim_python.py" in ps, rel
+        assert "# >>> shim python >>>" in ps and "shim autostart not registered" in ps, rel
         assert "(Get-Command python).Source" not in ps, rel  # the old fallback
         assert "Registered + started" in ps and "$PythonExe" in ps.split("Registered + started", 1)[1], rel
 

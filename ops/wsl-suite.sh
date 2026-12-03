@@ -778,9 +778,53 @@ fi
 # inherit it from the suite around it and start a build of its own.
 unset PSEUDOLIFE_SUITE_NATIVE_CLIENT PSEUDOLIFE_SUITE_CARGO_TARGET_DIR
 
-# The CPU torch wheels, as CI and the daemon image install them; re-run each
-# time so the environment follows the checkout's pyproject.toml.
-uv pip install --quiet --python "$venv/bin/python" --torch-backend cpu -e "$root[dev]"
+# The test tooling CI's Linux test lane installs (rust/ci/requirements-
+# tests.txt and requirements-evals.txt), never the frozen package or torch;
+# re-run each time so the environment follows the checkout's pins. An
+# environment an earlier version of this launcher made still holds the
+# package and torch, so they go first.
+for leftover in pseudolife-mcp torch; do
+    if uv pip show --quiet --python "$venv/bin/python" "$leftover" >/dev/null 2>&1; then
+        uv pip uninstall --quiet --python "$venv/bin/python" "$leftover"
+    fi
+done
+uv pip install --quiet --python "$venv/bin/python"     -r "$root/rust/ci/requirements-tests.txt" -r "$root/rust/ci/requirements-evals.txt"
+
+# The full-suite lock's board mirror runs the native client's `lease check`
+# and `lease hold` (tests/suite_lock.py): PSEUDOLIFE_SUITE_LEASE_CLIENT, else
+# the client this run built, else pseudolife-mcp on PATH. A run with the
+# board's bearer and none of those gets the pinned release's client,
+# checked against its SHA-256 (the one ops/selfhosted/setup-linux-runner.sh
+# pins), cached under ~/.cache/pseudolife-suite. Without one the run still
+# goes ahead under its local lock, and pytest says the board was skipped.
+lease_client_version=0.27.0
+lease_client_sha256_x86_64=ca6ed9fe7fd55da34954a7e116163776f6fdff5578493095414113a842b42da7
+lease_client_sha256_aarch64=504bc5332afe5c563032496ffede70ff852c5a69afa7a9dee4e2dd32a25b4500
+if [[ -z "${PSEUDOLIFE_SUITE_LEASE_CLIENT:-}" && -n "${native_binary:-}" && -x "${native_binary:-}" ]]; then
+    export PSEUDOLIFE_SUITE_LEASE_CLIENT="$native_binary"
+elif [[ -z "${PSEUDOLIFE_SUITE_LEASE_CLIENT:-}" ]] && ! command -v pseudolife-mcp >/dev/null 2>&1         && [[ -n "${PSEUDOLIFE_MCP_TOKEN:-}${PSEUDOLIFE_MCP_TOKEN_FILE:-}" ]]; then
+    case "$(uname -m)" in
+        x86_64) lease_target=x86_64-unknown-linux-gnu lease_sha256=$lease_client_sha256_x86_64 ;;
+        aarch64) lease_target=aarch64-unknown-linux-gnu lease_sha256=$lease_client_sha256_aarch64 ;;
+        *) lease_target= ;;
+    esac
+    lease_dir="$HOME/.cache/pseudolife-suite/lease-client-$lease_client_version"
+    if [[ -n "$lease_target" && ! -x "$lease_dir/pseudolife-mcp" ]]; then
+        lease_archive="pseudolife-mcp-$lease_client_version-$lease_target.tar.gz"
+        mkdir -p "$HOME/.cache/pseudolife-suite"
+        lease_tmp="$(mktemp -d "$HOME/.cache/pseudolife-suite/lease-client.XXXXXX")"
+        if curl -fsSL --max-time 120 -o "$lease_tmp/$lease_archive"                 "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download/v$lease_client_version/$lease_archive"             && (cd "$lease_tmp" && echo "$lease_sha256  $lease_archive" | sha256sum -c --quiet -)             && tar -xzf "$lease_tmp/$lease_archive" -C "$lease_tmp" pseudolife-mcp; then
+            mkdir -p "$lease_dir"
+            mv -f -- "$lease_tmp/pseudolife-mcp" "$lease_dir/pseudolife-mcp"
+        else
+            echo "wsl-suite: the release's native client for the board mirror could not be fetched and checked; the run goes ahead under its local lock"
+        fi
+        rm -rf -- "$lease_tmp"
+    fi
+    if [[ -x "$lease_dir/pseudolife-mcp" ]]; then
+        export PSEUDOLIFE_SUITE_LEASE_CLIENT="$lease_dir/pseudolife-mcp"
+    fi
+fi
 
 cd "$root"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"

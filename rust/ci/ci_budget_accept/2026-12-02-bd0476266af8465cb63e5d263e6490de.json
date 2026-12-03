@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "d40612b599e68410",
+  "fingerprint": "8715e87d1c28d98a",
+  "reason": "Each shard installs rust/ci/requirements-tests.txt, requirements-postgres.txt and requirements-harness.txt (exact pins at the versions batch #2122's shards resolved, rust.yml run 46889572701) instead of CPU torch plus the editable package with the dev and lite extras, and its pip cache keys on those files. The self-hosted gate's missing-client message names the setup scripts, which now install the native client release. No step is added; the install gets cheaper (no torch, no chromadb or sentence-transformers tree)."
+}

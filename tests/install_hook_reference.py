@@ -18,7 +18,7 @@ path = os.environ["SETTINGS_PATH"]
 plugin_id = "pseudolife-memory@pseudolife-mcp"
 # Exact commands this script and the installers ever wrote, by event. A
 # substring match would also delete a user's own command that merely
-# mentions one (ops/setup-codex-hooks.py applies the same rule). The
+# mentions one (the native Codex hook migration applies the same rule). The
 # check-in was an unconditional echo on 2026-09-24, then the briefing
 # command with --coordination (COORDINATION_COMMAND above).
 briefings = ("pseudolife-mcp briefing --hook-json",

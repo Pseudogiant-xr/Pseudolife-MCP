@@ -64,9 +64,6 @@ tests/test_codex_shim_health.py | test_health_ttl_is_configurable | time.sleep(0
 
 
 
-tests/test_pg_run_isolation.py | test_wait_for_background_dreams_joins_only_dream_threads._dream | time.sleep(0.3) | minimum: the fake dream thread's work; the test joins it with a 10 s budget
-tests/test_pg_run_isolation.py | test_wait_for_background_dreams_without_the_dream_module_loaded | assert stuck in pg_fixtures.wait_for_background_dreams(timeout=0.05) | product input: the stuck thread never finishes, so it is a straggler at any budget
-tests/test_pg_run_isolation.py | test_wait_for_background_dreams_returns_stragglers_past_the_budget | stragglers = pg_fixtures.wait_for_background_dreams(timeout=0.05) | product input: the stuck thread never finishes, so it is a straggler at any budget
 
 
 

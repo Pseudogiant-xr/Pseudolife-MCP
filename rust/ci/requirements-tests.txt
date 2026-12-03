@@ -6,8 +6,7 @@
 # client at load (tests/test_mcp_stdio_errlog.py); psutil serves the harness
 # and suite-cost tests.
 # Windows and macOS lanes add requirements-postgres.txt for their embedded
-# PostgreSQL; the Linux test lane adds requirements-evals.txt. The few tests
-# that still need the package are listed in package-bound-tests.txt.
+# PostgreSQL; the Linux test lane adds requirements-evals.txt.
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pytest-xdist==3.8.0

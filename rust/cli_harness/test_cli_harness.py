@@ -2163,33 +2163,6 @@ def test_login_stdout_failure_normalization_keeps_native_pipe_lf(monkeypatch, wi
     assert malformed == before
 
 
-def test_frozen_python_marker_decides_on_finding_the_package(monkeypatch):
-    import importlib.util
-    from cli_harness import frozen_python
-
-    # The marker was built from the import system's answer, wherever the
-    # package is found (a checkout or an installed wheel).
-    mark = frozen_python.only_frozen_python.mark
-    assert mark.name == "skipif"
-    assert mark.args == (importlib.util.find_spec("pseudolife_memory") is None,)
-    assert mark.kwargs == {"reason": "frozen Python only: deleted with the package"}
-    asked = []
-    found = object()
-
-    def find(answer):
-        def find_spec(name, *args):
-            asked.append(name)
-            return answer
-        return find_spec
-
-    monkeypatch.setattr(importlib.util, "find_spec", find(None))
-    assert frozen_python.package_present() is False
-    # A package that is found but broken is not "absent": its tests run and fail.
-    monkeypatch.setattr(importlib.util, "find_spec", find(found))
-    assert frozen_python.package_present() is True
-    assert asked == ["pseudolife_memory", "pseudolife_memory"]
-
-
 def test_test_login_seed_runs_with_frozen_imports_blocked(tmp_path):
     import re
     from types import SimpleNamespace

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "b9194fbc9f9f7fdf",
+  "fingerprint": "52df45cb9bee6254",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master c053b9cab into #2127 at dc25d32fc, the job is exactly as accept 6b291b30 recorded it (fingerprint 52df45cb). Only the recorded baseline moved, so that reasoning holds: two steps stop deselecting tests/test_suite_lock.py::test_this_test_session_sees_no_gpu, which reads CUDA_VISIBLE_DEVICES instead of importing torch, one in-process assertion more in each; no step or install is added."
+}

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from ops import ci_batch_passed, ci_push_passed
-from rust.ci import docs_scope, package_bound
+from rust.ci import docs_scope
 from rust.ci.ci_budget import Evaluator, condition_text
 from rust.ci.parity_scope import RUST_PLAN_DOCS
 
@@ -402,26 +402,6 @@ def test_renaming_a_divergence_selects_the_rerank_reader(repo):
     decision, targets = docs_scope.docs_selection(env)
     assert decision == "docs"
     assert RERANK_READER in targets
-
-
-def test_the_docs_runner_leaves_out_the_tests_that_need_the_frozen_package(monkeypatch):
-    """The guards job installs the test tooling only: a listed file is dropped
-    from the selection (pytest never ignores a file it is given) and a listed
-    test is deselected."""
-    monkeypatch.setattr(sys, "argv", ["docs_scope", "tests"])
-    monkeypatch.setattr(package_bound, "entries",
-                        lambda: ["tests/test_bound_file.py", "tests/test_mixed.py::test_bound"])
-    monkeypatch.setenv("DOC_TESTS", json.dumps([*docs_scope.DOC_GUARDS, "tests/test_bound_file.py",
-                                                "tests/test_mixed.py"]))
-    seen = []
-    monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: seen.append(argv) or 0)
-    with pytest.raises(SystemExit):
-        docs_scope.main()
-    (argv,) = seen
-    assert "tests/test_bound_file.py" not in argv
-    assert argv[-1] == "tests/test_mixed.py"
-    index = argv.index("--deselect")
-    assert argv[index + 1] == "tests/test_mixed.py::test_bound" and index < argv.index(docs_scope.DOC_GUARDS[0])
 
 
 def test_docs_guard_runner_accepts_the_rerank_reader(monkeypatch):

@@ -125,27 +125,27 @@ if [ -n "$NATIVE_EXE" ]; then
 fi
 
 # >>> shim python >>>
-# The unit's interpreter must import pseudolife_memory with its
-# dependencies (the shim imports the dream system prompt from it): a bare
-# python3 registered a unit that exited 1 in a restart loop (Debian 13,
-# 2026-09-29). ops/shim_python.py picks one (the checkout's .venv, pipx's
-# pseudolife-mcp venv, a venv it made earlier, a PATH python that imports
-# the package, else a venv it creates from the checkout), verifies it the
-# way the unit will use it, and says which and why; --python names one to
-# verify instead. Last among the checks: a missing CLI fails faster than a
-# venv build.
-helper_python="$host_python"
-if [ -z "$helper_python" ]; then
-    if [ -n "$PYTHON_EXE" ]; then
-        echo "no python3 on PATH to run ops/shim_python.py, which checks the --python interpreter; put one on PATH, or drop --python to register through the native client." >&2
-    else
-        echo "no python3 on PATH and no native client answered at $native_launcher: install the native client with ops/install.sh, or pass --native <its path>, then re-run." >&2
-    fi
+# The unit's interpreter runs only standard-library code (the shims and
+# ops/shim_autostart.py import nothing else), so any Python 3.10 or newer
+# serves: --python names one, else python3 / python on PATH. It is made
+# absolute without following a venv's symlink, because a unit has a
+# minimal PATH and systemd refuses a relative ExecStart, and checked
+# before anything is written. Last among the checks: a missing CLI fails faster.
+if [ -z "$PYTHON_EXE" ] && [ -z "$host_python" ]; then
+    echo "no python3 on PATH and no native client answered at $native_launcher: install the native client with ops/install.sh, or pass --native <its path>, then re-run." >&2
     exit 1
 fi
-picker=("$helper_python" "$repo/ops/shim_python.py" --repo "$repo")
-[ -z "$PYTHON_EXE" ] || picker+=(--python "$PYTHON_EXE")
-PYTHON_EXE="$("${picker[@]}")" || { echo "shim autostart not registered: no interpreter for the unit (see above)." >&2; exit 1; }
+picked="$(command -v "${PYTHON_EXE:-$host_python}" || true)"
+if [ -z "$picked" ] || ! "$picked" -c 'import sys; raise SystemExit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
+    echo "shim autostart not registered: ${PYTHON_EXE:-$host_python} is not a runnable Python 3.10 or newer; pass --python <interpreter>, or --native <the native client> to register without Python." >&2
+    exit 1
+fi
+case "$picked" in
+    /*) ;;
+    *) picked="$(cd "$(dirname "$picked")" && pwd)/$(basename "$picked")" ;;
+esac
+PYTHON_EXE="$picked"
+echo "The unit runs $PYTHON_EXE."
 # <<< shim python <<<
 
 # host-gateway routes container->host traffic to the docker bridge IP, so a
