@@ -54,10 +54,19 @@ fn refusal_with(probe: fn(&[String]) -> (i32, String), secrets: &DumpSecrets) ->
         .expect_err("a failed dump is refused");
     assert_eq!(error.exit_code, 1);
     let message = error.message;
-    assert!(message.ends_with("; nothing was deployed"), "{message}");
+    // These two print a label, not the message: the redaction tests come
+    // through here, and their message would hold a fixture password if
+    // redaction broke.
+    assert!(
+        message.ends_with("; nothing was deployed"),
+        "the refusal does not end by saying nothing was deployed"
+    );
     // Engine changes and legacy imports refuse --no-backup, so it is never
     // offered as the way on.
-    assert!(!message.contains("--no-backup"), "{message}");
+    assert!(
+        !message.contains("--no-backup"),
+        "the refusal offers --no-backup"
+    );
     // The partial dump is removed whatever the failure.
     let calls = CALLS.with(|calls| calls.borrow().clone());
     let removal = [
@@ -173,9 +182,18 @@ fn overlapping_passwords_are_hidden_whole() {
         |args| answer(args, 1, "tried big-overlap-word and overlap\n"),
         &secrets,
     );
-    assert!(!message.contains("big-"), "{message}");
-    assert!(!message.contains("-word"), "{message}");
-    assert!(message.contains("tried *** and ***"), "{message}");
+    assert!(
+        !message.contains("big-"),
+        "the DSN password's head is shown"
+    );
+    assert!(
+        !message.contains("-word"),
+        "the DSN password's tail is shown"
+    );
+    assert!(
+        message.contains("tried *** and ***"),
+        "both passwords are not masked whole"
+    );
 }
 
 #[test]
@@ -229,20 +247,25 @@ fn no_password_from_the_dsn_the_container_or_the_output_is_echoed() {
             ),
         )
     });
-    for secret in [
-        DSN_PASSWORD,
-        PG_PASSWORD,
-        "url-Pa55word",
-        "keyword-Pa55word",
-        "Pa55word",
+    // A failure names the fixture by its label and never prints the fixture
+    // or the message, which would hold it if redaction broke.
+    for (label, fixture) in [
+        ("the DSN password", DSN_PASSWORD),
+        ("the container password", PG_PASSWORD),
+        ("the URL password in the output", "url-Pa55word"),
+        ("the keyword password in the output", "keyword-Pa55word"),
+        ("the passwords' common part", "Pa55word"),
     ] {
-        assert!(!message.contains(secret), "{secret} echoed: {message}");
+        assert!(!message.contains(fixture), "{label} is echoed");
     }
     assert!(
         message.contains("password authentication failed"),
-        "{message}"
+        "pg_dump's own error is not shown"
     );
-    assert!(message.contains("(tried *** then ***)"), "{message}");
+    assert!(
+        message.contains("(tried *** then ***)"),
+        "the known passwords are not masked as ***"
+    );
 }
 
 #[test]
@@ -268,13 +291,19 @@ fn the_default_install_keeps_its_role_and_database_names_readable() {
     );
     assert!(
         message.contains("FATAL:  database \"pseudolife_memory\" does not exist"),
-        "{message}"
+        "the database name is not readable"
     );
-    assert!(message.contains("role \"pseudolife\""), "{message}");
-    assert!(message.contains("password=***"), "{message}");
+    assert!(
+        message.contains("role \"pseudolife\""),
+        "the role name is not readable"
+    );
+    assert!(
+        message.contains("password=***"),
+        "the keyword password is not masked"
+    );
     assert!(
         message.contains("postgresql://pseudolife:***@db/x"),
-        "{message}"
+        "the URL password is not masked or the user name is not readable"
     );
 }
 
@@ -290,26 +319,40 @@ fn a_password_that_contains_the_role_name_is_still_hidden() {
         |args| answer(args, 1, "tried custom-secret-word for role custom\n"),
         &secrets,
     );
-    assert!(!message.contains("secret-word"), "{message}");
-    assert!(message.contains("tried *** for role custom"), "{message}");
+    assert!(
+        !message.contains("secret-word"),
+        "part of the password is shown"
+    );
+    assert!(
+        message.contains("tried *** for role custom"),
+        "the password is not masked whole or the role name is not readable"
+    );
 }
 
 #[test]
 fn percent_encoded_and_keyword_dsn_passwords_are_hidden() {
-    for (dsn, shown) in [
+    for (label, dsn, shown) in [
         (
+            "percent-encoded URL",
             "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://custom:p%40ss-word9@pseudolife-pg/bank",
             "p@ss-word9",
         ),
         (
+            "keyword",
             "PSEUDOLIFE_MCP_DATABASE_URL=host=pseudolife-pg user=custom dbname=bank password=kw-only-secret9",
             "kw-only-secret9",
         ),
     ] {
         let secrets = environment(&[dsn.into()], &[], "custom", "bank");
         let redacted = output_tail(&format!("tried {shown} and p%40ss-word9\n"), &secrets);
-        assert!(!redacted.contains(shown), "{redacted}");
-        assert!(redacted.starts_with("tried *** and "), "{redacted}");
+        assert!(
+            !redacted.contains(shown),
+            "the {label} DSN's password is shown"
+        );
+        assert!(
+            redacted.starts_with("tried *** and "),
+            "the {label} DSN's password is not masked as ***"
+        );
     }
 }
 
@@ -327,5 +370,8 @@ fn only_the_last_lines_of_a_long_output_are_shown() {
 #[test]
 fn a_long_multibyte_line_is_cut_on_a_character_boundary() {
     let tail = output_tail(&format!("{}\n", "é".repeat(700)), &secrets());
-    assert_eq!(tail, format!("...{}", "é".repeat(600)));
+    assert!(
+        tail == format!("...{}", "é".repeat(600)),
+        "the tail is not \"...\" plus the last 600 characters"
+    );
 }
