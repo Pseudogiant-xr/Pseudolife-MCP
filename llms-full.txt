@@ -8510,9 +8510,11 @@ The LongMemEval measurements cited in this section came from the Python engine.
     account. A container with another name takes `--container NAME`, and
     another image `--image IMAGE`. It refuses while the container is
     running or restarting, and while an earlier run's migration container
-    (`pseudolife-mcp-daemon-migrate-flat`) still exists. It prints nothing
-    until the migration finishes, and running the same command again
-    finishes an interrupted migration. A state directory the daemon
+    (`pseudolife-mcp-daemon-migrate-flat`) still exists. It shows docker's
+    own output (an image pull) and the migration's progress as they come,
+    including a line when the backup starts, which on a large bank can take
+    a long time; running the same command again finishes an interrupted
+    migration. A state directory the daemon
     account cannot write (left root-owned by an older daemon) is refused
     before a migration changes anything, naming the repair: starting the
     container once hands it back, or, for a data directory outside the
