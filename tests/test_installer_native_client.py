@@ -72,7 +72,7 @@ def _between(start: str, end: str) -> str:
 STUB = r'''#!/bin/sh
 printf '%s\n' "$*" >>"$NATIVE_CALLS"
 case "$1" in
-    version) [ -z "$STUB_HANG_VERSION" ] || sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
+    version) [ -z "$STUB_HANG_VERSION" ] || exec sleep 600; echo "pseudolife-mcp 9.8.7"; [ -z "$STUB_BROKEN" ] || { echo "GLIBC_2.35 not found" >&2; exit 1; } ;;
     runtime)
         if [ "$2" = install ] && [ "$3" = --check ]; then
             if [ -n "$STUB_TUNNEL_TEXT" ]; then
@@ -97,7 +97,7 @@ case "$1" in
     update) [ "$2" = --native-capability ] && echo "pseudolife-mcp native-update-v1" ;;
     installer)
         if [ "$2" = --capability ]; then
-            [ -z "$STUB_HANG_CAPABILITY" ] || sleep 600
+            [ -z "$STUB_HANG_CAPABILITY" ] || exec sleep 600
             if [ -n "$STUB_V0240" ]; then
                 # What v0.24.0's client answers: a usage error, exit 2.
                 printf '%s\n' "installer: expected an installer step: migrate-registrations, codex-credentials, codex-runtime-defaults, codex-hooks, claude-desktop" >&2
