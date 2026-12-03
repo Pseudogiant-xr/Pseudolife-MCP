@@ -1299,34 +1299,6 @@ def test_stdout_closed_trailer_removes_only_the_trailer_and_keeps_120():
     assert compare.diff(obs(exit=120, stderr=_TRAILER + b"x"), obs(exit=120), rule)
 
 
-def _near_obs(seed: str, start: float, shown: str | None = None, saved: str | None = None):
-    profile = b'{\n  "name": "dot",\n  "runtime_key_expires_at": "%s"\n}' % (saved or seed).encode()
-    stdout = b'{"key_expiry": {"known": true, "expires_at": "%s"}}\n' % (shown or seed).encode()
-    return obs(stdout=stdout, files={"tunnels/dot.profile.json": profile},
-               window=[start, start + 1], seeded_expiry=seed)
-
-
-def _midnight(days: int, now: float) -> str:
-    day = time.strftime("%Y-%m-%d", time.gmtime(now + days * 86_400))
-    return f"{day}T00:00:00Z"
-
-
-def test_tunnel_near_expiry_binds_to_the_exact_seed_and_field():
-    from cli_harness.rows import tunnel  # noqa: F401, PLC0415 - registers the rule
-    rule = ("tunnel-near-expiry",)
-    now = time.time()
-    today = _near_obs(_midnight(3, now), now)
-    # A golden recorded a day earlier seeded its own date: equal.
-    assert compare.diff(_near_obs(_midnight(2, now), now - 86_400), today, rule) == []
-    # The seed's date moved by a day, still near expiry: not hidden.
-    earlier = _midnight(2, now)
-    assert compare.diff(today, _near_obs(_midnight(3, now), now, shown=earlier), rule)
-    assert compare.diff(today, _near_obs(_midnight(3, now), now, saved=earlier), rule)
-    # A seed outside the near-expiry class is never tokenized.
-    far = _near_obs(_midnight(9, now), now)
-    assert compare.diff(far, _near_obs(_midnight(8, now), now - 86_400), rule)
-
-
 def test_redaction_keeps_a_secret_lines_ending_difference(tmp_path):
     """An oracle writing the secret line with LF and a candidate writing it
     with CRLF must still differ once both are redacted."""

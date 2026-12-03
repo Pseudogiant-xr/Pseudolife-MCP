@@ -14,7 +14,8 @@ integration batch
 [#1589](https://github.com/Pseudogiant-xr/Pseudolife-MCP/pull/1589), and the
 move to the native client is opt-in in it. The installer, move and tunnel
 state and the client-workflow row were re-read at master `690bc4402` on
-18 November 2026. Re-read the queue below before acting.
+18 November 2026. The tunnel rows were updated for the
+tunnel's retirement (#2121) on 3 December 2026. Re-read the queue below before acting.
 
 ## Read this before assigning work
 
@@ -86,7 +87,7 @@ head updates and completed work do not inherit an older CI claim.
    home, and test the installed client-handoff probes and registration
    changes. A build artifact alone is insufficient.
 2. **Finish the remaining workflows and reuse the native installers.** See
-   the move and tunnel work below. Publishing an installer that selects
+   the move work below. Publishing an installer that selects
    native by default needs the installed acceptance matrix.
 3. **Prepare package independence in parallel.** Schema ownership, Console
    output, native security tests, fixture writers and release discovery have
@@ -109,8 +110,8 @@ review rounds or new CI jobs.
 
 | Work item | Sources and boundary | Acceptance and useful existing tests |
 |---|---|---|
-| **Client workflow completion** | `rust/shim/src/cli.rs` and [the cutover command table](../../rust/CUTOVER.md#what-is-left) | The sweeps finished native answers for `connect` (#1677), `invite` and `pair` (#1679), `export` and `import` (#1676), `board-audit` (#1699), `doctor` (#1704), `conductor-watch` (#1723), `expose` (#1636, #1725), `test-login` (#1727), `maintainer` (#1730), `console` (#1736) and `move`. The native move dispatcher owns help, argument refusals, execution and recovery. `tunnel` no longer defers: `start`, `service`, `doctor`, `setup --start` and `setup --open-browser` are not part of the native client and are refused with what to run instead. Real Console launch on macOS is unverified. |
-| **Tunnel lifecycle and update** | `rust/shim/src/cli/tunnel/`, `cli/update/clients/` and `cli/update/tunnel_guard.rs` | Native setup creates and resumes prepared profiles, imports and renews private keys, and recovers interrupted renewal. It retains the previous key and expiry until the replacement completes a control-plane poll, with explicit restore and discard commands. `tunnel run` supervises a foreground launch and confirms the live vendor and its bound bridge are ready. `tunnel stop` requests owned shutdown. Native verification binds receipts to the launch identity. A compatible supervisor checks the installed shim protocol and saved daemon before replacing its child. It attempts rollback when the candidate fails readiness and its exit is confirmed. Pre-protocol foreground supervisors and vendor version changes require a manual restart. The client switch refuses a host with registered Python tunnel autostart. Background start and service registration are not part of the native client; prove the installed foreground lifecycle on each platform. Keep keys private and refuse ambiguous authority. |
+| **Client workflow completion** | `rust/shim/src/cli.rs` and [the cutover command table](../../rust/CUTOVER.md#what-is-left) | The sweeps finished native answers for `connect` (#1677), `invite` and `pair` (#1679), `export` and `import` (#1676), `board-audit` (#1699), `doctor` (#1704), `conductor-watch` (#1723), `expose` (#1636, #1725), `test-login` (#1727), `maintainer` (#1730), `console` (#1736) and `move`. The native move dispatcher owns help, argument refusals, execution and recovery. `tunnel` is retired (#2121): every form refuses with exit 2 and prints the manual cleanup. Real Console launch on macOS is unverified. |
+| **Tunnel lifecycle and update** | Retired (#2121) | The maintainer retired the tunnel on 24 November 2026. `cli/tunnel.rs` is a fixed refusal; `cli/update/tunnel_guard.rs` still refuses a move while a Python-registered tunnel service exists and warns about one on the native launcher. Nothing is left to port. |
 | **Move acceptance** | #1583 and its follow-ups in `restore_cli/move_native/`, `cli_move_contract` and the move harness row | The native client can move to installed Linux Docker targets, carry bearer settings with explicit Compose files, or keep the target’s settings. It can manage tailnet exposure and recover an interrupted move. Every `move` command line ends in native code; one the native parsers cannot take is refused with its cause named, before any record or host is read. Still to prove: the installed acceptance matrix below (move interruption and rollback on a supported disposable Docker deployment), and a real-process kill of the source client after its commit marker (`moved.json`) reaches the source and before its move record says committed, a window only the engine model tests cover. |
 | **Schema ownership and legacy upgrade route** | `rust/daemon/src/storage/{schema.sql,schema_meta.rs,schema_plan.json,schema.rs}`, `daemon/harness/gen_schema_sql.py`, `shim/src/cli/update/{engine,release}.rs` | The Rust daemon owns the base DDL in `schema.sql` and the ordered startup plan, version and embedding dimension in `schema_plan.json`. The existing schema check validates those inputs and the derived `schema_meta.rs`. Checkout update still needs to read the native schema version. Preserve startup transaction/order, newer-schema and dimension refusals. Run schema-generation/guard/startup tests and checkout-update cases. |
 | **Console output relocation** | The committed build lives in `frontend/dist/`. The Rust image, static replays, shipped-asset tests, producer census and CI read that directory. The Python image and wheel package the same files at the frozen daemon's existing path. | The frontend job verifies the rebuilt bytes. The disposable Rust image job verifies the served bytes, including fonts, licences and vendor files. The move uses the existing freeze exemption for the old build path. |
@@ -148,7 +149,7 @@ successful `version` probe cover different risks.
 |---|---|---|---|
 | Clean install with Python and pip absent from the executable search path | Real archive, installer, registration, first MCP session | Both supported archives; supported Docker host for a local bank | Both archives; compile/version alone is insufficient |
 | Upgrade from 0.23.x and from 0.24 Python; opt-in, native rerun (the rollback to the Python client is retired) | Old runtime remains readable; ownership, locale and long paths | Existing registrations, umask/group ownership, links | Existing registrations, user paths and scheduling |
-| Ordinary native use | Board registration/wake, connect, doctor, Console, tunnel, update | Same, with ordinary browser and user-service paths | Same; exercise browser and launchd paths natively |
+| Ordinary native use | Board registration/wake, connect, doctor, Console, update | Same, with ordinary browser and user-service paths | Same; exercise browser and launchd paths natively |
 | Bank recovery | Backup/restore and failure recovery on a supported disposable Docker host | Backup/restore, move interruption/rollback, old-bank upgrade route | Client-to-Docker operation; document actual host/target coverage |
 | Failure and retry | Corrupt/missing archive, cancellation, locked files, interrupted refresh | Same plus child cleanup and interrupted publication | Same plus native cancellation and launch failure |
 

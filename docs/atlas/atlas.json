@@ -1461,7 +1461,7 @@
    "d": [
     "Crate pseudolife-stdio, released as the pseudolife-mcp binary: the stdio shim and the CLI in one program, installed as a numbered runtime (runtime.json kind native) behind the same launcher as the Python runtimes",
     "Native commands include update with the full hand-off to the target release's updater and the client-step hand-off, backup and restore for Docker banks, connect, console, conductor-watch, doctor, the hook leaves and expose. Native move handles help, refusals, dry runs, the move and recovery.",
-    "Native tunnel supports explicit profile and key setup, verification, foreground run and stop, and refresh of a compatible supervisor. Python still provides guided setup, background start and service management.",
+    "tunnel is retired (cli/tunnel.rs): every form changes nothing, exits 2 and prints the manual cleanup of an earlier setup; doctor and update name a non-empty ~/.pseudolife-mcp/tunnel as a retired pointer, from its listing alone",
     "Refuses a lite-tier bank, serve and embedded (cli/retired.rs); starts a local daemon only from PSEUDOLIFE_MCP_SERVE_COMMAND",
     "The installers' only client, and a person's update moves a Python-client machine to it (with a recorded Python choice, run with PSEUDOLIFE_SHIM_ENGINE=native); updates that run without a person (scheduled and session-start) leave a Python-client machine as it is, and a tunnel autostart the Python client registered refuses the move, naming its removal. Install and update verify the platform archive before moving the client."
    ]

@@ -1,6 +1,6 @@
 //! Client-side reads: registration credentials, each client's configured
 //! wake path, Codex's hook copy, Git Bash, `pseudolife-mcp` on PATH and
-//! saved tunnels. File reads only; nothing here touches the network.
+//! where the retired tunnel command kept its files. File reads only; nothing here touches the network.
 use super::pyenv::{
     self, Env, Finding, Res, is_dir, is_file, join, json_loads, path_str, strip, toml_loads,
 };
@@ -748,7 +748,7 @@ open a new terminal",
     Ok(Value::Object(report))
 }
 
-/// Where saved tunnel profiles live (`tunnel_profiles.default_root`).
+/// Where the retired tunnel command kept its profiles (`tunnel::default_store`).
 pub(super) fn tunnel_root(env: &Env) -> Res<String> {
     Ok(join(&join(&pyenv::home(env)?, ".pseudolife-mcp"), "tunnel"))
 }
