@@ -586,6 +586,7 @@ impl Update {
         let postgres = engine::inspect(self, pg).map_err(|_| UpdateError::usage(CONNECTION_FIX))?;
         let (user, db, port) = connection_details(&running, &postgres)
             .ok_or_else(|| UpdateError::usage(connection_fix(&running)))?;
+        let secrets = DumpSecrets::of(&running, &postgres, &user, &db);
         self.disk_backup(directory, pg, daemon)?;
         let port = port.to_string();
         let db = database_arg(&db);
@@ -606,41 +607,7 @@ impl Update {
         }
         self.step("backing up the bank (pg_dump in the container + state volume tar)...");
         let remote = format!("/tmp/pl_backup-{stamp}.sql.gz");
-        let sql = format!(
-            "unset PGHOSTADDR PGSERVICE PGSERVICEFILE; pg_dump -h /var/run/postgresql -p \"$1\" -U \"$2\" -d \"$3\" -Z9 > {}",
-            seams::quote(&remote)
-        );
-        let (code, _) = self.command(
-            // Docker exec children run in the container, outside the host's
-            // process group/job. Their own deadline expires before the host
-            // CLI's 3600-second timeout, with a bounded forced-kill grace.
-            &[
-                "exec",
-                pg,
-                "timeout",
-                "--kill-after=5s",
-                "3500s",
-                "sh",
-                "-c",
-                &sql,
-                "sh",
-                &port,
-                &user,
-                &db,
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
-            None,
-            3600,
-            false,
-        );
-        if code != 0 {
-            self.docker_call(&["exec", pg, "rm", "-f", &remote]);
-            return Err(UpdateError::new(
-                "pg_dump failed or timed out inside the PostgreSQL container; ensure GNU timeout is installed and fix the backup error, or use --no-backup for a plain update; nothing was deployed",
-            ));
-        }
+        self.dump_bank(pg, &remote, &port, &user, &db, &secrets)?;
         let (code, _) = self.command(
             &[
                 "cp".into(),
@@ -980,6 +947,268 @@ mod stopped_backup_ownership_tests {
         fs::remove_dir_all(directory).unwrap();
     }
 }
+
+/// The in-container deadline of the dump. Docker exec children run in the
+/// container, outside the host's process group or job, so their own deadline
+/// expires before the host CLI's 3600-second one, with a bounded forced-kill
+/// grace.
+const DUMP_LIMIT_SECONDS: u64 = 3500;
+/// The host CLI's deadline for the whole `docker exec`.
+const DUMP_HOST_LIMIT_SECONDS: u64 = 3600;
+
+/// The values a failed dump's output must never show: the password in the
+/// daemon's connection string (raw and percent-decoded), the string itself,
+/// and `PGPASSWORD` / `POSTGRES_PASSWORD` from either container. The role and
+/// database names are kept readable even where a password is part of them,
+/// as the default install's `pseudolife` is of `pseudolife_memory`, since the
+/// failure is often about exactly those names.
+pub(super) struct DumpSecrets {
+    values: Vec<String>,
+    names: Vec<String>,
+}
+
+impl DumpSecrets {
+    pub(super) fn of(daemon: &Value, postgres: &Value, user: &str, database: &str) -> Self {
+        let mut values = Vec::new();
+        for container in [daemon, postgres] {
+            for item in container["Config"]["Env"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let Some((key, value)) = item.split_once('=') else {
+                    continue;
+                };
+                if key == "PSEUDOLIFE_MCP_DATABASE_URL" {
+                    values.push(value.to_owned());
+                    values.extend(crate::cli::test_login::userinfo_tokens(Some(value)));
+                    if let Some(password) =
+                        connection_fields(value).and_then(|fields| fields.get("password").cloned())
+                    {
+                        values.push(password);
+                    }
+                } else if matches!(key, "PGPASSWORD" | "POSTGRES_PASSWORD") {
+                    values.push(value.to_owned());
+                }
+            }
+        }
+        values.retain(|value| !value.is_empty());
+        values.sort_by_key(|value| std::cmp::Reverse(value.chars().count()));
+        values.dedup();
+        let mut names: Vec<String> = [user, database]
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
+        names.dedup();
+        Self { values, names }
+    }
+
+    /// `text` with every known secret, and anything shaped like a password
+    /// or a URL's credentials, replaced by `***`.
+    fn redact(&self, text: &str) -> String {
+        // Control characters never reach the message (`output_tail` flattens
+        // them), so they mark the protected names without colliding.
+        let in_name = |value: &str| self.names.iter().any(|name| name.contains(value));
+        let mut text = text.replace('\u{1}', " ");
+        // A secret that is not part of a name goes first, so protecting a
+        // name inside it cannot hide it.
+        for value in self.values.iter().filter(|value| !in_name(value)) {
+            text = text.replace(value.as_str(), "***");
+        }
+        for (index, name) in self.names.iter().enumerate() {
+            text = text.replace(name.as_str(), &format!("\u{1}{index}\u{1}"));
+        }
+        for value in self.values.iter().filter(|value| in_name(value)) {
+            text = text.replace(value.as_str(), "***");
+        }
+        let mut text = crate::cli::test_login::redacted(&text, None);
+        for (index, name) in self.names.iter().enumerate() {
+            text = text.replace(&format!("\u{1}{index}\u{1}"), name);
+        }
+        text
+    }
+}
+
+/// The last lines of a failed dump's output, redacted first so no cut can
+/// leave half a secret the patterns miss, then bounded in lines and
+/// characters.
+fn output_tail(output: &str, secrets: &DumpSecrets) -> String {
+    const LINES: usize = 5;
+    const CHARS: usize = 600;
+    let redacted = secrets.redact(output);
+    let lines: Vec<String> = redacted
+        .lines()
+        .map(|line| {
+            line.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(LINES)..].join(" / ");
+    let count = tail.chars().count();
+    if count > CHARS {
+        format!(
+            "...{}",
+            tail.chars().skip(count - CHARS).collect::<String>()
+        )
+    } else {
+        tail
+    }
+}
+
+/// What the update's own command runner answers, with exit status 1, when
+/// Docker could not be started, contained or read on this host.
+const HOST_RUNNER_FAILURES: [&str; 6] = [
+    "missing executable",
+    "cannot start the requested command",
+    "cannot contain the requested command",
+    "cannot release completed command helpers",
+    "cannot install command cancellation handlers",
+    "command failed",
+];
+
+/// Why the dump failed and what to do, from the exit status of
+/// `docker exec <pg> timeout ... sh -c <pg_dump>` and its output. GNU
+/// `timeout` exits 124 when the limit passed, 137 after its forced kill (also
+/// the status of a kill for lack of memory), 125 when it failed itself, and
+/// 126 or 127 when a program could not be run or found (Docker answers one of
+/// the two when `timeout` itself is missing, and also 126 when it could not
+/// start the exec at all; `sh` answers 127 when `pg_dump` is missing);
+/// otherwise the status is the dump's own. The host's command runner answers
+/// with its own fixed lines when Docker could not be run or waited for.
+/// `--no-backup` is not offered: engine changes and legacy imports refuse it.
+fn dump_failure(pg: &str, code: i32, output: &str, secrets: &DumpSecrets) -> String {
+    let logs = format!("check `docker logs {pg}` for the cause, then retry");
+    let output = output.trim();
+    let (cause, fix, show_output) = match (code, output) {
+        (1, "command timed out") => (
+            format!(
+                "docker exec of pg_dump did not return within the update's {DUMP_HOST_LIMIT_SECONDS}-second limit, although the dump inside the container is limited to {DUMP_LIMIT_SECONDS} seconds"
+            ),
+            format!("check that Docker and the {pg} container respond, then retry"),
+            false,
+        ),
+        (_, "command interrupted") => (
+            "the dump was interrupted by a signal to the update".to_owned(),
+            "retry when the update can run to the end".to_owned(),
+            false,
+        ),
+        (1, runner) if HOST_RUNNER_FAILURES.contains(&runner) => (
+            format!("docker could not be run or waited for on this host ({runner})"),
+            "check that the docker command works on this host, then retry".to_owned(),
+            false,
+        ),
+        (124, _) => (
+            format!(
+                "pg_dump did not finish within its {DUMP_LIMIT_SECONDS}-second limit inside the PostgreSQL container and was stopped"
+            ),
+            "find what slows the dump (a busy or slow disk, a very large bank, a lock held by another session), then retry".to_owned(),
+            true,
+        ),
+        (137, _) => (
+            format!(
+                "pg_dump was killed inside the PostgreSQL container (exit 137): it either ran past its {DUMP_LIMIT_SECONDS}-second limit and ignored the stop, or the container ran out of memory"
+            ),
+            "check the PostgreSQL container's memory limit and how long a dump takes, then retry".to_owned(),
+            true,
+        ),
+        (125, _) => (
+            "GNU timeout, which bounds the dump, failed inside the PostgreSQL container (exit 125)".to_owned(),
+            String::new(),
+            true,
+        ),
+        (126, _) => (
+            "Docker could not start the dump in the PostgreSQL container, or a program it needs (timeout, sh or pg_dump) is there but could not be run (exit 126)".to_owned(),
+            String::new(),
+            true,
+        ),
+        (127, _) => (
+            "a program the dump needs (GNU timeout, sh or pg_dump) was not found in the PostgreSQL container (exit 127)".to_owned(),
+            "run the bank on a PostgreSQL image that has pg_dump and GNU timeout (coreutils), then retry".to_owned(),
+            true,
+        ),
+        (code, _) => (
+            format!("the dump in the PostgreSQL container failed with exit status {code}"),
+            String::new(),
+            true,
+        ),
+    };
+    let tail = if show_output {
+        output_tail(output, secrets)
+    } else {
+        String::new()
+    };
+    let (shown, fix) = match (tail.is_empty(), fix.is_empty()) {
+        (true, true) => (String::new(), logs),
+        (true, false) => (String::new(), fix),
+        (false, true) => (
+            format!(". Its last output: {tail}"),
+            "fix what that output names, then retry".to_owned(),
+        ),
+        (false, false) => (format!(". Its last output: {tail}"), fix),
+    };
+    format!(
+        "the pre-update backup failed: {cause}{shown}. To continue, {fix}; nothing was deployed"
+    )
+}
+
+impl Update {
+    /// Dumps the bank to `remote` inside the PostgreSQL container. A failure
+    /// removes the partial file and says why, with the redacted end of what
+    /// the dump printed.
+    pub(super) fn dump_bank(
+        &self,
+        pg: &str,
+        remote: &str,
+        port: &str,
+        user: &str,
+        db: &str,
+        secrets: &DumpSecrets,
+    ) -> Result<()> {
+        let sql = format!(
+            "unset PGHOSTADDR PGSERVICE PGSERVICEFILE; pg_dump -h /var/run/postgresql -p \"$1\" -U \"$2\" -d \"$3\" -Z9 > {}",
+            seams::quote(remote)
+        );
+        let limit = format!("{DUMP_LIMIT_SECONDS}s");
+        let (code, output) = self.command(
+            &[
+                "exec",
+                pg,
+                "timeout",
+                "--kill-after=5s",
+                &limit,
+                "sh",
+                "-c",
+                &sql,
+                "sh",
+                port,
+                user,
+                db,
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+            None,
+            DUMP_HOST_LIMIT_SECONDS,
+            false,
+        );
+        if code != 0 {
+            self.docker_call(&["exec", pg, "rm", "-f", remote]);
+            return Err(UpdateError::new(dump_failure(pg, code, &output, secrets)));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "backup_dump_tests.rs"]
+mod dump_tests;
 
 #[cfg(test)]
 mod connection_tests {
