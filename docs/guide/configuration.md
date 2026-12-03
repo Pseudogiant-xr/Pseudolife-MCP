@@ -3922,7 +3922,9 @@ MCP call that cannot read the token fails as `credential_unavailable`, and
 its message names the folder and the one fix when a folder above the file
 is the cause. Its `operation_outcome` is `not_dispatched` when the call was
 never sent and `unknown` when it may have reached the daemon, so check that
-call's result before retrying it. It never prints the token. The reasons,
+call's result before retrying it. It never prints the token.
+`pseudolife-mcp doctor` gives the same fix when it cannot use the token
+file that the shell or a client registration names. The reasons,
 and the fix for each:
 
 | Reason | Fix |
