@@ -1020,6 +1020,7 @@ jobs:
           tests/test_regression_gate_inputs.py
           tests/test_regression_gate_defaults.py
           tests/test_ops_update_wrappers.py
+          tests/test_ops_install_backup_task.py
           tests/test_register_claude_desktop.py
           tests/test_installer_native_client.py
           tests/test_installer_native_goldens.py
