@@ -1217,6 +1217,19 @@ class NativeBoardMirror:
         """With the hold started: admit once a check shows it as the holder;
         go back to waiting when another holder took the lease first."""
         ended = self._hold.poll()
+        if ended == 75:
+            # Another process here owned the lease lock for the hold's whole
+            # --timeout. A sibling slot's hold admits the run on its own slot,
+            # as does a board that does not answer; any other holder took the
+            # lease between the check and this hold, so wait for it as the
+            # first check would have.
+            board = self._check()
+            blocker = None if board is None else self._waits_behind(board)
+            if blocker is not None:
+                self._blocker = blocker
+                self._send_back()
+                time.sleep(poll)
+                return False
         if ended is not None:
             self._admitted = True  # it ended early; release() says how
             return True
