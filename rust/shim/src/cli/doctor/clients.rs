@@ -976,7 +976,7 @@ mod native_tests {
     }
 
     #[test]
-    fn git_bash_is_needed_only_by_an_enabled_claude_code_plugin() {
+    fn git_bash_is_needed_only_by_an_installed_claude_code_plugin() {
         // #1865: no client configured, or Codex alone, needs no Git Bash.
         let home = test_home::Home::new("none");
         assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
