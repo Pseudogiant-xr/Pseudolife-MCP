@@ -205,10 +205,13 @@ pub(super) fn connection(dsn: &str) -> Result<super::private::Connection, String
 }
 
 /// Stream `pg_dump --no-owner --no-acl` through gzip into `<ts>.sql.gz`.
-pub(super) fn write(dsn: &str, pg_dump: &Path, bdir: &Path, ts: &str) -> Result<PathBuf, String> {
+/// An `Err` is the reason; a [`super::private::NameTaken`] cause means a
+/// file of the final name already exists and nothing was published.
+pub(super) fn write(dsn: &str, pg_dump: &Path, bdir: &Path, ts: &str) -> io::Result<PathBuf> {
     let target = super::args::join(bdir, &format!("{}{ts}.sql.gz", super::DUMP_PREFIX));
     let partial = super::private::partial_path(&target);
-    let connection = connection(dsn).map_err(|reason| format!("{reason} No backup was written"))?;
+    let connection = connection(dsn)
+        .map_err(|reason| io::Error::other(format!("{reason} No backup was written")))?;
     let mut command = Command::new(pg_dump);
     command.args(["--no-owner", "--no-acl"]);
     if let Some(dbname) = &connection.dbname {
@@ -222,8 +225,7 @@ pub(super) fn write(dsn: &str, pg_dump: &Path, bdir: &Path, ts: &str) -> Result<
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .spawn()?;
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let reader = std::thread::spawn(move || {
@@ -243,22 +245,28 @@ pub(super) fn write(dsn: &str, pg_dump: &Path, bdir: &Path, ts: &str) -> Result<
         let _ = child.kill();
         let _ = child.wait();
         let _ = fs::remove_file(&partial);
-        return Err(error.to_string());
+        return Err(error);
     }
     let stderr = reader.join().unwrap_or_default();
     let status = match child.wait() {
         Ok(status) => status,
         Err(error) => {
             let _ = fs::remove_file(&partial);
-            return Err(error.to_string());
+            return Err(error);
         }
     };
     if !status.success() {
         let _ = fs::remove_file(&partial);
         let text = String::from_utf8_lossy(&stderr);
-        return Err(format!("pg_dump failed: {}", python_strip(&text)));
+        return Err(io::Error::other(format!(
+            "pg_dump failed: {}",
+            python_strip(&text)
+        )));
     }
-    fs::rename(&partial, &target).map_err(|error| error.to_string())?;
+    if let Err(error) = super::private::publish(&partial, &target) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
     Ok(target)
 }
 
