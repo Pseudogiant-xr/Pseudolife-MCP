@@ -1,8 +1,8 @@
 """The suite's fixtures load, and refuse the same production banks, without
 the frozen package.
 
-tests/conftest.py, tests/pg_fixtures.py, tests/pg_defaults.py and
-tests/fake_embedder.py use the package-free guard in rust/harness_support,
+tests/conftest.py, tests/pg_fixtures.py and tests/pg_defaults.py use the
+package-free guard in rust/harness_support,
 so pytest can collect the suite once ``pseudolife_memory/`` is deleted. The
 guard is what keeps the suite off the live bank, so each check below runs in a
 fresh interpreter twice: once as the tree stands and once with the package
@@ -243,16 +243,22 @@ def test_an_implicit_daemon_dsn_stops_the_run_and_refuses_every_reset(state):
 def test_the_record_conftest_writes_is_the_one_the_frozen_package_reads():
     """Migration bridge only: DELETE this test when the package is retired.
     conftest writes the record through the package-free guard; the package's
-    own resets (its tests' MemoryService) must read the same variable, and
-    pg_fixtures' dream wait must use the thread name the package gives."""
+    own resets (its tests' MemoryService) must read the same variable. The
+    package's schema module imports no third-party module, so this runs in
+    the tooling-only lanes, the guards job's Rust-only step included."""
     from pseudolife_memory.storage import schema
     from rust.harness_support import database_guard as guard
 
     for name in ("DEFAULT_PRODUCTION_DATABASE", "PRODUCTION_DATABASES",
                  "PRODUCTION_DATABASE_ENV", "UNRESOLVED_PRODUCTION_DATABASE"):
         assert getattr(guard, name) == getattr(schema, name), name
-    # pg_fixtures waits for the package's dream threads by this name, also
-    # when the package's dream module is not loaded.
+
+
+def test_pg_fixtures_waits_for_the_dream_thread_the_package_names():
+    """Migration bridge only: DELETE this test when the package is retired.
+    pg_fixtures waits for the package's dream threads by this name, also
+    when the package's dream module is not loaded. service_dream imports
+    torch, so this runs in the test job's package-bound step."""
     from pseudolife_memory import service_dream
     from tests import pg_fixtures
 

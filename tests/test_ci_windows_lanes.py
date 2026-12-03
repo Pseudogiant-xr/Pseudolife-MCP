@@ -12,7 +12,10 @@ A test runs in at most one of the two. A file is listed whole in one lane,
 or split: one lane names some of its tests and the other runs the file with
 exactly those tests deselected (a lane may also name a few tests of a file
 no Windows lane otherwise runs). ``--deselect`` matches node id prefixes, so a
-split must never name a test whose name begins another's.
+split must never name a test whose name begins another's. A test listed in
+rust/ci/package-bound-tests.txt is the exception: a Windows lane deselects it
+because it needs the frozen package, and the Linux test job's package-bound
+step runs it until the package is deleted.
 """
 from __future__ import annotations
 
@@ -23,6 +26,8 @@ import warnings
 from pathlib import Path
 
 import yaml
+
+from rust.ci import package_bound
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -79,8 +84,23 @@ def selection(argv):
     return files, named, deselected
 
 
+# Node ids a lane leaves out for the package-bound step, not for a split.
+PACKAGE_BOUND = {entry for entry in package_bound.entries() if "::" in entry}
+
+
+def without_package_bound(lane):
+    files, named, deselected = lane
+    kept = {}
+    for path, tests in deselected.items():
+        rest = {test for test in tests if f"{path}::{test}" not in PACKAGE_BOUND}
+        if rest:
+            kept[path] = rest
+    return files, named, kept
+
+
 def lanes():
-    return selection(lane_argv(REQUIRED)), selection(lane_argv(NIGHTLY))
+    return (without_package_bound(selection(lane_argv(REQUIRED))),
+            without_package_bound(selection(lane_argv(NIGHTLY))))
 
 
 def top_level_tests(path):

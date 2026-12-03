@@ -665,8 +665,8 @@ def _import_conftest_in_child(**env_changes) -> dict:
 
 def test_conftest_removes_the_daemon_dsn_and_keeps_its_bank_name():
     """With PSEUDOLIFE_MCP_DATABASE_URL exported, every MemoryService a
-    fixture builds without a database_url binds to that bank, and
-    ``pristine_service.save()`` then snapshots a just-cleared cortex over it
+    fixture builds without a database_url binds to that bank, and a
+    fixture's ``save()`` then snapshots a just-cleared cortex over it
     (replace_facts([]) -> DELETE FROM facts)."""
     got = _import_conftest_in_child(PSEUDOLIFE_MCP_DATABASE_URL=(
         "postgresql://u:secret@127.0.0.1:5433/Live_Bank_Name"))

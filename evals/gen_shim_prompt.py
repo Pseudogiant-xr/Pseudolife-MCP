@@ -3,18 +3,22 @@
     PYTHONPATH=. python evals/gen_shim_prompt.py
 
 ``evals/claude_shim.py --system-prompt-file`` REPLACES the shipped
-``dream._SYSTEM_PROMPT`` prefix with the file's body, keeping only the
+``SYSTEM_PROMPT`` prefix with the file's body, keeping only the
 harness's appended vocab/known-facts hints. On an install whose primary
 extractor is the CLI shim — the default since the 2026-07-11 sidecar
 cutover, and what ``ops/.env`` selects with
 ``PSEUDOLIFE_DREAM_BASE_URL=...:8082/v1`` — that means an instruction added
-to ``_SYSTEM_PROMPT`` never reaches the model. The assistant-facts blocks
+to ``SYSTEM_PROMPT`` never reaches the model. The assistant-facts blocks
 shipped on 2026-09-05 landed in exactly that blind spot.
 
 ``sonnet_extractor_v4.md`` closes it: the v2 body verbatim, plus the SAME
-three blocks the shipped prompt carries, imported from ``dream.py`` rather
-than retyped. One source of truth for the assistant-facts text, so the
-shim path and the daemon path cannot drift in what they ask for.
+three blocks the shipped prompt carries, read from the daemon's own prompt
+(``rust/daemon/src/dream/prompts.rs``, through ``shipped_prompt.py``)
+rather than retyped. One source of truth for the assistant-facts text, so
+the shim path and the daemon path cannot drift in what they ask for. Until
+3 December 2026 the blocks came from the frozen Python package's
+``dream.py``, which carried the same text; the generated files' headers
+still say so, because rewording them would change files that ship.
 
 **Why v4 and not v3.** ``evals/prompts/sonnet_extractor_v3.md`` is already
 taken by an unrelated 2026-08-02 lineage (coverage mandates from the
@@ -26,7 +30,7 @@ stacks on v2, which is the file the deployed config actually names.
 
 ``tests/test_shim_prompt.py`` pins the composition, regenerates the file,
 and extends the example-token dataset grep to cover it; edit the blocks in
-``dream.py`` (or the v2 body) and re-run rather than hand-editing the
+``prompts.rs`` (or the v2 body) and re-run rather than hand-editing the
 ``.md``.
 
 ``sonnet_extractor_v5.md`` (2026-09-07) is v4 with the v2 body's two
@@ -36,12 +40,14 @@ benchmark answer. The v2 body itself is untouched (it is the pre arm of
 two committed gates); v5 is derived from it by ``V5_RECUTS`` below and
 written by the same ``write()``.
 """
+import sys
 from pathlib import Path
 
-from pseudolife_memory.memory.dream import (
-    _ASSISTANT_FACTS_INSTRUCTION,
-    _ASSISTANT_PROVENANCE_EXAMPLE,
-    _ASSISTANT_SPEAKER_RULE,
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shipped_prompt import (  # noqa: E402  (evals/ is not a package)
+    ASSISTANT_FACTS_INSTRUCTION,
+    ASSISTANT_PROVENANCE_EXAMPLE,
+    ASSISTANT_SPEAKER_RULE,
 )
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
@@ -53,10 +59,11 @@ OUT_NAME = "sonnet_extractor_v4.md"
 # of it (claude_shim.main: raw.split("\n---\n", 1)[-1].strip()).
 SEPARATOR = "\n---\n"
 
-# Imported, never retyped — these are the shipped blocks. The whole point of
-# the file is that the shim asks for the same thing the daemon's prompt does.
-TAIL = (_ASSISTANT_FACTS_INSTRUCTION + _ASSISTANT_SPEAKER_RULE
-        + _ASSISTANT_PROVENANCE_EXAMPLE)
+# Read from the daemon's prompt, never retyped — these are the shipped
+# blocks. The whole point of the file is that the shim asks for the same
+# thing the daemon's prompt does.
+TAIL = (ASSISTANT_FACTS_INSTRUCTION + ASSISTANT_SPEAKER_RULE
+        + ASSISTANT_PROVENANCE_EXAMPLE)
 
 # Proper nouns the v2 BODY's worked examples carry, written before the
 # invented-token rule existed (`gen_assistant_facts_prompts.EXAMPLE_TOKENS`

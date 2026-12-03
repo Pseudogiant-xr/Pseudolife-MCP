@@ -38,8 +38,8 @@ the lock file is unchanged.
 
 A queued run must not outlive a change to the code it already holds. By the
 time it waits, it has imported conftest.py and what that imports at load:
-this module, the test helpers, and some package code (tests/fake_embedder.py
-brings in pseudolife_memory/utils/config.py). pytest imports everything else
+this module and the test helpers (until 2 December 2026 also some package
+code, through the suite's fake embedder). pytest imports everything else
 at collection, after the lock. On 2026-09-25 a run queued from 14:59 to
 17:46, its session merged master at ~15:50 (new CoordinationConfig
 defaults), and the run tested the old defaults against the new test files:

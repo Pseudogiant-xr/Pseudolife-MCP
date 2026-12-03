@@ -1,20 +1,10 @@
-"""Shared fixtures for the MCP test suite.
-
-A single ``MemoryService`` instance per session is too coarse: tests
-that mutate memory state would pollute each other. A fresh
-``tmp_path`` per test is too fine: loading the embedder takes ~1.5s
-on CPU. The compromise is a module-scoped service in
-:func:`pristine_service` that ``clear()``-s the bank between tests —
-the embedder and torch graphs stay warm, but the bank is empty for
-each test.
-"""
+"""Shared fixtures and session hooks for the test suite."""
 
 from __future__ import annotations
 
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 # Silence torch.dynamo before any import. Mirrors the production server.
 os.environ.setdefault("TORCHDYNAMO_DISABLE", "1")
@@ -129,8 +119,8 @@ scrub_extractor_endpoint_env(os.environ)
 
 # The production daemon's DSN never reaches the suite. MemoryService falls
 # back to PSEUDOLIFE_MCP_DATABASE_URL when no database_url is passed, so an
-# exported value binds every file-mode fixture to that bank — and
-# pristine_service.save() then snapshots a just-cleared cortex over it
+# exported value binds every file-mode fixture to that bank — and a
+# fixture's save() then snapshots a just-cleared cortex over it
 # (replace_facts([]) -> DELETE FROM facts), a path no reset-site guard sees
 # (2026-09-23 review). Tests that need a PG-bound service set the variable
 # themselves (monkeypatch in pg_service, a child env in the daemon fixtures);
@@ -238,11 +228,6 @@ with warnings.catch_warnings():
 
 import pytest
 
-from tests.fake_embedder import FakeSentenceTransformer, is_known
-
-if TYPE_CHECKING:
-    from pseudolife_memory.service import MemoryService
-
 _SUITE_LOCK = pytest.StashKey[suite_lock.HeldLock]()
 
 # Fixture HTTP servers (stub extractors, fake daemons, shim upstreams) run
@@ -260,55 +245,6 @@ import socketserver  # noqa: E402
 # Fail at import, not as a hung shutdown(), if the stdlib signature changes.
 assert socketserver.BaseServer.serve_forever.__defaults__ == (0.5,)
 socketserver.BaseServer.serve_forever.__defaults__ = (0.05,)
-
-# Which embedder a test gets. By default every test that is not marked
-# ``real_model`` runs on tests/fake_embedder.py's deterministic hashing model;
-# PSEUDOLIFE_TEST_EMBEDDER=real restores the real weights for the whole run.
-EMBEDDER_ENV = "PSEUDOLIFE_TEST_EMBEDDER"
-_real_model_test = False
-
-
-def embedder_mode(environ) -> str:
-    """"fake" (the default) or "real". Anything else is refused: a typo in
-    CI's all-real lane must not quietly run it on the fake and still pass."""
-    value = environ.get(EMBEDDER_ENV)
-    if value is None:
-        return "fake"
-    if value not in ("fake", "real"):
-        raise pytest.UsageError(
-            f"{EMBEDDER_ENV} must be 'fake' or 'real' (or unset), got {value!r}")
-    return value
-
-
-def _use_fake_embedder(args: tuple, kwargs: dict) -> bool:
-    if embedder_mode(os.environ) == "real" or _real_model_test:
-        return False
-    if kwargs.get("backend", "torch") != "torch":
-        return False
-    return is_known(args[0] if args else kwargs.get("model_name_or_path"))
-
-
-def _refuse_fake_in_real_model_test() -> None:
-    # A module-scoped service built by an earlier unmarked test would hand a
-    # real_model test the fake; fail rather than pass on the wrong model.
-    if _real_model_test:
-        raise RuntimeError(
-            "a real_model test is embedding through the fake model built by "
-            "an earlier unmarked test in this module; mark the module "
-            "(pytestmark = pytest.mark.real_model) so the shared service "
-            "loads the real weights")
-
-
-FakeSentenceTransformer.guard = staticmethod(_refuse_fake_in_real_model_test)
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Record whether the test about to set up needs the real weights —
-    before its fixtures run, so module-scoped services see it too."""
-    global _real_model_test
-    _real_model_test = item.get_closest_marker("real_model") is not None
-
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Required CI database coverage must fail before collection can skip it."""
@@ -336,30 +272,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Load each distinct embedding model once per session, not per module.
-
-    ``warm_service`` is module-scoped, and every ``MemoryService`` builds its
-    own ``EmbeddingPipeline`` -> its own ``SentenceTransformer``. Under the
-    schema-v25 default (Qwen3-Embedding-0.6B, 2.52 GB resident apiece) the
-    full suite peaked at ~49.5 GB private commit and killed a run on a 64 GB
-    host (2026-07-29) — dropped services sit in reference cycles, and even
-    collected ones don't return their arenas to the OS.
-
-    Memoize the model LOAD only, never the ``EmbeddingPipeline``: each
-    pipeline keeps its own encode LRU and dim state, so nothing crosses a
-    test boundary. The weights are read-only at inference — with one
-    exception: ``EmbeddingPipeline.__init__`` caps ``model.max_seq_length``
-    in place, reading the *current* value as the floor, so two configs with
-    different caps on one shared model would ratchet it down permanently.
-    The memoization key is the full construction signature, so a different
-    cap (or model, device, backend...) loads its own instance. Pinned by
-    ``tests/test_shared_embedding_weights.py``.
-
-    Measured effect on the full suite (1792 tests, 2026-07-29): peak
-    49.5 GB -> 5.39 GB, runtime 13:23 -> 6:44, with four distinct loads —
-    Qwen3, MiniLM torch, MiniLM ONNX, plus the guard test's
-    deliberately-capped ~90 MB MiniLM.
-    """
+    """Refuse a run that could reach a production bank, then take the suite
+    lock for a full run."""
     # Before anything else: refuse to run when the exported daemon DSN hid
     # its database (scrub_live_bank_dsn above). Every PG reset would refuse
     # anyway; one message here beats a thousand errors.
@@ -405,9 +319,8 @@ def pytest_configure(config: pytest.Config) -> None:
     if refusal:
         raise pytest.UsageError(refusal)
 
-    # A full run queues for the suite lock first, while it holds ~50 MB:
-    # the embedding import below commits ~1.3 GB (measured 2026-09-23).
-    # What it read from the checkout by now (this file, its imports, and
+    # A full run queues for the suite lock first, while it holds ~50 MB
+    # (measured 2026-09-23). What it read from the checkout by now (this file, its imports, and
     # ops/.env and the test login file for the bench URL above) is
     # fingerprinted and re-checked on
     # every poll: a run whose copies changed while it queued stops instead
@@ -459,89 +372,6 @@ def pytest_configure(config: pytest.Config) -> None:
         config.stash[_SUITE_LOCK] = held
     refuse_live_bank()  # pytest_unconfigure releases the lock on a refusal
 
-    embedder_mode(os.environ)  # a bad PSEUDOLIFE_TEST_EMBEDDER fails here
-    # The memoized load below wraps the frozen package's embedding pipeline,
-    # which only the package's own tests build. Without the package there is
-    # nothing to wrap: no module to find, or only a namespace package (no
-    # __init__.py, so no origin) that a deleted package's ignored
-    # __pycache__ folders leave in an existing checkout. A package that is
-    # present but fails to import still fails here.
-    from importlib.util import find_spec
-
-    package = find_spec("pseudolife_memory")
-    if package is None or package.origin is None:
-        return
-    from pseudolife_memory.memory import embedding as embedding_module
-    from pseudolife_memory.utils.config import EmbeddingConfig
-
-    real_load = embedding_module.SentenceTransformer
-    loaded: dict[tuple, object] = {}
-    # __init__ mutates max_seq_length post-construction (the ratchet above),
-    # but it is not a constructor argument — fold the *config* cap into the
-    # key via a contextvar-free side channel: EmbeddingPipeline sets the cap
-    # to min(model default, config.max_seq_length), so keying on the config
-    # value that will be applied keeps differently-capped pipelines apart.
-    default_cap = EmbeddingConfig.max_seq_length
-
-    def _shared_load(*args, **kwargs):  # noqa: ANN002, ANN003 — passthrough
-        cap = _shared_load.next_cap if _shared_load.next_cap is not None \
-            else default_cap
-        fake = _use_fake_embedder(args, kwargs)
-        key = (
-            args,
-            tuple(sorted((k, repr(v)) for k, v in kwargs.items())),
-            cap,
-            fake,
-        )
-        if key not in loaded:
-            loaded[key] = (FakeSentenceTransformer(*args, **kwargs) if fake
-                           else real_load(*args, **kwargs))
-        return loaded[key]
-
-    _shared_load.next_cap = None
-
-    real_pipeline_init = embedding_module.EmbeddingPipeline.__init__
-
-    def _capturing_init(self, config):  # noqa: ANN001 — mirrors the real sig
-        _shared_load.next_cap = getattr(
-            config, "max_seq_length", default_cap,
-        )
-        try:
-            real_pipeline_init(self, config)
-        finally:
-            _shared_load.next_cap = None
-
-    embedding_module.SentenceTransformer = _shared_load
-    embedding_module.EmbeddingPipeline.__init__ = _capturing_init
-
-    # The guard sits on the pipeline as well as the fake: the pipeline's LRU
-    # answers repeated texts without calling the model at all.
-    real_encode = embedding_module.EmbeddingPipeline.encode
-
-    def _guarded_encode(self, texts, normalize=True):  # noqa: ANN001
-        if getattr(self.model, "is_fake", False):
-            _refuse_fake_in_real_model_test()
-        return real_encode(self, texts, normalize)
-
-    embedding_module.EmbeddingPipeline.encode = _guarded_encode
-
-
-def _match_embedder_to_test(svc: MemoryService) -> None:
-    """Rebuild ``svc``'s pipeline when the running test wants the other kind
-    of embedder (fake vs real weights) than the one it holds."""
-    from pseudolife_memory.memory.embedding import EmbeddingPipeline
-
-    config = svc.config.embedding
-    model = getattr(svc._embedder, "model", None)  # noqa: SLF001
-    # The backend in use, not the configured one: an "onnx" config that fell
-    # back to torch holds a fake or real torch model like any other; a real
-    # ONNX model is never faked, so rebuilding it would change nothing.
-    if model is None or getattr(svc._embedder, "backend", "torch") != "torch":  # noqa: SLF001
-        return
-    if getattr(model, "is_fake", False) != _use_fake_embedder(
-            (config.model_name,), {}):
-        svc._embedder = EmbeddingPipeline(config)  # noqa: SLF001
-
 
 _SESSION_EXIT = pytest.StashKey[int]()
 
@@ -559,53 +389,3 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         exitstatus = config.stash.get(_SESSION_EXIT, None)
         suite_lock.release(held, record=exitstatus in (pytest.ExitCode.OK,
                                                        pytest.ExitCode.TESTS_FAILED))
-
-
-@pytest.fixture(scope="module")
-def warm_service(tmp_path_factory: pytest.TempPathFactory) -> MemoryService:
-    """One service per test module — embedder stays warm, data dir
-    survives for the module. Tests that need a pristine bank should use
-    :func:`pristine_service` (function-scoped) instead.
-    """
-    from pseudolife_memory.service import MemoryService
-    data_dir = tmp_path_factory.mktemp("warm-service")
-    return MemoryService(data_dir=data_dir)
-
-
-@pytest.fixture
-def pristine_service(warm_service: MemoryService) -> MemoryService:
-    """Function-scoped wrapper that clears the warm service's banks.
-
-    Re-uses the loaded embedder + torch graphs but guarantees each test
-    starts with an empty bank: the CMS bands (and their episode log), the
-    reference bank, and the cortex.
-
-    NOT cleared, deliberately: the world cortex and the lesson store have no
-    equivalent reset — ``WorldCortexStore``/``LessonStore`` expose only
-    per-entity ``forget()`` — and no test in the tree reads world or lesson
-    state it did not itself write (surveyed 2026-08-28 across all thirteen
-    fixture-consuming files). Also not reset: ``svc.config``, which outlives
-    the bank clear, so a test that flips a config knob must restore it.
-
-    The embedder follows the test: the bank is emptied here, so a
-    ``real_model`` test in a module of fake-embedder tests (or the reverse)
-    gets a pipeline of its own kind without leaving vectors of the other
-    kind in the bank. (The uncleared world and lesson stores can keep them;
-    per the survey above, no test reads state there it did not write.)
-    Model loads are memoized, so the swap costs no reload.
-    """
-    warm_service._ensure_init()  # noqa: SLF001 — fixture wiring.
-    _match_embedder_to_test(warm_service)
-    assert warm_service._cms is not None
-    warm_service._cms.clear()
-    # Slot-keyed facts survive a CMS clear — without this, cortex writes leak
-    # between tests sharing the module-scoped service, and files compensated
-    # by hand-rolling ``cortex_forget`` cleanup in finally blocks.
-    if warm_service._cortex is not None:
-        warm_service._cortex.clear()
-    if warm_service._reference is not None:
-        try:
-            warm_service._reference.clear()
-        except Exception:  # noqa: BLE001 — best-effort reset between tests.
-            pass
-    return warm_service

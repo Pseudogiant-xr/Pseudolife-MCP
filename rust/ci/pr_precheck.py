@@ -123,7 +123,7 @@ def judges_for(path: str, graph: dict[str, set[str]], owners: dict[str, tuple[st
         return ()
     if path.startswith(("rust/shared/", "evals/rust_port/", "evals/rust_baseline/", "rust/ci/")):
         return JUDGES
-    if path in ("tests/test_cli_dispatch.py", "tests/conftest.py", "tests/pg_defaults.py", "tests/fake_embedder.py"):
+    if path in ("tests/test_cli_dispatch.py", "tests/conftest.py", "tests/pg_defaults.py"):
         return JUDGES
     if path.startswith("tests/test_shim") or path.startswith("tests/test_wait_mail"):
         return ("phase1-judges", "wait-mail-tests")

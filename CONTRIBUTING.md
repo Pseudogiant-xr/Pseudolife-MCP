@@ -16,18 +16,23 @@ found there in the Rust code under `rust/` instead.
 
 ## Dev setup
 
-Python 3.10+ and a Postgres with pgvector (the bundled compose stack provides
-one). The daemon and tests are CPU-only by contract — no CUDA needed. Work
+Python 3.11 (what CI uses; the test tooling's numpy pin needs 3.11 or newer)
+and a Postgres with pgvector (the bundled compose stack provides one). The daemon and tests are CPU-only by contract — no CUDA needed. Work
 under `rust/` needs the toolchain in `rust/rust-toolchain.toml`; see
 [rust/DEV.md](rust/DEV.md).
 
 ```bash
 python -m venv .venv
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
-# CPU torch first so pip never pulls the multi-GB CUDA build:
-pip install --index-url https://download.pytorch.org/whl/cpu torch
-pip install -e .[dev]
+pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 ```
+
+That is the test tooling CI installs. The few tests listed in
+`rust/ci/package-bound-tests.txt` still import the frozen Python package or
+torch; to run them too, add CPU torch first (so pip never pulls the
+multi-GB CUDA build) and the package:
+`pip install --index-url https://download.pytorch.org/whl/cpu torch` then
+`pip install -e .[dev]`.
 
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
 (`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
@@ -98,39 +103,16 @@ concurrent runs never terminate each other — and no live bank is ever touched.
 
 ## Running the tests
 
-The documented invocation is offline + deterministic — both embedders must
-already be in the HuggingFace cache:
+The documented invocation:
 
 ```bash
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q -n 2 --dist loadfile
+python -m pytest -q -n 2 --dist loadfile
 ```
 
-Two models are load-bearing, and a missing one is a hard failure under those
-env vars: `Qwen/Qwen3-Embedding-0.6B` (the default since schema v25) and
-`all-MiniLM-L6-v2` (still pinned by the tests that guard the symmetric/ONNX
-paths). A first run *without* the offline vars downloads both — budget about
-1.2 GB.
-
-CI and a local run differ on the embedder: CI's `test` lane runs every
-test on the real weights (`PSEUDOLIFE_TEST_EMBEDDER=real`), while a local
-run, the batch gate's included, uses the default below; CI's one run of the
-default mode is `tests/test_fake_embedder.py` in the `guards` job.
-
-Most tests do not depend on what the embedding model thinks is similar, so
-by default they embed through `tests/fake_embedder.py`: a deterministic,
-weight-free stand-in (hashed words and character trigrams, 1024-d like the
-real model) that keeps identical text identical and unrelated text apart.
-Real CPU forward passes were the suite's largest single cost. A test whose
-assertions depend on the real model's geometry (paraphrase similarity,
-dense ranking, cosine thresholds between differently worded texts,
-published retrieval floors, the model path itself) carries
-`@pytest.mark.real_model` and gets the real weights. Mark a new test the
-same way when it needs them; `tests/conftest.py` fails a `real_model` test
-that ends up embedding through a fake built by an earlier test in its
-module. `PSEUDOLIFE_TEST_EMBEDDER=real` gives every test the real weights;
-use it locally for changes to retrieval, ranking or embedding, since the
-default run exercises those only in the marked tests (CI's `test` lane
-always runs them on the real weights).
+The suite loads no embedding model. Without the frozen package installed,
+leave out the tests in `rust/ci/package-bound-tests.txt` the way CI's
+`test` lane does: add the arguments `python rust/ci/package_bound.py
+leave-out` prints. CI runs those tests in a step of their own.
 
 Ordinary code changes run touched and dependent test files locally; they
 do not require a local full suite. Select dependent tests through reverse
@@ -198,9 +180,9 @@ permanent since 2026-10-19.
 
 CI's full-suite lane runs this exact invocation
 (`-n 2 --dist loadfile` shards whole files across two workers so
-module-scoped fixtures keep their semantics): the `test` lane with
-`PSEUDOLIFE_TEST_EMBEDDER=real`, so every test also runs on the real
-weights. A new test file adds its line to `tests/suite_classes.txt`. Two more
+module-scoped fixtures keep their semantics): the `test` lane, on the test
+tooling alone, with the package-bound tests in a step of their own. A new
+test file adds its line to `tests/suite_classes.txt`. Two more
 lanes run narrower fixed file lists: `test-lite-windows` for the product
 paths that differ on Windows, and `test-lite-macos` for the plugin hooks
 and installers under macOS's bash 3.2 and BSD tools. The process-spawning

@@ -1,0 +1,19 @@
+# The test tooling CI's Python lanes install instead of the frozen package
+# (`pip install -e .` and CPU torch until December 2026). Exact pins for the
+# tools the suite imports, at the versions those lanes resolved on batch
+# #2117 (CI run 46849645584), so this change moved none of them; their own
+# dependencies resolve as before. tests/conftest.py imports mcp's stdio
+# client at load (tests/test_mcp_stdio_errlog.py); psutil serves the harness
+# and suite-cost tests.
+# Windows and macOS lanes add requirements-postgres.txt for their embedded
+# PostgreSQL; the Linux test lane adds requirements-evals.txt. The few tests
+# that still need the package are listed in package-bound-tests.txt.
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-xdist==3.8.0
+websockets==16.1.1
+PyYAML==6.0.4
+psycopg[binary]==3.3.9
+httpx==0.29.0
+psutil==7.2.2
+mcp==2.2.0

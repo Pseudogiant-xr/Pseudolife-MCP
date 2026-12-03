@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "8aede56c27fd69d8",
+  "fingerprint": "b9194fbc9f9f7fdf",
+  "reason": "Installs rust/ci/requirements-tests.txt and requirements-postgres.txt instead of the editable package with the dev and lite extras (1.13 min in batch #2117 job 143350875469), and deselects one test that needs torch (test_suite_lock's GPU check, now run by the Linux test job's package-bound step). Setup gets cheaper. No step is added."
+}

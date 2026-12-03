@@ -5,18 +5,20 @@
 Since the provenance variant SHIPPED (2026-09-05), the two files are on
 opposite sides of the shipped prompt and neither retypes anything:
 
-* ``assistant_facts_provenance.txt`` **is** ``dream._SYSTEM_PROMPT``,
+* ``assistant_facts_provenance.txt`` **is** the daemon's ``SYSTEM_PROMPT``
+  (``rust/daemon/src/dream/prompts.rs``, read through ``shipped_prompt.py``),
   byte for byte. It is the measured artifact and the live prompt at once,
-  so they cannot drift.
+  so they cannot drift. Until 3 December 2026 it was read from the frozen
+  Python package's ``dream._SYSTEM_PROMPT``, which carried the same text.
 * ``assistant_facts_naive.txt`` is the pre-2026-09-05 base — the v10
   artifact ``ku_op_prompt_v10_stance_update.txt``, read from its file
-  rather than from ``dream.py`` since the live base moved to v12 on
+  rather than from the live prompt since the live base moved to v12 on
   2026-09-07 — plus the same instruction paragraph and a worked example
   that carries no ``speaker`` field: the unguarded comparison arm, kept
   as measured because the guard's case rests on measuring against it.
 
 ``tests/test_assistant_provenance.py`` pins both properties and
-regenerates the files byte-exactly; edit the blocks (in ``dream.py`` for
+regenerates the files byte-exactly; edit the blocks (in ``prompts.rs`` for
 the shipped tail, here for the naive example) and re-run rather than
 hand-editing the ``.txt`` files.
 
@@ -32,19 +34,22 @@ no registered token may occur anywhere in either LongMemEval dataset file.
 Since the shipped prompt now carries the provenance example, that guard
 covers the live extractor, not only an eval-only file.
 """
+import sys
 from pathlib import Path
 
-from pseudolife_memory.memory.dream import (
-    _ASSISTANT_FACTS_INSTRUCTION,
-    _ASSISTANT_PROVENANCE_EXAMPLE,
-    _SYSTEM_PROMPT,
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shipped_prompt import (  # noqa: E402  (evals/ is not a package)
+    ASSISTANT_FACTS_INSTRUCTION,
+    ASSISTANT_PROVENANCE_EXAMPLE,
+    SYSTEM_PROMPT,
 )
 
 OUT = Path(__file__).resolve().parent / "prompts"
 
 # Shared instruction: assistant-stated content is extractable, keyed to what
-# it is about. Imported, not retyped — it ships inside `_SYSTEM_PROMPT`.
-INSTRUCTION = _ASSISTANT_FACTS_INSTRUCTION
+# it is about. Read from the daemon's prompt, not retyped — it ships inside
+# `SYSTEM_PROMPT`.
+INSTRUCTION = ASSISTANT_FACTS_INSTRUCTION
 
 # The invented proper nouns the worked examples are built from. Nothing
 # capitalised may appear in an example unless it is registered here (or
@@ -109,10 +114,10 @@ NAIVE_EXAMPLE = (
 )
 
 # Re-exported so the example-token guard reads the SHIPPED block rather than
-# a copy of it: this is `dream._ASSISTANT_PROVENANCE_EXAMPLE`.
-PROVENANCE_EXAMPLE = _ASSISTANT_PROVENANCE_EXAMPLE
+# a copy of it: the provenance example cut from the daemon's `SYSTEM_PROMPT`.
+PROVENANCE_EXAMPLE = ASSISTANT_PROVENANCE_EXAMPLE
 
-# The naive arm is anchored to the v10 ARTIFACT, not to `_BASE_SYSTEM_PROMPT`:
+# The naive arm is anchored to the v10 ARTIFACT, not to the live base prompt:
 # it is the comparison arm of the 2026-09-05 gate and must stay exactly what
 # that gate measured. When the live base moved to v12 (2026-09-07) the file
 # did not change — which is the point.
@@ -124,7 +129,7 @@ NAIVE_TEXT = V10_BASE + "\n" + INSTRUCTION + NAIVE_EXAMPLE
 # scenario in which every claim names its speaker — the naive example is
 # deliberately NOT included, since a worked example without the field would
 # contradict the rule it illustrates.
-PROVENANCE_TEXT = _SYSTEM_PROMPT
+PROVENANCE_TEXT = SYSTEM_PROMPT
 
 FILES = {
     "assistant_facts_naive.txt": NAIVE_TEXT,
