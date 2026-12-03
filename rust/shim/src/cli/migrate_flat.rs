@@ -218,11 +218,14 @@ fn require_replaceable(path: &Path) -> Result<(), String> {
 /// The only way to the backup, which a run takes only once it will change
 /// the bank: an already-flat bank or a recorded migration never probes,
 /// and a config that could not be replaced afterwards stops it first.
+/// `announce` says the backup is starting, right before it does.
 fn back_up_if_replaceable<T>(
     path: &Path,
+    announce: impl FnOnce(),
     backup: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     require_replaceable(path)?;
+    announce();
     backup()
 }
 
@@ -432,9 +435,11 @@ async fn locked(
     let backup_dsn = dsn.to_owned();
     let config_path = path.clone();
     let backup = tokio::task::spawn_blocking(move || {
-        back_up_if_replaceable(&config_path, || {
-            super::backup::migration_backup(&backup_dir, &backup_dsn)
-        })
+        back_up_if_replaceable(
+            &config_path,
+            || emit(false, &format!("{BACKING_UP}\n")),
+            || super::backup::migration_backup(&backup_dir, &backup_dsn),
+        )
     })
     .await
     .map_err(|_| "backup worker did not finish; nothing changed")??;
@@ -650,6 +655,10 @@ pub(super) fn run(arguments: Vec<OsString>) -> u8 {
     }
 }
 
+/// The one line a run prints between its recovery warning and its report,
+/// so the long silence of a large bank's dump does not read as a hang
+/// (#2116; through `--docker` it arrives as it is printed).
+const BACKING_UP: &str = "backing up the bank (pg_dump) and its state before migrating; on a large bank this can take a long time...";
 const UNVERIFIED_RECOVERY: &str = "a paired restore for an explicit DSN is not available yet; nothing changed; rehearse restoring this exact bank AND config with your own tooling, then pass --external-recovery-verified";
 const RECOVERY_WARNING: &str = "WARNING: external recovery acknowledged for this bank AND config; use your rehearsed tooling to restore the backup pair; no automatic restore is available.";
 
@@ -1018,7 +1027,7 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
     );
     (host.echo)(&format!("{RECOVERY_WARNING}\n"));
     (host.echo)(&format!(
-        "running the migration in {image} against {container}'s volumes; docker's own output shows here as it comes, but the migration prints nothing more until it finishes, and on a large bank its backup alone can take a long time...\n"
+        "running the migration in {image} against {container}'s volumes; its output and docker's show here as they come...\n"
     ));
     let mut live = LiveStderr::new(&mut host.echo);
     let (code, out) = (host.run)(
@@ -1849,6 +1858,8 @@ mod docker_tests {
                 "Unable to find image 'ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:9.9.9' locally\n9.9.9: Pull",
                 "ing from pseudogiant-xr/pseudolife-daemon-rust\r\n",
                 "WARNING: external recovery acknowledged for this bank AND config; use your rehearsed tooling to restore the backup pair; no automatic restore is available.\n",
+                BACKING_UP,
+                "\n",
                 refusal,
             ],
             1,
@@ -1867,6 +1878,11 @@ mod docker_tests {
         );
         assert!(
             snapshots[1].ends_with("9.9.9: Pulling from pseudogiant-xr/pseudolife-daemon-rust\n"),
+            "{snapshots:?}"
+        );
+        // The migration's own line before its dump, shown as it starts.
+        assert!(
+            snapshots[4].ends_with(&format!("{BACKING_UP}\n")),
             "{snapshots:?}"
         );
         // The host's own warning, once; the migration's copy is dropped.
@@ -1918,10 +1934,7 @@ mod docker_tests {
         assert!(text.starts_with(report), "{text}");
         let echoed = echoed.into_inner().unwrap();
         assert!(!echoed.contains("flat migration:"), "{echoed}");
-        assert!(
-            echoed.contains("prints nothing more until it finishes"),
-            "{echoed}"
-        );
+        assert!(echoed.contains("show here as they come"), "{echoed}");
     }
 
     #[test]
@@ -2099,22 +2112,35 @@ mod tests {
         let config = dir.join("config.yaml");
         fs::write(&config, b"memory: {}\n").unwrap();
         let backed_up = std::cell::Cell::new(false);
+        let announced = std::cell::Cell::new(false);
         let backup = || {
+            // #2116: the line that says a long dump is starting comes first.
+            assert!(announced.get(), "the backup started unannounced");
             backed_up.set(true);
             Ok("pair")
         };
-        assert_eq!(back_up_if_replaceable(&config, backup), Ok("pair"));
+        assert_eq!(
+            back_up_if_replaceable(&config, || announced.set(true), backup),
+            Ok("pair")
+        );
         assert!(backed_up.get());
         // A config that cannot be replaced afterwards stops the run before
-        // the backup, the first step that changes anything.
+        // the backup, the first step that changes anything, and before its
+        // announcement.
         backed_up.set(false);
+        announced.set(false);
         let unreplaceable = dir.join("absent").join("config.yaml");
-        let error = back_up_if_replaceable(&unreplaceable, || {
-            backed_up.set(true);
-            Ok("pair")
-        })
+        let error = back_up_if_replaceable(
+            &unreplaceable,
+            || announced.set(true),
+            || {
+                backed_up.set(true);
+                Ok("pair")
+            },
+        )
         .unwrap_err();
         assert!(!backed_up.get(), "the backup ran: {error}");
+        assert!(!announced.get(), "a refused run announced a backup");
         assert!(error.contains("nothing changed"), "{error}");
         fs::remove_dir_all(&dir).unwrap();
     }
