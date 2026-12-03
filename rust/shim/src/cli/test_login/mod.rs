@@ -105,7 +105,7 @@ fn userinfo_tokens(url: Option<&str>) -> Vec<String> {
 
 /// `redacted`: the admin URL's password, and anything shaped like a
 /// password, replaced by `***`.
-fn redacted(text: &str, url: Option<&str>) -> String {
+pub(crate) fn redacted(text: &str, url: Option<&str>) -> String {
     let mut tokens = userinfo_tokens(url);
     tokens.sort_by_key(|token| std::cmp::Reverse(token.chars().count()));
     let mut text = text.to_owned();

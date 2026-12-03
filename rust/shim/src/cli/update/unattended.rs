@@ -272,13 +272,27 @@ fn reserve_attended_notice(update: &mut Update, path: &Path) -> bool {
     }
 }
 
-fn attended_hold(update: &mut Update, target: Option<&str>, reason: &str) -> u8 {
+/// The notice an attended hold posts: the release, why it holds and the one
+/// command that makes the move. `cause` never names a command of its own.
+fn attended_notice(target: Option<&str>, cause: &str, recovery: bool) -> String {
     let target = target.filter(|tag| super::plain_release(tag));
     let release = target.map_or_else(|| "this update".to_owned(), |tag| format!("release {tag}"));
     let command = target.map_or_else(
         || "pseudolife-mcp update --engine rust".to_owned(),
         |tag| format!("pseudolife-mcp update --engine rust --tag {tag}"),
     );
+    format!(
+        "Pseudolife-MCP: {release} needs an attended update. {cause} The installed daemon stays in place. Run `{command}`.{}",
+        if recovery {
+            " The unattended update log carries the original pre-import recovery instructions."
+        } else {
+            ""
+        }
+    )
+}
+
+fn attended_hold(update: &mut Update, target: Option<&str>, reason: &str) -> u8 {
+    let target = target.filter(|tag| super::plain_release(tag));
     let (cause, recovery) = reason
         .split_once('\n')
         .map_or((reason, None), |(cause, detail)| (cause, Some(detail)));
@@ -293,14 +307,7 @@ fn attended_hold(update: &mut Update, target: Option<&str>, reason: &str) -> u8 
     let post = id
         .as_ref()
         .is_none_or(|id| reserve_attended_notice(update, &directory.join(format!("{id}.notice"))));
-    let text = format!(
-        "Pseudolife-MCP: {release} needs an attended update. {cause} The installed daemon stays in place. Run `{command}`.{}",
-        if recovery.is_some() {
-            " The unattended update log carries the original pre-import recovery instructions."
-        } else {
-            ""
-        }
-    );
+    let text = attended_notice(target, cause, recovery.is_some());
     if post {
         update.step(&text);
     }
@@ -743,3 +750,7 @@ fn busy(error: &UpdateError) -> bool {
 #[cfg(test)]
 #[path = "unattended/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unattended/hold_notice_tests.rs"]
+mod hold_notice_tests;
