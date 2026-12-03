@@ -8513,9 +8513,11 @@ The LongMemEval measurements cited in this section came from the Python engine.
     account. A container with another name takes `--container NAME`, and
     another image `--image IMAGE`. It refuses while the container is
     running or restarting, and while an earlier run's migration container
-    (`pseudolife-mcp-daemon-migrate-flat`) still exists. It prints nothing
-    until the migration finishes, and running the same command again
-    finishes an interrupted migration. A state directory the daemon
+    (`pseudolife-mcp-daemon-migrate-flat`) still exists. It shows docker's
+    own output (an image pull) and the migration's progress as they come,
+    including a line when the backup starts, which on a large bank can take
+    a long time; running the same command again finishes an interrupted
+    migration. A state directory the daemon
     account cannot write (left root-owned by an older daemon) is refused
     before a migration changes anything, naming the repair: starting the
     container once hands it back, or, for a data directory outside the
@@ -9865,10 +9867,12 @@ fix: an `sslpassword` or `oauth_client_secret` belongs in a
 `service=` or `PGSERVICE` belongs in that service's entry.
 `migrate-flat --apply` applies the same rule. Each run writes its dump and
 state archive under partial names of its own, so two runs never write
-into the same file, but the finished files are named by the second the
-run started: two backups started in the same second into one directory
-publish under the same names, and the later replaces the earlier. Give
-concurrent backups separate `--out` directories. On Linux and macOS both files
+into the same file, and a run never replaces a backup another run already
+published. The finished files are named by the second the run started: a
+second run started in the same second into the same directory (or in the
+hour a daylight-saving change repeats) is refused with `a backup stamped
+<time> already exists in <directory>` and keeps nothing. Retry a second
+later, or give concurrent backups separate `--out` directories. On Linux and macOS both files
 are created owner-only (`0600`), and a backup directory the run creates is
 `0700`; an existing directory keeps its mode. Windows passes the URL as
 before, since it shows a command line only to its own account and

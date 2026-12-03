@@ -83,9 +83,11 @@ found, or opens WSL, which cannot read the plugin's Windows paths), and the
 session gets no briefing, no per-turn note and no episode close.
 `pseudolife-mcp doctor` reports the bash.exe Claude Code would use
 (`git_bash`, reading `CLAUDE_CODE_GIT_BASH_PATH` from the settings `env`
-block too) and fails with `GitBashMissing` when there is none; it also
-warns when `bash` on PATH is the WSL launcher, which breaks tools that do
-look it up.
+block too). When there is none, `git_bash_required` says whether that
+matters: doctor fails with `GitBashMissing` while this plugin is installed
+in Claude Code (at any scope), and passes a Codex-only machine, whose hooks
+run in PowerShell. It also warns when `bash` on PATH is the WSL
+launcher, which breaks tools that do look it up.
 
 The `commandWindows` field on each hook entry is for Codex (above); Claude
 Code ignores it and never runs `lifecycle.ps1`. Two limits of the Bash hooks

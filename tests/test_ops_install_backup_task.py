@@ -105,13 +105,14 @@ function global:Unregister-ScheduledTask {
 
 
 def _run(tmp_path: Path, script: Path = SCRIPT, *args: str,
-         env: dict | None = None):
+         env: dict | None = None, pre: str = ""):
+    """``pre`` is driver code run before the installer, in its process."""
     log = tmp_path / "registered.json"
     unreg = tmp_path / "unregistered.txt"
     driver = tmp_path / "driver.ps1"
     driver.write_text(
         f"$env:INSTALL_TEST_LOG = '{log}'\n$env:INSTALL_TEST_UNREG = '{unreg}'\n"
-        f"{_STUBS}\n& \"{script}\" {' '.join(args)}\n",
+        f"{_STUBS}\n{pre}\n& \"{script}\" {' '.join(args)}\n",
         encoding="utf-8",
     )
     proc = subprocess.run(
@@ -236,6 +237,97 @@ def test_the_registered_pwsh_is_an_absolute_existing_path(tmp_path):
     execute = registered["Execute"]
     assert Path(execute).is_absolute(), execute
     assert Path(execute).exists(), execute
+
+
+# A Store install's Get-Command result: the versioned package directory.
+_STORE_PWSH = (r"C:\Program Files\WindowsApps"
+               r"\Microsoft.PowerShell_7.6.5.0_x64__8wekyb3d8bbwe\pwsh.exe")
+
+
+def _pwsh_lookup(found_at: str, program_files: Path, local_app_data: Path) -> str:
+    """Driver code that makes Get-Command name a pwsh at ``found_at`` (which
+    may not exist) and points the MSI and Store-alias lookups into
+    ``tmp_path``. ``ProgramFiles`` is set in the driver because Windows sets
+    it afresh in every new process, whatever the parent passed."""
+    return f"""
+$env:ProgramFiles = '{program_files}'
+$env:LOCALAPPDATA = '{local_app_data}'
+function global:Get-Command {{
+    [CmdletBinding()]
+    param([Parameter(Position = 0)]$Name, $CommandType,
+          [Parameter(ValueFromRemainingArguments = $true)]$Rest)
+    if ($Name -in @('pwsh', 'pwsh.exe')) {{
+        return [pscustomobject]@{{ Source = '{found_at}' }}
+    }}
+    Microsoft.PowerShell.Core\\Get-Command @PSBoundParameters
+}}
+"""
+
+
+def test_the_msi_pwsh_wins_over_the_store_alias(tmp_path):
+    """#1659: the Store alias leaves with the Store package, so a host that
+    moves PowerShell 7 to the MSI install keeps a task that shows Ready and
+    fails every run with 0x80070002: no backup is made. The MSI path stays
+    the same across every 7.x update, so it wins when it exists."""
+    program_files = tmp_path / "ProgramFiles"
+    msi = program_files / "PowerShell" / "7" / "pwsh.exe"
+    msi.parent.mkdir(parents=True)
+    msi.write_bytes(b"")
+    local = tmp_path / "LocalAppData"
+    alias = local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+    alias.parent.mkdir(parents=True)
+    alias.write_bytes(b"")
+    proc, registered, _ = _run(tmp_path, pre=_pwsh_lookup(_STORE_PWSH, program_files, local))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert registered is not None, "Register-ScheduledTask was never called"
+    assert _norm(registered["Execute"]) == _norm(msi), registered["Execute"]
+
+
+def test_a_store_only_install_registers_the_stable_alias(tmp_path):
+    """With no MSI install, a Store install's versioned package directory
+    changes on every Store update; the per-user app-execution alias is the
+    stable spelling of the same executable."""
+    no_msi = tmp_path / "NoProgramFiles"
+    no_msi.mkdir()
+    local = tmp_path / "LocalAppData"
+    alias = local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+    alias.parent.mkdir(parents=True)
+    alias.write_bytes(b"")
+    proc, registered, _ = _run(tmp_path, pre=_pwsh_lookup(_STORE_PWSH, no_msi, local))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert registered is not None, "Register-ScheduledTask was never called"
+    assert _norm(registered["Execute"]) == _norm(alias), registered["Execute"]
+
+
+def test_a_pwsh_that_does_not_exist_is_refused_and_nothing_registered(tmp_path):
+    """A registration whose executable is missing fails every run with
+    0x80070002 and nothing else to see: refuse, name the path and the fix,
+    register nothing."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    missing = str(tmp_path / "gone" / "pwsh.exe")
+    proc, registered, _ = _run(tmp_path, pre=_pwsh_lookup(missing, empty, empty))
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert registered is None, f"registered a missing pwsh: {registered}"
+    out = _flat(proc.stdout + proc.stderr)
+    assert "Refusing" in out, out
+    # pwsh's error view may wrap the path at the console width.
+    assert missing.replace(" ", "") in out.replace(" ", ""), out
+    assert "Nothing was registered" in out and "Install PowerShell 7" in out, out
+
+
+def _resolver(script: Path) -> str:
+    text = script.read_text(encoding="utf-8")
+    match = re.search(r"^function Resolve-PwshForTaskScheduler \{\n.*?^\}\n",
+                      text, re.S | re.M)
+    assert match, f"no Resolve-PwshForTaskScheduler in {script.name}"
+    return match.group(0)
+
+
+def test_both_task_installers_resolve_pwsh_the_same_way():
+    """The copies drifted once (#1659: #1650 fixed only one of three); the
+    backup and worktree-retention installers carry the same resolver."""
+    assert _resolver(SCRIPT) == _resolver(REPO / "ops" / "install-worktree-retention.ps1")
 
 
 # ----------------------------------------------------------------------

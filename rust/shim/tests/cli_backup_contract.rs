@@ -610,6 +610,54 @@ fn members(archive: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+fn a_stamp_another_backup_already_holds_is_refused_and_left_alone() {
+    // #2073: a backup never replaces another's files. Another backup's state
+    // archive holds every stamp this run could start in.
+    let home = Home::new("same-stamp");
+    let bank = home.path().join("bank");
+    let backups = bank.join("backups");
+    fs::create_dir_all(&backups).unwrap();
+    fs::write(
+        bank.join("config.yaml"),
+        "name: x
+",
+    )
+    .unwrap();
+    let now = chrono::Local::now();
+    let mut names: Vec<String> = (-2..120)
+        .map(|offset| {
+            let stamp = now + chrono::Duration::seconds(offset);
+            format!(
+                "pseudolife_lite_state-{}.tar.gz",
+                stamp.format("%Y%m%d-%H%M%S")
+            )
+        })
+        .collect();
+    for name in &names {
+        fs::write(backups.join(name), "another backup").unwrap();
+    }
+    let stderr = assert_refusal(&run(home.path(), &["--data-dir", &text(&bank)]));
+    assert!(
+        stderr.contains(&format!("already exists in {}", backups.display()))
+            && stderr.contains("a backup never replaces another's files"),
+        "{stderr}"
+    );
+    let mut left: Vec<String> = fs::read_dir(&backups)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    names.sort();
+    assert_eq!(left, names);
+    for name in &names {
+        assert_eq!(
+            fs::read_to_string(backups.join(name)).unwrap(),
+            "another backup"
+        );
+    }
+}
+
+#[test]
 fn file_mode_archives_state_and_rotates_only_its_own_state_files() {
     let home = Home::new("file");
     let bank = home.path().join("bank");

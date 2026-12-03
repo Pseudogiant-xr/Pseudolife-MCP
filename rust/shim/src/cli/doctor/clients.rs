@@ -240,6 +240,18 @@ fn json_effective(value: Option<&Value>) -> Res<Option<String>> {
     })
 }
 
+/// Whether Claude Code's `installed_plugins.json` record lists the plugin.
+fn plugin_listed(record: &Value) -> bool {
+    let plugins = match record {
+        Value::Object(map) => map.get("plugins").unwrap_or(record),
+        _ => &Value::Null,
+    };
+    match plugins {
+        Value::Object(map) => map.get(PLUGIN_ID).is_some_and(super::truthy),
+        _ => false,
+    }
+}
+
 /// `_claude_code_wake`'s file reads.
 pub(super) fn claude_code_wake(env: &Env) -> Res<ClaudeWake> {
     let registration = claude_registration_path(env)?;
@@ -262,17 +274,7 @@ pub(super) fn claude_code_wake(env: &Env) -> Res<ClaudeWake> {
     let registered = registration
         .as_ref()
         .is_some_and(|data| data.to_string().contains(SERVER));
-    let mut plugin_installed = false;
-    if let Some(record) = installed {
-        let plugins = match &record {
-            Value::Object(map) => map.get("plugins").unwrap_or(&record),
-            _ => &Value::Null,
-        };
-        plugin_installed = match plugins {
-            Value::Object(map) => map.get(PLUGIN_ID).is_some_and(super::truthy),
-            _ => false,
-        };
-    }
+    let plugin_installed = installed.as_ref().is_some_and(plugin_listed);
     let registration_unread = !findings.is_empty();
     let settings = join(&config, "settings.json");
     let parsed = match read_optional(&settings, "Claude Code settings.json").and_then(|text| {
@@ -563,8 +565,70 @@ pub(super) fn codex_hooks(env: &Env) -> Res<CodexHooks> {
     Ok(CodexHooks::Plugin)
 }
 
+/// Whether a configured client runs Pseudolife hooks through Git Bash.
+/// Claude Code runs the plugin's Bash hook commands through Git Bash; Codex
+/// runs the plugin's `commandWindows` overrides (PowerShell 7) and never
+/// needs it.
+pub(super) enum GitBashNeed {
+    /// The plugin is installed in Claude Code, at any scope. A user-level
+    /// disable does not waive it: a project's settings can enable it again,
+    /// and doctor cannot see every project.
+    ClaudePlugin,
+    /// No configured client runs a Bash hook; the text says why.
+    NotNeeded(&'static str),
+    /// The Claude Code plugin list could not be read, so the check still
+    /// applies.
+    Unknown(String),
+}
+
+impl GitBashNeed {
+    pub(super) fn required(&self) -> bool {
+        !matches!(self, Self::NotNeeded(_))
+    }
+
+    fn line(&self) -> String {
+        match self {
+            Self::ClaudePlugin => "yes (the Pseudolife plugin is installed in Claude Code, \
+which runs its Bash hook commands through Git Bash wherever it is enabled)"
+                .into(),
+            // Codex runs the plugin's `commandWindows` overrides in
+            // PowerShell, and installer-written Claude Code hooks are plain
+            // `pseudolife-mcp` commands that run without Bash.
+            Self::NotNeeded(why) => {
+                format!("no ({why}; only the plugin's Bash hook commands need Git Bash)")
+            }
+            Self::Unknown(cause) => format!("unknown, so it is checked ({cause})"),
+        }
+    }
+}
+
+/// Claude Code's plugin list, a structured read of
+/// `plugins/installed_plugins.json`, never a text match.
+pub(super) fn git_bash_need(env: &Env) -> GitBashNeed {
+    let read = |path: &str, label: &str| -> Res<Option<Value>> {
+        Ok(read_optional(path, label)?
+            .map(|text| json_loads(&text).map_err(|cause| cause.at(label)))
+            .transpose()?
+            .flatten())
+    };
+    let config = match claude_config_dir(env) {
+        Ok(config) => config,
+        Err(cause) => return GitBashNeed::Unknown(cause.to_string()),
+    };
+    let installed = join(&join(&config, "plugins"), "installed_plugins.json");
+    match read(&installed, "Claude Code installed_plugins.json") {
+        Err(cause) => GitBashNeed::Unknown(cause.to_string()),
+        Ok(record) if record.as_ref().is_some_and(plugin_listed) => GitBashNeed::ClaudePlugin,
+        Ok(_) => GitBashNeed::NotNeeded("the Pseudolife plugin is not installed in Claude Code"),
+    }
+}
+
 /// `git_bash_report(os.environ)` (Windows only).
-pub(super) fn git_bash_report(env: &Env, token: Option<&str>) -> Res<Vec<(&'static str, Value)>> {
+pub(super) fn git_bash_report(
+    env: &Env,
+    token: Option<&str>,
+    need: &GitBashNeed,
+) -> Res<Vec<(&'static str, Value)>> {
     // CLAUDE_CODE_GIT_BASH_PATH from the Claude Code settings env block wins.
     let base = match env.truthy("CLAUDE_CONFIG_DIR")? {
         Some(dir) => path_str(&dir)?,
@@ -641,6 +705,25 @@ pub(super) fn git_bash_report(env: &Env, token: Option<&str>) -> Res<Vec<(&'stat
     };
     let git_bash = git_bash.map(|path| env.display_path(&path, token));
     let bash_on_path = bash_on_path.map(|path| env.display_path(&path, token));
+    Ok(git_bash_fields(
+        git_bash,
+        bash_on_path,
+        launcher,
+        settings_problem,
+        need,
+    ))
+}
+
+/// The Git Bash report fields from what `git_bash_report` found. Whether a
+/// missing Git Bash matters is reported, and recovered, only where some
+/// configured client needs it.
+pub(super) fn git_bash_fields(
+    git_bash: Option<String>,
+    bash_on_path: Option<String>,
+    launcher: bool,
+    settings_problem: Option<String>,
+    need: &GitBashNeed,
+) -> Vec<(&'static str, Value)> {
     let mut report = vec![
         ("git_bash", json!(git_bash)),
         ("bash_on_path", json!(bash_on_path)),
@@ -649,16 +732,28 @@ pub(super) fn git_bash_report(env: &Env, token: Option<&str>) -> Res<Vec<(&'stat
     if let Some(problem) = settings_problem {
         report.push(("git_bash_settings", json!(problem)));
     }
+    if git_bash.is_none() {
+        report.push(("git_bash_required", json!(need.line())));
+    }
     match (&git_bash, launcher) {
+        (None, _) if !need.required() => {}
         (None, _) => report.push((
             "git_bash_recovery",
-            json!(
+            json!(format!(
                 "Claude Code runs the plugin's hook commands through Git Bash and found \
 none: install Git for Windows (the default location, or put its cmd \
 directory on PATH), or set CLAUDE_CODE_GIT_BASH_PATH to its bin\\bash.exe \
 in the env block of ~/.claude/settings.json; then restart Claude Code. \
-Codex hooks run in PowerShell and are unaffected."
-            ),
+If you do not use Claude Code on this machine, uninstall the Pseudolife \
+plugin there instead (/plugin in Claude Code). Codex hooks run in \
+PowerShell and are unaffected.{}",
+                if matches!(need, GitBashNeed::Unknown(_)) {
+                    " Doctor could not read Claude Code's plugin list \
+(see git_bash_required); if the plugin is not installed, correct that file instead."
+                } else {
+                    ""
+                }
+            )),
         )),
         (Some(git_bash), true) => report.push((
             "git_bash_recovery",
@@ -673,7 +768,7 @@ call that bash.exe by its full path.",
         )),
         _ => {}
     }
-    Ok(report)
+    report
 }
 
 /// `path_resolution()`.
@@ -874,5 +969,231 @@ mod native_tests {
         );
         env.set("PSEUDOLIFE_CODEX_BIN", "/absent/codex".into());
         assert!(!codex_command(&env, &toml::Table::new()).unwrap());
+    }
+
+    fn need(home: &test_home::Home) -> GitBashNeed {
+        git_bash_need(&home.env())
+    }
+
+    #[test]
+    fn git_bash_is_needed_only_by_an_installed_claude_code_plugin() {
+        // #1865: no client configured, or Codex alone, needs no Git Bash.
+        let home = test_home::Home::new("none");
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+        let home = test_home::Home::new("codex");
+        home.codex();
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+        // Claude Code registered as an MCP server only runs no plugin hook.
+        home.write(
+            ".claude.json",
+            &json!({"mcpServers": {SERVER: {"command": "x"}}}),
+        );
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+
+        let home = test_home::Home::new("claude");
+        home.claude_plugin();
+        assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
+        let home = test_home::Home::new("both");
+        home.codex();
+        home.claude_plugin();
+        assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
+        assert!(need(&home).required());
+        // A user-level disable keeps the check: a project's settings can
+        // enable the plugin again, and doctor cannot see every project.
+        home.write(
+            ".claude/settings.json",
+            &json!({"enabledPlugins": {PLUGIN_ID: false}}),
+        );
+        let disabled = need(&home);
+        assert!(matches!(disabled, GitBashNeed::ClaudePlugin));
+        assert!(disabled.required());
+        assert!(disabled.line().starts_with("yes ("), "{}", disabled.line());
+        let none = need(&test_home::Home::new("none-line"));
+        assert!(!none.required());
+        assert!(none.line().starts_with("no ("), "{}", none.line());
+    }
+
+    #[test]
+    fn git_bash_need_reads_structure_not_text() {
+        // The plugin id elsewhere in the plugin list is not the plugin.
+        let home = test_home::Home::new("near-miss");
+        home.write(
+            ".claude/plugins/installed_plugins.json",
+            &json!({"version": 2, "plugins": {"other@market": [{"note": PLUGIN_ID}]}}),
+        );
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+        // CLAUDE_CONFIG_DIR moves the plugin list, as Claude Code does.
+        let home = test_home::Home::new("config-dir");
+        home.write(
+            "elsewhere/plugins/installed_plugins.json",
+            &test_home::installed_plugins(),
+        );
+        let mut env = home.env();
+        assert!(matches!(git_bash_need(&env), GitBashNeed::NotNeeded(_)));
+        env.set("CLAUDE_CONFIG_DIR", join(&home.path(), "elsewhere"));
+        assert!(matches!(git_bash_need(&env), GitBashNeed::ClaudePlugin));
+        // A plugin list or settings file that cannot be read keeps the check.
+        let home = test_home::Home::new("unreadable");
+        home.write_raw(".claude/plugins/installed_plugins.json", "{not json");
+        let unknown = need(&home);
+        assert!(matches!(unknown, GitBashNeed::Unknown(_)));
+        assert!(unknown.required());
+        assert!(
+            unknown.line().contains("installed_plugins.json"),
+            "{}",
+            unknown.line()
+        );
+        // settings.json is not part of the decision.
+        let home = test_home::Home::new("bad-settings");
+        home.write_raw(".claude/settings.json", "{not json");
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+        home.claude_plugin();
+        assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
+    }
+
+    #[test]
+    fn a_missing_git_bash_is_recovered_only_where_it_is_needed() {
+        let fields = |need: &GitBashNeed| -> Map<String, Value> {
+            git_bash_fields(None, None, false, None, need)
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect()
+        };
+        let codex = fields(&GitBashNeed::NotNeeded(
+            "the Pseudolife plugin is not installed in Claude Code",
+        ));
+        assert_eq!(codex["git_bash"], Value::Null);
+        assert!(!codex.contains_key("git_bash_recovery"), "{codex:?}");
+        let line = codex["git_bash_required"].as_str().unwrap();
+        assert!(
+            line.starts_with("no (") && line.contains("Claude Code"),
+            "{line}"
+        );
+        let claude = fields(&GitBashNeed::ClaudePlugin);
+        let line = claude["git_bash_required"].as_str().unwrap();
+        assert!(
+            line.starts_with("yes (") && line.contains("Claude Code"),
+            "{line}"
+        );
+        let recovery = claude["git_bash_recovery"].as_str().unwrap();
+        assert!(recovery.starts_with("Claude Code") && recovery.contains("Git for Windows"));
+        assert!(
+            recovery.contains("uninstall the Pseudolife plugin"),
+            "{recovery}"
+        );
+        assert!(!recovery.contains("could not read"), "{recovery}");
+        // An unreadable plugin list keeps the check and names both fixes.
+        let unknown = fields(&GitBashNeed::Unknown(
+            "Claude Code installed_plugins.json: invalid JSON".into(),
+        ));
+        assert!(
+            unknown["git_bash_required"]
+                .as_str()
+                .unwrap()
+                .contains("installed_plugins.json")
+        );
+        let recovery = unknown["git_bash_recovery"].as_str().unwrap();
+        assert!(
+            recovery.contains("Git for Windows") && recovery.contains("correct that file instead"),
+            "{recovery}"
+        );
+        // Where Git Bash was found nothing new is reported.
+        let found = git_bash_fields(
+            Some("bash.exe".into()),
+            None,
+            false,
+            None,
+            &GitBashNeed::ClaudePlugin,
+        );
+        assert_eq!(
+            found.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+            ["git_bash", "bash_on_path", "bash_on_path_is_wsl_launcher"]
+        );
+    }
+}
+
+/// A throwaway home for the client-detection tests: every variable doctor
+/// reads a client location from points inside it, never at this host's own.
+#[cfg(test)]
+pub(super) mod test_home {
+    use super::{Env, PLUGIN_ID};
+    use serde_json::{Value, json};
+    use std::path::PathBuf;
+
+    pub(in super::super) struct Home(PathBuf);
+
+    pub(in super::super) fn installed_plugins() -> Value {
+        json!({"version": 2, "plugins": {PLUGIN_ID: [
+            {"scope": "user", "installPath": "x", "version": "1"}]}})
+    }
+
+    impl Home {
+        pub(in super::super) fn new(label: &str) -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "pl-doctor-home-{label}-{}-{stamp}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        pub(in super::super) fn path(&self) -> String {
+            self.0.to_str().unwrap().to_owned()
+        }
+
+        pub(in super::super) fn env(&self) -> Env {
+            let mut env = Env::default();
+            for key in ["HOME", "USERPROFILE"] {
+                env.set(key, self.path());
+            }
+            for key in [
+                "CLAUDE_CONFIG_DIR",
+                "CODEX_HOME",
+                "CLAUDE_CODE_GIT_BASH_PATH",
+            ] {
+                env.set(key, String::new());
+            }
+            env
+        }
+
+        pub(in super::super) fn write_raw(&self, relative: &str, text: &str) {
+            let path = self.0.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        pub(in super::super) fn write(&self, relative: &str, value: &Value) {
+            self.write_raw(relative, &value.to_string());
+        }
+
+        /// What the installers leave for Claude Code: the plugin installed.
+        pub(in super::super) fn claude_plugin(&self) {
+            self.write(
+                ".claude/plugins/installed_plugins.json",
+                &installed_plugins(),
+            );
+        }
+
+        /// What the installers leave for Codex: the MCP server, the plugin
+        /// and its hook copy.
+        pub(in super::super) fn codex(&self) {
+            self.write_raw(
+                ".codex/config.toml",
+                &format!(
+                    "[mcp_servers.pseudolife-memory]\ncommand = \"x\"\n\n[plugins.\"{PLUGIN_ID}\"]\nenabled = true\n"
+                ),
+            );
+            std::fs::create_dir_all(self.0.join(".codex/pseudolife/hooks")).unwrap();
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }

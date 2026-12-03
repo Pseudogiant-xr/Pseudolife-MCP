@@ -324,14 +324,13 @@ jobs:
       # self-test (no CLI runs; its recording checks read files
       # only), run here so a pull request's own checks see it rather than
       # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
-      # 0.5 min hosted (2026-11-14). httpx was for two mail-row cases that
-      # imported the deleted Python package; none of these files imports it
-      # now, and dropping it from the install is #2135.
+      # 0.5 min hosted (2026-11-14). None of these files imports httpx, so
+      # it is not installed (#2135).
       - name: Check port inventories and producer census
         working-directory: .
         shell: pwsh
         run: |
-          python -m pip install pytest pyyaml "psycopg[binary]" psutil httpx
+          python -m pip install pytest pyyaml "psycopg[binary]" psutil
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_w2e_recall_llm.py rust/daemon/harness/test_real_bank_timer_env.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_w2d_trace_compare.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

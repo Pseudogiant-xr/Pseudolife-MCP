@@ -1743,6 +1743,8 @@ note({"argv": args, "token": os.environ.get("PSEUDOLIFE_MCP_TOKEN"),
       "url": os.environ.get("PSEUDOLIFE_MCP_DAEMON_URL")})
 if args[:2] == ["lease", "check"]:
     shown = load()
+    if "then" in shown:
+        put(state, json.dumps(shown["then"]))  # this answer once, then the next state
     if "exit" in shown:
         sys.exit(shown["exit"])
     if "text" in shown:
@@ -2032,6 +2034,210 @@ def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lea
     finally:
         mirror.release(20)
         handle.close()
+
+
+def _slot_held_by(locks: Path, slot: int, pid: int):
+    """Hold suite lock slot ``slot`` of ``locks`` in this process and record
+    ``pid`` as its holder, as acquire() does; the open handle is returned."""
+    handle = open(locks / suite_lock._slot_file(suite_lock.LOCK_FILE, slot), "a+b")  # noqa: SIM115
+    assert suite_lock._try_lock(handle)
+    (locks / suite_lock._slot_file(suite_lock.HOLDER_FILE, slot)).write_text(
+        json.dumps({"pid": pid, "worktree": "wt"}), encoding="utf-8")
+    return handle
+
+
+def test_a_board_less_holder_of_this_machines_lease_lock_is_waited_for(
+        fake_lease, monkeypatch, tmp_path):
+    # A process here holds the lease lock but not the board lease (`lease run
+    # full-suite --no-board`, or one without a bearer): this run's hold ends
+    # with 75 while the board shows no holder, and the run must wait for the
+    # lock instead of starting beside it (#2136). The 75 comes from the
+    # fake's own lock wait, as the real client's does.
+    monkeypatch.setattr(suite_lock, "HOLD_LOCK_TIMEOUT", "2s")
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    own = _slot_held_by(locks, 0, os.getpid())  # this run's own slot is no sibling
+    lease = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+    mirror = suite_lock.NativeBoardMirror(
+        "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
+        expect=5, worktree="wt", directory=locks, out=io.StringIO(),
+        environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
+    try:
+        assert suite_lock._try_lock(lease)  # the board-less holder
+        fake_lease.show(FREE_BOARD)
+        assert not mirror.admitted(0.01)  # free board: this run's hold starts and waits
+        assert fake_lease.wait_for(lambda: mirror._hold.poll() == 75)
+        assert len(fake_lease.calls("hold")) == 1
+        assert not mirror.admitted(0.01)
+        assert mirror._hold is None
+        assert mirror.blocked_by() == (
+            f"a process here holds the full-suite lease lock "
+            f"({fake_lease.leases / 'lease-full-suite.lock'}) but the board does not show it")
+        # While the lock stays held the run keeps waiting, without a new hold.
+        began = time.monotonic()
+        while time.monotonic() - began < 1.0:
+            assert not mirror.admitted(0.01)
+        assert len(fake_lease.calls("hold")) == 1
+        # The holder ends: the next check starts a new hold, which is shown.
+        suite_lock._unlock(lease)
+        assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+        assert len(fake_lease.calls("hold")) == 2
+        assert mirror._hold is not None and mirror._hold.poll() is None
+        assert mirror.blocked_by() is None
+        assert mirror.admitted_by() == "the board"
+    finally:
+        mirror.release(20)
+        lease.close()
+        own.close()
+
+
+def test_fail_mode_refuses_a_board_less_holder_of_this_machines_lease_lock(
+        fake_lease, monkeypatch, tmp_path):
+    monkeypatch.setattr(suite_lock, "HOLD_LOCK_TIMEOUT", "1s")
+    fake_lease.show(FREE_BOARD)
+    lease = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+    mirror = fake_lease.mirror()
+    try:
+        assert suite_lock._try_lock(lease)
+        with pytest.raises(suite_lock.SuiteLockBusy,
+                           match="holds the full-suite lease lock .* does not show it"):
+            suite_lock._await_board(mirror, "fail", poll=0.01, notice_every=60.0,
+                                    out=io.StringIO(), check=None)
+        assert len(fake_lease.calls("hold")) == 1
+    finally:
+        mirror.release(20)
+        suite_lock._unlock(lease)
+        lease.close()
+
+
+@pytest.mark.parametrize("case", ["free lease lock", "held sibling slot", "full run queued"])
+def test_a_free_lease_lock_or_a_neighbours_hold_still_admits_the_run(
+        fake_lease, monkeypatch, tmp_path, case):
+    # The near misses of the wait above. A free lease lock admits at once,
+    # on one hold. A board-less holder that cannot be told from a
+    # neighbour's hold admits the run on its own slot, as before: with
+    # PSEUDOLIFE_SUITE_SLOTS=2 a held sibling slot's hold; and the enclosing
+    # `lease run full-suite --no-board` of a full run queued for this run's
+    # slot, which would otherwise wait for this run while this run waits for
+    # its lease lock (Codex review).
+    monkeypatch.setattr(suite_lock, "HOLD_LOCK_TIMEOUT", "1s")
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    handles = []
+    other = None
+    mirror = None
+    try:
+        handles.append(_slot_held_by(locks, 1, os.getpid()))  # this run's slot
+        lease = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+        handles.append(lease)
+        if case != "free lease lock":
+            other = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                     stdin=subprocess.PIPE)
+            if case == "held sibling slot":
+                handles.append(_slot_held_by(locks, 0, other.pid))
+            else:
+                queue = locks / suite_lock.QUEUE_DIR
+                queue.mkdir()
+                ticket = open(queue / f"{time.time_ns():020d}-{other.pid}"  # noqa: SIM115
+                              f"{suite_lock.TICKET_SUFFIX}", "xb")
+                handles.append(ticket)
+                assert suite_lock._try_lock(ticket)  # a live waiter
+            assert suite_lock._try_lock(lease)  # held, and not on the board
+        fake_lease.show(FREE_BOARD)
+        mirror = suite_lock.NativeBoardMirror(
+            "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
+            expect=5, worktree="wt", directory=locks, out=io.StringIO(),
+            environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
+        assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+        assert len(fake_lease.calls("hold")) == 1
+        assert mirror.blocked_by() is None
+        if case == "free lease lock":
+            assert mirror._hold.poll() is None  # the hold took the lock and the lease
+            assert mirror.admitted_by() == "the board"
+        else:
+            assert mirror._hold.poll() == 75
+            assert mirror.admitted_by() == "the local lock alone"
+    finally:
+        if mirror is not None:
+            mirror.release(20)
+        for handle in handles:
+            handle.close()
+        if other is not None:
+            other.stdin.close()
+            other.wait()
+
+
+def test_a_lease_lock_freed_just_after_the_hold_gave_up_starts_a_new_hold(
+        fake_lease, tmp_path):
+    # The hold gave up with 75, but the lease lock is free by the time the
+    # mirror looks: the run starts a new hold rather than running with no
+    # board lease (Opus review).
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    own = _slot_held_by(locks, 0, os.getpid())
+    (fake_lease.leases / "lease-full-suite.lock").touch()  # there, and free
+    fake_lease.show(FREE_BOARD, hold_exit=75)
+    mirror = suite_lock.NativeBoardMirror(
+        "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
+        expect=5, worktree="wt", directory=locks, out=io.StringIO(),
+        environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
+
+    def started_again() -> bool:
+        assert not mirror.admitted(0.01)  # never admitted on the hold that gave up
+        return len(fake_lease.calls("hold")) >= 2
+
+    try:
+        assert fake_lease.wait_for(started_again)
+        assert mirror.blocked_by() is None
+        fake_lease.show(FREE_BOARD)  # the next hold takes the lock and the lease
+        assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+        assert mirror._hold is not None and mirror._hold.poll() is None
+        assert mirror.admitted_by() == "the board"
+    finally:
+        mirror.release(20)
+        own.close()
+
+
+UNREACHABLE_BOARD = {"available": False, "holder": None, "reason": (
+    "the daemon at http://127.0.0.1:8765 is unreachable (connection failed)")}
+
+
+def test_an_unanswered_board_says_the_local_lock_admitted_the_run(fake_lease, tmp_path):
+    # The board never answers: the local lock admits the run on the second
+    # failed check, and the closing line must say so, never that the board
+    # admitted it (#2130).
+    fake_lease.show(UNREACHABLE_BOARD)
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    out = io.StringIO()
+    held = suite_lock.acquire(locks, "wait", worktree="w", poll=0.01, out=out,
+                              mirror=fake_lease.mirror())
+    try:
+        assert suite_lock._probe_lock(locks / suite_lock.LOCK_FILE) is True
+        text = out.getvalue()
+        assert "the board admitted the run" not in text
+        assert "full-suite lock: the local lock alone admitted the run after waiting" in text
+    finally:
+        suite_lock.release(held, record=False)
+
+
+def test_a_board_that_answers_after_a_failure_still_says_it_admitted_the_run(
+        fake_lease, tmp_path):
+    # The near miss: one unavailable answer, then the board shows this run's
+    # own hold. The board did admit this run, and the line says so.
+    fake_lease.show(UNREACHABLE_BOARD, then={"board": FREE_BOARD})
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    out = io.StringIO()
+    held = suite_lock.acquire(locks, "wait", worktree="w", poll=0.01, out=out,
+                              mirror=fake_lease.mirror())
+    try:
+        assert len(fake_lease.calls("hold")) == 1
+        text = out.getvalue()
+        assert "full-suite lock: the board admitted the run after waiting" in text
+        assert "local lock alone admitted" not in text
+    finally:
+        suite_lock.release(held, record=False)
 
 
 @pytest.mark.parametrize("lock", ["free", "held"])

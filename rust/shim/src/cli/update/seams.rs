@@ -11,6 +11,8 @@ use std::{
 };
 
 pub(crate) type Environment = BTreeMap<String, String>;
+/// Takes each chunk of a child's stderr as it arrives.
+pub(crate) type StderrSink<'s> = dyn FnMut(&[u8]) + Send + 's;
 
 /// Canonical paths passed to PowerShell and Compose use ordinary Windows
 /// drive/UNC spelling; PowerShell's authorization check rejects verbatim paths.
@@ -75,12 +77,46 @@ pub(crate) fn run_cli(
     timeout: u64,
     stream: bool,
 ) -> (i32, String) {
-    run_cli_output(argv, env, timeout, stream, false)
+    run_cli_output(argv, env, timeout, stream, false, None)
+}
+
+/// `run_cli`'s capture, which also hands each chunk of the child's stderr
+/// to `sink` as it arrives, so a long job's own words are shown live. The
+/// sink runs on its own thread: one that blocks (a terminal or pipe that
+/// stopped draining) never delays the child's timeout or an interrupt's
+/// forwarding, and the call returns once the sink has seen every chunk.
+pub(crate) fn run_cli_tee_stderr(
+    argv: &[String],
+    env: Option<&Environment>,
+    timeout: u64,
+    sink: &mut StderrSink<'_>,
+) -> (i32, String) {
+    let (send, receive) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            for chunk in receive {
+                sink(&chunk);
+            }
+        });
+        let result = run_cli_output(
+            argv,
+            env,
+            timeout,
+            false,
+            false,
+            Some(&mut |chunk: &[u8]| {
+                let _ = send.send(chunk.to_vec());
+            }),
+        );
+        drop(send);
+        let _ = writer.join();
+        result
+    })
 }
 
 /// Preserve interactive stdout while keeping only a bounded stderr diagnostic.
 pub(super) fn run_cli_stderr(argv: &[String], timeout: u64, stream_stdout: bool) -> (i32, String) {
-    run_cli_output(argv, None, timeout, stream_stdout, true)
+    run_cli_output(argv, None, timeout, stream_stdout, true, None)
 }
 
 fn run_cli_output(
@@ -89,6 +125,7 @@ fn run_cli_output(
     timeout: u64,
     stream: bool,
     stderr_tail: bool,
+    mut sink: Option<&mut StderrSink<'_>>,
 ) -> (i32, String) {
     #[cfg(unix)]
     let _signals = match super::signals::Guard::new() {
@@ -203,6 +240,16 @@ fn run_cli_output(
                                 }
                                 let excess = (err.len() + count).saturating_sub(LIMIT);
                                 err.drain(..excess);
+                                err.extend_from_slice(&chunk[..count]);
+                            }
+                        } else if let Some(sink) = sink.as_deref_mut() {
+                            let mut chunk = [0; 4096];
+                            loop {
+                                let count = pipe.read(&mut chunk).await?;
+                                if count == 0 {
+                                    break;
+                                }
+                                sink(&chunk[..count]);
                                 err.extend_from_slice(&chunk[..count]);
                             }
                         } else {
