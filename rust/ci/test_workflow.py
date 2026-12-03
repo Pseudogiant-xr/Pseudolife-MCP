@@ -2203,7 +2203,9 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      # included: on a pull request's own checks, not only in
                      # the batch's cli shard.
                      "rust/cli_harness/test_cli_harness.py",), PYTEST_FILTERS)
-    assert "httpx" in step["run"]  # until #2135 drops it
+    # Nothing in this selection imports httpx (#2135), so the install stays
+    # out and cannot creep back unnoticed.
+    assert "httpx" not in step["run"]
 
 
 def test_rust_job_fits_a_cold_cache():

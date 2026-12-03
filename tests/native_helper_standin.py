@@ -13,7 +13,10 @@ functions to run this file, which answers each step:
   marketplace, the Docker preflight and the volume names) with the real
   native client built from this checkout (``native_binary``). Their Python
   helpers are gone; without a build the step refuses, naming the build.
-- ``codex-hooks`` with ``ops/setup-codex-hooks.py``, which still ships.
+- ``codex-hooks`` with the fixture repository's ``ops/setup-codex-hooks.py``,
+  a fake that each test reaching this step writes there: the real helper
+  was deleted with the Python package, and the native client's ``installer
+  codex-hooks`` step replaced it.
 - the rest (JSON field reads, the connect report, the loopback and pairing
   code rules, the hook settings) inline, as the installers' old inline
   readers answered them.
@@ -38,7 +41,7 @@ NATIVE_STEPS = frozenset({
     "state", "credentials", "engine", "codex-credentials", "codex-runtime-defaults",
     "claude-desktop", "plugin-marketplace", "preflight-check", "volume-names",
 })
-# Steps whose ops/ helper still ships.
+# Steps answered by a script the test writes into its fixture repository.
 SCRIPTS = {
     "codex-hooks": ("ops/setup-codex-hooks.py",),
 }
