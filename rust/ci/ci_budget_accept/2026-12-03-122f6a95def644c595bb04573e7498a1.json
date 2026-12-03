@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "c76d1329763d6c35",
+  "fingerprint": "d1aaca00018daf37",
+  "reason": "Adds tests/test_installer_lite.py to the existing 'Live tests that read rust/ files' step, because its new lite-refusal parity test reads rust/shim/src/cli/installer/preflight.rs (tests/test_suite_classes.py requires it there). No step, install or service added; the file's two tests need no PostgreSQL and run in 0.05 s locally, so the job's measured minutes hold."
+}
