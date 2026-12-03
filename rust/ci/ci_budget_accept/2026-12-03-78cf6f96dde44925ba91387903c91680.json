@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "8d4367b7b5fbd1bf",
+  "fingerprint": "1726c82160bca446",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master c053b9cab into #2127 at dc25d32fc, the job is exactly as accept 6959dec9 recorded it (fingerprint 1726c821). Only the recorded baseline moved, so that reasoning holds: the selected PR precheck runtime installs the pinned requirements-tests, requirements-postgres and requirements-harness files instead of CPU torch and the editable package, the other runtime drops its no-deps editable install, and the pip cache keys on those files; no step is added and setup gets cheaper."
+}
