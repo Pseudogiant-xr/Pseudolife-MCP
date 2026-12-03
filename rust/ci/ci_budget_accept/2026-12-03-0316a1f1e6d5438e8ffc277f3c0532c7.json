@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "c76d1329763d6c35",
+  "reason": "The 'Live tests that read rust/ files' step drops tests/test_wsl_suite_launcher.py: it read rust/ only through rust/ci/package_bound.py, which this branch deletes, so tests/test_suite_classes.py no longer requires it in guards. This corrects accepts e3c7daaf and 4c3711d3, which counted it (35.4 s serial in the Linux test lane on the Linux dev box at 2522045af). The step keeps tests/test_codex_hooks.py and tests/test_codex_hooks_native.py; the Linux test lane still collects the launcher test with the rest of tests/. No step or install is added."
+}
