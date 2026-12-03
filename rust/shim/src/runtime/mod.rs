@@ -16,16 +16,11 @@ use std::{
 };
 
 pub use cli::run;
-pub(crate) use install::{available_space, https_only_for, rename_retry};
+pub(crate) use install::{available_space, https_only_for};
 pub use install::{install_archive, install_binary, install_source, stage_release, target_triple};
 pub use launch::maybe_launch;
 #[cfg(windows)]
 pub(crate) use launch::windows_job;
-#[cfg(test)]
-pub(crate) use prune::record_keeps_runtime;
-pub(crate) use prune::record_processes;
-#[cfg(windows)]
-pub(crate) use prune::windows_snapshot;
 pub use prune::{Evidence, Process, collect_evidence, remove_unused};
 
 pub const MARKER: &str = "runtime.json";
@@ -266,11 +261,6 @@ pub fn list_runtimes(layout: &Layout) -> Vec<Runtime> {
 }
 pub fn current_runtime(layout: &Layout) -> Option<Runtime> {
     newest_runtime(layout, true)
-}
-
-/// Select an installed image and keep its usage pin through a tunnel restart.
-pub(crate) fn select_pinned_runtime(layout: &Layout) -> Result<(Runtime, fs::File)> {
-    launch::select_pin_with(layout, launch::pin_now)
 }
 
 fn newest_runtime(layout: &Layout, verify_digest: bool) -> Option<Runtime> {

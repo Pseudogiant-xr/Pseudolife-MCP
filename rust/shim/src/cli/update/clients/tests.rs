@@ -791,182 +791,26 @@ fn marketplace_migration_without_claude_says_no_cli() {
     assert_eq!(report["detail"], "the claude CLI is not on PATH");
 }
 
-/// A tunnel store holding one process record, as a Python-era tunnel left it.
-fn tunnel_store(fixture: &Fixture) -> PathBuf {
-    let root = fixture.path.join(".pseudolife-mcp/tunnel");
-    crate::board::state::private_dir(&root).unwrap();
-    crate::board::state::atomic_create(
-        &root.join("dot.process.json"),
-        br#"{"pid": 1, "created": 0.0, "exe": "none", "argv": ["none"]}"#,
-    )
-    .unwrap();
-    root
-}
-
-fn launcher(fixture: &Fixture) -> impl FnOnce() -> Result<Option<PathBuf>, String> {
-    let path = fixture.path.join("pseudolife-mcp");
-    move || Ok(Some(path))
-}
-
+/// A store the retired tunnel command left is one pointer at its cleanup,
+/// which the ladder never counts as a failure; nothing in it is read.
 #[test]
-fn tunnel_step_preserves_the_restart_instructions_for_a_stale_tunnel() {
+fn a_leftover_tunnel_store_is_a_retired_pointer_that_passes_the_ladder() {
     let fixture = Fixture::new();
-    let root = tunnel_store(&fixture);
-    let detail = "Run `pseudolife-mcp tunnel stop --profile dot`, then `pseudolife-mcp tunnel run --profile dot` to reconnect the tunnel";
-    let answer = json!({"state":"stale","needs_attention":false,"detail":detail,
-        "profiles":[{"profile":"dot","state":"stale","running":true,"detail":detail}]})
-    .to_string();
-    let runner = Fake::new(|_: &[&str], _: Option<&Path>| output(0, &format!("{answer}\n")));
-    let step = tunnel_step(&root, None, launcher(&fixture), &runner).unwrap();
-    // The command reads the directory the step scanned.
-    let directory = root.to_str().unwrap();
-    assert_eq!(
-        runner.calls.borrow().as_slice(),
-        [vec!["tunnel", "update", "--profile-dir", directory]]
+    assert!(retired_tunnel(&fixture.path).is_none());
+    let root = fixture.path.join(".pseudolife-mcp/tunnel");
+    fs::create_dir_all(&root).unwrap();
+    assert!(retired_tunnel(&fixture.path).is_none(), "an empty store");
+    fs::write(root.join("dot.process.json"), b"{not json").unwrap();
+    let step = retired_tunnel(&fixture.path).unwrap();
+    assert_eq!(step["state"], "retired");
+    assert!(
+        step["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("run pseudolife-mcp tunnel to see how to remove that setup"),
+        "{step}"
     );
-    assert_eq!(step["state"], "stale");
-    assert_eq!(
-        step["detail"],
-        format!("{detail}; run by the installed native launcher")
-    );
-    // The ladder's verdict: a stale tunnel step is not a failed client step.
     assert!(ladder_ok(
         &json!({"shim": {"state": "current"}, "tunnel": step})
     ));
-    assert!(!ladder_ok(
-        &json!({"shim": {"state": "current"}, "tunnel": {"state": "failed"}})
-    ));
-    // A stale answer with a failing exit is not an answer.
-    let runner = Fake::new(|_: &[&str], _: Option<&Path>| output(1, &answer));
-    let step = tunnel_step(&root, None, launcher(&fixture), &runner).unwrap();
-    assert_eq!(step["state"], "failed");
-}
-
-#[test]
-fn tunnel_step_fails_an_invalid_store_with_its_cause() {
-    let fixture = Fixture::new();
-    let root = tunnel_store(&fixture);
-    let runner = Fake::new(|_: &[&str], _: Option<&Path>| {
-        output(2, "tunnel profile directory must be owner-only\n")
-    });
-    let step = tunnel_step(&root, None, launcher(&fixture), &runner).unwrap();
-    assert_eq!(step["state"], "failed");
-    let detail = step["detail"].as_str().unwrap();
-    assert!(
-        detail.starts_with(
-            "installed tunnel update ended with exit 2: tunnel profile directory must be owner-only; tunnels in "
-        ),
-        "{detail}"
-    );
-    assert!(
-        detail.ends_with(
-            "were left as they are; after fixing that, run pseudolife-mcp tunnel update"
-        ),
-        "{detail}"
-    );
-    assert!(!detail.contains("tunnel doctor"), "{detail}");
-    let detail_of = |code: i32, text: &'static str| {
-        let runner = Fake::new(move |_: &[&str], _: Option<&Path>| output(code, text));
-        let step = tunnel_step(&root, None, launcher(&fixture), &runner).unwrap();
-        assert_eq!(step["state"], "failed");
-        step["detail"].as_str().unwrap().to_owned()
-    };
-    // A refusal that already ends with its next step gets no second one.
-    let detail = detail_of(
-        2,
-        "tunnel profile is invalid: /t/dot.profile.json; fix that file or move it out of the tunnel directory, then retry\n",
-    );
-    assert!(
-        detail.starts_with("installed tunnel update refused (exit 2): tunnel profile is invalid: /t/dot.profile.json; fix that file or move it out of the tunnel directory, then retry with pseudolife-mcp tunnel update; tunnels in "),
-        "{detail}"
-    );
-    assert_eq!(detail.matches("then").count(), 1, "{detail}");
-    // An older runtime that defers: the action is to install the current one.
-    let detail = detail_of(
-        1,
-        "pseudolife-stdio: mode 'tunnel' is deferred in this candidate\n",
-    );
-    assert!(
-        detail.contains("does not run tunnel update")
-            && detail.ends_with("install the current client with pseudolife-mcp update --clients-only, then run pseudolife-mcp tunnel update"),
-        "{detail}"
-    );
-    // The runner's own codes, with no output: a timeout states its figure, a
-    // spawn failure says it could not start; neither reads "exit 1 without a
-    // reason".
-    let detail = detail_of(124, "");
-    assert!(
-        detail.contains("did not answer tunnel update within 180 s")
-            && detail.contains("may still finish a refresh it accepted")
-            && detail.contains("pseudolife-mcp tunnel status"),
-        "{detail}"
-    );
-    let detail = detail_of(1, "");
-    assert!(
-        detail.contains("could not be started, was stopped by a signal, or ended with exit 1 and printed nothing"),
-        "{detail}"
-    );
-    assert!(!detail.contains("without a reason"), "{detail}");
-    // Another code with no output is the child's own exit.
-    let detail = detail_of(7, "");
-    assert!(
-        detail.contains("ended with exit 7 and printed nothing") && !detail.contains("signal"),
-        "{detail}"
-    );
-    // 128+n: this update itself took signal n while the step ran.
-    #[cfg(unix)]
-    {
-        let detail = detail_of(130, "");
-        assert!(
-            detail.contains("this update was interrupted by signal 2 while the tunnel step ran"),
-            "{detail}"
-        );
-    }
-    // A last line too long to show is not "printed nothing".
-    let long: &'static str = Box::leak("x".repeat(2000).into_boxed_str());
-    let detail = detail_of(2, long);
-    assert!(
-        detail.contains("printed a line too long to show here"),
-        "{detail}"
-    );
-    // A JSON answer whose exit code disagrees with its state says so.
-    let detail = detail_of(1, r#"{"state": "stale", "detail": "d", "profiles": []}"#);
-    assert!(
-        detail.contains("answered stale with exit 1, a pairing this step does not accept"),
-        "{detail}"
-    );
-}
-
-#[test]
-fn tunnel_step_reports_a_completed_supervised_restart() {
-    let fixture = Fixture::new();
-    let root = tunnel_store(&fixture);
-    let detail = "the tunnel reconnected on the installed runtime";
-    let answer = json!({"state":"refreshed","needs_attention":false,"detail":detail}).to_string();
-    let runner = Fake::new(|_: &[&str], _: Option<&Path>| output(0, &answer));
-    let step = tunnel_step(&root, None, launcher(&fixture), &runner).unwrap();
-    assert_eq!(step["state"], "refreshed");
-    assert_eq!(
-        step["detail"],
-        format!("{detail}; run by the installed native launcher")
-    );
-    assert!(ladder_ok(&json!({"tunnel":step})));
-}
-
-#[test]
-fn tunnel_step_runs_only_for_a_record_and_an_installed_launcher() {
-    let fixture = Fixture::new();
-    let root = fixture.path.join(".pseudolife-mcp/tunnel");
-    crate::board::state::private_dir(&root).unwrap();
-    crate::board::state::atomic_create(&root.join("dot.profile.json"), b"{}").unwrap();
-    let never = Fake::new(|_: &[&str], _: Option<&Path>| -> Output { unreachable!() });
-    // Profiles alone, with no process record: the step does not appear.
-    assert!(tunnel_step(&root, None, launcher(&fixture), &never).is_none());
-    let root = tunnel_store(&fixture);
-    let failed = json!({"state": "failed"});
-    let step = tunnel_step(&root, Some(&failed), launcher(&fixture), &never).unwrap();
-    assert_eq!(step["state"], "skipped");
-    let step = tunnel_step(&root, None, || Ok(None), &never).unwrap();
-    assert_eq!(step["state"], "skipped");
-    assert!(never.calls.borrow().is_empty());
 }

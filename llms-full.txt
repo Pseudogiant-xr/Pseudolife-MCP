@@ -165,17 +165,15 @@ New sessions use the native client through the existing launcher. A pip
 or pipx install gets no release after 0.27.0, where PyPI stays: rerun
 the installer to move the machine to the native client. A lite bank moves to
 Docker instead (above). See [The native client](configuration.md#the-native-client) for
-the supported platforms and tunnel limits.
+the supported platforms.
 
-On the native client, tunnels run in the foreground. A tunnel the Python
-client registered to start by itself blocks the move until that autostart is
-removed; see [the tunnel guide](tunnels.md#autostart-and-private-storage)
-before moving a host that serves a tunnel.
+The tunnel command was retired. A tunnel the Python client registered to
+start by itself blocks the move until that autostart is removed; [the tunnel
+guide](tunnels.md#autostart-and-private-storage) gives the commands and the
+rest of the cleanup.
 
-The installer has no guided tunnel setup. `--tunnel` (`-Tunnel`) is refused
-with exit 1 before the host changes; the refusal prints the native profile
-and key commands to run after the install, and the [tunnel guide](tunnels.md)
-describes them.
+The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 1
+before the host changes.
 
 When the native installer sets up Codex with a daemon token (the local
 install's own or a supplied file), it waits up to three minutes for an
@@ -239,7 +237,7 @@ message, then rerun the original installer:
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
-| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, rerun the installer, then run the tunnel in the foreground with `pseudolife-mcp tunnel run`. |
+| A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
 | A Python client choice recorded in `~/.pseudolife-mcp/client-engine` | Rerun with `PSEUDOLIFE_SHIM_ENGINE=native` (PowerShell: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`); that run moves the machine to the native client and removes the record. |
 | No native client for this platform, or none in the checkout's release | Run the installer on a platform releases carry (Linux x86_64 or aarch64, macOS Intel or Apple silicon, Windows x86_64); a machine there can use a daemon elsewhere with `--client-only`. |
@@ -247,7 +245,7 @@ message, then rerun the original installer:
 | Windows cannot start the client because a system library is missing (`0xC0000135`) | Install the Microsoft Visual C++ Redistributable for x64, or check out a release tag that bundles the Windows C runtime and rerun its installer. |
 | The host's daemon is the retired Python daemon, running | Move it to the Rust daemon first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (Windows: `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first), which backs up the bank, moves it and checks it, then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. |
 | The host's Python daemon is stopped, or a bank volume exists that no daemon runs | Start the daemon that last ran the bank with its own compose file (for the Python daemon, `docker start pseudolife-mcp-daemon` also works); if it is the retired Python daemon, move it with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`; then rerun the installer. A native client older than 0.26.0 keeps a recorded Python daemon choice: run `pseudolife-mcp update --clients-only` first, then that update. A bank volume the installer created that never held a deployment is not refused: a rerun finishes that install. |
-| `--tunnel` / `-Tunnel` | Rerun without it, then set up the tunnel with the native commands the refusal prints ([Tunnels](tunnels.md)). |
+| `--tunnel` / `-Tunnel` | Rerun without it: the tunnel was retired ([Tunnels](tunnels.md)). |
 
 ## Running under Portainer or another stack manager
 
@@ -817,9 +815,9 @@ An `ask` firewall rule or client-update schedule is skipped with the
 finishing command. On Linux, `--firewall-rule yes` authorizes that rule;
 client-only `--client-update-schedule yes|HH:MM` opts into its timer.
 The Console is not opened; the summary prints `pseudolife-mcp console`.
-The installer has no guided tunnel setup: `--tunnel` / `-Tunnel` is refused
-before the host changes, and the refusal prints the native tunnel commands to
-run after the install. See [Tunnels](docs/guide/tunnels.md).
+The tunnel was retired: `--tunnel` / `-Tunnel` is refused before the host
+changes. See [Tunnels](docs/guide/tunnels.md) to remove one an earlier
+release set up.
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -931,7 +929,7 @@ deep material lives in the user guide:
 | [Comparison](docs/guide/comparison.md) | Mem0, Zep/Graphiti, Letta, Cognee, memU, Memori — the axes, and when to use something else |
 | [Security posture](docs/guide/security-posture.md) | Memory poisoning (ASI06): every shipped mitigation, and what is not defended |
 | [Sharing one bank across machines](docs/guide/remote-bank.md) | Exposing the daemon over Tailscale, a LAN or a proxy; per-machine principals; client-only installs |
-| [Secure MCP Tunnels](docs/guide/tunnels.md) | Guided ChatGPT developer-app setup, private keys, cloud verification and optional autostart |
+| [Secure MCP Tunnels (retired)](docs/guide/tunnels.md) | Removing a ChatGPT developer-app tunnel an earlier release set up: revoking its access, its autostart and its files |
 | [Agent isolation](docs/guide/agent-isolation.md) | The test suite's own Postgres login, and running agent sessions under a separate account that cannot reach the bank's keys |
 | [Coordination recovery](docs/guide/coordination-recovery.md) | Agent mailboxes, maintainer passkeys and the board's audit log after a database restore |
 
@@ -6116,17 +6114,23 @@ holder that took the lease in between sends the hold back and the run waits
 again. The board decides when a hold has lapsed (it settles them on every
 call). A sibling slot's hold (`PSEUDOLIFE_SUITE_SLOTS` above 1) does not stop
 the run. A record under this lock directory's own mirror label while no `lease
-hold` of the lease runs here, or the enclosing `lease run` of the same lease
-that started the run, does not stop it: `lease run` names its leases in
+hold` of the lease runs here (an earlier hold whose record has not lapsed)
+does not stop it either: the board queues the run's hold behind that record
+until it lapses, and the run starts once the board shows its hold or after 30
+seconds on the local lock. While a `lease hold` of the lease runs here (its
+lock file held), that record is a live holder and the run waits for it. The
+enclosing `lease run` of the same lease that started the run does not stop it:
+`lease run` names its leases in
 `PSEUDOLIFE_LEASES_HELD` and its pid in `PSEUDOLIFE_LEASES_HELD_PIDS`; a
 recorded pid that is a live ancestor of the run counts, and otherwise the
 lease's lock file here must be held. `ops/wsl-suite.ps1` applies the same
 check on the Windows side before it forwards a lease name into WSL, where
 the forwarded marker then counts. A board
-that is unreachable or refuses gets one retry, then costs one line and never
-stops the run; without a bearer, or without the native client
-(`PSEUDOLIFE_SUITE_LEASE_CLIENT`, else `pseudolife-mcp` on PATH), the lock alone
-rules, and `PSEUDOLIFE_SUITE_LOCK=off` (CI) takes neither. The run's bearer and daemon URL
+that is unreachable or refuses, or a run without a bearer, gets one retry: the
+run starts on the local lock after one more check (about 2 seconds in `wait`
+mode) and three or four lines on stderr, and is never stopped. Without the
+native client (`PSEUDOLIFE_SUITE_LEASE_CLIENT`, else `pseudolife-mcp` on PATH)
+the lock alone rules, and `PSEUDOLIFE_SUITE_LOCK=off` (CI) takes neither. The run's bearer and daemon URL
 are read when conftest is imported, before the suite's own client isolation
 strips them, and the mirror is built only for a run that takes the lock.
 
@@ -9131,12 +9135,11 @@ browser on Windows, macOS and Linux desktops. If the browser cannot open,
 the client prints the validated sign-in link and the cause. See
 [Signing in to the Console](#signing-in-to-the-console) and
 [Moving a bank](remote-bank.md#moving-a-bank) for native `move` requirements.
-`tunnel` refuses the forms that are not part of the native client with the
-cause and what to run instead (exit 2).
-See [Tunnels](tunnels.md) for the supported foreground lifecycle and the
-forms only the Python client has.
-
-The native tunnel step reports a verified matching launch as `current`. A compatible supervisor can reconnect on the verified installed shim. It reports `refreshed` after the live vendor answers its local readiness probe and the bridge acknowledges the signed launch. It verifies the pinned tunnel client, the candidate's readiness protocol and the saved daemon connection before interrupting the old process. A failed check leaves the running child alone. A candidate that fails readiness triggers a rollback to the previous shim when the supervisor confirms the candidate exited. Reports of a refusal, successful rollback or a reply deadline with the launch still owned are `stale` and exit 0. Older foreground supervisors and vendor version changes need the stop and run commands in the report. Restart an older service-managed launch through its manager. See [Tunnels](tunnels.md) for Python-supervised launches and cloud verification. The tunnel step exits 2 if it cannot safely read the store or a profile, if the tunnel stops during refresh, if rollback fails, or if the supervisor cannot confirm the child exited. A supervisor that disappears before reporting also yields exit 2. The outer update reports that failure with exit 5.
+`tunnel` was retired: every form changes nothing, exits 2 and prints the
+manual cleanup of a tunnel an earlier release set up ([Tunnels](tunnels.md)).
+While `~/.pseudolife-mcp/tunnel` still holds anything, `doctor` and `update`
+report it as a `retired` entry pointing at that cleanup, from the directory
+listing alone; it does not fail the update.
 
 **Upgrading from 0.16.x:** run `pseudolife-mcp update` from outside a source
 checkout. Run inside one, a 0.16.x updater can record the wrong version in the
@@ -9310,7 +9313,7 @@ or a hosted runner has it, an elevated console does not. Without it the
 write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
-Pseudolife writes: token files, client configs, tunnel profiles.
+Pseudolife writes: token files and client configs.
 
 ## Claude Code plugin
 
@@ -10137,7 +10140,7 @@ print.
 | `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
-| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step (+ refreshing running saved tunnels), or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
+| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
 | `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
 | `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`, unless one of that runtime's installed requirements is outside the range its own `pseudolife-mcp` declares, as an mcp 2.1 runtime left by a 0.18.1 update is: then it installs again and says why); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
@@ -10300,8 +10303,7 @@ A release-mode client update (`--clients-only`, or the client half of a
 plain `update`) installs (or finds) the target shim runtime first. When
 that runtime is a different release from the updater running the command,
 the updater hands
-the remaining client steps (plugin cache, Codex hooks, running saved
-tunnels) to the new runtime, so one run applies the new release's own
+the remaining client steps (plugin cache, Codex hooks) to the new runtime, so one run applies the new release's own
 client-step changes. The output names the hand-off:
 
 ```text
@@ -12946,10 +12948,6 @@ covers exposing that daemon beyond loopback, giving each remote machine its
 own identity, and wiring clients that run no daemon of their own.
 Part of the [user guide](../../README.md#documentation).
 
-For ChatGPT developer apps and a dot, use the optional guided
-[Secure MCP Tunnel setup](tunnels.md). It connects to this same daemon and
-keeps existing local client registrations.
-
 ## How it fits together
 
 ```
@@ -14214,393 +14212,78 @@ The daemon host does not have to be your workstation. Plan for:
 
 <!-- source: docs/guide/tunnels.md -->
 
-# Secure MCP Tunnel access from ChatGPT
+# Secure MCP Tunnel access from ChatGPT (retired)
 
-An optional Secure MCP Tunnel connects a ChatGPT developer app to the same
-Pseudolife daemon your local clients use. Guided setup saves private progress,
-checks the existing MCP shim without starting a daemon, and keeps local client
-and plugin registrations unchanged. Browser steps need your own account choices;
-local readiness alone does not prove that your dot can access memory.
+Pseudolife no longer sets up, runs, checks or updates a Secure MCP Tunnel for
+a ChatGPT developer app. `pseudolife-mcp tunnel`, in every form, changes
+nothing, exits 2 and prints this machine's cleanup; the installers refuse
+`--tunnel` / `-Tunnel`. To reach the bank from another machine, see
+[Sharing one bank across machines](remote-bank.md).
 
-```mermaid
-flowchart TD
-    A[Setup: discover existing daemon and credential file] --> B[Approve optional access and choose a tunnel]
-    B --> C[Enter a private restricted API key]
-    C --> D[Start tunnel and check local readiness]
-    D --> E[Associate workspace and create ChatGPT developer app]
-    E --> F[Run two read-only nonce challenge calls from the dot]
-    F --> G[Cloud access verified by private receipts]
-    A -. saved steps .-> H[Resume setup or update]
-    H --> D
-    H -. changed credentials or connection .-> F
-```
+If an earlier release set up a tunnel on a machine, remove it by hand, in
+this order. `<profile>` is the profile name, `dot` unless you chose another.
 
-The forms this guide gives for the Python client apply only to a machine
-still on that retired client, usually one whose tunnel autostart keeps it
-there ([Autostart and private storage](#autostart-and-private-storage));
-every other machine runs the native client.
+## Revoke its access
 
-**With the native client**, `tunnel setup` can save a profile using an
-explicit `--daemon-url` and owner-only `--token-file` after `--accept-access`
-and an authenticated daemon check. Resume the prepared profile with
-`--tunnel-id`, then import its first runtime key in a separate setup command
-using `--read-key` at a terminal or an owner-only `--key-file`. Use
-`pseudolife-mcp tunnel run` to keep a prepared tunnel in the foreground.
-On first launch it installs the pinned tunnel-client program automatically
-and checks the downloaded archive against its expected checksum.
-In another terminal, `pseudolife-mcp tunnel stop` asks that native
-supervisor to stop its runtime. Pass the same `--profile` and
-`--profile-dir` in both commands if you selected a different profile or
-store. Use the same client to manage a running tunnel. The Python client's
-status can report a native launch as stopped, and Python stop leaves that
-launch running. The native client has no background start: keep `tunnel run`
-open in a terminal, and end it with `tunnel stop`.
+Deleting local files does not revoke anything, so do this first:
 
-To renew a key with the native client, stop the tunnel, then run
-`pseudolife-mcp tunnel setup --profile dot --read-key --key-expires-at <ISO timestamp>`
-with your profile name and the new key's expiry. You can supply the replacement
-through an owner-only `--key-file`. Omit the expiry if the new key has no known
-deadline. If setup reports an interrupted renewal, rerun `tunnel setup` for
-the same profile and directory before starting the tunnel again. Check the
-saved expiry with `tunnel status`, then use `tunnel run`.
-The native client retains the previous private key and expiry until the
-replacement completes a control-plane poll. If the trial fails, stop the
-tunnel and run `pseudolife-mcp tunnel setup --restore-key` with the same
-profile and directory. Use `--discard-previous-key` only after the
-replacement has worked. After accepting the replacement, revoke the
-previous key at the provider.
+1. Delete the restricted runtime key the tunnel used, on the
+   [OpenAI API keys page](https://platform.openai.com/settings/organization/api-keys).
+2. Delete the tunnel on the
+   [OpenAI tunnels page](https://platform.openai.com/settings/organization/tunnels).
+3. Remove the ChatGPT developer app that uses it
+   ([ChatGPT apps](https://chatgpt.com/plugins)).
 
-The native client answers `tunnel status` for a profile it
-can load, reading the tunnel's process record to say whether the tunnel
-runs. `tunnel update` reports a tunnel that is not running, and names a
-process record left by a stopped tunnel as a file you can delete (a
-`leftover` when no saved profile is beside it). It reports `current` for
-a ready native launch whose identity matches the client running the check and
-the saved settings. After an installed client update, a compatible native
-supervisor verifies and pins the installed shim and checks its readiness
-protocol and saved daemon connection while the current tunnel serves. It
-then stops its owned vendor process, confirms exit, and starts the new
-launch. As with a plain `tunnel run`, readiness requires the vendor to
-remain alive, answer its local readiness probe, and have a bridge that
-accepted the signed launch and started the stdio shim. This reconnects the
-tunnel and interrupts its current session. A refused preflight leaves the
-previous tunnel serving.
-
-If the candidate fails readiness, the supervisor tries the previous shim
-after confirming the replacement exited. A successful rollback can mean a
-second reconnect and preserves verification for the previous identity.
-Further updates skip that failed build for the same launch. After a readiness
-timeout, stop and run the tunnel to retry that build. After a startup failure
-or vendor diagnostic, keep serving on the previous runtime until a corrected
-runtime is installed, then run `tunnel update`. If rollback fails, status
-says the tunnel stopped and gives the run command. If the
-supervisor cannot confirm a child's exit, it blocks recovery until exit
-can be established. Status also shows when a refreshed launch needs a new
-verification challenge.
-
-`tunnel update` exits 0 for a current or refreshed launch and for a refusal
-or rollback that leaves the previous tunnel serving. It exits 2 if the
-store is unreadable, the tunnel stops during refresh, or the supervisor cannot
-confirm a child's exit or disappears before reporting the result. The outer
-`pseudolife-mcp update` reports this failure with exit 5.
-
-An older native foreground supervisor needs a one-time `pseudolife-mcp tunnel stop`
-followed by `pseudolife-mcp tunnel run` for the same profile and directory.
-Use the same commands when the updated client pins a different vendor version.
-If a service or scheduled task started that supervisor, restart the existing
-registration through its manager.
-
-A Python-supervised tunnel keeps serving after the client switch. A
-person's `pseudolife-mcp update` makes that switch by default unless a
-tunnel is registered to start by itself; the Python client is retired, so
-plan for the native client's foreground `tunnel run`.
-For a planned switch, stop it with the Python client before changing clients.
-After switching, run `pseudolife-mcp tunnel stop --profile <name>`. It prints
-a copyable stop command when it can read the saved profile and locate the
-retained Python client. The `tunnel update` JSON report puts the same guidance
-in its `detail` field. If you cannot stop the Python tunnel, wait until its
-process ends, for example after a restart.
-Once `tunnel status` reports the tunnel has stopped, move aside any leftover
-process record it names. If the saved profile is missing, use `tunnel
-update` to check for an orphaned process record and move it aside only when
-the report marks it `leftover`. Restore or recreate the profile before
-starting the tunnel. Run `pseudolife-mcp tunnel run --profile <name>` in a
-terminal you keep open. Include the same `--profile-dir` if you use a custom
-directory.
-
-An interrupted key renewal or a retained previous key reports `stale` with
-guidance for that state. A pending refresh request written by the Python
-client does not affect the native launch check.
-A record it cannot judge (unreadable, or naming no
-process id) is reported as unknown and never called deletable, and a saved
-profile it cannot read is named as `unread` with the reason, naming the field where one is at fault. The native
-client also answers preflight refusals for `tunnel verify` and `tunnel setup`.
-Anything else it does not run is refused with one line naming the cause
-and what to run instead (exit 2), having changed nothing. `start`,
-`doctor`, `service`, `setup --start` and `setup --open-browser` are not part of
-the native client; the refusal names `tunnel run` in a terminal you keep open
-(ended with `tunnel stop`), `tunnel status`, or the Platform pages. Guided setup is not either: the
-refusal names the explicit `--daemon-url` and `--token-file` to use. A file
-it cannot read (a profile, key, verification challenge or refresh file in a
-form it does not read) is named with the fix, as are verification of a launch
-another client started and a Windows (DPAPI) key it cannot unseal in this
-session. Settings edits keep a saved key and approved autostart; a process
-record refuses them, naming the record. On Windows it unseals
-the saved key to check it: a damaged key file is no usable key, and a key
-sealed by another account, or read over a logon without the account's
-credentials (such as a key-based SSH logon), is reported as `not_verified`.
-`pseudolife-mcp doctor` lists saved tunnels and names only steps this client
-runs. The native client does not register or start a tunnel service. A
-machine whose tunnel the Python client registered to start by itself stays on
-the Python client until that autostart is removed: an update keeps it, the
-installer refuses before it changes anything, and
-`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only` prints
-how to remove the autostart, changing nothing until it is gone (see
-[Autostart and private storage](#autostart-and-private-storage)). Once it
-is gone, that command moves the machine and leaves a running tunnel as it
-is, saying so in its tunnel line (see
-[The native client](configuration.md#the-native-client)).
-
-## Start or resume
-
-Use an always-on host if you need access while a laptop sleeps. Both its daemon
-and tunnel must remain running. The installer has no guided tunnel setup:
-`--tunnel` (`-Tunnel`) is refused before the host changes, and the refusal
-prints the native profile and key commands above. A machine still on the
-Python client can run its guided setup:
-
-```sh
-pseudolife-mcp tunnel setup
-```
-
-Guided setup reuses saved choices and does not ask again for access consent
-or a saved key.
-If discovery finds conflicting registrations or only a literal token, select the
-connection explicitly using an existing owner-only token file:
-
-```sh
-pseudolife-mcp tunnel setup --daemon-url http://127.0.0.1:8765 --token-file <private-token-file> --accept-access
-```
-
-`--accept-access` records your consent to this access path. It does not create
-accounts, API keys, workspace associations or apps. On a shell without a terminal,
-pass it explicitly. A profile is named `dot` by default; `--profile <name>` keeps
-separate connections. `--profile-dir <directory>` selects private profile storage.
-
-## Complete the account steps
-
-1. Open [Platform tunnel settings](https://platform.openai.com/settings/organization/tunnels).
-   Check the selected organization, create or choose a tunnel, then copy its ID.
-   Resume with `pseudolife-mcp tunnel setup --tunnel-id <tunnel_id>`; supply
-   `--organization-id <organization_id>` when needed.
-2. In that organization's [API key settings](https://platform.openai.com/settings/organization/api-keys),
-   create a **Restricted** key with **Tunnels: Read + Use** for the running tunnel.
-   Creating or editing a tunnel separately needs **Read + Manage**. Enter the
-   runtime key privately with `pseudolife-mcp tunnel setup --read-key`, or use
-   `--key-file <owner-only-file>`. Keep it out of chat, command arguments and
-   environment variables. If its expiry is known, save it with
-   `pseudolife-mcp tunnel setup --key-expires-at 2026-12-01T00:00:00Z`.
-   The native client requires a separate call to save the expiry before
-   importing the first key. The Python client accepts expiry and key input
-   in one command. A date such as `2026-12-01` means midnight UTC. Give full
-   timestamps a timezone. Without an expiry, status reports it as unknown.
-3. With the native client, use `pseudolife-mcp tunnel run` in a foreground
-   terminal. With the Python client, use `tunnel start` for a managed launch
-   or `tunnel run` in the foreground. The Python client's `tunnel setup --start`
-   resumes setup and starts the managed process. Its `tunnel doctor` checks
-   the local MCP connection and vendor runtime.
-4. In the intended ChatGPT workspace, open [developer apps](https://chatgpt.com/plugins),
-   enable developer mode where available, create a developer app, choose
-   **Connection: Tunnel**, and select this tunnel. Review the workspace
-   association separately from the Platform organization and app creation.
-   Availability and access follow those account/workspace settings.
-
-With the Python client only, `setup --open-browser tunnels`, `keys`, or `app` opens the selected step without
-inventing an OAuth or device-code flow. Use the commands printed by setup to resume.
-The local profile and key survive interrupted browser work.
-
-## Prove access through the cloud
-
-Run `pseudolife-mcp tunnel verify` after connecting the developer app, then paste
-its exact prompt into your dot with that app enabled. It asks for `memory_search`
-and `memory_agents(action="list")`, using a fresh nonce as the query and project
-filter. Empty search results and zero matching peers are fine: these calls verify
-the path without writing memory or changing the board. Optionally ask one cloud
-child to repeat the prompt; no model API spending is launched by the CLI.
-
-```sh
-pseudolife-mcp tunnel status
-```
-
-Only successful real responses to both challenge calls establish cloud verification.
-The tunnel forwards the installed shim's MCP traffic and saves private receipts
-containing tool names, success flags and timestamps, never memory or board contents.
-Receipts match the actual ready launch, its saved profile, connection, key and
-challenge. After changing a key, daemon, tunnel, organization or catalog,
-restart a foreground launch with `tunnel stop` and `tunnel run` before issuing
-a new challenge. Use `tunnel setup --start` for a Python-managed background
-launch. `tunnel status` reports the active launch's verification. With the
-Python client, `tunnel doctor --json` also reports the local checks.
-
-## Discovery, updates and renewal
-
-The default catalog is the daemon's current discovery tier. Choose
-`tunnel setup --catalog full` explicitly to keep full tool discovery available
-after a daemon restart or tier expiry. This expands discovery for the reused
-daemon principal, including its other sessions; it does not change authentication
-permissions or create a dedicated principal. Each tools/list request rechecks full
-discovery and restores it when needed, then reports an error if it cannot do so.
-
-With the Python client, `pseudolife-mcp update` refreshes
-running saved tunnels after it installs the new shim runtime, by running
-`tunnel update` through the installed launcher. A refresh freezes the bridge and
-packages of the process that runs it, so this moves running tunnels onto the
-release just installed and never onto a checkout's code. Without an installed
-launcher (a pip install) the step is skipped and names
-`pseudolife-mcp tunnel update`; when the shim step fails it is skipped and names
-the launcher command to run once the shim is fixed. The refresh runs without
-`PYTHON*` environment variables, so an exported `PYTHONPATH` cannot reach the
-bridge; a refresh that times out is reported as timed out, with the command to
-run again after `tunnel status`. Removing old shim runtimes keeps any runtime a
-running tunnel's bridge still imports from while that tunnel's processes are
-alive, and removes nothing when saved tunnel records cannot be read.
-The Python client's `pseudolife-mcp tunnel update` updates only saved tunnels. Running managed tunnels
-refresh their bridge and shim, even when the vendor version stays the same, and
-must become locally ready before the update succeeds. A failed candidate attempts
-to restore the previous immutable bridge/shim snapshot and readiness; a successful
-rollback preserves availability but still reports a failed update needing attention.
-Status shows this last refresh outcome separately from current runtime readiness.
-Cloud proof binds to the active snapshot: a successful source refresh needs a new
-challenge, while restoration of the same identity preserves existing proof files.
-
-Older running records without a safe snapshot are refused unchanged; with the
-Python client, use an explicit `tunnel stop` then `tunnel start` to adopt the
-managed refresh path. Rollback freezes
-the bridge and stdio shim files plus their launcher, while shared helpers and
-dependencies retain their installed versions. Changes to those shared components
-can therefore require further repair or fresh cloud verification after rollback.
-Idle profiles remain idle and no saved profile means no implicit new setup. The
-supported upstream runtime stays checksum-pinned; updates do not choose upstream
-latest or change profiles, keys, autostart consent or local client registrations.
-
-Renew with `tunnel setup --read-key --key-expires-at <ISO-timestamp>`. A replacement
-key is staged through local configuration checks before replacing the saved key;
-a rejected candidate leaves the existing key and profile intact. These checks do
-not prove cloud identity. With the Python client, use `tunnel setup --start` to adopt the saved replacement
-in a ready managed launch, then repeat `tunnel verify`. Failed refreshes restore
-the previous launch; cloud proof is valid only when the saved selection agrees
-with the actual restored configuration and credentials.
-Correcting only the recorded expiry preserves cloud proof and does not require a
-restart; the CLI still checks that expiry before starting a tunnel.
+Keep any of these another machine still uses, such as a tunnel you moved to
+another host.
 
 ## Autostart and private storage
 
-`tunnel service` is the Python client's: the native client has none. With the
-Python client, `tunnel service preview` shows the host service definition. Install it only after
-reviewing it with `tunnel service install --accept-autostart`. Use
-`tunnel service status`, `stop` or `remove` to manage the owned service;
-`tunnel stop` stops an owned managed tunnel process. A tunnel stopped that way
-ends its supervisor successfully, so its service does not restart it; the
-service starts it again at the next login or boot. A runtime that exits by
-itself still counts as a failure, and the service restarts it.
-Each install needs this explicit consent; saved consent does not authorize a new
-installation. `--persistent` remains an equivalent compatibility option.
+Remove the autostart, if `tunnel service install` registered one; this also
+stops the tunnel it runs. Use the service manager's own commands:
 
-Windows and macOS services depend on the user's login session. A Linux user
-service also normally depends on login; `--linger` explicitly opts into running
-that user service while logged out. This may require host authorization. A root
-Linux/LXC install instead needs the explicit `--system-service` choice on service
-commands; it uses the existing root privilege and should be reviewed as such.
-It installs, and a root tunnel starts or refreshes, only when every path root
-would run is owned by root and not writable by its group or others: the
-launcher, the runtime it starts, the interpreter, the site-packages the bridge
-imports from, the bridge interpreter's own import path and user site, the `.pth`
-files in those site directories (they run at interpreter start), the package,
-the tunnel profile directory, and each of their parent directories up to `/`.
-Otherwise it refuses and names the path; install Pseudolife as root, or fix that
-path's owner and mode, then retry. A group-writable
-`/usr/local/lib/python3.X/dist-packages` (Debian's historical root:staff 2775)
-is refused this way.
-No root service or login policy is changed implicitly. An autostart service cannot keep
-a sleeping or powered-off host available.
+- **Linux, user service:**
+  `systemctl --user disable --now pseudolife-tunnel-<profile>.service`, then
+  delete `~/.config/systemd/user/pseudolife-tunnel-<profile>.service` and run
+  `systemctl --user daemon-reload`.
+- **Linux, root service** (`--system-service`):
+  `systemctl disable --now pseudolife-tunnel-<profile>.service`, then delete
+  `/etc/systemd/system/pseudolife-tunnel-<profile>.service` and run
+  `systemctl daemon-reload`.
+- **Linux lingering:** if you enabled it only for the tunnel (`--linger`),
+  `loginctl disable-linger`.
+- **macOS:** `launchctl bootout gui/$(id -u)/pseudolife-tunnel-<profile>`,
+  then delete `~/Library/LaunchAgents/pseudolife-tunnel-<profile>.plist`.
+- **Windows:** `schtasks /End /TN pseudolife-tunnel-<profile>`, then, even if
+  it says the task is not running,
+  `schtasks /Delete /TN pseudolife-tunnel-<profile> /F`.
 
-**A machine with an autostart service stays on the Python client.** The
-service starts the tunnel through the installed `pseudolife-mcp` launcher,
-and the native client supports foreground operation through
-`pseudolife-mcp tunnel run`. A run that would
-move this machine to the native client refuses while an installer-owned
-tunnel service is registered and runs that launcher, including a disabled
-service. An update with
-`PSEUDOLIFE_SHIM_ENGINE=native` exits 2, and the installer stops before it
-changes the host (or part way, saying so, when the check comes only after an
-earlier step changed it); `runtime install --check` is the check both use.
-The refusal names the service, and the check itself changes nothing. To
-move, first remove the autostart, then rerun. The refusal prints the service manager's own commands for that,
-which need no Python client:
-- `systemctl disable --now`, then delete the unit file and run
-  `daemon-reload`;
-- or `launchctl bootout`, then delete the plist;
-- or `schtasks /End` and then `schtasks /Delete`, even when `/End` says
-  the task is not running.
+A machine still on the retired Python client can instead run that client's
+`pseudolife-mcp tunnel service remove --profile <profile>` (with the
+`--profile-dir` and `--system-service` the service was installed with). While
+such an autostart is registered, a move to the native client refuses and
+names the service and these commands; once it is gone, move the client with
+`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`. On a
+machine already on the native client, `update` warns about the leftover
+service and prints the same commands.
 
-On Linux and macOS, also delete the Python client's record of the service
-(`pseudolife-tunnel-<profile>.service-owner` in the profile directory). The
-refusal names it. A record left behind makes that client's later `tunnel
-service` commands refuse the profile. The refusal also prints the Python
-client's `pseudolife-mcp tunnel service remove` command, which does all of
-this itself. It carries the service's `--profile`, `--profile-dir` and, for
-a root service, `--system-service`.
+A tunnel still running without an autostart, in a terminal or in the
+background from `tunnel start`, stops when you end its `tunnel run` process
+and the tunnel-client process it started.
 
-Removing autostart means the tunnel will no longer start on its own. An
-unattended update on the daemon's host that was configured to opt in
-instead updates the daemon alone and says why. Once the autostart is gone,
-move the client with
-`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`.
+Then delete the profile directory: `~/.pseudolife-mcp/tunnel` (on Windows
+`%USERPROFILE%\.pseudolife-mcp\tunnel`, or `$env:USERPROFILE\.pseudolife-mcp\tunnel`
+in PowerShell). It holds the saved profiles, the runtime keys, logs, the
+downloaded tunnel-client and the Python client's service records
+(`pseudolife-tunnel-<profile>.service-owner`). A `--profile-dir` you chose
+may hold other files, so there delete only the tunnel's: `<profile>.profile.json`,
+`<profile>.key`, the other `<profile>.*` records and logs, `tunnel-client-v*`
+and `.bridges`.
 
-A saved profile without a service, or a service that runs another program,
-does not block the move. A service you made by hand (no owner marker, but its
-command is the launcher followed by `tunnel run`) is named in a warning and
-never blocks the move. The warning gives the command that disables it
-(`systemctl --user disable --now`, `launchctl bootout` and `launchctl
-disable`, or `schtasks /Change /Disable`); deleting what you wrote is left to
-you. The move then goes ahead ([The native
-client](configuration.md#the-native-client)). These are looked for:
-
-- every `*.service` in `~/.config/systemd/user`, with `%h` expanded, and in
-  `/etc/systemd/system` (as root, the product's own units there too),
-  following a symbolic link to a unit you manage elsewhere;
-- every `*.plist` in `~/Library/LaunchAgents` (`ProgramArguments`);
-- every scheduled task, in one read-only `schtasks /Query /XML`, with
-  `%VARIABLE%` in its command expanded.
-
-Not recognised: drop-in files, `ExecStart` lines continued with `\`, a
-program behind `sh -c`, `env`, `EnvironmentFile=` or `${VAR}`, the other unit
-directories (`~/.local/share/systemd/user`, `/etc/systemd/user`), a binary
-plist or one using only `Program`, a task that runs the launcher through
-PowerShell or by bare name, and, on a Windows machine already on the native
-client, any task when no profile was ever saved in `~/.pseudolife-mcp/tunnel`.
-
-On a machine already on the native client, an update warns about a tunnel
-service this product installed and prints the service manager's own
-commands that remove it, since that client has no `tunnel service` command
-(`systemctl --user disable --now` then deleting the unit, `launchctl bootout`
-then deleting the plist, or `schtasks /Delete`).
-
-Windows stores the runtime key using user-scoped DPAPI plus owner-only ACLs;
-POSIX stores it in an owner-only file, with disk encryption left to the host.
-Private launch files exist only while the supervisor owns the process. While a
-tunnel runs, one of them holds the decrypted runtime key for the vendor runtime
-to read, so DPAPI and other at-rest protection apply only while it is stopped.
-The CLI passes file references, never the API key in command arguments or the
-environment. Do not copy private profile storage into a repository or share
-runtime logs.
-
-The upstream [Secure MCP Tunnels runtime](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
-provides the account transport. Reusing it avoids a second custom tunnel protocol;
-the small Pseudolife bridge adds resumable setup, discovery restoration and
-payload-free verification while retaining the existing shim's authentication and
-MCP behavior. It requires the upstream runtime and account features to remain
-available, and browser account setup stays an explicit user step.
+While the default directory still holds anything, `pseudolife-mcp doctor`
+and `update` name it as left from the retired command, from its listing
+alone. Until it is deleted, `update` also reads the process records in it,
+so it keeps the client runtime a still-running tunnel uses.
 
 ---
 

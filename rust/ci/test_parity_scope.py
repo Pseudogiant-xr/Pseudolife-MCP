@@ -68,7 +68,7 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
     (["rust/shim/src/cli/test_login/mod.rs"], {"w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect"}),
     (["rust/shim/src/cli/test_login/create_help.txt"], {"w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect"}),
     # Helpers other commands import reach the whole binary (Codex review:
-    # tunnel uses hook_json, board_audit uses lease).
+    # episode uses hook_json, board_audit uses lease).
     (["rust/shim/src/cli/hook_json.rs"], set(parity_scope.SHIM) - set(FLOOR)),
     (["rust/shim/src/cli/lease/args.rs"], set(parity_scope.SHIM) - set(FLOOR)),
     (["rust/shim/src/cli/pairing/invite.rs"], set(parity_scope.SHIM) - set(FLOOR)),
@@ -439,9 +439,8 @@ def test_a_mapped_shim_entry_reaches_only_its_rows(entry):
     # connect's stdin check is read by restore_cli, whose docker_backup is
     # backup's Docker tier: a connect change reaches update and doctor too.
     ("connect/mod.rs", True),
-    # doctor reads saved tunnel profiles through tunnel's store.
-    ("tunnel/mod.rs", True),
-    ("tunnel/store.rs", True),
+    # doctor names a leftover tunnel store through the retired tunnel's helpers.
+    ("tunnel.rs", True),
     # The near miss: a command no doctor dependency imports.
     ("transfer.rs", False),
 ])
@@ -450,7 +449,7 @@ def test_runtime_hook_trust_dependencies_select_doctor(path, doctor):
     assert ("w1c-doctor" in suites) is doctor
 
 
-@pytest.mark.parametrize("entry, user", [("hook_json.rs", "tunnel"), ("lease", "board_audit"),
+@pytest.mark.parametrize("entry, user", [("hook_json.rs", "episode.rs"), ("lease", "board_audit"),
                                          ("pairing", "pyjson.rs"), ("doorbell_files.rs", "doorbell_seen.rs")])
 def test_the_import_scan_sees_the_shared_helpers(entry, user):
     # The near misses the map leaves out: the scan must find their users.

@@ -310,11 +310,11 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
     );
     assert!(
         line.contains(
-            "the native client has no tunnel service command to manage that registration."
-        ) && line.contains("Run it in the foreground with pseudolife-mcp tunnel run.")
-            && line.matches("foreground").count() == 1
-            && line.contains("has no automatic or background start")
-            && line.contains("Removing autostart means the tunnel will no longer start on its own")
+            "the native client retired the tunnel command, so it cannot run or remove that registration."
+        ) && line.ends_with(
+            "Removing autostart ends the tunnel for good, since the native client does not run tunnels; on the native client, pseudolife-mcp tunnel prints the rest of the cleanup"
+        ) && !line.contains("foreground")
+            && !line.contains("tunnel run")
             && !line.contains(concat!("cannot run ", "a tunnel yet")),
         "{line}"
     );
@@ -527,7 +527,7 @@ fn an_already_native_machine_moves_on_and_names_the_service_removal_command() {
         .join("user")
         .join("pseudolife-tunnel-dot.service");
     assert!(
-        lines[0].contains("can run a tunnel in the foreground and has no tunnel service command")
+        lines[0].contains("It starts the retired tunnel command, so it only fails")
             && !lines[0].contains(concat!("cannot run ", "a tunnel yet")),
         "{lines:?}"
     );
@@ -584,7 +584,7 @@ fn an_already_native_machine_names_each_service_managers_stop_command() {
         panic!()
     };
     assert!(
-        lines[0].contains("can run a tunnel in the foreground and has no tunnel service command")
+        lines[0].contains("It starts the retired tunnel command, so it only fails")
             && !lines[0].contains("fails at each logon")
             && lines[0]
                 .contains("Remove it with: schtasks /End /TN \\pseudolife-tunnel-dot and then, even if /End says the task is not running, schtasks /Delete /TN \\pseudolife-tunnel-dot /F ;"),
@@ -1332,7 +1332,7 @@ fn a_service_made_by_hand_is_warned_about_never_refused() {
         "{lines:?}"
     );
     assert!(
-        lines[0].contains("can run a tunnel in the foreground and has no tunnel service command")
+        lines[0].contains("with the retired tunnel command, so it only fails")
             && !lines[0].contains("fails at each start"),
         "{lines:?}"
     );
@@ -1378,7 +1378,7 @@ fn a_service_made_by_hand_is_warned_about_never_refused() {
     };
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("can run a tunnel in the foreground and has no tunnel service command")
+        lines[0].contains("with the retired tunnel command, so it only fails")
             && !lines[0].contains("fails at each start"),
         "{lines:?}"
     );
@@ -1525,7 +1525,7 @@ fn an_already_native_machine_says_what_it_could_not_check() {
         "{notes:?}"
     );
     assert!(
-        notes[0].contains("can run a tunnel in the foreground and has no tunnel service command")
+        notes[0].contains("The tunnel command was retired, so such a service only fails")
             && !notes[0].contains("fails at each start"),
         "{notes:?}"
     );

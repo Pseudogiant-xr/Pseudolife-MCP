@@ -66,8 +66,8 @@
 #                                    Rust image, the default (the Python daemon
 #                                    is retired; a host still on it moves to
 #                                    Rust through pseudolife-mcp update)
-#   --tunnel                         refused: the native client has no guided
-#                                    tunnel setup (docs/guide/tunnels.md)
+#   --tunnel                         refused: the tunnel was retired
+#                                    (docs/guide/tunnels.md)
 #   --test-login                     also give the test suite its own Postgres
 #                                    login, which cannot open the bank
 #                                    (`pseudolife-mcp test-login create`): for
@@ -220,10 +220,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -n "$TUNNEL" ]; then
-    printf '%s\n' \
-        'The native client has no guided tunnel setup yet. Nothing was changed. Rerun without --tunnel.' \
-        'After install, prepare a native tunnel profile with pseudolife-mcp tunnel setup --daemon-url "<daemon-url>" --token-file "<owner-only token file>" --accept-access.' \
-        'Save its ID with pseudolife-mcp tunnel setup --tunnel-id "<tunnel-id>", import the key with pseudolife-mcp tunnel setup --read-key, then run pseudolife-mcp tunnel run in a terminal you keep open. See docs/guide/tunnels.md.' >&2
+    echo 'The tunnel was retired, so --tunnel does nothing. Nothing was changed. Rerun without --tunnel.' >&2
     exit 1
 fi
 # >>> unattended mode >>>
@@ -620,7 +617,7 @@ NATIVE_NEWEST_RELEASE="git fetch --tags origin && git checkout \"\$(git tag --li
 # A tunnel registered to start by itself through this machine's Python
 # client (issue #1632) stops the install, before the host changes or, when
 # runtime install itself refuses later, part way.
-NATIVE_TUNNEL_CAUSE="a tunnel is registered to start by itself through this machine's Python client, and the native client has no tunnel service command to take that registration over"
+NATIVE_TUNNEL_CAUSE="a tunnel is registered to start by itself through this machine's Python client, and the native client retired the tunnel command, so that registration would only fail"
 native_stage() {  # fetch, verify, extract and run the release binary; refuses on any failure
     # The release version is the native client crate's: `version` in the
     # [package] table of rust/shim/Cargo.toml (rust/ci/release_version.py),
@@ -793,7 +790,7 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
         -e 's/ (or keep the Python client: rerun the installer [^)]*)//')"
     if [ "$native_check_status" = 3 ]; then
         printf '%s\n' "$native_check_says" >&2
-        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
+        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
     elif [ "$native_check_status" = 124 ]; then
         echo "  the tunnel-service check did not answer in $NATIVE_PROBE_SECONDS s; runtime install checks again later" >&2
     elif [ "$native_check_status" = 0 ] && [ -n "$native_check_says" ]; then
@@ -828,9 +825,9 @@ native_install() {
         # changed the host.
         NATIVE_HOST_CHANGING="$native_changing_before"
         if [ -n "$NATIVE_HOST_CHANGING" ]; then
-            native_refuse "$NATIVE_TUNNEL_CAUSE, so the native client was not installed" "Remove the autostart with the command the line above names (the tunnel then no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run)."
+            native_refuse "$NATIVE_TUNNEL_CAUSE, so the native client was not installed" "Remove the autostart with the command the line above names (that ends the tunnel for good, since the native client does not run tunnels)."
         fi
-        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. Removing it means the tunnel no longer starts on its own; run it in the foreground with pseudolife-mcp tunnel run."
+        native_refuse "$NATIVE_TUNNEL_CAUSE" "Remove the autostart with the command the line above names, then rerun the installer. That ends the tunnel for good, since the native client does not run tunnels; docs/guide/tunnels.md has the rest of the cleanup."
     fi
     [ "$native_install_status" = 0 ] || return 1
     native_launcher="$(printf '%s\n' "$native_install_out" | tail -1)"
@@ -4628,7 +4625,6 @@ offer_client_update_schedule() {
 # <<< client update schedule offer <<<
 if [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi
 print_update_line
-echo "Optional ChatGPT access: follow the native tunnel profile steps in docs/guide/tunnels.md."
 # >>> client setup result >>>
 codex_hook_completion_reason() {
     case "${HOOK_CODEX:-}" in

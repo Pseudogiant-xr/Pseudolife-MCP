@@ -141,10 +141,9 @@ DAEMON = ("cli", "cli-store", "cli-startup", "eval")
 # code. A user's rows must cover what it imports, so around a cycle the four
 # entries carry one row set: each one's rows and its other users' (doctor
 # shares update's Codex hook checks; console reads doctor's registration
-# search; expose, move and conductor_watch read connect's helpers; tunnel's
-# vendor runtime takes restore_cli's windowless child flag).
+# search; expose, move and conductor_watch read connect's helpers).
 UPDATE_CYCLE = ("update", "doctor", "console", "connect", "expose", "move", "conductor_watch",
-                "restore", "backup", "migrate_flat", "tunnel")
+                "restore", "backup", "migrate_flat")
 SHIM_COMMANDS = {
     # The conservative import scan also sees update's private backup module,
     # and restore_cli (move's native module among them) imports backup
@@ -170,9 +169,9 @@ SHIM_COMMANDS = {
     # with rust/cli_harness/lease_ci.py, which runs the native `test-login
     # create`, so that command's code reaches the whole binary's rows.
     "transfer": ("transfer",), "transfer.rs": ("transfer",),
-    # doctor reads saved profiles through tunnel's store (doctor_section),
-    # so tunnel's rows include doctor's, and console's with them.
-    "tunnel": ("tunnel", "doctor", "console"),
+    # The retired tunnel's refusal; doctor and update name a leftover store
+    # through its helpers, so its rows include theirs.
+    "tunnel.rs": ("tunnel",) + UPDATE_CYCLE,
     # backup's Docker tier is restore_cli's docker_backup (UPDATE_CYCLE); its
     # move_native answers the move row through the cli.rs dispatcher, which
     # the import scan skips.

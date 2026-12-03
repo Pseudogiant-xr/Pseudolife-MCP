@@ -300,9 +300,9 @@ An `ask` firewall rule or client-update schedule is skipped with the
 finishing command. On Linux, `--firewall-rule yes` authorizes that rule;
 client-only `--client-update-schedule yes|HH:MM` opts into its timer.
 The Console is not opened; the summary prints `pseudolife-mcp console`.
-The installer has no guided tunnel setup: `--tunnel` / `-Tunnel` is refused
-before the host changes, and the refusal prints the native tunnel commands to
-run after the install. See [Tunnels](docs/guide/tunnels.md).
+The tunnel was retired: `--tunnel` / `-Tunnel` is refused before the host
+changes. See [Tunnels](docs/guide/tunnels.md) to remove one an earlier
+release set up.
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -414,7 +414,7 @@ deep material lives in the user guide:
 | [Comparison](docs/guide/comparison.md) | Mem0, Zep/Graphiti, Letta, Cognee, memU, Memori — the axes, and when to use something else |
 | [Security posture](docs/guide/security-posture.md) | Memory poisoning (ASI06): every shipped mitigation, and what is not defended |
 | [Sharing one bank across machines](docs/guide/remote-bank.md) | Exposing the daemon over Tailscale, a LAN or a proxy; per-machine principals; client-only installs |
-| [Secure MCP Tunnels](docs/guide/tunnels.md) | Guided ChatGPT developer-app setup, private keys, cloud verification and optional autostart |
+| [Secure MCP Tunnels (retired)](docs/guide/tunnels.md) | Removing a ChatGPT developer-app tunnel an earlier release set up: revoking its access, its autostart and its files |
 | [Agent isolation](docs/guide/agent-isolation.md) | The test suite's own Postgres login, and running agent sessions under a separate account that cannot reach the bank's keys |
 | [Coordination recovery](docs/guide/coordination-recovery.md) | Agent mailboxes, maintainer passkeys and the board's audit log after a database restore |
 

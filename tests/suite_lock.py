@@ -79,14 +79,17 @@ and a WSL full suite ran at once twice, because a WSL run cannot see a
 Windows lock. So once a run holds the OS lock it also waits, checking the
 board, for a live board holder of its lease (``fail`` exits instead), naming
 the holder and its purpose, and starts only once the board shows its own
-hold. The board decides when a hold has lapsed; a
-record under this lock directory's own mirror label while no ``lease hold``
-of the lease runs here, or the enclosing ``lease run`` of the same lease
-(PSEUDOLIFE_LEASES_HELD), does not stop it. A board that is unreachable or
-refuses gets one retry, then costs one line on stderr and never stops the
-run, and without a bearer, or without the
-native client (PSEUDOLIFE_SUITE_LEASE_CLIENT, else ``pseudolife-mcp`` on
-PATH), the lock alone rules; ``PSEUDOLIFE_SUITE_LOCK=off`` (CI) takes
+hold. The board decides when a hold has lapsed. A record under this lock
+directory's own mirror label while no ``lease hold`` of the lease runs here
+(an earlier hold whose record has not lapsed) does not stop it: the board
+queues the run's hold behind it, and the run starts once the board shows its
+hold or after ANSWER_WINDOW seconds on the local lock. Nor does the enclosing
+``lease run`` of the same lease (PSEUDOLIFE_LEASES_HELD). A board that is
+unreachable or refuses, or a run without a bearer, gets one retry: the run
+starts on the local lock after one more check (one poll, about 2 s in
+``wait``) and three or four lines on stderr, and is never stopped. Without
+the native client (PSEUDOLIFE_SUITE_LEASE_CLIENT, else ``pseudolife-mcp`` on
+PATH) the lock alone rules; ``PSEUDOLIFE_SUITE_LOCK=off`` (CI) takes
 neither. A run that queues for the OS lock is not shown on the board while
 it queues: the lease follows the lock.
 conftest snapshots the bearer and daemon URL at import
@@ -724,7 +727,9 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
     the holder about every ``notice_every`` seconds; ``fail`` raises
     :class:`SuiteLockBusy` once the board has named one, and gives a board
     that is not answering its retry: the local lock admits the run once two
-    calls have failed, or after ``answer_window`` at most.
+    calls have failed, or after ``answer_window`` at most. An earlier hold's
+    record of this machine (``waiting_on``) is no holder: both modes wait
+    for the grant, and ``fail`` admits after ``answer_window`` at most.
     ``check`` runs on every poll, as in the queue, and once more just before
     the run starts, so a tree changed while the board answered is caught
     (review of #1174). A mirror without the gate, or one that fails, admits
@@ -743,6 +748,7 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
                 break
             blocker = mirror.blocked_by()
             trouble = mirror.board_trouble()
+            waiting_on = getattr(mirror, "waiting_on", lambda: None)()
         except Exception as exc:  # noqa: BLE001 — the board never stops a run
             print(f"full-suite lock: the board mirror failed while the run waited for "
                   f"it ({type(exc).__name__}); the run continues", file=out, flush=True)
@@ -754,6 +760,8 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
                 situation += f"; it last showed: {blocker}"
         elif blocker is not None:
             situation = blocker
+        elif waiting_on is not None:
+            situation = waiting_on  # named, but `fail` admits past it
         elif now - began >= NO_ANSWER_NOTICE:
             situation = "the board has not answered yet"
         else:
@@ -890,7 +898,10 @@ ANSWER_WINDOW = 30.0
 # peers (the client's own release is bounded at 20 s).
 RELEASE_BUDGET = 25.0
 # How long `lease hold` waits for a lease lock another process here holds
-# before it gives up with 75 (the run then holds the local lock alone).
+# before it gives up with 75 (the run then holds the local lock alone). Keep
+# it well below ANSWER_WINDOW: _confirm tells a live hold under this machine's
+# label from a leftover record only by this 75 arriving before the window
+# admits the run (tests/test_suite_lock.py pins it).
 HOLD_LOCK_TIMEOUT = "10s"
 # The label `lease hold` registers under when this machine's instance id
 # cannot be read: shared by every such host, so never a sign of our own.
@@ -1028,9 +1039,11 @@ class NativeBoardMirror:
     exits. A check and a hold are two steps, so the run is admitted only once
     a check shows this run's own hold as the holder (its label and purpose):
     a holder that took the lease in between sends the hold back and the run
-    waits again. A board that does not answer or refuses costs a line on
-    stderr and never stops the run: two failed checks, or the answer window,
-    and the local lock alone admits it."""
+    waits again; a record under this machine's own label is an earlier hold
+    the board queues the hold behind, so the hold is kept and waits for the
+    grant. A board that does not answer or refuses never stops the run: two
+    failed checks, or the answer window, and the local lock alone admits it,
+    with a line on stderr."""
 
     def __init__(self, name: str, client: list[str], *, purpose: str, expect: int,
                  worktree: str, environ, out: IO[str] | None = None,
@@ -1045,6 +1058,7 @@ class NativeBoardMirror:
         self._out = out
         self._admitted = False
         self._blocker: str | None = None
+        self._waiting_on: str | None = None  # a wait that is no holder (fail admits)
         self._trouble: str | None = None
         self._failures = 0
         self._first_check: float | None = None
@@ -1080,6 +1094,11 @@ class NativeBoardMirror:
 
     def blocked_by(self) -> str | None:
         return self._blocker
+
+    def waiting_on(self) -> str | None:
+        """What the run waits for that is not a holder (an earlier hold's
+        record of this machine): named while waiting, never refused."""
+        return self._waiting_on
 
     def board_trouble(self) -> str | None:
         return self._trouble
@@ -1141,6 +1160,13 @@ class NativeBoardMirror:
                 return True
         return False
 
+    def _own_label(self, holder) -> bool:
+        """Whether ``holder`` carries this machine's own mirror label (never
+        the fallback label, which every unconfigured machine shares)."""
+        label = hold_label(self._environ)
+        return (isinstance(holder, dict) and label != HOLD_LABEL
+                and holder.get("label") == label)
+
     def _waits_behind(self, board: dict) -> str | None:
         """Who this run waits for, from the board half of a check report.
         (A free lease with waiters never shows: the daemon grants the head
@@ -1149,8 +1175,7 @@ class NativeBoardMirror:
         holder = board.get("holder")
         if not isinstance(holder, dict) or self._ours(holder) or self._sibling(holder):
             return None
-        label = hold_label(self._environ)
-        if (label != HOLD_LABEL and holder.get("label") == label
+        if (self._own_label(holder)
                 and _probe_lock(lease_lock_file(self.name, self._environ)) is not True):
             return None  # this machine's own leftover: the OS lock rules it
         who = _clean(holder.get("name") or holder.get("label")
@@ -1193,6 +1218,7 @@ class NativeBoardMirror:
                 return True
         else:
             self._blocker = self._waits_behind(board)
+            self._waiting_on = None
             if self._blocker is None:
                 self._start()
                 if self._hold is None:  # the client could not start
@@ -1205,7 +1231,21 @@ class NativeBoardMirror:
     def _confirm(self, poll: float) -> bool:
         """With the hold started: admit once a check shows it as the holder;
         go back to waiting when another holder took the lease first."""
-        if self._hold.poll() is not None:
+        ended = self._hold.poll()
+        if ended == 75:
+            # Another process here owned the lease lock for the hold's whole
+            # --timeout. A sibling slot's hold admits the run on its own slot,
+            # as does a board that does not answer; any other holder took the
+            # lease between the check and this hold, so wait for it as the
+            # first check would have.
+            board = self._check()
+            blocker = None if board is None else self._waits_behind(board)
+            if blocker is not None:
+                self._blocker, self._waiting_on = blocker, None
+                self._send_back()
+                time.sleep(poll)
+                return False
+        if ended is not None:
             self._admitted = True  # it ended early; release() says how
             return True
         board = self._check()
@@ -1218,7 +1258,23 @@ class NativeBoardMirror:
             if isinstance(holder, dict) and (self._ours(holder) or self._sibling(holder)):
                 self._admitted = True
                 return True
-            blocker = self._waits_behind(board)
+            if self._own_label(holder):
+                # This machine's own label: an earlier hold's record whose
+                # TTL has not lapsed (a live hold here owns the lease lock, so
+                # this hold would end with 75, handled above). The board
+                # queues this hold behind it (each hold registers as a new
+                # agent): keep it and wait for the grant, since a send-back
+                # would start it again at once and cost the peers an acquired
+                # and a released notice each time (conductor review of #2127).
+                # It is no holder, so `fail` does not refuse it either.
+                self._blocker = blocker = None
+                self._waiting_on = (f"the board still shows {self.name} held by an "
+                                    f"earlier hold of this machine "
+                                    f"({_clean(holder['label'], 120)}); this run's "
+                                    f"hold takes the lease when that record lapses")
+            else:
+                blocker = self._waits_behind(board)
+                self._waiting_on = None
             if blocker is not None:
                 # Another holder took the lease between the check and the
                 # hold: send the hold back (out of the board's queue) and wait.

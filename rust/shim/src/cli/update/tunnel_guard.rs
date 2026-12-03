@@ -5,8 +5,8 @@
 //! launchd job or a scheduled task whose command is the stable launcher
 //! (`<layout.launcher> tunnel run --profile <name> --profile-dir <store>`).
 //! Moving the machine to the native client replaces that launcher with the
-//! native binary. It can run a tunnel in the foreground but has no tunnel
-//! service command. A run that would move the launcher refuses before it
+//! native binary, which retired the tunnel command, so the service would
+//! only fail. A run that would move the launcher refuses before it
 //! changes anything while such a service is registered. On a machine already
 //! on the native client the run goes on and names how to remove the service.
 //!
@@ -20,7 +20,7 @@
 //! the registered task can be read only through `schtasks /Query`, which
 //! changes nothing. A disabled service is refused too: it is still
 //! registered and may be enabled again, and the native client has no
-//! `tunnel service` command to manage it.
+//! tunnel command to manage it.
 //!
 //! Detection never starts, stops, enables, disables or edits a service.
 //! When a definition cannot be read (an unreadable directory, `schtasks`
@@ -1008,7 +1008,7 @@ fn quote(path: &str, powershell: bool) -> String {
 
 fn unchecked(what: &str, kind: Kind) -> String {
     format!(
-        "{what}, so this run could not check for a tunnel registered to start by itself. The native client can run a tunnel in the foreground and has no tunnel service command. If you find a service whose definition carries the {} marker and starts this machine's pseudolife-mcp launcher with tunnel run, disable it with {}; to remove that registration, run {}{} (see {NATIVE_CLIENT_DOCS}). Leave any other service alone",
+        "{what}, so this run could not check for a tunnel registered to start by itself. The tunnel command was retired, so such a service only fails. If you find a service whose definition carries the {} marker and starts this machine's pseudolife-mcp launcher with tunnel run, disable it with {}; to remove that registration, run {}{} (see {NATIVE_CLIENT_DOCS}). Leave any other service alone",
         OWNER.trim_end_matches(':'),
         Registered::stop_hint(kind),
         Registered::remove_hint(kind),
@@ -1025,7 +1025,7 @@ fn unchecked(what: &str, kind: Kind) -> String {
 
 fn registered_note(service: &Registered, home: &Path) -> String {
     format!(
-        "the tunnel service {} uses this machine's native launcher. The native client can run a tunnel in the foreground and has no tunnel service command. {}Remove it with: {} ; the Python client's record of it, {}, can be deleted too",
+        "the tunnel service {} uses this machine's native launcher. It starts the retired tunnel command, so it only fails. {}Remove it with: {} ; the Python client's record of it, {}, can be deleted too",
         service.place,
         service.root_note(),
         service.remove_native(),
@@ -1045,7 +1045,7 @@ fn made_by_hand(service: &Registered) -> String {
         None => "; the task can then be deleted too".to_owned(),
     };
     format!(
-        "{} looks like a tunnel service made by hand. It starts this machine's launcher with tunnel run. The native client can run a tunnel in the foreground and has no tunnel service command. {}Disable it with: {} {delete}.",
+        "{} looks like a tunnel service made by hand. It starts this machine's launcher with the retired tunnel command, so it only fails. {}Disable it with: {} {delete}.",
         service.place,
         service.root_note(),
         service.disable_native()
@@ -1122,7 +1122,7 @@ fn refusal(found: &[Registered], windows: bool, mover: Mover, home: &Path) -> St
         ),
     };
     format!(
-        "this machine runs the Python client and a tunnel is registered to start by itself through it, {head}. To move this machine to the native client, first remove the autostart, then {again}; the native client has no tunnel service command to manage that registration. Remove it with the service manager: {native_removes} (or, while this machine runs the Python client, with {removes}). Registered: {places}. Removing autostart means the tunnel will no longer start on its own. Run it in the foreground with pseudolife-mcp tunnel run. The native client has no automatic or background start"
+        "this machine runs the Python client and a tunnel is registered to start by itself through it, {head}. To move this machine to the native client, first remove the autostart, then {again}; the native client retired the tunnel command, so it cannot run or remove that registration. Remove it with the service manager: {native_removes} (or, while this machine runs the Python client, with {removes}). Registered: {places}. Removing autostart ends the tunnel for good, since the native client does not run tunnels; on the native client, pseudolife-mcp tunnel prints the rest of the cleanup"
     )
 }
 

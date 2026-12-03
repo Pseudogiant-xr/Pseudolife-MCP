@@ -12,7 +12,8 @@ The 14 November 2026 audit read the code and workflows at `201311de3`, with
 a follow-up at `81057402a`. On 18 November 2026, the installer engine selection,
 native dispatch, command rows changed by the sweeps, remaining `move` and
 `tunnel` paths, the lite-bank refusal and D8 were re-read at master
-`690bc4402`. The other release, CI and package-removal claims retain their
+`690bc4402`; the `tunnel` rows were updated on 3 December 2026
+for the tunnel's retirement (#2121). The other release, CI and package-removal claims retain their
 earlier audit. This is a source audit. Installed acceptance is a separate
 gate below.
 
@@ -24,9 +25,11 @@ gate below.
 | 2026-11-14 | Python is hard-frozen. | Nothing under `pseudolife_memory/` changes again, except the Console build output in `pseudolife_memory/web/static/` until it moves (it has moved to `frontend/dist/`, which ended that exemption). A defect is fixed in Rust only. The one exception is the already finished program-lookup security fix, which lands as the last Python change. This replaces the soft freeze of 2026-10-23 (D10). |
 | 2026-11-14 | The lite tier is dropped. | The embedded PostgreSQL port is not finished and file mode is not ported. A lite bank gets a refusal that names the Docker install, and the partial lite code (`rust/shared/embedded_pg.rs`, `pg_runtime.rs`, `native_provision.rs`) goes with Python. This reverses the lite half of D1. |
 | 2026-11-14 | Banks older than the Rust daemon can open step through 0.23.1. | Release-mode `update` detects a bank below schema 57, counters still awaiting import from `weights.pt`, or a Chroma store without a completed import. It backs up the bank and state, starts the digest-pinned Python 0.23.1 daemon, verifies the import, then installs the selected Rust release. |
-| 2026-11-14 | `move` and `tunnel` are rebuilt in Rust as features, after the native client ships. | See their native rows below; neither defers any argv. |
+| 2026-11-14 | `move` and `tunnel` are rebuilt in Rust as features, after the native client ships. | See their native rows below; neither defers any argv. The tunnel half was superseded on 24 November 2026 (below). |
 | 2026-11-14 | Two CI trims: the Python lanes do not re-run on the master push of a Rust-only batch, and the source mutants run weekly, not nightly. | Folded into the CI change under "Stop comparing with Python". |
 | 2026-11-17 | Retire the CLI source mutants to reduce CI cost; reconsider a Rust-native mutation check after cutover. | Remove the job and its declarations, shards and upkeep checks. Rust unit/contract tests and committed golden replay remain; automatic proof that each planted source-line bug is detected is lost. Manual stress is unchanged. |
+| 2026-11-24 | The tunnel is no longer a requirement; it is retired, to be rebuilt later only if needed. | `tunnel` refuses every argv with exit 2 and prints the manual cleanup (#2121). |
+| 2026-12-02 | No host runs the Python daemon; shadow mode is retired. | Every `update --shadow` form is refused at parse (#2119). Cleanup of an earlier shadow setup is in `docs/dev/run-rust-beside-python.md`. `ops/docker-compose.rust-shadow.yml` stays in the release bundle because released clients require all six files. |
 | 2026-11-07 | G2: Docker installs and updates select the Rust daemon. | Shipped in 0.23.0 (2026-11-11). `DEFAULT_ENGINE` is `"rust"` in `pseudolife_memory/update_engine.py` and `rust/shim/src/cli/update/release.rs`. |
 
 ## What runs where today
@@ -44,7 +47,7 @@ gate below.
 
 The generic dispatcher deferral prints `pseudolife-stdio: mode '<mode>' is
 deferred in this candidate` on stderr and exits 1. `DEFERRED_MODES` in
-`rust/shim/src/cli.rs` is empty: `tunnel` answers or refuses every argv itself.
+`rust/shim/src/cli.rs` is empty: `tunnel` refuses every argv (#2121).
 The command exits at that point without starting the Python client.
 
 ## What is left
@@ -71,7 +74,7 @@ The command exits at that point without starting the Python client.
 |---|---|---|
 | `backup` | A Docker bank (the verified dump and state archive, rotation) and an explicit DSN through `pg_dump`. | Nothing; a lite bank is refused. |
 | `restore` | All of it for a Docker bank: the checks, the confirmation prompt, the safety backup, drop, replay, state archive and restart. | Nothing; a lite bank is refused. |
-| `update` | The native updater supports release and checkout modes. The Python updater's client hand-off moves an attended update by default. A registered Python tunnel autostart blocks the switch. The native tunnel step recognizes matching launches, leaves running tunnels in place and names the explicit reconnect when a native launch differs. | Complete native tunnel refresh. |
+| `update` | The native updater supports release and checkout modes. The Python updater's client hand-off moves an attended update by default. A registered Python tunnel autostart blocks the switch. A leftover tunnel store gets only a `retired` pointer (#2121). | Nothing. |
 | `conductor-watch` (`delegate-watch`) | The watch loop, `--detach`, help and input refusals run natively. Invalid arguments, paths and PID records get a reason and a remedy before changes. `--lease-cli` is accepted and ignored. (#1723) | macOS runtime proof. |
 | `connect` | Re-points Claude Code, Codex through its app-server, Claude Desktop and Gemini CLI. Handles pairing codes, Windows user-scope settings, terminal prompts and the unattended-update schedule. Help and supported option spellings run natively. Unreadable client files and unsupported arguments receive named diagnostics. (#1677) | — |
 | `console` | Sign-in, session listing, revocation and help at any terminal width run natively. Invalid arguments, credential setup, daemon transport and response failures receive named diagnostics. An unsupported Windows `BROWSER` value prints the validated sign-in link with the cause. (#1736) | Real macOS browser launch is unverified. |
@@ -81,10 +84,10 @@ The command exits at that point without starting the Python client.
 | `test-login` | Help, argument checks, admin-URL and container setup, and private credential staging run natively. Preflight refusals name the failed condition. (#1727) | — |
 | `maintainer` | Guided setup and administration (`enrol-code`, `confirm`, `revoke`, `reset`, `list`) run natively. Invalid arguments and database settings receive named refusals. (#1730) | — |
 | `move` | The native dispatcher owns help, argument refusals, dry runs, moves, resume, rollback and target release. On Linux Docker targets, preflight checks both bearer modes. Carried moves can use explicit original files. `--expose-target` can reuse a target tailnet forward or create one with a recovery receipt. Checkout handover receives an early refusal with the installed release route. A command line the native parsers cannot take is refused with its cause named. | The installed acceptance matrix's move interruption and rollback, and a real-process kill after the commit marker reaches the source and before the move record says committed (engine model tests only). |
-| `tunnel` | Native setup creates and resumes prepared profiles and imports or renews private keys. A renewal retains the previous pair until the replacement completes a control-plane poll. Setup can recover interrupted writes and explicitly restore or discard a retained pair. `tunnel run` requires a live vendor, local readiness and an acknowledgment from its bound bridge. `tunnel stop` requests owned shutdown. Verification binds receipts to the current launch identity. A compatible supervisor can refresh onto the verified installed shim and can restore its previous shim if the candidate's exit is confirmed and rollback becomes ready. Older foreground supervisors and vendor version changes require a manual restart. `start`, `service`, `doctor`, `setup --start` and `setup --open-browser` are not part of the native client and are refused, naming `tunnel run` in a kept-open terminal (ended with `tunnel stop`), `tunnel status` or the Platform pages. | Installed lifecycle proofs. |
+| `tunnel` | Retired by the maintainer's 24 November 2026 decision (#2121): every form changes nothing, exits 2 and prints this platform's manual cleanup of an earlier setup. doctor and update keep only a `retired` pointer while `~/.pseudolife-mcp/tunnel` holds anything. | Nothing. |
 | `embedded` | A plain refusal: retired with file mode. | Nothing. |
 | `backup`, `restore`, `export`, `import`, `invite`, `maintainer`, `lease`, `board-audit` on a lite bank | One refusal that names the Docker install and the 0.23.x pip release that still opens the bank (`cli/retired.rs`). | Nothing. |
-| Edge shapes in `tunnel` and `move` | Neither defers for any argv. `tunnel` refuses unsupported arguments, a profile directory it cannot open and files in a form it does not read, naming the cause and the fix. | Nothing. |
+| Edge shapes in `move` | `move` does not defer for any argv. | Nothing. |
 
 The sweeps also completed native answers for `invite` and `pair` (#1679),
 `board-audit` (#1699), and `export` and `import` (#1676).
@@ -115,6 +118,10 @@ shards (run 43449162029), and a master push about 230 (runs 43456549508 and
    by default.
 4. Issue #1378 (the daemon's `w2e.py golden` replay cannot catch a
    regression) is fixed or that replay is replaced by Rust tests.
+5. CodeQL: default setup retired; an advanced-setup workflow
+   (`.github/workflows/codeql.yml`) analyses the surviving code on
+   integration batches, master pushes and weekly, with `pseudolife_memory/`
+   excluded (#2118).
 
 What remains after that is the Rust build and test, mostly on Windows.
 
