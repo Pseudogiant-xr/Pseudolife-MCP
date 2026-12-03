@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 # Harness modules a pytest process can import together, with the slice each
 # admits when the launcher sets none.
 SLICES = {"run": "w1a", "board.run": "w2f", "graph_store": "w3h", "w2e": "w2e",
-          "w2d_search": "w2d", "w2d_cortex_check": "w2d", "mcp_run": "w2g",
+          "w2d_search": "w2d", "w2d_cortex_check": "w2d",
           "principals": "prn", "dream_cursors": "w3d", "schema_cases": "pgs",
           "clock_retry_cases": "pgs", "startup_cases": "pgs", "writer_session_cases": "pgs"}
 PROBE = '''
