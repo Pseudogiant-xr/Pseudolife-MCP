@@ -86,19 +86,25 @@ def test_the_sh_block_takes_the_named_interpreter_and_makes_it_absolute(rel: str
 
 
 @pytest.mark.skipif(BASH is None, reason="bash not installed")
+@pytest.mark.parametrize("form", ["bare", "dot", "dotdot"])
 @pytest.mark.parametrize("rel", SH_SCRIPTS)
-def test_the_sh_block_makes_a_relative_interpreter_absolute(rel: str, tmp_path: Path) -> None:
-    # A unit's ExecStart must be absolute: systemd rejects a relative path.
-    # Relative to the interpreter's own grandparent (bin/python, or
-    # Scripts/python.exe), so no ".." climbs out of a mount: Git Bash maps
-    # the temporary directory to /tmp, and ".." from there stops at /.
-    home = Path(sys.executable).parent.parent
-    relative = os.path.relpath(sys.executable, home)
-    proc = _run_sh(rel, _posix(relative), "", tmp_path, cwd=home)
+def test_the_sh_block_makes_a_relative_interpreter_absolute(rel: str, form: str, tmp_path: Path) -> None:
+    # A unit's ExecStart must be absolute and plain: systemd rejects a
+    # relative path. Each form stays inside the interpreter's own directory
+    # tree (bin/python, or Scripts/python.exe), so no ".." climbs out of a
+    # mount: Git Bash maps the temporary directory to /tmp, and ".." from
+    # there stops at /.
+    exe = Path(sys.executable)
+    folder, name = exe.parent.name, exe.name
+    cwd, relative = {"bare": (exe.parent.parent, f"{folder}/{name}"),
+                     "dot": (exe.parent.parent, f"./{folder}/{name}"),
+                     "dotdot": (exe.parent, f"../{folder}/{name}")}[form]
+    proc = _run_sh(rel, relative, "", tmp_path, cwd=cwd)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     picked = proc.stdout.split("PICKED=", 1)[1].strip()
     assert picked.startswith("/") or picked[1:3] == ":/", picked
     assert "/../" not in picked and "/./" not in picked, picked
+    assert picked.endswith(f"/{folder}/{name}"), picked
 
 
 @pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs a POSIX bash and symlinks")
