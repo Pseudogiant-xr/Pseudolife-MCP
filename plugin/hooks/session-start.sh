@@ -370,11 +370,11 @@ fi
 if [ -n "$PLUGIN_HOOKS_DIGEST" ]; then
     QS="${QS:-?}${QS:+&}plugin_hooks_digest=${PLUGIN_HOOKS_DIGEST}"
 fi
-# The native launcher (native_launcher_path in rust/shim/src/lifecycle.rs),
-# when PATH does not find it: the installers do not put its directory on
-# PATH, so the served update notices name it by its path instead of a bare
-# `pseudolife-mcp`. The daemon shape-checks it before it reaches the
-# model's context.
+# The native launcher, when PATH does not find it (as launcher_query in
+# rust/shim/src/cli/briefing_hook.rs decides): the installers do not put
+# its directory on PATH, so the served update notices name it by its path
+# instead of a bare `pseudolife-mcp`. The daemon shape-checks it before it
+# reaches the model's context.
 # Git Bash on Windows (Claude Code runs the .sh hooks there) finds it under
 # %LOCALAPPDATA%, as private_path_trusted() above does, and names it by its
 # drive path with forward slashes (cygpath -m), which runs as typed in both

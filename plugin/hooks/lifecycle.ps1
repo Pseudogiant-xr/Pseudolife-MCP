@@ -92,9 +92,9 @@ function Get-PluginHooksDigest {
     } catch { return '' }
 }
 
-# The native launcher (native_launcher_path in rust/shim/src/lifecycle.rs)
-# when it exists and PATH does not find it, else ''. The installers do not
-# put its directory on PATH.
+# The native launcher when it exists and PATH does not find it, else '', as
+# launcher_query in rust/shim/src/cli/briefing_hook.rs decides. The
+# installers do not put its directory on PATH.
 function Get-ShimLauncherOffPath {
     try {
         $launcher = if ($env:PSEUDOLIFE_SHIM_LAUNCHER) { $env:PSEUDOLIFE_SHIM_LAUNCHER }
