@@ -69,9 +69,10 @@ SEQUENCES = ("coordination_lease_fence", "coordination_lease_waiters_ticket_seq"
              "coordination_wakes_wake_id_seq")
 META_KEYS = ("coordination_bank_id", "coordination_hlc_highwater")
 # The modes and selections that needed the retired Python daemon.
-RETIRED = ("{what} ran the retired Python daemon beside the Rust one and left with it; "
-           "replay the recordings instead: python -m board.run golden --rust-bin PATH "
-           "[--only NAME ...] (scenarios with a recording: {recorded})")
+RETIRED = ("{what} ran the retired Python daemon beside the Rust one and left with it, and "
+           "board.run has no candidate recorder; replay the recordings instead: "
+           "python -m board.run golden --rust-bin PATH [--only NAME ...] "
+           "(scenarios with a recording: {recorded})")
 
 
 

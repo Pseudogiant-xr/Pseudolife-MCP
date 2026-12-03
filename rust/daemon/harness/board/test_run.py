@@ -229,8 +229,18 @@ def test_retired_python_modes_refuse_naming_golden_mode(monkeypatch, capsys, arg
         run.main()
     assert raised.value.code == 2
     err = capsys.readouterr().err
-    assert f"{what} ran the retired Python daemon" in err
+    assert f"{what} ran the retired Python daemon" in err and "no candidate recorder" in err
     assert "python -m board.run golden --rust-bin PATH" in err and "mail" in err
+
+
+@pytest.mark.parametrize("flag", ["--rec", "--recor"])
+def test_an_abbreviated_record_flag_is_not_read_as_record(monkeypatch, capsys, flag):
+    monkeypatch.setattr(sys, "argv", ["board.run", "golden", "--rust-bin", "unused", flag])
+    monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
+    with pytest.raises(SystemExit) as raised:
+        run.main()
+    assert raised.value.code == 2
+    assert f"unrecognized arguments: {flag}" in capsys.readouterr().err
 
 
 def test_golden_with_no_recording_refuses_instead_of_passing_empty(monkeypatch, tmp_path, capsys):
