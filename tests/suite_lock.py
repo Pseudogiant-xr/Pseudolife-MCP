@@ -66,8 +66,8 @@ The board mirrors the lock. On the night of 2026-09-27 two full suites and
 three GPU cells ran while the agent board's lease list stayed empty, and the
 SUITE-START/SUITE-END notes the rule asked for were status overwrites that no
 peer was sent. A full run now puts a board lease named ``full-suite`` behind
-its OS lock (``pseudolife_memory.lease_cli.BoardMirror``): while it queues it
-is a board waiter, once it holds the lock it holds the lease, renewed in the
+its OS lock (:class:`NativeBoardMirror`): once it holds the lock, the native
+client's ``pseudolife-mcp lease hold`` holds the lease for it, renewed in the
 background, with the run's pid and worktree as its purpose and the expected
 end from the median of the last EXPECT_SAMPLE recorded run times (or
 DEFAULT_EXPECT_SECONDS); the peers whose status says ``suite=running``,
@@ -76,16 +76,22 @@ sent one notice on acquire and one on release. The OS lock stays the truth
 among runs that share it, but not every holder of the lease does: on the
 night of 2026-11-03 a Windows-side ``lease run full-suite`` (a native build)
 and a WSL full suite ran at once twice, because a WSL run cannot see a
-Windows lock. So once a run holds the OS lock it also waits, in arrival
-order, for a live board holder of its lease (``fail`` exits instead), naming
-the holder and its purpose. The board decides when a hold has lapsed; a
-record under this lock directory's own mirror label while no ``lease hold``
-of the lease runs here, or the enclosing ``lease run`` of the same lease
-(PSEUDOLIFE_LEASES_HELD), does not stop it. A board that is unreachable or
-refuses costs one line on stderr and never stops the run (one that keeps
-failing is dropped after the mirror's BOARD_GIVE_UP, and ``fail`` does not
-wait for one that stops answering), and without a bearer the lock alone
-rules; ``PSEUDOLIFE_SUITE_LOCK=off`` (CI) takes neither.
+Windows lock. So once a run holds the OS lock it also waits, checking the
+board, for a live board holder of its lease (``fail`` exits instead), naming
+the holder and its purpose, and starts only once the board shows its own
+hold. The board decides when a hold has lapsed. A record under this lock
+directory's own mirror label while no ``lease hold`` of the lease runs here
+(an earlier hold whose record has not lapsed) does not stop it: the board
+queues the run's hold behind it, and the run starts once the board shows its
+hold or after ANSWER_WINDOW seconds on the local lock. Nor does the enclosing
+``lease run`` of the same lease (PSEUDOLIFE_LEASES_HELD). A board that is
+unreachable or refuses, or a run without a bearer, gets one retry: the run
+starts on the local lock after one more check (one poll, about 2 s in
+``wait``) and three or four lines on stderr, and is never stopped. Without
+the native client (PSEUDOLIFE_SUITE_LEASE_CLIENT, else ``pseudolife-mcp`` on
+PATH) the lock alone rules; ``PSEUDOLIFE_SUITE_LOCK=off`` (CI) takes
+neither. A run that queues for the OS lock is not shown on the board while
+it queues: the lease follows the lock.
 conftest snapshots the bearer and daemon URL at import
 (``board_environment``), before tests/client_environment.py strips them.
 
@@ -129,6 +135,10 @@ Configuration:
     its own lease; otherwise its runs read as the first machine's on the
     board, and that machine's gates (``lease check full-suite``) would hold
     off for a suite that does not load it.
+``PSEUDOLIFE_SUITE_LEASE_CLIENT``
+    The native client the board mirror runs (``lease check`` and ``lease
+    hold``); ``pseudolife-mcp`` on PATH when unset. ``ops/wsl-suite.sh``
+    names the client it built, so a WSL run mirrors without an install.
 ``PSEUDOLIFE_SUITE_LOCK_DIR``
     Overrides ``~/.pseudolife-mcp/locks`` (the tests use a temp dir).
 ``PSEUDOLIFE_TEST_CUDA=1``
@@ -145,6 +155,9 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -714,7 +727,9 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
     the holder about every ``notice_every`` seconds; ``fail`` raises
     :class:`SuiteLockBusy` once the board has named one, and gives a board
     that is not answering its retry: the local lock admits the run once two
-    calls have failed, or after ``answer_window`` at most.
+    calls have failed, or after ``answer_window`` at most. An earlier hold's
+    record of this machine (``waiting_on``) is no holder: both modes wait
+    for the grant, and ``fail`` admits after ``answer_window`` at most.
     ``check`` runs on every poll, as in the queue, and once more just before
     the run starts, so a tree changed while the board answered is caught
     (review of #1174). A mirror without the gate, or one that fails, admits
@@ -733,6 +748,7 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
                 break
             blocker = mirror.blocked_by()
             trouble = mirror.board_trouble()
+            waiting_on = getattr(mirror, "waiting_on", lambda: None)()
         except Exception as exc:  # noqa: BLE001 — the board never stops a run
             print(f"full-suite lock: the board mirror failed while the run waited for "
                   f"it ({type(exc).__name__}); the run continues", file=out, flush=True)
@@ -744,6 +760,8 @@ def _await_board(mirror, mode: str, *, poll: float, notice_every: float,
                 situation += f"; it last showed: {blocker}"
         elif blocker is not None:
             situation = blocker
+        elif waiting_on is not None:
+            situation = waiting_on  # named, but `fail` admits past it
         elif now - began >= NO_ANSWER_NOTICE:
             situation = "the board has not answered yet"
         else:
@@ -868,24 +886,517 @@ def board_environment(environ) -> dict[str, str]:
         {name: environ[name] for name in BOARD_ENVIRONMENT if name in environ})
 
 
+CLIENT_ENV = "PSEUDOLIFE_SUITE_LEASE_CLIENT"
+HELD_ENV = "PSEUDOLIFE_LEASES_HELD"
+HELD_PIDS_ENV = "PSEUDOLIFE_LEASES_HELD_PIDS"
+# How long one `lease check` may take before the board counts as not answering.
+CHECK_TIMEOUT = 30.0
+# How long `fail` waits for a board that is not answering before the local
+# lock alone admits the run (the gate's answer window).
+ANSWER_WINDOW = 30.0
+# How long release waits for `lease hold` to free the board lease and tell the
+# peers (the client's own release is bounded at 20 s).
+RELEASE_BUDGET = 25.0
+# How long `lease hold` waits for a lease lock another process here holds
+# before it gives up with 75 (the run then holds the local lock alone). Keep
+# it well below ANSWER_WINDOW: _confirm tells a live hold under this machine's
+# label from a leftover record only by this 75 arriving before the window
+# admits the run (tests/test_suite_lock.py pins it).
+HOLD_LOCK_TIMEOUT = "10s"
+# The label `lease hold` registers under when this machine's instance id
+# cannot be read: shared by every such host, so never a sign of our own.
+HOLD_LABEL = "lease-hold"
+
+
+def lease_client(environ) -> str | None:
+    """The native client the board mirror runs: PSEUDOLIFE_SUITE_LEASE_CLIENT,
+    else ``pseudolife-mcp`` on PATH; None when neither names a program."""
+    named = (environ.get(CLIENT_ENV) or "").strip()
+    if named:
+        return named if Path(named).is_file() else None
+    return shutil.which("pseudolife-mcp")
+
+
+def lease_lock_file(name: str, environ) -> Path:
+    """The native client's lock file for lease ``name`` (``lease run`` and
+    ``lease hold`` take it): PSEUDOLIFE_LEASE_LOCK_DIR, else
+    ``~/.pseudolife-mcp/locks``, and ``lease-<name>.lock`` with any character
+    outside ``[A-Za-z0-9._-]`` made ``_`` and, then, the first eight hex
+    digits of the name's SHA-256 appended (rust/shim/src/cli/lease/lock.rs)."""
+    directory = (environ.get("PSEUDOLIFE_LEASE_LOCK_DIR") or "").strip()
+    base = Path(directory) if directory else Path.home() / ".pseudolife-mcp" / "locks"
+    safe = "".join(c if (c.isascii() and c.isalnum()) or c in "._-" else "_" for c in name)
+    suffix = "" if safe == name else "-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+    return base / f"lease-{safe}{suffix}.lock"
+
+
+def _probe_lock(path: Path) -> bool | None:
+    """Whether the lock file at ``path`` is held (True), free (False) or
+    absent or unreadable (None). A free one is locked and unlocked at once."""
+    try:
+        handle = open(path, "r+b")  # noqa: SIM115 - closed below
+    except OSError:
+        return None
+    try:
+        if _try_lock(handle):
+            _unlock(handle)
+            return False
+        return True
+    except OSError:
+        return None
+    finally:
+        handle.close()
+
+
+def _held_pids(environ) -> dict[str, int]:
+    """PSEUDOLIFE_LEASES_HELD_PIDS as {lease name: pid}; anything malformed
+    is left out."""
+    try:
+        value = json.loads(environ.get(HELD_PIDS_ENV) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {name: pid for name, pid in value.items()
+            if isinstance(name, str) and type(pid) is int and pid > 0}
+
+
+def _ancestors() -> set[int] | None:
+    """The pids of this process's live ancestors; None when they cannot be read."""
+    try:
+        import psutil
+
+        return {parent.pid for parent in psutil.Process().parents()}
+    except Exception:  # noqa: BLE001 - unknown, not "none"
+        return None
+
+
+def enclosed(name: str, environ, *, ancestors=_ancestors) -> bool:
+    """Whether this run is inside ``lease run`` of lease ``name``
+    (``lease run full-suite -- python -m pytest tests/``), whose board lease
+    is renewed until this process exits, so a run waiting for it would wait
+    forever (review of #1174). The name must be in PSEUDOLIFE_LEASES_HELD
+    (whole names only), and then:
+
+    - a pid for it in PSEUDOLIFE_LEASES_HELD_PIDS that is a live ancestor of
+      this process counts;
+    - with no pid, a marker WSLENV names counts: ops/wsl-suite.ps1 forwards
+      it into WSL only for leases whose Windows lock it saw held at launch,
+      and a lock file inside WSL is never deleted, so a free one there says
+      nothing about it;
+    - otherwise the lease's lock file here must be held, by whichever process.
+    """
+    if f",{name}," not in f",{environ.get(HELD_ENV, '')},":
+        return False
+    pid = _held_pids(environ).get(name)
+    if pid is None:
+        forwarded = (environ.get("WSLENV") or "").split(":")
+        if HELD_ENV in (entry.split("/", 1)[0] for entry in forwarded):
+            return True
+    else:
+        found = ancestors()
+        if found is not None and pid in found:
+            return True
+    return _probe_lock(lease_lock_file(name, environ)) is True
+
+
+def hold_label(environ) -> str:
+    """The board label ``lease hold`` registers under on this machine:
+    ``lease-hold@<instance id>`` from the lease lock directory's
+    ``instance.id``, else ``lease-hold``. Read only, never created."""
+    try:
+        text = (lease_lock_file("x", environ).parent / "instance.id").read_text(
+            encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return "lease-hold"
+    if len(text) == 12 and all(c in "0123456789abcdef" for c in text):
+        return f"lease-hold@{text}"
+    return "lease-hold"
+
+
+def _clean(value, limit: int = 240) -> str:
+    text = "".join(c if c.isprintable() else "?" for c in str(value))
+    return text[:limit]
+
+
+class NativeBoardMirror:
+    """The board's view of this run's OS lock, through the native client.
+
+    :meth:`hold` is called once the OS lock is taken. The run then waits, in
+    :meth:`admitted`, while ``pseudolife-mcp lease check <lease> --json``
+    shows a live board holder of the lease (a Windows ``lease run
+    full-suite`` beside a WSL suite holds a lock this run cannot see: two ran
+    at once on 2026-11-03). Ignored are a record under this machine's own
+    ``lease hold`` label while no ``lease hold`` of the lease runs here (a
+    killed run's leftover, which the OS lock already rules), a sibling slot's
+    hold (its purpose names the pid a held slot of this lock directory
+    records) and an enclosing ``lease run`` of the same lease.
+
+    A free lease starts ``pseudolife-mcp lease hold <lease> --while-pid
+    <sentinel>``, which renews the board lease, tells the peers concerned on
+    acquire and on release, and frees it when the sentinel (a child that
+    lives until :meth:`release` closes its stdin, or until this process dies)
+    exits. A check and a hold are two steps, so the run is admitted only once
+    a check shows this run's own hold as the holder (its label and purpose):
+    a holder that took the lease in between sends the hold back and the run
+    waits again; a record under this machine's own label is an earlier hold
+    the board queues the hold behind, so the hold is kept and waits for the
+    grant. A board that does not answer or refuses never stops the run: two
+    failed checks, or the answer window, and the local lock alone admits it,
+    with a line on stderr."""
+
+    def __init__(self, name: str, client: list[str], *, purpose: str, expect: int,
+                 worktree: str, environ, out: IO[str] | None = None,
+                 directory: Path | None = None):
+        self.name = name
+        self.client = list(client)  # the program, and any interpreter before it
+        self.purpose = purpose[:240]
+        self.expect = max(1, int(expect))
+        self.worktree = worktree
+        self.directory = directory  # the suite lock's, for its sibling slots
+        self._environ = dict(environ)
+        self._out = out
+        self._admitted = False
+        self._blocker: str | None = None
+        self._waiting_on: str | None = None  # a wait that is no holder (fail admits)
+        self._trouble: str | None = None
+        self._failures = 0
+        self._first_check: float | None = None
+        self._confirm_from = 0.0
+        self._sentinel: subprocess.Popen | None = None
+        self._hold: subprocess.Popen | None = None
+
+    def _say(self, text: str) -> None:
+        print(text, file=self._out or sys.stderr, flush=True)
+
+    def _child_environ(self) -> dict[str, str]:
+        # The suite strips the bearer and points the daemon URL at a closed
+        # port (tests/client_environment.py); the snapshot puts them back for
+        # the client alone, and a setting the session did not have stays
+        # unset, so the client falls back to its own configuration.
+        environ = {name: value for name, value in os.environ.items()
+                   if name not in BOARD_ENVIRONMENT}
+        environ.update(self._environ)
+        return environ
+
+    def waiting(self) -> None:
+        """While the OS lock is held elsewhere: nothing; the lease follows
+        the lock."""
+
+    def hold(self) -> None:
+        """The OS lock is taken: the gate in :meth:`admitted` comes next."""
+
+    def answer_window(self) -> float:
+        return ANSWER_WINDOW
+
+    def failed_attempts(self) -> int:
+        return self._failures
+
+    def blocked_by(self) -> str | None:
+        return self._blocker
+
+    def waiting_on(self) -> str | None:
+        """What the run waits for that is not a holder (an earlier hold's
+        record of this machine): named while waiting, never refused."""
+        return self._waiting_on
+
+    def board_trouble(self) -> str | None:
+        return self._trouble
+
+    def _check(self) -> dict | None:
+        """One ``lease check --json``: the board half of its report, or None
+        (``_trouble`` says why) when the check did not answer or the board
+        was unavailable, which spends the same retry as a failed check: a
+        daemon that answers 503 once is not the same as no board."""
+        try:
+            done = subprocess.run(
+                [*self.client, "lease", "check", self.name, "--json"],
+                env=self._child_environ(), stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=CHECK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self._trouble = f"lease check did not answer in {CHECK_TIMEOUT:.0f} s"
+            return None
+        except OSError as exc:
+            self._trouble = f"lease check could not start ({type(exc).__name__})"
+            return None
+        if done.returncode not in (0, 1):
+            self._trouble = f"lease check exited {done.returncode}"
+            return None
+        try:
+            board = json.loads(done.stdout)["board"]
+        except (ValueError, KeyError, TypeError):
+            self._trouble = "lease check printed no report"
+            return None
+        if not isinstance(board, dict):
+            self._trouble = "lease check printed no board report"
+            return None
+        if not board.get("available"):
+            reason = _clean(board.get("reason") or "no reason given")
+            self._trouble = f"the board is unavailable: {reason}"
+            return None
+        self._trouble = None
+        return board
+
+    def _ours(self, holder: dict) -> bool:
+        """Whether ``holder`` is this run's own hold: a renewal rewrites the
+        lease's purpose, and this run's purpose names its pid."""
+        return (holder.get("label") == hold_label(self._environ)
+                and holder.get("purpose") == self.purpose)
+
+    def _sibling(self, holder: dict) -> bool:
+        """Whether ``holder`` is a sibling slot's hold on this machine: its
+        purpose names the pid a held slot of this lock directory records."""
+        if self.directory is None or holder.get("label") != hold_label(self._environ):
+            return False
+        found = re.match(r"pytest pid (\d+) in ", str(holder.get("purpose") or ""))
+        if found is None or int(found.group(1)) == os.getpid():
+            return False
+        pid = int(found.group(1))
+        for slot in range(MAX_SLOTS):
+            record = read_holder(self.directory, slot)
+            if (record is not None and record.get("pid") == pid
+                    and _probe_lock(self.directory / _slot_file(LOCK_FILE, slot)) is True):
+                return True
+        return False
+
+    def _own_label(self, holder) -> bool:
+        """Whether ``holder`` carries this machine's own mirror label (never
+        the fallback label, which every unconfigured machine shares)."""
+        label = hold_label(self._environ)
+        return (isinstance(holder, dict) and label != HOLD_LABEL
+                and holder.get("label") == label)
+
+    def _waits_behind(self, board: dict) -> str | None:
+        """Who this run waits for, from the board half of a check report.
+        (A free lease with waiters never shows: the daemon grants the head
+        waiter whenever the lease has no holder, and the check reports a
+        queue only beside a holder.)"""
+        holder = board.get("holder")
+        if not isinstance(holder, dict) or self._ours(holder) or self._sibling(holder):
+            return None
+        if (self._own_label(holder)
+                and _probe_lock(lease_lock_file(self.name, self._environ)) is not True):
+            return None  # this machine's own leftover: the OS lock rules it
+        who = _clean(holder.get("name") or holder.get("label")
+                     or holder.get("agent_id") or "a holder", 120)
+        text = f"the board shows {self.name} held by {who}"
+        if holder.get("purpose"):
+            text += f', purpose "{_clean(holder["purpose"])}"'
+        return text
+
+    def _failed(self, began: float) -> bool:
+        """Count a check that did not answer; True once the local lock alone
+        admits the run (two failures, or the answer window since ``began``)."""
+        self._failures += 1
+        if self._failures >= 2 or time.monotonic() - began >= ANSWER_WINDOW:
+            self._say(f"lease: the board check keeps failing ({self._trouble}); the "
+                      f"local lock alone admits this run")
+            return True
+        return False
+
+    def admitted(self, poll: float) -> bool:
+        """Whether the board lets the run start; waits about ``poll``
+        seconds before saying no. A free lease starts the board hold, and a
+        check that shows the hold as the holder admits the run."""
+        if self._admitted:
+            return True
+        if enclosed(self.name, self._environ):
+            self._say(f"lease: {self.name!r} is held by an enclosing lease run "
+                      f"({HELD_ENV}={_clean(self._environ.get(HELD_ENV, ''))}); the board "
+                      f"lease is that run's, so this run neither waits for it nor mirrors it")
+            self._admitted = True
+            return True
+        if self._first_check is None:
+            self._first_check = time.monotonic()
+        if self._hold is not None:
+            return self._confirm(poll)
+        board = self._check()
+        if board is None:
+            if self._failed(self._first_check):
+                self.proceed()
+                return True
+        else:
+            self._blocker = self._waits_behind(board)
+            self._waiting_on = None
+            if self._blocker is None:
+                self._start()
+                if self._hold is None:  # the client could not start
+                    self._admitted = True
+                    return True
+                return self._confirm(poll)
+        time.sleep(poll)
+        return False
+
+    def _confirm(self, poll: float) -> bool:
+        """With the hold started: admit once a check shows it as the holder;
+        go back to waiting when another holder took the lease first."""
+        ended = self._hold.poll()
+        if ended == 75:
+            # Another process here owned the lease lock for the hold's whole
+            # --timeout. A sibling slot's hold admits the run on its own slot,
+            # as does a board that does not answer; any other holder took the
+            # lease between the check and this hold, so wait for it as the
+            # first check would have.
+            board = self._check()
+            blocker = None if board is None else self._waits_behind(board)
+            if blocker is not None:
+                self._blocker, self._waiting_on = blocker, None
+                self._send_back()
+                time.sleep(poll)
+                return False
+        if ended is not None:
+            self._admitted = True  # it ended early; release() says how
+            return True
+        board = self._check()
+        if board is None:
+            if self._failed(self._confirm_from):
+                self._admitted = True
+                return True
+        else:
+            holder = board.get("holder")
+            if isinstance(holder, dict) and (self._ours(holder) or self._sibling(holder)):
+                self._admitted = True
+                return True
+            if self._own_label(holder):
+                # This machine's own label: an earlier hold's record whose
+                # TTL has not lapsed (a live hold here owns the lease lock, so
+                # this hold would end with 75, handled above). The board
+                # queues this hold behind it (each hold registers as a new
+                # agent): keep it and wait for the grant, since a send-back
+                # would start it again at once and cost the peers an acquired
+                # and a released notice each time (conductor review of #2127).
+                # It is no holder, so `fail` does not refuse it either.
+                self._blocker = blocker = None
+                self._waiting_on = (f"the board still shows {self.name} held by an "
+                                    f"earlier hold of this machine "
+                                    f"({_clean(holder['label'], 120)}); this run's "
+                                    f"hold takes the lease when that record lapses")
+            else:
+                blocker = self._waits_behind(board)
+                self._waiting_on = None
+            if blocker is not None:
+                # Another holder took the lease between the check and the
+                # hold: send the hold back (out of the board's queue) and wait.
+                self._blocker = blocker
+                self._send_back()
+                time.sleep(poll)
+                return False
+            if time.monotonic() - self._confirm_from >= ANSWER_WINDOW:
+                self._say(f"lease: the board has not shown this run's hold of "
+                          f"{self.name!r} in {ANSWER_WINDOW:.0f} s; the local lock alone "
+                          f"admits this run")
+                self._admitted = True
+                return True
+        time.sleep(min(poll, 0.5))
+        return False
+
+    def _start(self) -> None:
+        """Start the sentinel and ``lease hold``; one line on stderr when the
+        client cannot start."""
+        self._confirm_from = time.monotonic()
+        self._failures = 0
+        try:
+            self._sentinel = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            # --timeout: a lease lock another process here holds (a sibling
+            # slot, a `lease run`) ends the hold with 75 instead of a wait
+            # that could outlive this run.
+            self._hold = subprocess.Popen(
+                [*self.client, "lease", "hold", self.name,
+                 "--while-pid", str(self._sentinel.pid), "--expect", f"{self.expect}s",
+                 "--purpose", self.purpose, "--worktree", self.worktree,
+                 "--timeout", HOLD_LOCK_TIMEOUT],
+                env=self._child_environ(), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL)
+        except OSError as exc:
+            self._say(f"lease: board skipped: the client could not start "
+                      f"({type(exc).__name__}); {self.name!r} is held by the local "
+                      f"lock alone")
+            self._hold = None
+            self._stop_sentinel()
+
+    def _send_back(self) -> None:
+        """End a hold the board queued behind another holder; ending it takes
+        it out of the board's queue."""
+        hold, self._hold = self._hold, None
+        self._stop_sentinel()
+        if hold is not None:
+            try:
+                hold.wait(timeout=RELEASE_BUDGET)
+            except subprocess.TimeoutExpired:
+                self._say(f"lease: the queued board hold of {self.name!r} is still "
+                          f"leaving after {RELEASE_BUDGET:.0f} s; it finishes on its own")
+
+    def proceed(self) -> None:
+        """Admit the run now, holding the board lease if it can, whatever
+        the board last showed."""
+        if self._admitted:
+            return
+        self._admitted = True
+        if self._hold is None:
+            self._start()
+
+    def _stop_sentinel(self) -> None:
+        sentinel, self._sentinel = self._sentinel, None
+        if sentinel is None:
+            return
+        try:
+            sentinel.stdin.close()  # EOF: the sentinel exits, and the hold with it
+        except OSError:
+            pass
+        try:
+            sentinel.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            sentinel.kill()  # our own child, by its handle
+            sentinel.wait()
+
+    def release(self, budget: float = RELEASE_BUDGET) -> None:
+        """After the OS lock is freed: end the sentinel, so ``lease hold``
+        frees the board lease and tells the peers; wait for it up to
+        ``budget`` seconds, then leave it to finish on its own."""
+        hold = self._hold
+        ended = None if hold is None else hold.poll()
+        self._stop_sentinel()
+        self._hold = None
+        if hold is None:
+            return
+        if ended is not None and ended != 0:
+            # The sentinel was still alive, so the hold stopped on its own: a
+            # client without `lease hold`, one that could not take it, or
+            # (75) a lease lock another process here held.
+            why = (" (another process here held its lease lock: a sibling slot or a "
+                   "lease run)" if ended == 75 else "")
+            self._say(f"lease: the board hold of {self.name!r} ended early (exit {ended})"
+                      f"{why}; the local lock alone held this run")
+            return
+        try:
+            hold.wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            self._say(f"lease: the board release of {self.name!r} is still running "
+                      f"after {budget:.0f} s; it finishes on its own")
+
+
 def board_mirror(directory: Path, worktree, board_environ, *, name: str = SUITE_LEASE,
-                 transport=None):
-    """The board's view of this run's lock, or None when the package that
-    talks to the board cannot be imported. The lease is ``name`` (this
+                 environ=None):
+    """The board's view of this run's lock, or None when no native client
+    can be found (one line on stderr). The lease is ``name`` (this
     machine's, :func:`lease_name`); its purpose names the run, and its
     expected end comes from the recorded run times in ``directory``.
-    Nothing is contacted until the lock is waited for or taken."""
-    try:
-        from pseudolife_memory.lease_cli import BoardMirror
-    except ImportError as exc:
-        print(f"full-suite lock: no board mirror ({exc}); the run continues",
+    Nothing is contacted until the lock is taken."""
+    client = lease_client(os.environ if environ is None else environ)
+    if client is None:
+        print(f"full-suite lock: no board mirror (no native client: set {CLIENT_ENV} "
+              f"or put pseudolife-mcp on PATH); the run continues",
               file=sys.stderr, flush=True)
         return None
     worktree = Path(worktree)
-    return BoardMirror(
-        name, purpose=f"pytest pid {os.getpid()} in {worktree.name}",
+    return NativeBoardMirror(
+        name, [client], purpose=f"pytest pid {os.getpid()} in {worktree.name}",
         expect=expected_seconds(directory), worktree=str(worktree),
-        environ=board_environ, transport=transport, lock_dir=directory, gate=True)
+        environ=board_environ, directory=directory)
 
 
 def _digest(path: Path) -> str | None:

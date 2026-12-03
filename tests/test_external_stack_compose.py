@@ -27,8 +27,9 @@ def load(path):
 
 
 def release_version():
-    import tomllib
-    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    """The release version's native authority (rust/ci/release_version.py)."""
+    from rust.ci import release_version as authority
+    return authority.read(ROOT)
 
 
 def expected_stack():

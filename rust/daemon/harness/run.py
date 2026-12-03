@@ -1268,126 +1268,6 @@ class JsonFloatTies(Scenario):
         return [c]
 
 
-CONFIG_PROFILES = {
-    "no file": None,
-    "empty": "",
-    "comments only": "# nothing\n",
-    "top-level list": "- a\n- b\n",
-    "memory knobs": "memory:\n  top_k: 3\n  hide_superseded: true\n  search_confidence_floor: 0.2\n  recency_boost_enabled: true\n",
-    "half-life set": "memory:\n  recency_base_half_life_s: 120.5\n",
-    # "recency_base_half_life_s: {}" keeps a dict in Python and refuses here:
-    # a declared wrong-type divergence (divergences.md), not a profile.
-    "continuum": "memory:\n  miras:\n    preset: continuum\n",
-    "alias memora": "memory:\n  miras:\n    preset: memora\n",
-    "custom bands": "memory:\n  miras:\n    preset: custom\n    bands:\n      - name: hot\n      - {max_entries: 3}\n",
-    "search block": "memory:\n  search:\n    min_score: 0\n    fusion: rrf\n    candidate_pool_multiplier: 2\n    contiguity_neighbors: 1\n    timeline_channel: true\n",
-    "bm25 block": "memory:\n  bm25:\n    enabled: false\n    k1: 1.2\n    b: 0.5\n    weight: 0.4\n    top_n: 7\n    min_score: 0.2\n",
-    "reranker and log": "memory:\n  reranker:\n    enabled: true\n  retrieval_log:\n    enabled: false\n",
-    "embedding": "embedding:\n  model_name: m\n  device: cpu\n  query_prefix: ''\n  max_seq_length: 256\n",
-    "coordination": "coordination:\n  enabled: false\n  allowed_principals: [' Alice ', bob]\n  wake:\n    nightly_total: 9\n",
-    "updates": "updates:\n  check_releases: false\n  unattended_clients: true\n  check_interval_seconds: 600\n",
-    "dream from config": "memory:\n  dream:\n    enabled: true\n    extractor_source: config\n    extractor_base_url: http://x\n    extractor_model: m\n    extractor_model_override: o\n",
-    "duplicate keys": "memory:\n  top_k: 3\n  top_k: 5\n",
-    "anchors and merge": "base: &b {top_k: 4}\nmemory:\n  <<: *b\n  hide_superseded: true\n",
-    "memory policy": "memory_policy:\n  variant: full_separate_hook\n  ab_arms: [none, compact, compact]\n",
-    "YAML 1.1 numbers": "memory:\n  top_k: 010\n  recency_base_half_life_s: 1:30.5\ncoordination:\n  wake:\n    nightly_total: 1_000\nupdates:\n  check_interval_seconds: 1:30\n",
-    "YAML 1.1 strings": "embedding:\n  query_prefix: 1e5\n  model_name: 0o10\n",
-    "YAML 1.1 null": "time:\n  relative_age: NULL\nmemory:\n  miras:\n    bands: Null\n",
-    "YAML 1.1 tagged integer spaces": "memory: {top_k: !!int ' 10 '}\n",
-    "YAML 1.1 tagged integer block": "memory:\n  top_k: !!int |\n    10\n",
-    "YAML 1.1 unused timestamp": "updated: 2024-01-01\n",
-    "YAML 1.1 unused scalar types": "notes: {big: 99999999999999999999, blob: !!binary YQ==}\n",
-    "YAML 1.1 unused nested scalar": "memory: {notes: {updated: 2024-01-01}}\n",
-    "YAML 1.1 value mapping key": "memory: {scopes: {rollup: {=: general}}}\n",
-    "YAML 1.1 disabled gates": "memory: {dream: {literal_gate: off, span_gate: off}, deep_dream: {judge_mode: off, link_judge_mode: off, junk_judge_mode: off, curation_judge_mode: off, candidate_judge_mode: off}}\n",
-    "YAML 1.1 lenient timestamp readers": "memory: {reference: {max_results: 2024-01-01}}\ntime: {relative_age: 2024-01-01}\n",
-    "YAML 1.1 true gates": "memory: {dream: {literal_gate: true, span_gate: true}}\n",
-    "YAML 1.1 on gates": "memory: {dream: {literal_gate: on, span_gate: on}}\n",
-}
-for _boolean in ("yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF"):
-    CONFIG_PROFILES[f"YAML 1.1 boolean {_boolean}"] = (
-        f"memory:\n  hide_superseded: {_boolean}\ncoordination:\n  enabled: {_boolean}\n"
-        f"updates:\n  check_releases: {_boolean}\n")
-
-
-def python_config_dump(home: Path, config_yaml: str | None) -> dict:
-    """The same keys as the Rust dump, read from Python's AppConfig after
-    the MCP overlay (MemoryService construction does both, no model load)."""
-    import subprocess
-    code = r'''
-import json, sys
-from pseudolife_memory.service import MemoryService
-c = MemoryService(data_dir=sys.argv[1]).config
-m, s, b, e, co, u, d = c.memory, c.memory.search, c.memory.bm25, c.embedding, c.coordination, c.updates, c.memory.dream
-from dataclasses import asdict
-try:
-    reference_limit = int(c.memory.reference.max_results)
-except (TypeError, ValueError, OverflowError):
-    reference_limit = None
-print(json.dumps({
- "memory.top_k": m.top_k, "memory.hide_superseded": m.hide_superseded,
- "memory.search_confidence_floor": m.search_confidence_floor, "memory.recency_boost_enabled": m.recency_boost_enabled,
- "memory.recency_base_half_life_s": m.recency_base_half_life_s, "memory.miras.preset": m.miras.preset,
- "memory.miras.bands": [x.name for x in m.miras.bands],
- "memory.search.min_score": s.min_score, "memory.search.fusion": s.fusion,
- "memory.search.candidate_pool_multiplier": s.candidate_pool_multiplier,
- "memory.search.contiguity_neighbors": s.contiguity_neighbors, "memory.search.timeline_channel": s.timeline_channel,
- "memory.bm25.enabled": b.enabled, "memory.bm25.k1": b.k1, "memory.bm25.b": b.b, "memory.bm25.weight": b.weight,
- "memory.bm25.top_n": b.top_n, "memory.bm25.min_score": b.min_score,
- "memory.reranker.enabled": c.memory.reranker.enabled, "memory.retrieval_log.enabled": c.memory.retrieval_log.enabled,
- "memory.retrieval_log.retention_days": float(c.memory.retrieval_log.retention_days),
- "memory.compaction.enabled": c.memory.compaction.enabled,
- "memory.compaction.keep_per_slot": c.memory.compaction.keep_per_slot,
- "memory.compaction.min_age_days": float(c.memory.compaction.min_age_days),
- "embedding.model_name": e.model_name, "embedding.device": e.device, "embedding.query_prefix": e.query_prefix,
- "embedding.max_seq_length": e.max_seq_length,
- "embedding.backend": e.backend,
- "embedding.onnx_file_name": e.onnx_file_name,
- "embedding.batch_size": e.batch_size,
- "embedding.cache_size": e.cache_size,
- "embedding.cpu_dtype": e.cpu_dtype,
- "coordination.enabled": co.enabled, "coordination.wake": asdict(co.wake), "coordination.allowed_principals": co.allowed_principals,
- "updates.check_releases": u.check_releases, "updates.unattended_clients": u.unattended_clients,
- "updates.unattended_daemon": u.unattended_daemon, "updates.check_interval_seconds": u.check_interval_seconds,
- "memory.dream.enabled": d.enabled,
- "memory.dream.literal_gate_effective": "log" if isinstance(d.literal_gate, bool) else d.literal_gate,
- "memory.dream.span_gate_effective": "log" if isinstance(d.span_gate, bool) else d.span_gate,
- "memory.deep_dream.judge_mode": c.memory.deep_dream.judge_mode,
- "time.relative_age_effective": bool(c.time.relative_age),
- "memory.reference.max_results_effective": reference_limit,
- "memory.dream.extractor_source": d.extractor_source,
- "memory.dream.extractor_base_url": d.extractor_base_url, "memory.dream.extractor_model": d.extractor_model,
- "memory.dream.fallback_base_url": d.fallback_base_url, "memory.dream.fallback_model": d.fallback_model,
- "memory.dream.extractor_model_override": d.extractor_model_override,
- "memory_policy.variant": c.memory_policy.variant, "memory_policy.ab_arms": list(c.memory_policy.ab_arms)}))
-'''
-    env = daemons.base_env(home, {})
-    r = subprocess.run([sys.executable, "-c", code, str(home / "data")], env=dict(env, PYTHONPATH=str(REPO)),
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode != 0:
-        return {"<exit>": r.returncode}
-    return json.loads(r.stdout.strip().splitlines()[-1])
-
-
-def run_config_differential(binary: Path, root: Path) -> list[dict]:
-    import subprocess
-    rows = []
-    for name, text in CONFIG_PROFILES.items():
-        home = daemons.make_home(root, "config-diff", text)
-        py = python_config_dump(home, text)
-        env = daemons.base_env(home, {"PSEUDOLIFE_MCP_DATABASE_URL": f"postgresql://x@127.0.0.1:9/{pg.PREFIX}none",
-                                      "PSEUDOLIFE_DAEMON_DUMP_CONFIG": "1"})
-        r = subprocess.run([str(binary)], env=env, cwd=home, capture_output=True, text=True, timeout=60)
-        rs = json.loads(r.stdout) if r.returncode == 0 else {"<exit>": r.returncode}
-        # Python lower-cases and strips but keeps duplicates out; order is the list's.
-        if isinstance(py.get("coordination.allowed_principals"), list):
-            py["coordination.allowed_principals"] = sorted(set(py["coordination.allowed_principals"]))
-        if isinstance(rs.get("coordination.allowed_principals"), list):
-            rs["coordination.allowed_principals"] = sorted(set(rs["coordination.allowed_principals"]))
-        rows.append({"case": f"config: {name}", "diffs": diff_values(py, rs)})
-    return rows
-
-
 STARTUP_REFUSALS = [
     ("token map parses to nothing", {"PSEUDOLIFE_MCP_TOKENS": "junk,,x:default"}, None, 2),
     ("non-loopback bind without token", {"PSEUDOLIFE_MCP_HOST": "0.0.0.0"}, None, 2),
@@ -2661,7 +2541,6 @@ def main() -> int:
             if args.out:
                 args.out.write_text(json.dumps({"partial": results}, indent=1), encoding="utf-8")
         refusals = (run_refusals(args.rust_bin, root) + run_retired_layout_refusals(args.rust_bin, root)
-                    + run_config_differential(args.rust_bin, root)
                     if "refusals" in names and mode != "golden" and not args.no_refusals else [])
         if "security-refusals" in names and mode != "golden" and not args.no_refusals:
             refusals += run_refusals(args.rust_bin, root, security_cases.startup_cases())

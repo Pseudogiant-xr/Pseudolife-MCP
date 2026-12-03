@@ -57,9 +57,8 @@ trap cleanup EXIT
 # ubuntu-latest runner, and its time depends on the
 # CPU the runner draws. 50 min (issue #1408): the suite took 29:34 to 30:35
 # on 2026-11-24/25 (jobs 138165166960, 139459508063, 139591914723), so 50
-# leaves more than 40%. Setup, the kill grace and the package-bound step's
-# own bound must still fit inside the job's 65 (tests/
-# test_hang_diagnostics.py).
+# leaves more than 40%. Setup and the kill grace must still fit inside the
+# job's 65 (tests/test_hang_diagnostics.py).
 # ops/pytest_failure_lines.py prints `FAILED <node id> - <reason>` the moment
 # a test fails, so a run killed before its summary still names it, and
 # appends each test phase's seconds to ci-results/test-times.tsv, so a
@@ -78,17 +77,12 @@ case "${PSEUDOLIFE_SUITE_PROFILE:-}" in
 esac
 export PSEUDOLIFE_CI_TEST_TIMES="$PWD/ci-results/test-times.tsv"
 : > "$PSEUDOLIFE_CI_TEST_TIMES"
-# The tests that still need the frozen package run in the job's next step,
-# against an editable install of it; this lane has the test tooling only
-# (rust/ci/package-bound-tests.txt, read by rust/ci/package_bound.py).
-leave_out=$(python rust/ci/package_bound.py leave-out)
-mapfile -t package_bound <<< "$leave_out"
 
 set +e
 /usr/bin/time -v -o ci-results/process.txt \
     timeout --signal=ABRT --kill-after=60s 50m \
     python -m pytest -p ops.pytest_failure_lines ${profile[@]+"${profile[@]}"} -q -n 2 --dist loadfile -ra \
-    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "${package_bound[@]}" "$@"
+    --durations=50 --durations-min=1 --junitxml=ci-results/junit.xml "$@"
 test_status=$?
 if (( ${#profile[@]} )) && [[ -f ci-results/profile/manifest.json ]]; then
     python evals/suite_profile_summary.py --profile-dir ci-results/profile \

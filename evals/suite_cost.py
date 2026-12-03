@@ -216,7 +216,10 @@ def main() -> int:
     sampler.stop.set()
     sampler.join()
 
-    import torch  # the interpreter's build decides CPU vs GPU runs
+    try:
+        import torch  # the interpreter's build decides CPU vs GPU runs
+    except ImportError:  # the tooling-only environment installs no torch
+        torch = None
 
     result = {
         "tag": args.tag,
@@ -233,11 +236,10 @@ def main() -> int:
         "interval_s": args.interval,
         "memory_kind": "private" if os.name == "nt" else "rss",
         "host": {"platform": platform.platform(), "cpus": os.cpu_count(),
-                 "python": platform.python_version(), "torch": torch.__version__,
-                 "cuda_available": bool(torch.cuda.is_available())},
+                 "python": platform.python_version(), "torch": torch.__version__ if torch else None,
+                 "cuda_available": bool(torch and torch.cuda.is_available())},
         "env": {name: os.environ.get(name) for name in (
-            "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS", "HF_HUB_OFFLINE",
-            "PSEUDOLIFE_TEST_EMBEDDER")},
+            "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS", "HF_HUB_OFFLINE")},
         # (elapsed s, pytest private MB, children private MB, pytest threads)
         "trace": sampler.trace[:: max(1, len(sampler.trace) // 400)],
     }

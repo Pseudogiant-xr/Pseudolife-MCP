@@ -7,8 +7,7 @@ use sha2::{Digest, Sha256};
 /// command naming them, not their bytes, so changing them needs no new
 /// approval; the installer and `update` refuse any bytes that are neither
 /// these nor in [`PREVIOUS_LAUNCHERS`] (the current sha256 is pinned in
-/// `tests/test_codex_hook_launcher.py`, which checks `ops/setup-codex-hooks.py`
-/// writes the same bytes).
+/// `tests/test_codex_hook_launcher.py`, which runs these bytes).
 pub const RUN_SH: &[u8] = b"#!/usr/bin/env bash
 # PseudoLife's Codex hooks: runs the script named by $1 from the bundle that
 # ./current names. Codex approves the command naming this file, not the
@@ -47,7 +46,7 @@ pub const LAUNCHERS: [(&str, &[u8]); 2] = [("run.sh", RUN_SH), ("run.ps1", RUN_P
 /// installer and `update` replace one of these with [`LAUNCHERS`] (Codex
 /// approves the command naming the file, not its bytes); any other bytes are
 /// refused as modified. Changing a launcher? Add the old bytes' sha256 here
-/// and in `ops/setup-codex-hooks.py`.
+/// and update the pin in `tests/test_codex_hook_launcher.py`.
 pub const PREVIOUS_LAUNCHERS: [(&str, &[&str]); 2] = [
     (
         "run.sh",

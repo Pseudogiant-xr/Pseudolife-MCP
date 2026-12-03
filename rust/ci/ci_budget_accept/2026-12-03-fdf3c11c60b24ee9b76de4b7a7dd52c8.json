@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "e53e645f3dc6707a",
+  "fingerprint": "c76d1329763d6c35",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: merging master 96e634c07 and #2127's final head dc25d32fc leaves this job exactly as accept 0316a1f1 recorded it (fingerprint c76d1329). Only the recorded baseline moved, so that accept's reasoning holds: the 'Live tests that read rust/ files' step runs tests/test_codex_hooks.py, tests/test_codex_hooks_native.py and the other rust/ readers on a Rust-only change, with no step or install added."
+}

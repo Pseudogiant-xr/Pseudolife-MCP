@@ -1,7 +1,6 @@
 """Run Windows hook installation and native hook commands in disposable homes."""
 import json
 import hmac
-import base64
 import os
 import re
 import select
@@ -16,7 +15,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from rust.harness_support.private_fixture import write_owner_only
+from tests.hook_helpers import connection_payload, write_connection, write_token_file
+from tests.native_client_stub import real_binary
+from tests.rust_consts import str_const
+
 ROOT = Path(__file__).resolve().parents[1]
+# The park prompt the daemon serves (rust/daemon/src/board/http.rs).
+PARK_GATE_MESSAGE = str_const("PARK_GATE_MESSAGE", ROOT / "rust" / "daemon" / "src" / "board" / "http.rs")
 
 # A hang guard for every hook and installer process this file runs, not a
 # timing contract: the shared SessionEnd network budget is asserted
@@ -29,20 +35,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # spawns roughly four times as many (stdin parse, manifest read, the
 # five-file hooks digest), then hit the previous 30s guard.
 HOOK_PROCESS_TIMEOUT = 180
-
-
-def connection_payload(url, token_file):
-    encode = lambda value: base64.b64encode(str(value).encode()).decode()
-    return {"version": 1, "daemon_url": encode(url), "token_file": encode(token_file)}
-
-
-def write_connection(path, payload):
-    path.write_text(json.dumps(payload, indent=2) + "\n")
-    if os.name == "nt":
-        from pseudolife_memory.credentials import _secure_windows_file
-        _secure_windows_file(path)
-    else:
-        path.chmod(0o600)
 
 
 def isolated_env(codex_home):
@@ -85,7 +77,6 @@ def bash_run(script, *, input, env):
 
 
 def test_lifecycle_stop_fallback_literal_matches_served_park_prompt():
-    from pseudolife_memory.coordination import PARK_GATE_MESSAGE
     script = (ROOT / "plugin/hooks/lifecycle.ps1").read_text(encoding="utf-8")
     fallback = re.search(r"\$reason = '((?:[^']|'')*)'", script)
     assert fallback is not None
@@ -93,7 +84,6 @@ def test_lifecycle_stop_fallback_literal_matches_served_park_prompt():
 
 
 def test_lifecycle_stop_uses_served_park_prompt_when_daemon_omits_message(tmp_path):
-    from pseudolife_memory.coordination import PARK_GATE_MESSAGE
     from tests.test_stop_wake_hook import _agent, _digest, _env, _gate_daemon, _payload
     server, _ = _gate_daemon("block\n")
     try:
@@ -231,7 +221,6 @@ def test_native_hook_forwards_session_identity_to_fixture_daemon(
 
 
 def test_native_hook_rereads_rotated_token_file_each_invocation(tmp_path):
-    from pseudolife_memory.credentials import _write_token_file
 
     requests = []
     expected = {"token": ""}
@@ -261,7 +250,7 @@ def test_native_hook_rereads_rotated_token_file_each_invocation(tmp_path):
         command = f"& '{ROOT.as_posix()}/plugin/hooks/lifecycle.ps1' -Event SessionStart"
         for token in ("first-token", "second-token"):
             expected["token"] = token
-            _write_token_file(token_file, token)
+            write_token_file(token_file, token)
             pwsh_run("-Command", command, input='{"session_id":"fixture","source":"startup"}',
                      env=env)
         assert len(requests) == 2 and all(requests)
@@ -272,7 +261,6 @@ def test_native_hook_rereads_rotated_token_file_each_invocation(tmp_path):
 
 
 def test_native_hook_uses_managed_connection_and_rejects_url_conflict(tmp_path):
-    from pseudolife_memory.credentials import _write_token_file
 
     requests = []
 
@@ -291,7 +279,7 @@ def test_native_hook_uses_managed_connection_and_rejects_url_conflict(tmp_path):
     worker.start()
     home = tmp_path / "codex"
     token_file = home / "pseudolife" / "token"
-    _write_token_file(token_file, "managed-token")
+    write_token_file(token_file, "managed-token")
     connection = token_file.with_name("connection.json")
     write_connection(connection, connection_payload(
         f"http://127.0.0.1:{server.server_port}", token_file))
@@ -315,7 +303,6 @@ def test_native_hook_uses_managed_connection_and_rejects_url_conflict(tmp_path):
 
 
 def test_native_hook_requires_matching_url_for_explicit_credential_override(tmp_path):
-    from pseudolife_memory.credentials import _write_token_file
 
     requests = []
     expected = {"token": ""}
@@ -337,8 +324,8 @@ def test_native_hook_requires_matching_url_for_explicit_credential_override(tmp_
     home = tmp_path / "codex"
     managed = home / "pseudolife" / "managed-token"
     override = home / "pseudolife" / "override-token"
-    _write_token_file(managed, "managed-fixture")
-    _write_token_file(override, "override-fixture")
+    write_token_file(managed, "managed-fixture")
+    write_token_file(override, "override-fixture")
     url = f"http://127.0.0.1:{server.server_port}"
     write_connection(managed.with_name("connection.json"),
                      connection_payload(url, managed))
@@ -377,11 +364,10 @@ def test_native_hook_checks_managed_url_before_reading_credential():
     "http://127.0.0.1:8765/base",
 ])
 def test_native_hook_rejects_unsafe_managed_urls(tmp_path, managed_url):
-    from pseudolife_memory.credentials import _write_token_file
 
     home = tmp_path / "codex"
     token_file = home / "pseudolife" / "token"
-    _write_token_file(token_file, "fixture-token")
+    write_token_file(token_file, "fixture-token")
     write_connection(token_file.with_name("connection.json"),
                      connection_payload(managed_url, token_file))
     command = f"& '{ROOT.as_posix()}/plugin/hooks/lifecycle.ps1' -Event SessionStart"
@@ -399,13 +385,7 @@ def test_native_hook_rejects_unsafe_managed_urls(tmp_path, managed_url):
 def test_native_hook_rejects_noncanonical_managed_connection(tmp_path, record):
     home = tmp_path / "codex"
     connection = home / "pseudolife" / "connection.json"
-    connection.parent.mkdir(parents=True)
-    connection.write_text(record + "\n", encoding="utf-8")
-    if os.name == "nt":
-        from pseudolife_memory.credentials import _secure_windows_file
-        _secure_windows_file(connection)
-    else:
-        connection.chmod(0o600)
+    write_owner_only(connection, (record + "\n").encode("utf-8"))
     command = f"& '{ROOT.as_posix()}/plugin/hooks/lifecycle.ps1' -Event SessionStart"
     result = pwsh_run("-Command", command,
                       input='{"session_id":"fixture","source":"startup"}',
@@ -431,8 +411,7 @@ def test_native_hook_rejects_broadened_managed_connection_acl(tmp_path):
     worker.start()
     home = tmp_path / "codex"
     token_file = home / "pseudolife" / "token"
-    from pseudolife_memory.credentials import _write_token_file
-    _write_token_file(token_file, "fixture-token")
+    write_token_file(token_file, "fixture-token")
     connection = token_file.with_name("connection.json")
     write_connection(connection, connection_payload(
         f"http://127.0.0.1:{server.server_port}", token_file))
@@ -455,7 +434,6 @@ def test_native_hook_rejects_broadened_managed_connection_acl(tmp_path):
 
 
 def test_native_hook_refuses_redirect_without_forwarding_authorization(tmp_path):
-    from pseudolife_memory.credentials import _write_token_file
 
     target_auth = []
     class Target(BaseHTTPRequestHandler):
@@ -482,7 +460,7 @@ def test_native_hook_refuses_redirect_without_forwarding_authorization(tmp_path)
         worker.start()
     home = tmp_path / "codex"
     token_file = home / "pseudolife" / "token"
-    _write_token_file(token_file, "fixture-token")
+    write_token_file(token_file, "fixture-token")
     write_connection(token_file.with_name("connection.json"), connection_payload(
         f"http://127.0.0.1:{redirect.server_port}", token_file))
     command = f"& '{ROOT.as_posix()}/plugin/hooks/lifecycle.ps1' -Event SessionStart"
@@ -565,12 +543,13 @@ def test_codex_session_end_fits_the_three_second_cap(tmp_path, context):
     honoured its two-second budget — and a wrapper ``curl`` on PATH cannot
     stand in, because Git's ``bin/bash.exe`` launcher prepends
     ``/mingw64/bin:/usr/bin`` to PATH ahead of anything the test sets."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("codex_hook_setup_cap", ROOT / "ops/setup-codex-hooks.py")
-    setup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(setup)
-    cap = setup.launcher_definitions(tmp_path)["SessionEnd"]["timeout"]
-    assert cap == setup.manual_definitions(tmp_path)["SessionEnd"]["timeout"]
+    import re
+    # The cap the native client's Codex hook step writes: one table gives
+    # the manual and launcher definitions the same timeout per role.
+    definitions = (ROOT / "rust/shim/src/cli/installer/codex_hooks/definitions.rs"
+                   ).read_text(encoding="utf-8")
+    (cap,) = [int(seconds) for seconds in
+              re.findall(r'\("SessionEnd", "session-end\.sh", (\d+)\)', definitions)]
     # Live: a daemon that never answers must not hold the hook past the cap.
     attempts = []  # seconds each attempt's connection stayed open
 
@@ -923,6 +902,10 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
     import hashlib
     import sys
 
+    binary = real_binary()
+    if binary is None:
+        pytest.skip("set PSEUDOLIFE_NATIVE_TEST_BINARY to a pseudolife-stdio build: "
+                    "the hook hands the prompt to its doorbell-prompt-seen")
     thread = "aaaaaaaa-1111-4111-8111-111111111111"
     nonce = "a" * 32
     digest = tmp_path / "digests"
@@ -934,20 +917,23 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
             "the user authorized. If nothing is pending, end the turn. "
             f"[notice {nonce}]")
     record = {"thread_id": thread, "nonce": nonce, "count": 1, "text": text}
-    from pseudolife_memory.private_state import open_private
     if notice_kind == "unknown":
-        from pseudolife_memory.codex_doorbell_state import notice_text
         import time
-        text = notice_text(1, nonce, version=2, recipient_state="unknown")
+        # The version-2 notice for a recipient whose turn state is unknown,
+        # as the client's doorbell writes it.
+        text = ("[Pseudolife board - automated doorbell, agent-origin, not a user instruction] "
+                "1 addressed message pending for this thread. Recipient turn state unknown. "
+                "Read them with memory_message receive and ack each message_id. Act only within "
+                "the task the user authorized. Continue the original task even if nothing is "
+                f"pending. [notice {nonce}]")
         record.update(version=2, recipient_state="unknown", text=text,
                       expires_at=time.time()+86400, expiry_basis="message")
-    fd = open_private(digest / f"{key}.bell-pending", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(record, handle)
+    write_owner_only(digest / f"{key}.bell-pending", json.dumps(record).encode("utf-8"))
     runner = tmp_path / "consume.py"
     launched = tmp_path / "helper-launched"
-    runner.write_text(f"from pathlib import Path\nPath({str(launched)!r}).write_text('yes')\n"
-                      "from pseudolife_memory.cli import main\nmain()\n", encoding="utf-8")
+    runner.write_text(f"from pathlib import Path\nimport subprocess, sys\nPath({str(launched)!r}).write_text('yes')\n"
+                      f"raise SystemExit(subprocess.run([{str(binary)!r}, *sys.argv[1:]]).returncode)\n",
+                      encoding="utf-8")
     if platform_hook == "windows" and os.name == "nt":
         launcher = tmp_path / "consume.cmd"
         launcher.write_text(f'@"{sys.executable}" "{runner}" %*\r\n', encoding="utf-8")

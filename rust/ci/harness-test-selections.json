@@ -76,16 +76,8 @@
       "reason": "Harness comparison and transport fixtures use mocks or owned Python stand-ins, not a Rust candidate."
     },
     "rust/cli_harness/test_maintainer_setup_native.py": {
-      "kind": "mixed",
-      "reason": "Only the listed unit selectors (or all except the listed native selectors) need no built candidate; candidate proofs remain in their parity lane.",
-      "unit_tests": [
-        "test_rust_image_host_helpers_use_the_installed_native_cli",
-        "test_rust_image_enrolment_keeps_the_same_native_environment",
-        "test_python_image_retains_the_oracle_helper_command",
-        "test_write_keeps_unrelated_values_and_original_backup",
-        "test_restart_failure_does_not_discard_the_saved_name",
-        "test_setup_rejects_invalid_retained_rate_limit_before_backup"
-      ]
+      "kind": "native",
+      "reason": "Every test runs a built native candidate (its frozen Python unit tests left with the package); retain the complete file in its parity lane."
     },
     "rust/cli_harness/test_maintainer_setup_terminal.py": {
       "kind": "native",

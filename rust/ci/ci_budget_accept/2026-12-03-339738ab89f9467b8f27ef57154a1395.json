@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "8d4367b7b5fbd1bf",
+  "fingerprint": "e48e7d7adfa137fe",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master 96e634c07 and #2127's final head dc25d32fc, the job is exactly as accept f736 recorded it (fingerprint e48e7d7a). Only the recorded baseline moved, so that reasoning holds: the inventory step's pytest list loses rust/daemon/harness/test_shadow_compare.py and gains nothing, and the precheck runtime installs tooling pins instead of the package, so the cost does not rise."
+}

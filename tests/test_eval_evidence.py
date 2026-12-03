@@ -2767,7 +2767,6 @@ _BEAM_VERDICT_QUOTES = [
 # the three rejected variants; labels.py's module docstring quotes the
 # decomposition. Both are pinned to the artifact.
 LABEL_AUDIT = RESULTS + "label-heuristic-audit-20260902.json"
-LABELS_PY = "pseudolife_memory/memory/labels.py"
 # 2026-09-03: the rule stopped reading "a must-read" / "materials are a
 # must" as deontics. The CHANGELOG's 2026-09-02 entry keeps quoting the
 # pre-fix artifact (retired at its site); the module docstring and the
@@ -2811,36 +2810,14 @@ _LA_STRONG = lambda d: _LA_SHIPPED(d)["decomposition"][  # noqa: E731
     "strong_deontic_or_framing"]
 _LA_OPENER = lambda d: _LA_SHIPPED(d)["decomposition"][  # noqa: E731
     "imperative_opener_increment"]
-_LA_DOC_SHIPPED = ("fires on 86 facts (1.6%) of which 73 read as a genuine "
-                   "rule (0.85)")
 _LA_FIX_LIVE = "86 fact hits, 73 genuine, 0.85;"
 _LA_FIX_PREFIX = "the pre-fix rule on the same dump: 88 hits, 73 genuine, 0.83"
 _LA_FIX_PARTS = "Strong-deontic part 62 of 75, opener increment"
 _LA_FIX_BEAM = "8 hits, 8 genuine"
 for _cid, _doc, _needle, _art, _val, _stated, _places in [
-    # the module docstring (re-measured)
-    ("label-fix-doc-shipped-hits", LABELS_PY, _LA_DOC_SHIPPED,
-     LABEL_AUDIT_0903, lambda d: _LA_SHIPPED(d)["fact_hits"], 86, 0),
-    ("label-fix-doc-shipped-genuine", LABELS_PY, _LA_DOC_SHIPPED,
-     LABEL_AUDIT_0903, lambda d: _LA_SHIPPED(d)["judged_genuine"], 73, 0),
-    ("label-fix-doc-shipped-precision", LABELS_PY, _LA_DOC_SHIPPED,
-     LABEL_AUDIT_0903, lambda d: _LA_SHIPPED(d)["precision"], 0.85, 2),
-    ("label-fix-doc-strong", LABELS_PY, "62 of 75",
-     LABEL_AUDIT_0903, lambda d: _LA_STRONG(d)["judged_genuine"], 62, 0),
-    ("label-fix-doc-strong-hits", LABELS_PY, "62 of 75",
-     LABEL_AUDIT_0903, lambda d: _LA_STRONG(d)["fact_hits"], 75, 0),
-    ("label-fix-doc-opener", LABELS_PY, "11 of 11",
-     LABEL_AUDIT_0903, lambda d: _LA_OPENER(d)["judged_genuine"], 11, 0),
-    ("label-fix-doc-opener-hits", LABELS_PY, "11 of 11",
-     LABEL_AUDIT_0903, lambda d: _LA_OPENER(d)["fact_hits"], 11, 0),
-    ("label-fix-doc-entries", LABELS_PY, "and on 1 of 869 entries",
-     LABEL_AUDIT_0903, lambda d: _LA_SHIPPED(d)["entry_hits"], 1, 0),
-    ("label-fix-doc-entries-total", LABELS_PY, "and on 1 of 869 entries",
-     LABEL_AUDIT_0903, lambda d: d["sample"]["current_entries"], 869, 0),
-    ("label-fix-doc-beam-hits", LABELS_PY, "fires\non 8 values, all 8",
-     LABEL_AUDIT_0903_BEAM, lambda d: _LA_SHIPPED(d)["fact_hits"], 8, 0),
-    ("label-fix-doc-beam-genuine", LABELS_PY, "fires\non 8 values, all 8",
-     LABEL_AUDIT_0903_BEAM, lambda d: _LA_SHIPPED(d)["judged_genuine"], 8, 0),
+    # The module docstring of pseudolife_memory/memory/labels.py restated
+    # these numbers too; its rows went with the deleted package (the Rust
+    # port, rust/daemon/src/labels.rs, makes no measured claim).
     # the CHANGELOG Fixed entry
     ("label-fix-live-hits", CHANGELOG, _LA_FIX_LIVE,
      LABEL_AUDIT_0903, lambda d: _LA_SHIPPED(d)["fact_hits"], 86, 0),

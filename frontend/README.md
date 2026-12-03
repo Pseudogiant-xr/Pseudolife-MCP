@@ -10,8 +10,8 @@ served by the daemon at `/ui/`. It replaced the vanilla-JS console on
 Requires Node 22.12 or newer.
 
 ```bash
-# terminal 1, from the repository root: fixture-backed daemon on :8770
-python -m pseudolife_memory.web.devserver
+# terminal 1: a disposable daemon listening on 127.0.0.1:8770 (see
+# rust/daemon/README.md "Running it"; never your live bank)
 
 # terminal 2
 cd frontend
@@ -20,9 +20,8 @@ npm run dev          # http://localhost:5173/ui/
 ```
 
 The dev server proxies `/api` and `/health` to `http://127.0.0.1:8770`. The
-fixture server has no coordination board, so the Board shows its "needs a
-bearer token" state there; point the proxy at a real daemon to see a live
-board.
+Board needs that daemon's bearer token (kept in browser storage as
+`pl_token`, see Notes).
 
 ## Check, test and build
 
@@ -38,18 +37,13 @@ an absolute local path or this machine's user or host name. A generic account
 name such as `dev` or `runner` identifies no one and is skipped, with one line
 saying so (`scripts/local-ids.mjs`).
 
-**The build output is committed.** Both daemon images and the Python wheel
-ship these files without building them. The wheel installs the files under
-`pseudolife_memory/web/static/`, where the Python daemon reads them.
+**The build output is committed.** The daemon image ships these files
+without building them (`ops/Dockerfile.daemon-rust` copies `frontend/dist`).
 Commit the output of `npm run build` with any source change.
 CI's `frontend` job runs the check, the tests and the
 build, and fails if the rebuilt output differs from what is committed.
 `.gitattributes` checks the sources out with LF line endings on every OS so
 that a Windows build and the Linux CI build produce the same bytes.
-
-If you run the frozen Python daemon from a source checkout or an ordinary
-editable install, its `/ui/` returns a bare 404. For development, open the
-Vite dev server at `http://localhost:5173/ui/` as shown above.
 
 ## Layout
 

@@ -41,12 +41,3 @@ def test_mcp_store_default_source_is_client_neutral() -> None:
              _read("rust/daemon/src/mcp/tools.jsonl").splitlines() if line]
     store = next(t for t in tools if t["name"] == "memory_store")
     assert store["inputSchema"]["properties"]["source"]["default"] == "agent"
-
-
-def test_public_package_metadata_is_client_neutral() -> None:
-    pyproject = _read("pyproject.toml")
-    manifest = _read("server.json")
-    assert "for Claude Code" not in pyproject
-    assert "for Claude:" not in manifest
-    assert "MCP-compatible" in pyproject
-    assert "MCP-compatible" in manifest

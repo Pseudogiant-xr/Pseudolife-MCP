@@ -131,8 +131,9 @@ The frozen Python client's `ensure_launcher`, runtime installation and
 `client_updates.update_shim` preserve an active native launcher by default,
 including unattended calls. A compatibility update can install a newer Python
 venv without activating it. Only that Python code selects the Python runtime,
-with `PSEUDOLIFE_SHIM_ENGINE=python`: the Python client's own `update`, or
-`ops/update_clients.py` from a checkout. The installers refuse the variable,
+with `PSEUDOLIFE_SHIM_ENGINE=python`: the Python client's own `update` (its
+checkout runner, `ops/update_clients.py`, was deleted with the package on
+3 December 2026). The installers refuse the variable,
 and `ops/shim_runtime.py`, which also took it, is deleted. The
 update command's `--engine` option selects the Docker daemon. `ensure_launcher` returns `kept`
 when preserving the launcher, alongside its existing `written`, `replaced` and

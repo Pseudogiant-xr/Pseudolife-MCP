@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "76942dd8a8a4d66c",
+  "fingerprint": "1726c82160bca446",
+  "reason": "The selected PR precheck runtime stops installing the frozen package: the full runtime installs rust/ci/requirements-tests.txt, requirements-postgres.txt and the new requirements-harness.txt (exact pins at batch #2122's resolved versions) instead of CPU torch plus the editable package with the dev and lite extras, and the other runtime drops its no-deps editable install and setuptools/wheel. The pip cache keys on those three files instead of pyproject.toml. No step is added and setup gets cheaper (no torch download)."
+}

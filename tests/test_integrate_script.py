@@ -364,6 +364,10 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     # does not scan it).
     (seed / "rust").mkdir()
     (seed / "rust" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+    # Master as it was while the frozen package existed: a base with neither
+    # the package nor the guard is the retired freeze (its own tests below).
+    (seed / "pseudolife_memory").mkdir()
+    (seed / "pseudolife_memory" / "__init__.py").write_text("", encoding="utf-8")
     if harness_guard:
         for name, text in {
             "ops/integrate.py": 'RUST_HARNESS = ("rust/test_base.py",)\n',
@@ -481,7 +485,10 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
     return w
 
 
-GUARD = (ROOT / "rust" / "ci" / "python_freeze.py").read_text(encoding="utf-8")
+# The Python freeze guard as master carried it until the package's deletion
+# (rust/ci/python_freeze.py at f5a944b06): a base that still holds the
+# package is judged with its own copy, so admission keeps these cases.
+GUARD = (ROOT / "tests" / "fixtures" / "python_freeze.py.txt").read_text(encoding="utf-8")
 
 
 def _docs_pr(world, files=None, **overrides):
@@ -4546,7 +4553,10 @@ def test_the_harness_far_half_runs_the_batch_tests_with_its_services_up(harness_
     assert environment.name.startswith(harness_far.repo.name + ".rust-harness-env-")
     assert not environment.exists()
     assert installs[1][:2] == ["pip", "install"]
-    assert installs[1][installs[1].index("-e") + 1:] == [f"{gate}[dev]", *requirements]
+    pins = [part for file in ("tests", "postgres", "harness")
+            for part in ("-r", str(gate / "rust" / "ci" / f"requirements-{file}.txt"))]
+    assert installs[1][installs[1].index("-r"):] == [*pins, *requirements]
+    assert "-e" not in installs[1] and "--torch-backend" not in installs[1]
     assert harness_far.harness_leftovers() == []
 
 
@@ -6357,6 +6367,42 @@ def test_a_master_without_the_guard_refuses_to_build(world, capsys):
 
     captured = capsys.readouterr()
     assert "rust/ci/python_freeze.py" in captured.err and "merged #10 " not in captured.out
+
+
+def _drop_from_master(world, *paths):
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "master", "origin/master")
+    _git(seed, "rm", "-q", "-r", *paths)
+    _git(seed, "commit", "-q", "-m", "drop " + " ".join(paths))
+    _git(seed, "push", "-q", "origin", "master")
+    _git(world.work, "fetch", "-q", "origin")
+    _git(world.work, "reset", "-q", "--hard", "origin/master")
+
+
+def test_a_master_without_the_package_or_the_guard_freezes_nothing(world, capsys):
+    # The pull request that deletes pseudolife_memory/ deletes the guard with
+    # it: nothing is left to freeze, so an unlabelled member is admitted and
+    # no freeze text is printed.
+    _drop_from_master(world, "rust/ci/python_freeze.py", "pseudolife_memory")
+    base = _git(world.work, "rev-parse", "origin/master")
+    assert integrate._freeze_module(base) is integrate._RetiredFreeze
+    sha = world.pr(10, {"ops/tool.py": "changed\n"})
+    world.gh.add(10, sha)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "Python is frozen" not in out, out
+
+
+def test_a_master_that_lost_the_guard_but_kept_the_package_still_refuses(world, capsys):
+    # Only both together retire the freeze: the package without its guard is
+    # the deletion the guard exists to catch.
+    _drop_from_master(world, "rust/ci/python_freeze.py")
+    base = _git(world.work, "rev-parse", "origin/master")
+    with pytest.raises(integrate.Refusal, match="although it had one"):
+        integrate._freeze_module(base)
 
 
 def test_a_criss_cross_member_cannot_revert_a_frozen_file_unseen(world, capsys):

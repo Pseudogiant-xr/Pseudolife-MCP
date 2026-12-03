@@ -191,24 +191,6 @@
       }
     }
   },
-  "python-freeze.yml": {
-    "limits": {
-      "jobs": 1,
-      "runner_minutes": 2,
-      "longest_job_minutes": 2,
-      "critical_path_minutes": 2,
-      "why": "2026-11-14: one checkout and one standard-library script on ubuntu-latest (the Python freeze guard); limits about twice the estimate until a hosted run measures it"
-    },
-    "pip_no_compile": false,
-    "needs_without_data": {},
-    "measured_on": [],
-    "jobs": {
-      "Python freeze": {
-        "minutes": 0.5,
-        "estimate": "The guards job's checkout plus a standard-library script: checkout about 10 s and the script under 5 s on ubuntu-latest (guards job, run 43463055555); 0.5 min covers runner start."
-      }
-    }
-  },
   "codeql.yml": {
     "limits": {
       "jobs": 4,

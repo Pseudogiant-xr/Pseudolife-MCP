@@ -460,7 +460,7 @@ def test_a_symlinked_settings_file_stays_a_symlink(variant, tmp_path):
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_codex_hooks_are_left_to_the_codex_setup_helper(variant, tmp_path):
+def test_codex_hooks_are_left_to_the_installer(variant, tmp_path):
     env = _env(variant, tmp_path)
     path = _write_home(Path(env["HOME"]), _upgraded_settings())
     original = path.read_bytes()
@@ -471,8 +471,10 @@ def test_codex_hooks_are_left_to_the_codex_setup_helper(variant, tmp_path):
         assert _out(proc) == ("--remove-legacy is for Claude Code; for Codex hooks, rerun the installer "
                               "with --client codex and PSEUDOLIFE_SHIM_ENGINE=native.\n")
     else:
-        # ops/install-hook.ps1 is shared with the default (Python client) installer.
-        assert "setup-codex-hooks.py" in _out(proc)
+        # ops/install-hook.ps1 names the installer, whose native step
+        # migrates Codex hooks (its Python setup script is deleted).
+        assert "the installer migrates Codex hooks" in _out(proc)
+        assert "setup-codex-hooks.py" not in _out(proc)
     assert path.read_bytes() == original
 
 

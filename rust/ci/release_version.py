@@ -8,12 +8,9 @@ revisions back to that release. Every other place a release cut writes the
 version (``FIELDS``) is a *field* that must equal it; ``check`` names the
 one that differs.
 
-``pyproject.toml`` and ``server.json`` are not fields: 0.27.0 was the last
-wheel, no release job builds a wheel or publishes to the MCP Registry, and
-both files stay behind until the pull request that deletes the package, so a
-check of either would refuse every later tag. The compose copy packaged
-inside the frozen package (``pseudolife_memory/compose/docker-compose.yml``)
-is not a field here either: the release procedure has it checked by hand.
+``pyproject.toml`` is not a field: 0.27.0 was the last wheel, the package
+and ``server.json`` are deleted, and what remains of ``pyproject.toml`` is
+pytest configuration with no version.
 
 Standard library only and no ``tomllib``, so it runs on Python 3.10 (the
 oldest interpreter ``ops/integrate.py`` supports) and reads text taken from

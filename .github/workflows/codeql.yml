@@ -11,12 +11,8 @@
 #   * javascript-typescript — the Console (frontend/).
 #   * rust                  — the daemon, shim and harnesses; analysed from
 #                             source, no cargo build.
-#   * python                — the Python that outlives the frozen package:
-#                             ops/, tests/, evals/ and the Python under rust/
-#                             (CI tooling, harness runners). pseudolife_memory/
-#                             is frozen and about to be deleted, so the config
-#                             below leaves it out; no other language has
-#                             files there.
+#   * python                — ops/, tests/, evals/ and the Python under
+#                             rust/ (CI tooling, harness runners).
 #
 # Triggers: an integration batch's pull request (head integrate/*), the
 # master push that merges it, a weekly run on master (new queries in a
@@ -84,9 +80,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          config: |
-            paths-ignore:
-              - pseudolife_memory
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

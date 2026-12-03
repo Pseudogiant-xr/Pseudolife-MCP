@@ -1485,7 +1485,8 @@ hook (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — fro
 
 ## Testing
 
-`pip install -e .[dev]`, then `pytest tests/`. The Python suite covers
+`pip install -r rust/ci/requirements-tests.txt`, then `pytest tests/`
+([CONTRIBUTING.md](CONTRIBUTING.md) has the setup). The Python suite covers
 the installers, plugin hooks, ops scripts and doc guards; the daemon and
 native client are tested in Rust (`cargo nextest run`, see
 [rust/DEV.md](rust/DEV.md)). The PG-backed

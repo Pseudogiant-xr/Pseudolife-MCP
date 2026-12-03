@@ -153,7 +153,7 @@ if (-not $execute -or -not (Test-Path -LiteralPath $execute)) {
     exit 1
 }
 
-# Base64 -EncodedCommand, as ops\install-autostart.ps1 does: it survives the
+# Base64 -EncodedCommand: it survives the
 # quoting round-trip through Task Scheduler's single argument string.
 # Escape embedded single quotes (PowerShell's quoting convention: '' inside
 # a single-quoted string) so a path like C:\Users\O'Brien\... doesn't break

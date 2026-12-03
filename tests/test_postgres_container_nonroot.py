@@ -17,7 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 HEALTHCHECK = "exec /usr/lib/postgresql/$$PG_MAJOR/bin/pg_isready -U pseudolife -d pseudolife_memory"
-COMPOSE_FILES = ["ops/docker-compose.yml", "pseudolife_memory/compose/docker-compose.yml",
+COMPOSE_FILES = ["ops/docker-compose.yml",
                  "ops/docker-compose.stack.yml"]
 
 

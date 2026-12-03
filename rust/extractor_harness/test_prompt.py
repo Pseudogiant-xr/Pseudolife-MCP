@@ -1,6 +1,5 @@
-"""The native and Python extractors share the unchanged production prompt."""
+"""The extractor shims share the unchanged, measured production prompt."""
 from pathlib import Path
-import ast
 import hashlib
 import re
 import unittest
@@ -10,20 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class SharedPrompt(unittest.TestCase):
     def test_shared_prompt_is_the_measured_production_prompt(self):
-        expected = (ROOT / "evals/prompts/assistant_facts_provenance.txt").read_text(encoding="utf-8")
-        tree = ast.parse((ROOT / "pseudolife_memory/memory/dream.py").read_text(encoding="utf-8"))
-        assignments = {n.targets[0].id: n.value for n in tree.body
-                       if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
-        def evaluate(node):
-            if isinstance(node, ast.Constant):
-                return node.value
-            if isinstance(node, ast.Name):
-                return evaluate(assignments[node.id])
-            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-                return evaluate(node.left) + evaluate(node.right)
-            raise AssertionError(ast.dump(node))
-        actual = evaluate(assignments["_SYSTEM_PROMPT"])
-        self.assertEqual(actual, expected)
+        # The deleted Python dreamer's _SYSTEM_PROMPT was this file's text;
+        # the pinned digest below is that measured prompt.
+        actual = (ROOT / "evals/prompts/assistant_facts_provenance.txt").read_text(encoding="utf-8")
         for kind in ("claude", "codex"):
             import importlib.util
             spec = importlib.util.spec_from_file_location(kind, ROOT / "evals" / f"{kind}_shim.py")

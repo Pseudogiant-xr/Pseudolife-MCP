@@ -466,20 +466,13 @@ def host(tmp_path, failure="", mode="release", python_build=True):
 # Since the Python freeze (14 November 2026) the transaction cases run the
 # native CLI only: their python-oracle cases ran the frozen Python updater
 # under the same assertions, so they could fail only on frozen code. The
-# ``native`` parameter is kept so each case still reads as it did. The two
-# interop tests (test_release_rust_selection_is_shared_by_both_updaters,
-# test_release_updaters_can_follow_each_other) still run the Python updater
-# on purpose, while the package is present: what they test is the two
-# updaters acting on one host, which an install with the Python updater
-# still meets. The native updater following a host the Python updater left,
-# the upgrade every existing user makes, runs without the package from the
-# captured host state (test_native_updater_follows_*).
+# ``native`` parameter is kept so each case still reads as it did. The native
+# updater following a host the Python updater left, the upgrade every existing
+# user makes, runs from the captured host state
+# (test_native_updater_follows_*).
 def run_arm(repo, env, native, args):
-    if native:
-        command = [native, "update", *args]
-    else:
-        command = [sys.executable, "-P", "-m", "pseudolife_memory.cli", "update", *args]
-    return subprocess.run(command, env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+    return subprocess.run([native, "update", *args], env=env, cwd=repo,
+                          capture_output=True, text=True, timeout=60)
 
 
 def stages(state):

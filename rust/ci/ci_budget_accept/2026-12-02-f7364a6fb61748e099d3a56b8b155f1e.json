@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "76942dd8a8a4d66c",
+  "fingerprint": "e48e7d7adfa137fe",
+  "reason": "Merging #2127 into the package deletion: the job's pytest list loses rust/daemon/harness/test_shadow_compare.py, whose harness this branch deletes, and gains nothing, so its cost does not rise."
+}

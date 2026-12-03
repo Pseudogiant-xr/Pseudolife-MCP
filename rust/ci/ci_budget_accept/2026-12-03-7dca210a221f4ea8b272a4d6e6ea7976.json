@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "e53e645f3dc6707a",
+  "fingerprint": "0d8f36a3d543be41",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master c053b9cab into #2127 at dc25d32fc, the job is exactly as accept e3c7daaf recorded it (fingerprint 0d8f36a3), which also carries accept c4a93f29's change. Only the recorded baseline moved, so their reasoning holds: the Rust-only step drops its two package-bound deselects (one in-process assertion more), and the 'Live tests that read rust/ files' step gains tests/test_codex_hooks.py, tests/test_codex_hooks_native.py and tests/test_wsl_suite_launcher.py (88.5 s serial in the Linux test lane at 2522045af, about 45 s under the step's two workers); no step or install is added."
+}

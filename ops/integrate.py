@@ -142,7 +142,7 @@ RUST_HARNESS = (
     "rust/daemon/harness/test_background_harness.py", "rust/daemon/harness/test_w2d_controls.py",
     "rust/daemon/harness/test_json_fidelity.py",
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
-    "rust/daemon/harness/test_schema_guards.py", "rust/daemon/harness/test_shadow_compare.py",
+    "rust/daemon/harness/test_schema_guards.py",
     "rust/daemon/harness/test_startup_ci.py", "rust/daemon/harness/test_startup_parts.py",
     "rust/daemon/harness/test_w2d_rerank_check.py",
     "rust/daemon/harness/test_w2d_trace_compare.py", "rust/cli_harness/test_update_row.py",
@@ -1772,6 +1772,41 @@ def _guard_text(rev: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+FROZEN_PACKAGE = "pseudolife_memory"
+
+
+class _RetiredFreeze:
+    """The Python freeze once the package is deleted: a base with neither
+    the guard nor the package has nothing left to freeze, so every change
+    is admitted. Same interface as the guard module the callers load."""
+
+    EXCEPTION_LABEL = "freeze-exception"
+
+    @staticmethod
+    def changed_paths(root: Path, base: str, head: str) -> list[str] | None:
+        try:
+            result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, head],
+                                    cwd=root, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+        return [path for path in result.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
+
+    @staticmethod
+    def frozen_paths(paths: list[str]) -> list[str]:
+        return []
+
+    @staticmethod
+    def refusal(paths: list[str]) -> str:
+        return ""
+
+
+def _package_at(rev: str) -> bool:
+    """Whether `rev`'s tree still holds the frozen package's directory."""
+    return bool(_out("ls-tree", "--name-only", rev, "--", FROZEN_PACKAGE))
+
+
 def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
     """The base commit's copy of the Python freeze guard, loaded in this process.
 
@@ -1787,8 +1822,15 @@ def _freeze_module(base_sha: str, members: list[Member] = (), head: str = ""):
     the members carry, which the batch head (``head``, when given) must
     still hold. Anything else, a master that had the guard and lost it
     above all, refuses: admitting Python changes silently is the one
-    outcome this must not have."""
+    outcome this must not have.
+
+    The pull request that deletes the package removes the guard with it:
+    a base that has neither (``_package_at``) gets ``_RetiredFreeze``,
+    which freezes nothing. A base that lost the guard but still holds the
+    package refuses as before."""
     text = _guard_text(base_sha)
+    if text is None and not _package_at(base_sha):
+        return _RetiredFreeze
     if text is None:
         # --full-history: default history simplification follows only the
         # parent a merge is TREESAME to, so a guard dropped while resolving a
@@ -1936,9 +1978,9 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     return git("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
 
 
-# The files of the release-procedure skill's eight-file version cut that
-# lie inside the frozen package: the only package paths a cut may change,
-# label or no label.
+# The one frozen-package file a release cut changed (the packaged compose
+# copy): the only package path a cut may change, label or no label. Read only
+# for a base that still carries the freeze; master has deleted the package.
 CUT_FROZEN_FILES = frozenset({"pseudolife_memory/compose/docker-compose.yml"})
 # The open pull requests build lists to find any a member's head carries; a
 # listing that reaches this many may be cut off, so build refuses.
@@ -5042,8 +5084,7 @@ sys.path.insert(0, os.getcwd())
 from rust.ci import docs_scope
 paths, _ = docs_scope.changed_paths(sys.argv[1])
 tests = docs_scope.doc_tests(paths)
-sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                          "-m", "not real_model", *tests]))
+sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests]))
 """
 
 

@@ -1,10 +1,10 @@
-"""Start and stop the two daemons under test on disposable homes.
+"""Start and stop the daemon under test on disposable homes.
 
-The Python oracle runs from the checkout (``python -m pseudolife_memory.cli
-serve``); the Rust daemon runs the built binary. Both get the same
-environment: a disposable data directory (``PSEUDOLIFE_MCP_DATA_DIR``), a
-disposable home, no GPU, offline model hub, and the scenario's own env vars.
-Processes are stopped by PID only.
+The Rust daemon runs the built binary with a disposable data directory
+(``PSEUDOLIFE_MCP_DATA_DIR``), a disposable home, no GPU, offline model hub,
+and the scenario's own env vars. The live Python oracle left with the frozen
+package: ``python_daemon`` refuses, and the committed goldens are the
+reference. Processes are stopped by PID only.
 """
 from __future__ import annotations
 
@@ -169,22 +169,15 @@ def make_home(root: Path, name: str, config_yaml: str | None) -> Path:
     return home
 
 
+PYTHON_ORACLE_RETIRED = (
+    "the live Python oracle is retired with the frozen pseudolife_memory package, so no "
+    "harness mode can start it; run the harness's golden mode instead, which "
+    "compares the Rust daemon with the recorded Python answers")
+
+
 def python_daemon(home: Path, port: int, env: dict[str, str]) -> Daemon:
-    env = dict(env)
-    env.setdefault("PSEUDOLIFE_MCP_PORT", str(port))  # a refusal case may set its own
-    argv = [sys.executable, "-m", "pseudolife_memory.cli", "serve"]
-    if env.get("PL_HARNESS_STATIC_DIR") or env.get("PL_HARNESS_LOOPBACK_BIND"):
-        setup = "import os,sys; from pathlib import Path; "
-        if env.get("PL_HARNESS_STATIC_DIR"):
-            setup += ("import pseudolife_memory.web.api as api; "
-                      "api.STATIC_DIR = Path(os.environ['PL_HARNESS_STATIC_DIR']); ")
-        if env.get("PL_HARNESS_LOOPBACK_BIND"):
-            setup += ("import uvicorn; original = uvicorn.run; "
-                      "uvicorn.run = lambda *args, **kwargs: original(*args, **dict(kwargs, host='127.0.0.1')); ")
-        argv = [sys.executable, "-c", setup +
-                "from pseudolife_memory.cli import main; sys.argv = ['pseudolife-mcp', 'serve']; main()"]
-    return Daemon("python", argv,
-                  dict(env, PYTHONPATH=str(REPO)), home, port, home / "daemon.log")
+    """The retired live oracle: every caller is a live or record mode."""
+    raise RuntimeError(PYTHON_ORACLE_RETIRED)
 
 
 def rust_daemon(binary: Path, home: Path, port: int, env: dict[str, str]) -> Daemon:

@@ -44,6 +44,11 @@ LABEL=pseudolife-parity-linux
 SUBID_START=165536
 SUBID_COUNT=65536
 LIB=/usr/local/lib/pseudolife-parity-runner
+# The native client the lease gate runs, and its release archives' digests
+# (SHA256SUMS of that release).
+CLIENT_VERSION=0.27.0
+CLIENT_SHA256_X86_64=ca6ed9fe7fd55da34954a7e116163776f6fdff5578493095414113a842b42da7
+CLIENT_SHA256_AARCH64=504bc5332afe5c563032496ffede70ff852c5a69afa7a9dee4e2dd32a25b4500
 # Each runner's directory sits in a root-owned parent, so a job can change a
 # runner directory's contents but never swap the directory itself for a
 # link before root works on it.
@@ -423,7 +428,36 @@ echo "== tools for $runner_user"
 if [ ! -x "$runner_home/.local/bin/uv" ]; then
   run_as sh -c 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh' >/dev/null
 fi
-run_as uv tool install --quiet --upgrade pseudolife-mcp >/dev/null
+# The lease gate's client: the native release archive, checked against the
+# digest pinned here (the release's SHA256SUMS line) before root extracts it
+# into its own directory; the account copies the binary into its PATH. A
+# client an earlier version installed with `uv tool install` goes first, so
+# it cannot shadow this one.
+case $(uname -m) in
+  x86_64) client_target=x86_64-unknown-linux-gnu client_sha256=$CLIENT_SHA256_X86_64 ;;
+  aarch64) client_target=aarch64-unknown-linux-gnu client_sha256=$CLIENT_SHA256_AARCH64 ;;
+  *) echo "no native client release for $(uname -m)" >&2; exit 1 ;;
+esac
+client_name="pseudolife-mcp-$CLIENT_VERSION-$client_target.tar.gz"
+client_archive="$LIB/$client_name"
+if [ ! -f "$client_archive" ]; then
+  curl -fsSL -o "$client_archive.part" "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download/v$CLIENT_VERSION/$client_name"
+  echo "$client_sha256  $client_archive.part" | sha256sum -c --quiet - || { rm -f "$client_archive.part"; echo "native client checksum mismatch" >&2; exit 1; }
+  mv "$client_archive.part" "$client_archive"
+fi
+client_dir="$LIB/native-client-$CLIENT_VERSION"
+if [ ! -x "$client_dir/pseudolife-mcp" ]; then
+  rm -rf "$client_dir.part"
+  install -d -m 0755 "$client_dir.part"
+  tar -xzf "$client_archive" -C "$client_dir.part" --no-same-owner pseudolife-mcp
+  chmod 0755 "$client_dir.part/pseudolife-mcp"
+  mv "$client_dir.part" "$client_dir"
+fi
+if run_as uv tool list 2>/dev/null | grep -q '^pseudolife-mcp '; then
+  run_as uv tool uninstall pseudolife-mcp >/dev/null
+fi
+run_as install -d -m 0755 "$runner_home/.local/bin"
+run_as install -m 0755 "$client_dir/pseudolife-mcp" "$runner_home/.local/bin/pseudolife-mcp"
 run_as pseudolife-mcp lease check --help >/dev/null
 
 echo "== rootless Docker"

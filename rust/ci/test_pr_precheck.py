@@ -8,45 +8,13 @@ import pr_precheck as precheck
 from parity_scope import SHIM_COMMANDS, reached
 
 
-def test_transitive_relative_and_function_local_imports_are_owners():
-    sources = {
-        "pseudolife_memory/__init__.py": "",
-        "pseudolife_memory/doctor_cli.py": "def main():\n from .health import probe\n",
-        "pseudolife_memory/health.py": "from .platform import paths\n",
-        "pseudolife_memory/platform/__init__.py": "",
-        "pseudolife_memory/platform/paths.py": "raise RuntimeError('never import me')\n",
-    }
-    graph = precheck.import_graph(sources)
-    paths = precheck.dependencies(graph, ["pseudolife_memory/doctor_cli.py"])
-    assert paths == set(sources)
-
-
-def test_a_literal_product_module_name_is_not_an_import():
-    graph = precheck.import_graph({"pseudolife_memory/a.py": "label = 'pseudolife_memory.b'\n",
-                                  "pseudolife_memory/b.py": ""})
-    assert precheck.dependencies(graph, ["pseudolife_memory/a.py"]) == {"pseudolife_memory/a.py"}
-
-
-def test_source_owners_follow_each_rows_transitive_imports(tmp_path):
-    package = tmp_path / "pseudolife_memory"
-    package.mkdir()
-    (package / "doctor_cli.py").write_text("from . import health\n")
-    (package / "health.py").write_text("value = 1\n")
-    (package / "lease_cli.py").write_text("value = 2\n")
-    owners = precheck.python_owners(tmp_path)
-    assert owners["pseudolife_memory/doctor_cli.py"] == ("doctor",)
-    assert owners["pseudolife_memory/health.py"] == ("doctor",)
-    assert owners["pseudolife_memory/lease_cli.py"] == ("lease", "lease_operator")
-
-
-@pytest.mark.parametrize("path", ["pseudolife_memory/new_helper.py", "rust/shim/src/new_shared.rs",
-                                  "rust/shared/src/lib.rs", "rust/ci/pr_precheck.py", "ops/new-runtime.py"])
+@pytest.mark.parametrize("path", ["rust/shim/src/new_shared.rs", "rust/shared/src/lib.rs",
+                                  "rust/ci/pr_precheck.py", "ops/new-runtime.py"])
 def test_unknown_runtime_inputs_select_every_row(path):
     assert precheck.rows_for(path, {}) == precheck.ROWS
 
 
 def test_a_mapped_doctor_source_reaches_its_row():
-    assert precheck.rows_for("pseudolife_memory/doctor_cli.py", {"pseudolife_memory/doctor_cli.py": ("doctor",)}) == ("doctor",)
     assert precheck.rows_for("rust/shim/src/cli/doctor/mod.rs", {}) == ("doctor", "console")
     assert precheck.rows_for("rust/cli_harness/goldens/doctor.windows.json", {}) == ("doctor",)
 
@@ -83,7 +51,6 @@ def test_daemon_implementation_reaches_the_row_that_invokes_its_binary():
                                   "rust/ci/ci_budget_accept/reason.json", "rust/ci/ci_budget_fingerprints.json"])
 def test_budget_metadata_changes_do_not_replay_runtime_cases(path):
     assert precheck.rows_for(path, {}) == ()
-    assert precheck.judges_for(path, {}, {}) == ()
 
 
 @pytest.mark.parametrize("path", ["rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml",
@@ -203,10 +170,9 @@ def test_every_replayable_row_has_a_batch_shard_and_full_runs_take_them_all():
         assert select(event, None)[0] == list(ALL)
 
 
-def test_missing_diff_selects_all_linux_rows_and_no_windows_rows(tmp_path, monkeypatch):
-    monkeypatch.setattr(precheck, "python_owners", lambda root: {})
+def test_missing_diff_selects_all_linux_rows_and_no_windows_rows():
     from parity_scope import UNREPLAYED_ROWS
-    plan = precheck.select(None, tmp_path)
+    plan = precheck.select(None)
     assert plan["linux"] == [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
     assert plan["windows"] == [] and plan["judges"] == []
 

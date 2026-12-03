@@ -102,12 +102,11 @@ def test_plugin_manifest_carries_no_version():
     assert all("version" not in p for p in mp["plugins"])
 
 
-def test_plugin_release_matches_pyproject():
+def test_plugin_release_matches_the_native_release():
     """The release the hooks report to the daemon (the version handshake)
     lives beside the manifest, not in it. The release version-cut touches
-    this file (.claude/skills/release-procedure/SKILL.md). It is pinned to
-    the release version, which pyproject.toml must equal while the package
-    is published (test_pyproject_version_matches_the_native_release)."""
+    this file (.claude/skills/release-procedure/SKILL.md), and it is pinned
+    to the release version."""
     release = json.loads(_read("plugin/release.json"))
     assert release == {"version": _release_version()}
 
@@ -151,30 +150,10 @@ def _memory_changes_note_tools() -> set[str]:
     return set(re.findall(r"\b((?:memory|document)_[a-z_]+)", literals))
 
 
-def _pyproject_version() -> str:
-    return re.search(r'^version\s*=\s*"([^"]+)"', _read("pyproject.toml"), re.M).group(1)
-
-
 def _release_version() -> str:
     """The release version's native authority, ``[package] version`` in
-    rust/shim/Cargo.toml, through its one reader (rust/ci/release_version.py).
-    While the Python package is published, pyproject.toml must equal it, so
-    each pin that compares with it pins to pyproject's version as well, even
-    when run alone (the release procedure runs some of them by name)."""
-    value = release_version.read(ROOT)
-    assert _pyproject_version() == value, (
-        f"pyproject.toml version {_pyproject_version()!r} != release version {value!r} "
-        f"({release_version.AUTHORITY}): the version cut writes both")
-    return value
-
-
-def test_pyproject_version_matches_the_native_release():
-    """While the Python package is still published, the release cut writes
-    its version too, and every pin here compares with the native release
-    version, so pyproject.toml must equal it: then each field pinned to the
-    release version is pinned to pyproject's as well. The pull request that
-    deletes the package deletes this test with pyproject.toml."""
-    assert _pyproject_version() == _release_version()
+    rust/shim/Cargo.toml, through its one reader (rust/ci/release_version.py)."""
+    return release_version.read(ROOT)
 
 
 def test_every_version_field_matches_the_native_release():
@@ -185,22 +164,13 @@ def test_every_version_field_matches_the_native_release():
     assert release_version.check(ROOT) == _release_version()
 
 
-def test_server_json_versions_match_pyproject():
-    """The MCP registry's version guard used to run in the `registry` GitHub
-    Actions job, which only executes AFTER the irreversible PyPI publish
-    (issue #185) — a version-field mismatch burned a release number instead
-    of failing before anything uploaded. server.json carries the version in
-    two places that drift independently, and the compose daemon image tag
-    (`ops/docker-compose.yml`) calls itself the deploy source of truth but
-    was unguarded against pyproject.toml too. Pin all three here so a bad
-    version cut fails locally, before any workflow runs. They are pinned to
-    the release version, which pyproject.toml must equal while the package
-    is published (test_pyproject_version_matches_the_native_release)."""
+def test_compose_image_tags_match_the_native_release():
+    """The compose daemon image tag (`ops/docker-compose.yml`) calls itself
+    the deploy source of truth, and a version-field mismatch once burned a
+    release number instead of failing before anything uploaded (issue #185).
+    Pin both compose files' tags to the release version so a bad version cut
+    fails locally, before any workflow runs."""
     release = _release_version()
-
-    server = json.loads(_read("server.json"))
-    assert server["version"] == release
-    assert server["packages"][0]["version"] == release
 
     compose = _read("ops/docker-compose.yml")
     match = re.search(r"^\s*image:\s*pseudolife-daemon:(\S+)$", compose, re.M)

@@ -812,9 +812,12 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.com")
     git("config", "commit.gpgsign", "false")
-    # python_freeze.py: `build` refuses a master without the guard.
-    for path in ("rust/ci/pr_precheck.py", "rust/ci/parity_scope.py", "rust/ci/python_freeze.py"):
+    for path in ("rust/ci/pr_precheck.py", "rust/ci/parity_scope.py"):
         write(path, (ROOT / path).read_text(encoding="utf-8"))
+    # A master that still holds the package carries the freeze guard, which
+    # `build` loads from it (its last copy, as the package's deletion left it).
+    write("rust/ci/python_freeze.py",
+          (ROOT / "tests/fixtures/python_freeze.py.txt").read_text(encoding="utf-8"))
     # The real member-merge path also validates the combined harness recipe.
     write("ops/integrate.py", 'RUST_HARNESS = ("rust/test_fixture.py",)\n')
     write(".github/workflows/rust.yml", json.dumps({"jobs": {

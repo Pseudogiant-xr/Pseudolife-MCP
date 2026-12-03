@@ -1,4 +1,4 @@
-"""Select ordinary-PR golden rows from their Python and Rust source owners.
+"""Select ordinary-PR golden rows from their Rust source owners.
 
 Unknown runtime paths widen the selection. Nothing here imports product code
 or evaluates a row while the scope job decides which work is needed.
@@ -6,145 +6,35 @@ or evaluates a row while the scope job decides which work is needed.
 from __future__ import annotations
 
 import argparse
-import ast
-import functools
 import json
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON_ROOTS = {
-    "mail": ("briefing_cli", "coordination_adapter"),
-    "hook": ("briefing_cli", "coordination_adapter"),
-    "episode": ("episode_cli",),
-    "lease": ("lease_cli",),
-    "lease_operator": ("lease_cli",),
-    "transfer": ("transfer_cli",),
-    "test_login": ("test_login_cli",),
-    "doctor": ("doctor_cli", "wake_liveness"),
-    "connect": ("connect_cli",),
-    "maintainer": ("maintainer_cli",),
-    "maintainer_setup": ("maintainer_cli",),
-    "coordination_recovery": ("coordination_recovery",),
-    "invite": ("invite_cli",),
-    "pair": ("pair_cli",),
-    "move": ("move_cli",),
-    "tunnel": ("tunnel_cli",),
-    "console": ("console_cli",),
-    "expose": ("expose_cli",),
-    "restore": ("restore_cli", "docker_backup_restore"),
-    "conductor_watch": ("conductor_watch_cli",),
-    "update": ("update_cli",),
-    "audit": ("board_audit_cli",),
-    "backup": ("backup_cli",),
-    "migrate_flat": ("migrate_flat_cli",),
-}
-ROWS = tuple(PYTHON_ROOTS)
-JUDGE_ROOTS = {
-    "lease-headers": ("lease_cli", "os_lock", "daemon_exec"),
-    "phase1-judges": ("shim", "mcp_server", "daemon"),
-    "cli-process": ("lease_cli", "runtimes"),
-    "wait-mail-tests": ("wait_mail_cli", "coordination_adapter"),
-}
-JUDGES = ("wait-mail-tests", "lease-headers", "cli-argv", "phase1-judges", "phase2-dispatch", "cli-process")
+ROWS = ("mail", "hook", "episode", "lease", "lease_operator", "transfer", "test_login", "doctor",
+        "connect", "maintainer", "maintainer_setup", "coordination_recovery", "invite", "pair",
+        "move", "tunnel", "console", "expose", "restore", "conductor_watch", "update", "audit",
+        "backup", "migrate_flat")
 # These rows need database seeders or the packaged PostgreSQL fixture.
 POSTGRES_ROWS = ("lease", "lease_operator", "transfer", "test_login", "maintainer", "invite",
                  "audit", "backup", "migrate_flat")
 
 
-def import_graph(sources: dict[str, str]) -> dict[str, set[str]]:
-    """Static first-party imports, including imports inside functions."""
-    modules = {}
-    for path in sources:
-        parts = list(PurePosixPath(path).with_suffix("").parts)
-        if parts[-1] == "__init__":
-            parts.pop()
-        modules[".".join(parts)] = path
-    graph = {}
-    for path, text in sources.items():
-        package = list(PurePosixPath(path).parent.parts)
-        imports = set()
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Import):
-                imports.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                prefix = package[:len(package) - node.level + 1] if node.level else []
-                base = ".".join([*prefix, *([node.module] if node.module else [])])
-                imports.add(base)
-                imports.update(f"{base}.{alias.name}" for alias in node.names)
-        reached = set()
-        for name in imports:
-            parts = name.split(".")
-            for size in range(1, len(parts) + 1):
-                if target := modules.get(".".join(parts[:size])):
-                    reached.add(target)
-        graph[path] = reached
-    return graph
-
-
-def dependencies(graph: dict[str, set[str]], roots) -> set[str]:
-    pending, found = list(roots), set()
-    while pending:
-        path = pending.pop()
-        if path not in found:
-            found.add(path)
-            pending.extend(graph.get(path, ()))
-    return found
-
-
-@functools.lru_cache(maxsize=None)
-def source_graph(root: Path) -> dict[str, set[str]]:
-    sources = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
-               for path in (root / "pseudolife_memory").rglob("*.py")}
-    return import_graph(sources)
-
-
-@functools.lru_cache(maxsize=None)
-def python_owners(root: Path) -> dict[str, tuple[str, ...]]:
-    graph = source_graph(root)
-    rows = {row: dependencies(graph, [f"pseudolife_memory/{name}.py" for name in names])
-            for row, names in PYTHON_ROOTS.items()}
-    return {path: tuple(row for row, paths in rows.items() if path in paths) for path in graph
-            if any(path in paths for paths in rows.values())}
-
-
-def judges_for(path: str, graph: dict[str, set[str]], owners: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
-    if path in ("pseudolife_memory/cli.py", "pyproject.toml"):
-        return JUDGES
-    if path.startswith("pseudolife_memory/"):
-        groups = [group for group, roots in JUDGE_ROOTS.items()
-                  if path in dependencies(graph, [f"pseudolife_memory/{name}.py" for name in roots])]
-        return tuple(groups) if groups else (JUDGES if path not in owners else ())
-    if path.startswith("rust/shim/"):
-        from parity_scope import reached
-        return JUDGES if "judges" in reached(path) else ()
-    if path.startswith("rust/ci/ci_budget"):
-        return ()
-    if path.startswith(("rust/shared/", "evals/rust_port/", "evals/rust_baseline/", "rust/ci/")):
-        return JUDGES
-    if path in ("tests/test_cli_dispatch.py", "tests/conftest.py", "tests/pg_defaults.py"):
-        return JUDGES
-    if path.startswith("tests/test_shim") or path.startswith("tests/test_wait_mail"):
-        return ("phase1-judges", "wait-mail-tests")
-    # Shared build inputs and unknown runtime paths reach every row; they
-    # can also change the stdio proxy that the frozen groups exercise.
-    return JUDGES if set(rows_for(path, owners)) == set(ROWS) else ()
-
-
 def rows_for(path: str, owners: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     # Match the port's existing Rust command ownership map; unknown shared
     # shim code reaches every row, as it does in the full parity selector.
+    # ``owners`` mapped the deleted Python package's sources to rows and is
+    # unused now; the signature stays because ops/integrate.py runs a batch
+    # base's copy of this file and calls it with two arguments.
     from parity_scope import SHIM_COMMANDS, harness_imports, is_docs, row_of
     parts = PurePosixPath(path).parts
     if not parts or path in ("pyproject.toml", "rust/Cargo.toml", "rust/Cargo.lock"):
         return ROWS
-    if path.startswith("pseudolife_memory/"):
-        return owners.get(path, ROWS)
     if path.startswith("rust/cli_harness/"):
         if len(parts) == 4 and parts[2] in ("rows", "goldens", "specs"):
             row = row_of(parts[2], parts[3])
-            if row in PYTHON_ROOTS:
+            if row in ROWS:
                 return (row,)
         return ROWS
     if path.startswith("rust/shim/"):
@@ -166,7 +56,7 @@ def rows_for(path: str, owners: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     return ROWS
 
 
-def select(files: list[str] | None, root: Path = ROOT) -> dict:
+def select(files: list[str] | None) -> dict:
     """The rows whose committed goldens this PR replays.
 
     Since the Python freeze (14 November 2026) nothing here compares against
@@ -181,8 +71,7 @@ def select(files: list[str] | None, root: Path = ROOT) -> dict:
     for pr_precheck_run.py's schema.
     """
     from parity_scope import UNREPLAYED_ROWS
-    owners = python_owners(root)
-    reached = set(ROWS) if files is None else {row for path in files for row in rows_for(path, owners)}
+    reached = set(ROWS) if files is None else {row for path in files for row in rows_for(path, {})}
     linux = [row for row in ROWS if row in reached and row not in UNREPLAYED_ROWS]
     return {"schema": 1, "linux": linux, "windows": [], "judges": []}
 
