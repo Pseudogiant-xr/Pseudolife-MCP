@@ -1351,6 +1351,7 @@ if ($ClientOnly) {
     if ($Model) { $localFlags += "-Model" }
     if ($ShimPort -ne 0) { $localFlags += "-ShimPort" }
     if ($NoToken) { $localFlags += "-NoToken" }
+    elseif ($PSBoundParameters.ContainsKey('NoToken')) { $localFlags += "-NoToken:`$false" }
     if ($TestLogin) { $localFlags += "-TestLogin" }
     if ($Transport -ne "shim") { $localFlags += "-Transport http" }
     if ($localFlags) {
@@ -1391,7 +1392,7 @@ if ($Engine -and $ClientOnly) {
 $envHasToken = [bool]"$env:PSEUDOLIFE_MCP_TOKEN$env:PSEUDOLIFE_MCP_TOKENS" -or ((Test-Path $envFile) -and [bool](Select-String -LiteralPath $envFile -Pattern '^PSEUDOLIFE_MCP_TOKENS?=\S' -Quiet))
 $rustBearer = -not ($NoToken -or ($Transport -eq 'http' -and -not $envHasToken))
 if ($Engine -eq 'rust' -and -not $rustBearer) {
-    [Console]::Error.WriteLine("-Engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (-NoToken, or -Transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or clear a recorded one with -NoToken:`$false or -Transport shim. Nothing was changed.")
+    [Console]::Error.WriteLine("-Engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (-NoToken, or -Transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or rerun with -NoToken:`$false -Transport shim, which clears both if an earlier run recorded them. Nothing was changed.")
     exit 2
 }
 # <<< engine flag <<<

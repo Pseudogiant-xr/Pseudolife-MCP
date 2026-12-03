@@ -717,7 +717,7 @@ MANAGED_BEGIN = "# >>> pseudolife-mcp install (managed block — installer rewri
 MANAGED_END = "# <<< pseudolife-mcp install <<<"
 
 
-def _rerun_through_stage_4b(shell, env, args):
+def _rerun_through_stage_4b(shell, env, args, *, native=True):
     source = (ROOT / "ops" / "install-native.sh").read_text(encoding="utf-8")
     parse = source[source.index('\nEXTRACTOR=""\nEXTRACTOR_URL=""\n'):source.index("# >>> unattended mode >>>")]
     get_env = next(line for line in source.splitlines() if line.startswith("get_env() {"))
@@ -736,27 +736,35 @@ def _rerun_through_stage_4b(shell, env, args):
             # The managed block this run writes is what the next run replays.
             + "CLIENT_LIST=codex\nWRITER_ID=codex\nBANK_LOCATION=local\n"
             + _block("extractor env") + _block("managed configuration") + 'echo "PASSED-4B"\n')
-    proc = shell.run(body, strict="set -euo pipefail",
-                     extra_env={"PSEUDOLIFE_NATIVE_TEST_BINARY": str(require_native_binary())})
+    # A run refused while its arguments are read never reaches a native step.
+    extra = {"PSEUDOLIFE_NATIVE_TEST_BINARY": str(require_native_binary())} if native else {}
+    proc = shell.run(body, strict="set -euo pipefail", extra_env=extra)
     return proc, proc.stdout + proc.stderr
 
 
-@pytest.mark.parametrize("args,expected", [
-    ([], "refused"), (["--no-token=0"], "cleared"), (["--no-token"], "refused"),
-    (["--no-token", "--no-token=0"], "contradiction"), (["--no-token=1"], "valued"),
-], ids=["recorded-replays", "recorded-cleared", "explicit-no-token", "both-flags", "unknown-value"])
-def test_a_recorded_no_token_is_cleared_only_by_no_token_0(tmp_path, args, expected):
+@pytest.mark.parametrize("args,token,expected", [
+    ([], False, "refused"), (["--no-token=0"], False, "cleared"), (["--no-token"], False, "refused"),
+    (["--no-token=0"], True, "cleared"),
+    (["--no-token", "--no-token=0"], False, "contradiction"), (["--no-token=1"], False, "valued"),
+], ids=["recorded-replays", "recorded-cleared", "explicit-no-token", "token-set-and-cleared", "both-flags",
+        "unknown-value"])
+def test_a_recorded_no_token_is_cleared_only_by_no_token_0(tmp_path, args, token, expected):
     variants = _bash_variants()
     if not variants:
         pytest.skip("Bash unavailable")
     env = tmp_path / ".env"
-    env.write_text("POSTGRES_PASSWORD=fixture-only\n" + "\n".join(
-        [MANAGED_BEGIN, *(f"{key}={value}" for key, value in NO_TOKEN_RECORD.items()), MANAGED_END]) + "\n",
-        encoding="utf-8")
+    # token-set-and-cleared is #1983's repro: a token set in ops/.env after
+    # the opt-out was recorded, then the refusal's own fix ("set
+    # PSEUDOLIFE_MCP_TOKEN in ops/.env and rerun with --no-token=0").
+    env.write_text("POSTGRES_PASSWORD=fixture-only\n" + ("PSEUDOLIFE_MCP_TOKEN=fixture-token\n" if token else "")
+                   + "\n".join([MANAGED_BEGIN, *(f"{key}={value}" for key, value in NO_TOKEN_RECORD.items()),
+                                MANAGED_END]) + "\n", encoding="utf-8")
     shell = _Shell(variants[0], tmp_path)
-    proc, output = _rerun_through_stage_4b(shell, env, args)
+    parse_time = expected in ("contradiction", "valued")
+    proc, output = _rerun_through_stage_4b(shell, env, args, native=not parse_time)
     prepared = [call for call in shell.logged() if "prepare" in call]
-    if expected in ("contradiction", "valued"):
+    assert "fixture-token" not in output, output
+    if parse_time:
         # Refused while the arguments are read: nothing is replayed or pulled.
         assert proc.returncode == 2, output
         assert "REPLAYED:" not in output and prepared == [], output
@@ -781,3 +789,39 @@ def test_a_recorded_no_token_is_cleared_only_by_no_token_0(tmp_path, args, expec
     assert again.returncode == 0, again_output
     assert "REPLAYED:NO_TOKEN=" + "\n" in again_output.replace("\r", ""), again_output
     assert "PASSED-4B" in again_output, again_output
+
+
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
+@pytest.mark.parametrize("clear", [True, False], ids=["clear-refused", "no-flag"])
+def test_a_client_only_install_refuses_the_no_token_clear(tmp_path, script, clear):
+    # A client-only install neither replays nor writes the local daemon's
+    # choices, so clearing --no-token there would do nothing: it is refused
+    # with the other local-daemon flags. The near miss: the same install
+    # without it goes on.
+    remote = "http://pl.example.invalid:8765"
+    block = _stage(script, "# >>> client-only mode >>>", "# <<< client-only mode <<<")
+    if script.endswith(".ps1"):
+        ps = _PowerShell(tmp_path)
+        proc = ps.run("function Invoke-Fixture { param([switch]$NoToken)\n"
+                      f"$PairingCode = ''\n$DaemonUrl = '{remote}'\n$ReadToken = [switch]$false\n"
+                      "$ClientOnly = [switch]$false\n$TokenFile = ''\n$Extractor = ''\n$Model = ''\n"
+                      "$ShimPort = 0\n$Transport = 'shim'\n$TestLogin = [switch]$false\n"
+                      + block + "\nWrite-Output \"CLIENT_ONLY=$([bool]$ClientOnly)\"\n}\n"
+                      + ("Invoke-Fixture -NoToken:$false\n" if clear else "Invoke-Fixture\n"))
+        output, flag = _output(proc), "-NoToken:$false"
+    else:
+        variants = _bash_variants()
+        if not variants:
+            pytest.skip("Bash unavailable")
+        shell = _Shell(variants[0], tmp_path)
+        proc = shell.run(f"DAEMON_URL='{remote}'\nCLIENT_ONLY=''\nREAD_TOKEN=''\nTOKEN_FILE=''\nEXTRACTOR=''\n"
+                         "MODEL=''\nSHIM_PORT=0\nNO_TOKEN=''\nTRANSPORT=shim\n"
+                         f"NO_TOKEN_CLEARED='{'1' if clear else ''}'\n" + block
+                         + "\nprintf 'CLIENT_ONLY=%s\\n' \"$CLIENT_ONLY\"\n")
+        output, flag = proc.stdout + proc.stderr, "--no-token=0"
+    if clear:
+        assert proc.returncode == 2, output
+        assert "do not apply" in output and flag in output, output
+    else:
+        assert proc.returncode == 0, output
+        assert "CLIENT_ONLY=" in output and "do not apply" not in output, output

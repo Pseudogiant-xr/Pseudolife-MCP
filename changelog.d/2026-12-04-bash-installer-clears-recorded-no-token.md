@@ -10,4 +10,6 @@
 - The refusals and the board line that named that fix now name the clearing
   flag in both installers (`--no-token=0`, `-NoToken:$false`). `--no-token`
   together with `--no-token=0`, or `--no-token=<other value>`, is refused
-  before anything changes.
+  before anything changes, and so is the clear on a client-only install
+  (`--no-token=0`, `-NoToken:$false`), whose daemon and its choices live on
+  another machine.

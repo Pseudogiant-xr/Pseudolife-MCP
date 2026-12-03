@@ -1510,6 +1510,7 @@ if [ -n "$CLIENT_ONLY" ]; then
     [ -z "$MODEL" ] || local_flags="$local_flags --model"
     [ "$SHIM_PORT" = 0 ] || local_flags="$local_flags --shim-port"
     [ -z "$NO_TOKEN" ] || local_flags="$local_flags --no-token"
+    [ -z "${NO_TOKEN_CLEARED:-}" ] || local_flags="$local_flags --no-token=0"
     [ -z "${TEST_LOGIN:-}" ] || local_flags="$local_flags --test-login"
     [ "$TRANSPORT" = shim ] || local_flags="$local_flags --transport http"
     if [ -n "$local_flags" ]; then
@@ -1554,7 +1555,7 @@ if [ -n "$NO_TOKEN" ] || { [ "$TRANSPORT" = http ] && [ -z "${PSEUDOLIFE_MCP_TOK
     RUST_BEARER=""
 fi
 if [ "$ENGINE" = rust ] && [ -z "$RUST_BEARER" ]; then
-    echo "--engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (--no-token, or --transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or clear a recorded one with --no-token=0 or --transport shim. Nothing was changed." >&2
+    echo "--engine rust needs the daemon's bearer token: pseudolife-mcp update verifies the Rust daemon with an authenticated read, and this install would mint none (--no-token, or --transport http with no token in ops/.env, given now or recorded in ops/.env by an earlier run). Drop that option, or rerun with --no-token=0 --transport shim, which clears both if an earlier run recorded them. Nothing was changed." >&2
     exit 2
 fi
 # <<< engine flag <<<
