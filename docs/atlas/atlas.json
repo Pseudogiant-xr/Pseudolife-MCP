@@ -351,14 +351,14 @@
    "x": 760,
    "y": 40,
    "t": "daemon main.rs",
-   "s": "uvicorn · 127.0.0.1:8765",
+   "s": "axum · 127.0.0.1:8765",
    "p": "rust/daemon/src/main.rs",
    "d": [
     "Refuses non-loopback bind without token (exit 2) unless TRUST_BIND=1",
     "Starts durability autosave, dream sweep, idle-session reaper",
     "/health does a LIVE db ping on a dedicated connection",
     "Reports status: degraded + init_refusal when the engine refuses for good (v25 dim guards; the shim exits on it), or degraded + not_ready while a retry can clear it (bank writer lease held elsewhere, failed store hydration backing off)",
-    "Startup also starts the stored-principal refresher and the release-check thread (PyPI once per updates.check_interval_seconds, 6 h; served on /health updates and in the briefing's update notice); a moved bank's old daemon refuses to start (exit 2)"
+    "Startup also starts the stored-principal refresher and the release-check thread (GitHub's latest stable release once per updates.check_interval_seconds, 6 h; served on /health updates and in the briefing's update notice); a moved bank's old daemon refuses to start (exit 2)"
    ]
   },
   {
@@ -482,9 +482,9 @@
    "p": "frontend/dist/",
    "d": [
     "Views: Observatory · Cortex · World · Lessons · Stream · Recall · Graph (3D galaxy) · Review · Insight · Board · Episodes · Settings",
-    "Source in frontend/ (Vite + Svelte 5 + TypeScript). Both daemon images and the wheel ship the committed build. CI rebuilds and compares it.",
+    "Source in frontend/ (Vite + Svelte 5 + TypeScript). The Rust daemon image ships the committed build. CI rebuilds and compares it.",
     "Hash-routed, REST-only; pre-v3 hash ids (#/console, #/atlas, #/coordination) alias onto the new views",
-    "A checkout or ordinary editable install of the Python daemon returns 404 at /ui/. For frontend development, use the Vite workflow backed by web/devserver.py and FixtureService."
+    "For frontend development, npm run dev in frontend/ proxies /api and /health to a disposable local daemon on 127.0.0.1:8770 (frontend/README.md)."
    ]
   },
   {
@@ -1280,7 +1280,7 @@
     "TRUST_BIND=1 is safe: compose publishes loopback-only — the port publish is the security boundary",
     "Override file: swap extractor GGUF or disable the sidecar (profiles)",
     "Daemon mem_limit 6g (memswap pinned equal - no swap; 4g OOM-killed it 2026-09-23); MALLOC_ARENA_MAX=2",
-    "ops/docker-compose.ghcr.yml overlays the GHCR pg image and the retired Python daemon image (no longer published from 0.26.0; releases from 0.26.0 use docker-compose.rust-ghcr.yml on top of it, with PSEUDOLIFE_IMAGE_TAG); byte-equal copies ship in pseudolife_memory/compose/ for an update with no checkout"
+    "ops/docker-compose.ghcr.yml overlays the GHCR pg image and the retired Python daemon image (no longer published from 0.26.0; releases from 0.26.0 use docker-compose.rust-ghcr.yml on top of it, with PSEUDOLIFE_IMAGE_TAG); a release update takes the shipped files from the release's checksum-verified Compose bundle"
    ]
   },
   {
@@ -1363,8 +1363,8 @@
    "s": "pseudolife-mcp on PyPI",
    "p": "pyproject.toml",
    "d": [
-    "Console script pseudolife-mcp = pseudolife_memory.cli:main",
-    "Wheel ships the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)",
+    "Holds only the test configuration since the package was deleted (3 December 2026)",
+    "The 0.27.0 wheel shipped the Console static assets and compose/*.yml; extras: nli / rerank / pdf / lite / onnx / codex (+ dev)",
     "Frozen at 0.27.0, the last wheel: no release publishes to PyPI"
    ]
   },
@@ -1444,10 +1444,10 @@
    "s": "pseudolife-daemon · default Docker engine",
    "p": "rust/daemon",
    "d": [
-    "The Docker tier's default daemon since 0.23.0, image ghcr.io/<owner>/pseudolife-daemon-rust:<ver> (debian:bookworm-slim, no Python); a release-mode pseudolife-mcp update moves every Python host to it on the same bank and refuses --engine python; a checkout deploy still takes either engine",
+    "The Docker tier's default daemon since 0.23.0, image ghcr.io/<owner>/pseudolife-daemon-rust:<ver> (debian:bookworm-slim, no Python); a release-mode pseudolife-mcp update moves every Python host to it on the same bank and refuses --engine python; a current checkout deploy refuses it too (only a checkout from before 30 November 2026, which still has ops/Dockerfile.daemon, builds the Python daemon)",
     "Discovers stable GitHub releases with the complete native asset set and RELEASE-READY.json. The native updater uses the same readiness requirement for latest-release discovery.",
     "Requires PSEUDOLIFE_MCP_DATABASE_URL: no file mode and no embedded lite Postgres; models are provisioned at install or first start into the pseudolife_rust_models volume",
-    "The Python daemon (daemon.py) is frozen and retired: a release update from 0.26.0 moves every host to Rust, or refuses or holds before changing anything; only the bearer handover (--allow-auth-change) runs on it"
+    "The Python daemon is retired and its package deleted (3 December 2026): a release update from 0.26.0 moves every host to Rust, or refuses or holds before changing anything; only the bearer handover (--allow-auth-change) runs on it"
    ]
   },
   {

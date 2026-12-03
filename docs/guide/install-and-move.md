@@ -67,7 +67,12 @@ the refusal names `pseudolife-mcp update --engine rust --checkout <repo>`
 instead. The one run that stays
 on Python is the explicit bearer handover (`--allow-auth-change`): the move
 needs a bearer, so a Python daemon that runs without one first gets it that
-way, and the next attended update moves the host.
+way, and the next attended update moves the host. That handover names
+`--tag 0.25.1`, the last release that publishes the Python daemon image (a
+newer tag fails at the pull with nothing changed); a Python daemon newer
+than 0.25.1 was built from a checkout and takes the checkout handover from a
+checkout at its own version tag
+([Changing daemon bearer settings](configuration.md#changing-daemon-bearer-settings)).
 From 0.26.0 the installed updater hands the update to the target
 release's updater; an older one deploys with its own rules. An updater
 older than 0.26.0 does not move a host that chose the Python daemon to

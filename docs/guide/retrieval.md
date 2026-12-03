@@ -263,13 +263,13 @@ weak model can't fragment the graph with `depends_on`/`dependsOn`
 variants: common forms normalize automatically, true unknowns are
 rejected *with suggestions*. Soft type hints warn but never reject.
 Transitive closure and inverse mirroring are computed **on read** by
-NetworkX inside `memory_graph`; derived edges arrive marked
+the daemon inside `memory_graph`; derived edges arrive marked
 `derived: true` with rule provenance, so multi-hop conclusions read as
 plain facts — the server reasons, the model reads.
 
-The graph store is Postgres `entities` hub as source of truth, with a
-NetworkX derived read-model built on demand — behind a swappable
-`GraphStore` interface. There is no AGE/Cypher dependency; `memory_graph`
+The graph store is Postgres `entities` hub as source of truth, with an
+in-memory derived read-model built on demand behind the daemon's
+`GraphStore` read boundary (`rust/daemon/src/storage/graph.rs`). There is no AGE/Cypher dependency; `memory_graph`
 serves multi-hop queries (neighborhood + derived/inverse edges + shortest
 path).
 

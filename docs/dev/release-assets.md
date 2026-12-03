@@ -210,8 +210,7 @@ publication. Installers and pinned updates still treat an asset as
 unavailable until the release actually carries it (a 404 or a missing
 `SHA256SUMS` line refuses with nothing changed).
 
-Release-mode `pseudolife-mcp update --engine rust` (both the Python and the
-native updater) pulls `pseudolife-daemon-rust:<target>` with
+Release-mode `pseudolife-mcp update --engine rust` pulls `pseudolife-daemon-rust:<target>` with
 `docker-compose.rust-ghcr.yml` applied after `docker-compose.ghcr.yml`. When
 the target release has no such image, the pull fails before any backup or
 rollback tag and the host is unchanged. The Python daemon is retired
@@ -222,8 +221,11 @@ move that refuses before its backup (no bearer, a pending counters import,
 a newer bank schema, a configuration the Rust image refuses) stops with its
 refusal and leaves the Python daemon running untouched. On a Python host
 an unattended run holds for an attended one, `--no-backup` is refused, and
-only the bearer handover (`--allow-auth-change`) runs on Python. Release
-mode refuses `--engine python`; checkout mode still builds either engine.
+only the bearer handover (`--allow-auth-change`, with `--tag 0.25.1`, the
+last release that publishes the Python image) runs on Python. Release
+mode refuses `--engine python`, and so does checkout mode unless the
+checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
+a current checkout builds only the Rust daemon.
 On a Rust host an update without `--engine` keeps Rust, so a release published without its Rust image stops
 that host's updates at the pull (nothing changed) until the image exists. The overlay keeps the
 pinned models in the project volume `pseudolife_rust_models` at `/models`,
