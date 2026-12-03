@@ -947,7 +947,11 @@ pub(super) fn write(data_dir: &Path, bdir: &Path, ts: &str) -> io::Result<PathBu
         let _ = fs::remove_file(&partial);
         return Err(error);
     }
-    fs::rename(&partial, &target)?;
+    // A taken name (see `private::publish`) leaves the other file alone.
+    if let Err(error) = super::private::publish(&partial, &target) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
     Ok(target)
 }
 

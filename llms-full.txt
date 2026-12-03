@@ -9867,10 +9867,12 @@ fix: an `sslpassword` or `oauth_client_secret` belongs in a
 `service=` or `PGSERVICE` belongs in that service's entry.
 `migrate-flat --apply` applies the same rule. Each run writes its dump and
 state archive under partial names of its own, so two runs never write
-into the same file, but the finished files are named by the second the
-run started: two backups started in the same second into one directory
-publish under the same names, and the later replaces the earlier. Give
-concurrent backups separate `--out` directories. On Linux and macOS both files
+into the same file, and a run never replaces a backup another run already
+published. The finished files are named by the second the run started: a
+second run started in the same second into the same directory (or in the
+hour a daylight-saving change repeats) is refused with `a backup stamped
+<time> already exists in <directory>` and keeps nothing. Retry a second
+later, or give concurrent backups separate `--out` directories. On Linux and macOS both files
 are created owner-only (`0600`), and a backup directory the run creates is
 `0700`; an existing directory keeps its mode. Windows passes the URL as
 before, since it shows a command line only to its own account and
