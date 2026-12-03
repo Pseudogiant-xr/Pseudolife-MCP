@@ -89,13 +89,12 @@ def test_the_sh_block_takes_the_named_interpreter_and_makes_it_absolute(rel: str
 @pytest.mark.parametrize("rel", SH_SCRIPTS)
 def test_the_sh_block_makes_a_relative_interpreter_absolute(rel: str, tmp_path: Path) -> None:
     # A unit's ExecStart must be absolute: systemd rejects a relative path.
-    try:
-        relative = os.path.relpath(sys.executable, tmp_path)
-    except ValueError:
-        pytest.skip("the interpreter is on another drive than the temporary directory")
-    if os.sep not in relative:
-        relative = os.path.join(".", relative)
-    proc = _run_sh(rel, _posix(relative), "", tmp_path, cwd=tmp_path)
+    # Relative to the interpreter's own grandparent (bin/python, or
+    # Scripts/python.exe), so no ".." climbs out of a mount: Git Bash maps
+    # the temporary directory to /tmp, and ".." from there stops at /.
+    home = Path(sys.executable).parent.parent
+    relative = os.path.relpath(sys.executable, home)
+    proc = _run_sh(rel, _posix(relative), "", tmp_path, cwd=home)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     picked = proc.stdout.split("PICKED=", 1)[1].strip()
     assert picked.startswith("/") or picked[1:3] == ":/", picked
