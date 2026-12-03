@@ -6122,17 +6122,23 @@ holder that took the lease in between sends the hold back and the run waits
 again. The board decides when a hold has lapsed (it settles them on every
 call). A sibling slot's hold (`PSEUDOLIFE_SUITE_SLOTS` above 1) does not stop
 the run. A record under this lock directory's own mirror label while no `lease
-hold` of the lease runs here, or the enclosing `lease run` of the same lease
-that started the run, does not stop it: `lease run` names its leases in
+hold` of the lease runs here (an earlier hold whose record has not lapsed)
+does not stop it either: the board queues the run's hold behind that record
+until it lapses, and the run starts once the board shows its hold or after 30
+seconds on the local lock. While a `lease hold` of the lease runs here (its
+lock file held), that record is a live holder and the run waits for it. The
+enclosing `lease run` of the same lease that started the run does not stop it:
+`lease run` names its leases in
 `PSEUDOLIFE_LEASES_HELD` and its pid in `PSEUDOLIFE_LEASES_HELD_PIDS`; a
 recorded pid that is a live ancestor of the run counts, and otherwise the
 lease's lock file here must be held. `ops/wsl-suite.ps1` applies the same
 check on the Windows side before it forwards a lease name into WSL, where
 the forwarded marker then counts. A board
-that is unreachable or refuses gets one retry, then costs one line and never
-stops the run; without a bearer, or without the native client
-(`PSEUDOLIFE_SUITE_LEASE_CLIENT`, else `pseudolife-mcp` on PATH), the lock alone
-rules, and `PSEUDOLIFE_SUITE_LOCK=off` (CI) takes neither. The run's bearer and daemon URL
+that is unreachable or refuses, or a run without a bearer, gets one retry: the
+run starts on the local lock after one more check (about 2 seconds in `wait`
+mode) and three or four lines on stderr, and is never stopped. Without the
+native client (`PSEUDOLIFE_SUITE_LEASE_CLIENT`, else `pseudolife-mcp` on PATH)
+the lock alone rules, and `PSEUDOLIFE_SUITE_LOCK=off` (CI) takes neither. The run's bearer and daemon URL
 are read when conftest is imported, before the suite's own client isolation
 strips them, and the mirror is built only for a run that takes the lock.
 

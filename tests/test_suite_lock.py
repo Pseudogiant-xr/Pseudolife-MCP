@@ -1998,6 +1998,38 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
             handle.close()
 
 
+def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lease):
+    # The check saw a free lease, then another hold here took the lease and
+    # its lock first: this run's hold ends with 75, and the run waits for that
+    # holder as the first check would have, instead of starting beside it
+    # (conductor review of #2127).
+    (fake_lease.leases / "instance.id").write_text("0123456789ab\n", encoding="ascii")
+    fake_lease.show(FREE_BOARD, hold_exit=75)
+    handle = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+    mirror = fake_lease.mirror()
+    try:
+        assert not mirror.admitted(0.01)  # free: this run's hold starts
+        assert len(fake_lease.calls("hold")) == 1
+        assert suite_lock._try_lock(handle)
+        fake_lease.show({"available": True, "queued": 0, "holder": {
+            "label": "lease-hold@0123456789ab", "name": "",
+            "purpose": "pytest pid 7 in other"}})
+        assert fake_lease.wait_for(lambda: mirror._hold.poll() == 75)
+        assert not mirror.admitted(0.01)
+        assert mirror._hold is None
+        assert 'held by lease-hold@0123456789ab, purpose "pytest pid 7' in (
+            mirror.blocked_by())
+        # The winner ends: the next check starts a new hold, which is shown.
+        suite_lock._unlock(handle)
+        fake_lease.show(FREE_BOARD)
+        assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+        assert len(fake_lease.calls("hold")) == 2
+        assert mirror._hold is not None and mirror._hold.poll() is None
+    finally:
+        mirror.release(20)
+        handle.close()
+
+
 def test_the_shared_fallback_label_is_never_taken_for_this_machines_leftover(fake_lease):
     # With no readable instance id every such host registers as plain
     # `lease-hold`, so that label names nobody in particular: a holder under
@@ -2078,9 +2110,10 @@ def test_the_real_client_holds_releases_and_gives_up_on_a_held_lock(tmp_path):
     binary = native_client_stub.real_binary()
     if binary is None and os.environ.get("PSEUDOLIFE_RUST_BINARY"):
         # rust.yml's stress loop hands the same CLI as its stdio candidate
-        binary = Path(os.environ["PSEUDOLIFE_RUST_BINARY"])
+        binary = Path(os.environ["PSEUDOLIFE_RUST_BINARY"]).resolve()
     if binary is None or not binary.is_file():
-        pytest.skip("needs PSEUDOLIFE_NATIVE_TEST_BINARY (a built pseudolife-stdio)")
+        pytest.skip("needs PSEUDOLIFE_NATIVE_TEST_BINARY or PSEUDOLIFE_RUST_BINARY "
+                    "(a built pseudolife-stdio)")
     leases = tmp_path / "leases"
     leases.mkdir()
     environ = {"PSEUDOLIFE_LEASE_LOCK_DIR": str(leases),
