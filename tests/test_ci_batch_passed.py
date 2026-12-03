@@ -493,7 +493,7 @@ def test_rust_skips_only_the_image_check_and_parity_pairs():
 
 GUARDS_MARKER = "The merged batch passed guards on this tree"
 GUARDS_WORK = ["actions/checkout@v4", "actions/setup-python@v5",
-               "Install (CPU torch first; tests.helpers imports torch)", "Tree-wide guards",
+               "Install the test tooling", "Tree-wide guards",
                "Live tests that read rust/ files"]
 # guards on a Rust-only batch: both steps a batch merge's push runs passed.
 RUST_ONLY_GUARDS = [("Set up job", "success"), ("Tree-wide guards", "success"),
@@ -674,7 +674,7 @@ def test_a_failed_or_empty_scope_runs_every_guards_step(outputs):
     assert guards_steps_that_run([], outputs) == GUARDS_WORK
 
 
-SETUP = ["actions/checkout@v4", "actions/setup-python@v5", "Install (CPU torch first; tests.helpers imports torch)"]
+SETUP = ["actions/checkout@v4", "actions/setup-python@v5", "Install the test tooling"]
 
 
 @pytest.mark.parametrize("outputs, expected", [

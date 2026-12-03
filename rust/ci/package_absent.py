@@ -102,7 +102,7 @@ def plan(checkout: Path) -> list[Probe]:
             raise ValueError(f"Invalid live test filename: {filename}")
         live.append(Probe(TESTING, "import", f"tests/{filename}"))
     fixtures = (
-        "conftest.py", "fake_embedder.py", "helpers.py", "pg_defaults.py",
+        "conftest.py", "helpers.py", "pg_defaults.py",
         "pg_fixtures.py", "suite_lock.py",
     )
     return [

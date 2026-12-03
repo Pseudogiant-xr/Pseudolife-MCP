@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "e53e645f3dc6707a",
+  "reason": "Installs rust/ci/requirements-tests.txt (nine pinned tools) instead of CPU torch plus an editable install of the frozen package (the same install took 1.07 min in batch #2117's test job 143350875327), so setup gets cheaper. Tree-wide guards drops tests/test_fake_embedder.py (deleted with the suite's unused fake embedder). The Rust-only step deselects two package-bound tests and gains tests/test_ci_package_bound.py (19 static tests) and tests/test_shim_prompt.py, which now reads the daemon's prompt (test_shim_prompt and test_assistant_provenance together ran in 0.16 s locally). No step is added."
+}

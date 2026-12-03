@@ -34,7 +34,6 @@ RUST_CHECKS = (
     "Check generated daemon schema",
     "Bind the selected Python interpreter for Rust fixtures",
     "Install the Python SDK fixture dependency",
-    "Point the Rust identity contract at the checkout's package metadata",
     "Install pinned nextest in the runner temporary directory",
     "Check formatting", "Check all targets", "Clippy", "Nextest",
     "Check write-path harness targets",
@@ -2663,11 +2662,11 @@ def test_no_ordinary_ci_job_selects_or_exports_a_python_oracle():
         for step in job.get("steps", []):
             assert "oracle_selection" not in step.get("run", ""), (name, step.get("name"))
             assert "phase1_oracle" not in step.get("run", ""), (name, step.get("name"))
-    for name in ("rust",):
-        step = next(s for s in jobs[name]["steps"]
-                    if s.get("name") == "Point the Rust identity contract at the checkout's package metadata")
-        assert step["run"].strip() == (
-            '"PSEUDOLIFE_PORT_ORACLE_ROOT=$env:GITHUB_WORKSPACE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append')
+    # Nothing reads PSEUDOLIFE_PORT_ORACLE_ROOT any more: cli_version_contract
+    # takes the native version from the crate itself (December 2026).
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            assert "PSEUDOLIFE_PORT_ORACLE_ROOT" not in step.get("run", ""), (name, step.get("name"))
 
 
 @pytest.mark.parametrize("name", ["rust", "candidate", "candidate-harness", "fixtures", "daemon-image"])

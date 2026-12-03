@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "3b84579847f935d8",
+  "fingerprint": "18d2926ea5cee0e4",
+  "reason": "The tooling install (requirements-tests + requirements-evals, no torch or model libraries) replaces CPU torch plus the editable package (1.07 min in batch #2117 job 143350875327), and the HuggingFace restore, warm and save steps go (0.40 min there). The suite leaves out the 9 package-bound entries (rust/ci/package-bound-tests.txt) and loses tests/test_fake_embedder.py and tests/test_memory_policy_bench.py (both deleted). A new step, bounded at 8 min, reinstalls CPU torch plus the editable package in its own venv (about the 1.07 min the old install took), puts it first on PATH, runs only those entries, which load no model, and fails on a skip outside rust/ci/package-bound-may-skip.txt. Net minutes stay level or fall; measure from this change's first batch."
+}

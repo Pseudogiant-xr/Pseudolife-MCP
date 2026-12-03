@@ -1,15 +1,16 @@
 """The CLI shim's extraction prompt carries the shipped assistant-facts ask.
 
 ``evals/claude_shim.py --system-prompt-file`` REPLACES the shipped
-``dream._SYSTEM_PROMPT`` prefix. On an install whose primary extractor is
+``SYSTEM_PROMPT`` prefix. On an install whose primary extractor is
 the shim — the default since the 2026-07-11 cutover, and what ``ops/.env``
 selects via ``PSEUDOLIFE_DREAM_BASE_URL=...:8082/v1`` — an instruction
-added to ``_SYSTEM_PROMPT`` therefore never reaches the model. The
+added to ``SYSTEM_PROMPT`` therefore never reaches the model. The
 assistant-facts blocks that shipped on 2026-09-05 landed in that blind
 spot; ``evals/prompts/sonnet_extractor_v4.md`` closes it.
 
 These tests pin the two properties that make the fix real rather than a
-copy: the file is v2 plus the SHIPPED blocks (imported, not retyped), and
+copy: the file is v2 plus the SHIPPED blocks (read from the daemon's
+``rust/daemon/src/dream/prompts.rs``, not retyped), and
 every name-shaped phrase in the prompt body is either a registered invented
 token or recorded debt inherited from v2.
 
@@ -32,14 +33,20 @@ below to an EMPTY collision list, and the launchers default to it.
 from __future__ import annotations
 
 import importlib
+import json
 import re
 import sys
 from pathlib import Path
 
 import pytest
 
+from tests.rust_consts import str_const
+
 _REPO = Path(__file__).resolve().parents[1]
 _PROMPTS = _REPO / "evals" / "prompts"
+# The daemon's prompt, where the shipped blocks live since the Python package
+# froze; naming it keeps this file in CI's lane for Rust-only changes.
+_DAEMON_PROMPTS = _REPO / "rust" / "daemon" / "src" / "dream" / "prompts.rs"
 
 
 def _gen():
@@ -47,25 +54,75 @@ def _gen():
     return importlib.import_module("gen_shim_prompt")
 
 
+def _shipped():
+    sys.path.insert(0, str(_REPO / "evals"))
+    return importlib.import_module("shipped_prompt")
+
+
 def _read(name: str) -> str:
     return (_PROMPTS / name).read_text(encoding="utf-8")
+
+
+def _shipped_blocks() -> tuple[str, str, str]:
+    """The three assistant-facts blocks as the daemon ships them, read by the
+    generators' own reader (``evals/shipped_prompt.py``) and checked here to
+    be the tail of the daemon's ``SYSTEM_PROMPT``, so a reader that cut them
+    wrong fails rather than agreeing with itself."""
+    shipped = _shipped()
+    found = (shipped.ASSISTANT_FACTS_INSTRUCTION, shipped.ASSISTANT_SPEAKER_RULE,
+             shipped.ASSISTANT_PROVENANCE_EXAMPLE)
+    assert str_const("SYSTEM_PROMPT", _DAEMON_PROMPTS).endswith("".join(found))
+    return found
+
+
+# ── the reader: the shipped prompt's tail, cut at each heading ───────────
+
+def test_the_reader_cuts_each_block_at_its_heading():
+    headings = _shipped().HEADINGS
+    found = _shipped_blocks()
+    for block, heading in zip(found, headings):
+        assert block.startswith(heading)
+        assert sum(other in block for other in headings) == 1, (
+            f"the block under {heading!r} swallowed another heading")
+
+
+def test_each_block_has_the_shape_of_what_it_holds():
+    """Checked by content, not by the reader's own headings, so a heading
+    edited to cut in the wrong place fails here: the instruction and the rule
+    carry no worked example, and the example's output is JSON in which every
+    claim names its speaker (what the provenance example exists to show)."""
+    instruction, rule, example = _shipped_blocks()
+    for block in (instruction, rule):
+        assert "Notes: [" not in block and "Output:" not in block
+    assert example.startswith("Example. Notes: [") and example.count("Output: ") == 1
+    claims = json.loads(example.split("Output: ", 1)[1])["claims"]
+    assert claims and all(claim.get("speaker") in {"user", "assistant"} for claim in claims)
+
+
+@pytest.mark.parametrize(("prompt", "message"), [
+    ("THE ASSISTANT'S OWN STATEMENTS ARE FACTS TOO: x "
+     "Example. Notes: [7] assistant: z", "0 times"),
+    ("THE ASSISTANT'S OWN STATEMENTS ARE FACTS TOO: x "
+     "NAME THE SPEAKER WHERE THE NOTE MAKES IT KNOWABLE: y "
+     "NAME THE SPEAKER WHERE THE NOTE MAKES IT KNOWABLE: y "
+     "Example. Notes: [7] assistant: z", "2 times"),
+    ("NAME THE SPEAKER WHERE THE NOTE MAKES IT KNOWABLE: y "
+     "THE ASSISTANT'S OWN STATEMENTS ARE FACTS TOO: x "
+     "Example. Notes: [7] assistant: z", "out of order"),
+])
+def test_the_reader_refuses_a_prompt_it_cannot_cut(prompt, message):
+    with pytest.raises(ValueError, match=message):
+        _shipped().blocks(prompt)
 
 
 # ── composition: v4 is v2 plus the shipped blocks ────────────────────────
 
 def test_the_shim_prompt_is_v2_plus_the_shipped_assistant_blocks():
-    """The load-bearing pin. Composed from ``dream.py``'s own constants, so
+    """The load-bearing pin. Composed from the daemon's own prompt, so
     an edit to the shipped ask that does not reach the shim file fails here
     rather than silently leaving the shim path on the old instruction."""
-    from pseudolife_memory.memory.dream import (
-        _ASSISTANT_FACTS_INSTRUCTION,
-        _ASSISTANT_PROVENANCE_EXAMPLE,
-        _ASSISTANT_SPEAKER_RULE,
-    )
-
     g = _gen()
-    tail = (_ASSISTANT_FACTS_INSTRUCTION + _ASSISTANT_SPEAKER_RULE
-            + _ASSISTANT_PROVENANCE_EXAMPLE)
+    tail = "".join(_shipped_blocks())
     body = g._split_body(_read(g.OUT_NAME))
     base = g._split_body(_read(g.BASE_NAME))
     assert body == (base + "\n\n" + tail).strip(), (
@@ -78,16 +135,9 @@ def test_what_the_shim_would_send_carries_every_shipped_block_verbatim():
     """Composition asserted through the shim's OWN parse rule: a separator
     or strip() change that broke the body extraction would leave the file
     correct and the wire wrong."""
-    from pseudolife_memory.memory.dream import (
-        _ASSISTANT_FACTS_INSTRUCTION,
-        _ASSISTANT_PROVENANCE_EXAMPLE,
-        _ASSISTANT_SPEAKER_RULE,
-    )
-
     # exactly what claude_shim.main() computes for --system-prompt-file
     override = _read("sonnet_extractor_v4.md").split("\n---\n", 1)[-1].strip()
-    for block in (_ASSISTANT_FACTS_INSTRUCTION, _ASSISTANT_SPEAKER_RULE,
-                  _ASSISTANT_PROVENANCE_EXAMPLE):
+    for block in _shipped_blocks():
         assert block.strip() in override, (
             "a shipped assistant-facts block does not survive the shim's "
             "own body extraction")
@@ -371,15 +421,8 @@ def test_regenerating_would_reproduce_v5_exactly():
 
 def test_v5_still_sends_every_shipped_block_and_the_v2_rules():
     """Same wire-level check as v4: the re-cut must not cost a block."""
-    from pseudolife_memory.memory.dream import (
-        _ASSISTANT_FACTS_INSTRUCTION,
-        _ASSISTANT_PROVENANCE_EXAMPLE,
-        _ASSISTANT_SPEAKER_RULE,
-    )
-
     override = _read("sonnet_extractor_v5.md").split("\n---\n", 1)[-1].strip()
-    for block in (_ASSISTANT_FACTS_INSTRUCTION, _ASSISTANT_SPEAKER_RULE,
-                  _ASSISTANT_PROVENANCE_EXAMPLE):
+    for block in _shipped_blocks():
         assert block.strip() in override
     assert "DOCUMENTS PRESCRIBE" in override, "the v2 body was lost"
     assert "COUNTS, TOTALS, AND QUANTITIES ARE NEVER MEMBERS" in override

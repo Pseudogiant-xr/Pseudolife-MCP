@@ -14,10 +14,10 @@ class = "active dependency"
 reason = "The Rust daemon build and native shims use these prompt assets."
 
 [[rules]]
-globs = ["evals/gen_assistant_facts_prompts.py", "evals/gen_shim_prompt.py"]
-kinds = ["path", "python-import"]
-class = "active dependency"
-reason = "Before package deletion, move prompt ownership off the frozen Python constants and switch or retire these generators."
+globs = ["evals/gen_shim_prompt.py"]
+kinds = ["path"]
+class = "historical evidence"
+reason = "The generated shim prompts' headers record that their blocks first shipped in the frozen package's dream.py; the generator reads the daemon's prompt, and rewording the headers would change files that ship."
 
 [[rules]]
 globs = ["evals/README.md", "evals/RUST-DRIVERS.md"]
@@ -86,9 +86,6 @@ globs = [
   "evals/lme_v2_check_fixd.py",
   "evals/lme_v2_smoke.py",
   "evals/memcot_bench.py",
-  "evals/memory_policy_bench.py",
-  "evals/memory_policy_daemon.py",
-  "evals/memory_policy_scenarios.py",
   "evals/merge_detector_replay.py",
   "evals/op_probe.py",
   "evals/overnight_band_wabl.ps1",
@@ -189,7 +186,7 @@ class = "retained test tooling"
 reason = "Harnesses, recorders and fixtures still access Python source or exercise oracle paths."
 
 [[rules]]
-globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/fake_embedder.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
+globs = ["tests/test_*.py", "tests/*fixtures.py", "tests/*helpers.py", "tests/pg_defaults.py", "tests/suite_*.py", "tests/conftest.py", "tests/maintainer_authenticator.py", "tests/native_helper_standin.py"]
 kinds = ["command", "metadata", "path", "python-import"]
 class = "retained test tooling"
 reason = "The suite still imports or models Python components."

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "76942dd8a8a4d66c",
+  "fingerprint": "8d4367b7b5fbd1bf",
+  "reason": "Removes the 'Point the Rust identity contract at the checkout's package metadata' step, a one-line environment write that nothing reads since cli_version_contract takes the version from the crate. No other step changes."
+}

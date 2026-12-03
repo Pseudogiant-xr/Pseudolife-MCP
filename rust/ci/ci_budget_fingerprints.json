@@ -3,11 +3,11 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "21bad79ac36aa839",
+      "guards": "e53e645f3dc6707a",
       "scope": "690678d14e188358",
-      "test": "3b84579847f935d8",
-      "test-lite-macos": "8aede56c27fd69d8",
-      "test-lite-windows": "55b924e8e1c77ca9"
+      "test": "18d2926ea5cee0e4",
+      "test-lite-macos": "b9194fbc9f9f7fdf",
+      "test-lite-windows": "1f366e85d8307772"
     },
     "codeql.yml": {
       "analyze": "ba87f44d391bc522"
@@ -24,7 +24,7 @@
       "parity-checks": "ea94aab60943604a",
       "parity-pool": "743ed0bdc6621552",
       "parity-windows": "f2a5a7104f953158",
-      "rust": "76942dd8a8a4d66c",
+      "rust": "8d4367b7b5fbd1bf",
       "scope": "422e5cdc78a680ee"
     }
   }

@@ -199,39 +199,6 @@ def test_schema_version_history_table_reaches_current() -> None:
         f"history table has gaps: {sorted(rows)}")
 
 
-def test_ci_warms_the_default_embedding_model() -> None:
-    """The default embedding model must reach CI's model warm step, or the
-    suite fails offline; this shipped a red CI on PR #60 before it was caught.
-    CI warms an explicit model list, then runs the suite under
-    ``HF_HUB_OFFLINE=1``; when the default moved to Qwen3 the warm step
-    still fetched only MiniLM, so every embedder-touching test failed on a
-    cache the workflow itself had built. The cache KEY has to name it too:
-    an exact key hit restores the old cache and skips the save, so a stale
-    key re-downloads (or, offline, fails) forever."""
-    default_model = _default_embedding_model()
-    ci = (Path(__file__).resolve().parents[1]
-          / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert default_model in ci, (
-        f".github/workflows/ci.yml never warms the default embedding model "
-        f"({default_model!r}) — the suite runs with HF_HUB_OFFLINE=1, so "
-        f"every test that constructs the embedder will fail on the runner")
-    # The cache key must move with the model list, or the restored cache
-    # silently predates it. EVERY key line (restore and save are separate
-    # steps) has to agree — a save keyed differently from the restore
-    # never gets hit again.
-    key_lines = [l for l in ci.splitlines() if l.strip().startswith("key:")]
-    slug = default_model.split("/")[-1].lower()
-    assert key_lines, "no HF cache key found in ci.yml"
-    for key_line in key_lines:
-        assert slug in key_line.lower(), (
-            f"the HF cache key {key_line.strip()!r} does not name "
-            f"{slug!r}; an exact hit on a stale key restores a cache without "
-            f"the current default and never saves a corrected one")
-    assert len(set(l.strip() for l in key_lines)) == 1, (
-        f"restore/save cache keys disagree: {[l.strip() for l in key_lines]} "
-        f"— a save under a different key is never restored")
-
-
 def test_readme_carries_mcp_registry_marker() -> None:
     """The MCP registry validates PyPI ownership against this exact marker
     in the README (case-sensitive namespace — capital P). Losing it breaks

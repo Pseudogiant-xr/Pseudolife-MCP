@@ -3,8 +3,9 @@
 # Suite lanes:
 #   * test            — full suite vs the production-parity PG 18 service
 #                       container (pgvector image, same as the Docker tier
-#                       since the 2026-08-14 16→18 bump), every test on the
-#                       real embedding weights (PSEUDOLIFE_TEST_EMBEDDER=real);
+#                       since the 2026-08-14 16→18 bump) on the test tooling
+#                       alone; the few tests that still need the frozen
+#                       package run in its package-bound step;
 #   * test-lite-windows — the product paths that differ on Windows (embedded
 #                       provider, shim daemon spawn, credential ACLs, the
 #                       msvcrt locks) on a real Windows runner, with no
@@ -21,7 +22,7 @@
 #                       plus the embedded provider on its macOS wheel. Their
 #                       BSD fallbacks run nowhere else (added 2026-09-27).
 # Kept lean: master-push, PR and merge-queue triggers, cancel-in-progress,
-# pip + HuggingFace caches, diagnostic artifacts for the full Linux lanes.
+# pip caches, diagnostic artifacts for the full Linux lanes.
 #
 # Rust-only pull requests (maintainer decision 2026-10-09): a PR that touches
 # rust/ and whose every other changed file is .github/workflows/rust.yml,
@@ -288,14 +289,15 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: rust/ci/requirements-tests.txt
 
-      - name: Install (CPU torch first; tests.helpers imports torch)
+      # The test tooling only, never the frozen package or torch: the few
+      # tests that still need them run in the test job's package-bound step.
+      - name: Install the test tooling
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: |
           python -m pip install -U pip
-          pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
-          pip install -e .[dev]
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Tree-wide guards
         if: ${{ needs.scope.outputs.docs != 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
@@ -304,8 +306,6 @@ jobs:
         # PRs, which skip the test job, still run it). The disposable-database guard scans every tracked .py file,
         # rust/cli_harness/ included: #660 and #662 landed an unguarded reap
         # there on 2026-10-09 because this job did not run it.
-        # test_fake_embedder.py is CI's one run of the default (fake)
-        # embedder mode; its one real_model case is left to the test job.
         # test_installer_bash32.py scans the installers' shell files for what
         # macOS's bash 3.2 misreads, before a batch reaches the macOS lane.
         # rust/harness_support/test_database_guard.py proves the test suite's
@@ -313,7 +313,7 @@ jobs:
         # package's does; no other job collects rust/harness_support.
         # Catch Rust workflow/harness drift on the PR that introduces it.
         run: >-
-          python -m pytest -q -m "not real_model"
+          python -m pytest -q
           tests/test_release_ux.py tests/test_eval_evidence.py tests/test_retained_evals.py
           tests/test_atlas_currency.py tests/test_client_install_ux.py
           tests/test_codex_hook_launcher.py
@@ -321,7 +321,7 @@ jobs:
           tests/test_schema_version.py
           tests/test_changelog_fragments.py tests/test_wall_clock_budgets.py
           "tests/test_disposable_database_guard.py::test_every_reap_and_full_bank_truncate_is_guarded_first"
-          tests/test_fake_embedder.py tests/test_installer_bash32.py
+          tests/test_installer_bash32.py
           rust/harness_support/test_database_guard.py
           tests/test_integrate_script.py::test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness
           tests/test_integrate_script.py::test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips
@@ -340,11 +340,13 @@ jobs:
         # throwaway PostgreSQL (a missing one fails them, never skips):
         # tests/test_suite_classes.py keeps this list complete. An ordinary
         # pull request skips the step; its batch runs these in the test job.
-        # Two workers, whole files each, as the test job.
+        # Two workers, whole files each, as the test job. The deselected
+        # cases need the frozen package (rust/ci/package-bound-tests.txt),
+        # which this job does not install.
         if: ${{ needs.scope.outputs.rust_only == 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: >-
           python -m pytest -q -n 2 --dist loadfile
-          tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_stop_wake_hook.py
+          tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_shim_prompt.py tests/test_stop_wake_hook.py
           tests/test_batch_timeline.py tests/test_ci_merge_queue.py
           tests/test_extractor_model_lists.py tests/test_integrate_script.py
           tests/test_integrate_snapshot_admission.py
@@ -353,12 +355,14 @@ jobs:
           tests/test_runner_cleanup.py tests/test_rust_release_image.py
           tests/test_installer_engine_native.py tests/test_suite_classes.py
           tests/test_ci_budget_integration.py tests/test_ci_push_passed.py tests/test_ci_batch_passed.py
-          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_codex_hook_native_golden.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
+          tests/test_claude_md_citations.py tests/test_ci_native_client.py tests/test_ci_package_bound.py tests/test_codex_hook_native_golden.py tests/test_installer_legacy_hooks_native.py tests/test_client_install_ux_native.py
           tests/test_scheduled_task_lock.py tests/test_fixture_guards_package_absent.py
           tests/test_suite_lock.py tests/test_ci_windows_lanes.py
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
           tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
+          --deselect tests/test_fixture_guards_package_absent.py::test_pg_fixtures_waits_for_the_dream_thread_the_package_names
+          --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
 
   test:
     needs: scope
@@ -367,8 +371,8 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test') }}
     runs-on: ubuntu-latest
     # ops/ci_tests.sh bounds pytest at 50 min (its comment names the
-    # 2026-11-24/25 measurements); install, a cold HF cache (a ~1.2 GB
-    # download) and the kill grace fit in the rest.
+    # 2026-11-24/25 measurements); the installs, the native build, the
+    # package-bound step and the kill grace fit in the rest.
     timeout-minutes: 65
 
     services:
@@ -390,10 +394,6 @@ jobs:
       # tests/pg_fixtures.py resolves the test server from this; the
       # fixture creates/truncates the test database itself.
       PSEUDOLIFE_TEST_DATABASE_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory_test
-      # The service's superuser. Its consumer, the Python test-login
-      # command's server tests, was deleted with the frozen package's tests
-      # (30 November 2026); tests/report_redaction.py still redacts it.
-      PSEUDOLIFE_TEST_LOGIN_ADMIN_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/postgres
 
     steps:
       - uses: actions/checkout@v4
@@ -402,62 +402,18 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            rust/ci/requirements-tests.txt
+            rust/ci/requirements-evals.txt
 
-      - name: Install (CPU torch first, mirroring the daemon image)
+      # The test tooling only (no torch, no embedding model, no frozen
+      # package): the suite tests the native client and the repository's
+      # tooling, and the retained evals' tests need scikit-learn. The few
+      # tests that still need the frozen package run in their own step below.
+      - name: Install the test tooling
         run: |
           python -m pip install -U pip
-          pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
-          pip install -e .[dev]
-
-      # RESTORE and SAVE are split deliberately. Plain actions/cache only
-      # saves when the JOB succeeds, so a single failing test threw away a
-      # freshly downloaded ~1.4 GB and the next run re-downloaded it -- which
-      # is how this workflow earned an HTTP 429 from the Hub. Saving straight
-      # after the warm step means the models are cached even when the suite
-      # then goes red, so a red run costs one test fix, not another download.
-      - name: Restore HuggingFace cache
-        id: hf-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/huggingface
-          # Key names every model the warm step needs. Bump it whenever that
-          # list changes: an exact hit restores the OLD cache, so a stale key
-          # silently re-downloads the new model on every run -- or, under
-          # HF_HUB_OFFLINE, fails the whole suite (v25).
-          key: hf-minilm-l6-v2-qwen3-embedding-0.6b
-
-      - name: Warm the embedders (downloads only on cache miss)
-        # BOTH are load-bearing: Qwen3-Embedding-0.6B is EmbeddingConfig's
-        # default since schema v25 (vector(1024)), and MiniLM is still pinned
-        # by the tests that guard the symmetric/ONNX paths. The suite then
-        # runs fully offline, so anything missing here is a hard failure.
-        # Retries because the Hub rate-limits unauthenticated runners (429)
-        # and a transient one should not cost the whole job.
-        run: |
-          for attempt in 1 2 3; do
-            if python - <<'PY'
-          from sentence_transformers import SentenceTransformer
-          for repo in ("all-MiniLM-L6-v2", "Qwen/Qwen3-Embedding-0.6B"):
-              SentenceTransformer(repo)
-              print("warmed", repo, flush=True)
-          PY
-            then
-              echo "warm ok on attempt $attempt"; exit 0
-            fi
-            echo "warm attempt $attempt failed; backing off"; sleep $((attempt * 60))
-          done
-          echo "::error::could not warm the embedders after 3 attempts (Hub rate limit?)"
-          exit 1
-
-      - name: Save HuggingFace cache
-        # `always()` so a red suite still banks the download; the cache-hit
-        # guard avoids a "cache already exists" warning on the warm path.
-        if: always() && steps.hf-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/huggingface
-          key: hf-minilm-l6-v2-qwen3-embedding-0.6b
+          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 
       # The installer tests run a native client built from this commit:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
@@ -530,21 +486,46 @@ jobs:
         # in tests/pg_fixtures.py — the override URL gets a per-worker
         # suffix, and conftest re-pins the bench DB per worker (both
         # pinned by tests/test_pg_run_isolation.py). OMP_NUM_THREADS=2
-        # stops 2 workers x torch's intra-op threads oversubscribing the
-        # 4-vCPU runner. Verified locally 2026-08-28: full suite green at
-        # -n 2 and -n 4.
-        #
-        # PSEUDOLIFE_TEST_EMBEDDER=real: this production-parity lane runs every
-        # test on the real embedding weights, so real-model behaviour stays
-        # covered on every PR. The lite lane below runs the local default:
-        # tests/fake_embedder.py for every test not marked real_model.
+        # stops 2 workers x numpy's threads oversubscribing the 4-vCPU
+        # runner. Verified locally 2026-08-28: full suite green at -n 2
+        # and -n 4. ops/ci_tests.sh leaves out the package-bound tests.
         env:
-          HF_HUB_OFFLINE: "1"
-          TRANSFORMERS_OFFLINE: "1"
           OMP_NUM_THREADS: "2"
           PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
-          PSEUDOLIFE_TEST_EMBEDDER: real
         run: bash ops/ci_tests.sh
+
+      # Until the frozen package's deletion pull request removes or ports
+      # them, the tests in rust/ci/package-bound-tests.txt still import the
+      # package or torch. They run here, against an editable install in a
+      # venv of their own, so the suite above keeps proving that the test
+      # tooling alone suffices. None of them loads an embedding model. Its
+      # venv comes first on PATH, as the job's own interpreter did when it
+      # held the package: some of these run `python` by name. A listed test
+      # that is missing, cannot import the package, or skips fails the step,
+      # except the cases rust/ci/package-bound-may-skip.txt names, which need
+      # data the checkout does not carry. It runs after a red suite too, so
+      # one run shows both.
+      # Its bound keeps the diagnostics upload inside the job's 65 minutes
+      # after a suite that ran to its own bound: the whole install it repeats
+      # (CPU torch and the package) took 64 s in run 46849645584. A hung test
+      # dumps its stacks at 4 minutes, inside that bound, as the suite's do.
+      - name: Package-bound tests until the package is deleted
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        env:
+          OMP_NUM_THREADS: "2"
+          PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
+        run: |
+          python -m venv "$RUNNER_TEMP/package-venv"
+          venv="$RUNNER_TEMP/package-venv/bin/python"
+          export PATH="$RUNNER_TEMP/package-venv/bin:$PATH"
+          "$venv" -m pip install -U pip
+          "$venv" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
+          "$venv" -m pip install -e ".[dev]" -r rust/ci/requirements-tests.txt
+          selection=$(python rust/ci/package_bound.py run)
+          mapfile -t tests <<< "$selection"
+          "$venv" -m pytest -q -ra -o faulthandler_timeout=240 --junitxml=ci-results/package-bound.xml "${tests[@]}"
+          python rust/ci/package_bound.py no-skips ci-results/package-bound.xml
 
       - name: Upload test diagnostics
         if: always()
@@ -583,12 +564,16 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            rust/ci/requirements-tests.txt
+            rust/ci/requirements-postgres.txt
 
-      - name: Install (dev + lite)
+      # The test tooling and the embedded PostgreSQL's wheel, never the
+      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      - name: Install the test tooling
         run: |
           python -m pip install -U pip
-          pip install -e .[dev,lite]
+          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.
@@ -723,6 +708,10 @@ jobs:
           tests/test_installer_client_only_ps_native.py::test_powershell_fragment_transport_is_utf8_with_a_cp1252_parent
           tests/test_installer_client_only_ps_native.py::test_powershell_fixture_roundtrips_unicode_stdio
           tests/test_shim_python.py
+          --deselect tests/test_shim_python.py::test_the_probe_accepts_an_interpreter_that_imports_the_package
+          --deselect tests/test_shim_python.py::test_an_explicit_interpreter_that_imports_is_used_as_named
+          --deselect tests/test_shim_python.py::test_the_ps1_pick_keeps_an_interpreter_that_imports_the_package
+          --deselect tests/test_shim_python.py::test_a_relative_explicit_interpreter_is_made_absolute
           tests/test_shim_cutover.py
           tests/test_shim_autostart_native_default.py
           tests/test_prune_worktrees.py
@@ -841,12 +830,16 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            rust/ci/requirements-tests.txt
+            rust/ci/requirements-postgres.txt
 
-      - name: Install (dev + lite)
+      # The test tooling and the embedded PostgreSQL's wheel, never the
+      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      - name: Install the test tooling
         run: |
           python -m pip install -U pip
-          pip install -e .[dev,lite]
+          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
 
       - name: Check the shell under test is macOS's bash 3.2
         # The hooks run under the system bash, which macOS ships as 3.2. A
@@ -926,10 +919,11 @@ jobs:
         # lanes run them. -rs prints every skip reason, so a platform skip
         # cannot pass for coverage.
         # test_prune_worktrees.py runs the retention script's `ps` process
-        # listing on macOS.
+        # listing on macOS. The deselected test needs torch, which only the
+        # Linux test job's package-bound step installs.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_codex_hook_setup_edges.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the
@@ -960,12 +954,16 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            rust/ci/requirements-tests.txt
+            rust/ci/requirements-postgres.txt
 
-      - name: Install (dev + lite)
+      # The test tooling and the embedded PostgreSQL's wheel, never the
+      # frozen package or torch (rust/ci/package-bound-tests.txt).
+      - name: Install the test tooling
         run: |
           python -m pip install -U pip
-          pip install -e .[dev,lite]
+          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.
@@ -1103,6 +1101,7 @@ jobs:
           --deselect tests/test_suite_lock.py::test_only_a_full_run_on_native_windows_is_refused_and_only_when_configured
           --deselect tests/test_suite_lock.py::test_the_windows_policy_comes_from_the_env_then_the_file_then_allow
           --deselect tests/test_suite_lock.py::test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held
+          --deselect tests/test_suite_lock.py::test_this_test_session_sees_no_gpu
           tests/test_stop_wake_hook.py
           tests/test_codex_shim_health.py
           tests/test_installer_legacy_hooks.py
