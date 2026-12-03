@@ -1984,7 +1984,8 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
                 assert not mirror.admitted(0.01)
             assert len(fake_lease.calls("hold")) == 1
             assert mirror._hold is not None and mirror._hold.poll() is None
-            assert "earlier hold" in mirror.blocked_by()
+            assert mirror.blocked_by() is None  # no holder: `fail` does not refuse it
+            assert "earlier hold" in mirror.waiting_on()
             # The leftover lapses and the board grants the queued hold.
             fake_lease.show({"available": True, "queued": 0, "holder": {
                 "label": "lease-hold@0123456789ab", "name": "",
