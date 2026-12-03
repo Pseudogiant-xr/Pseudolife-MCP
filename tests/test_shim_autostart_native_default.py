@@ -120,12 +120,14 @@ def test_sh_wrapper_honours_the_launcher_override(tmp_path, family):
 @pytest.mark.parametrize("family", sorted(FAMILIES))
 def test_sh_wrapper_python_flag_keeps_the_python_runner(tmp_path, family):
     # The near miss: a named interpreter is the Python runner's, so the
-    # installed native client is not used.
+    # installed native client is not used, and one that cannot run is
+    # refused with both ways forward.
     launcher = _stub(_default_launcher(tmp_path))
     _, proc = _run_sh(tmp_path, family, "--python", str(tmp_path / "no-such-python"))
     assert proc.returncode == 1
     assert not (launcher.parent / "launcher-args").exists()
-    assert "drop --python" in proc.stderr, proc.stderr
+    assert "is not a runnable Python 3.10 or newer" in proc.stderr, proc.stderr
+    assert "--native <the native client>" in proc.stderr, proc.stderr
 
 
 @pytest.mark.skipif(BASH is None, reason="bash wrappers run on Linux and macOS")

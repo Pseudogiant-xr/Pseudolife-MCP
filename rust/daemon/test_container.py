@@ -15,9 +15,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PATHS = ("ops/docker-compose.yml", "ops/docker-compose.ghcr.yml",
-                 "pseudolife_memory/compose/docker-compose.yml", "pseudolife_memory/compose/docker-compose.ghcr.yml",
-                 "pseudolife_memory/update_cli.py", ".github/workflows/release.yml",
+DEFAULT_PATHS = ("ops/docker-compose.yml", "ops/docker-compose.ghcr.yml", ".github/workflows/release.yml",
                  "ops/install.sh", "ops/install.ps1")
 
 
@@ -554,16 +552,7 @@ class RuntimeAccountTest(unittest.TestCase):
         self.assertLess(entry.index("exec setpriv"), entry.index("provision models --if-missing"))
         self.assertIn(f"chown {uid}:{gid} /models /data", dockerfile)
         self.assertIn('ENTRYPOINT ["/usr/local/bin/provision-daemon-models"]', dockerfile)
-        overlays = [ROOT / "ops/docker-compose.rust-ghcr.yml", ROOT / "pseudolife_memory/compose/docker-compose.rust-ghcr.yml"]
-        # The frozen package's copy predates the documents folder (its four
-        # lines, the only ones naming documents); every other line matches.
-        shipped = overlays[0].read_text(encoding="utf-8").splitlines()
-        documents = [line for line in shipped if "document" in line.lower()]
-        self.assertEqual(len(documents), 4)
-        self.assertEqual([line for line in shipped if line not in documents],
-                         overlays[1].read_text(encoding="utf-8").splitlines())
-        for base_path, overlay_path in ((ROOT / "ops/docker-compose.yml", overlays[0]),
-                                        (ROOT / "pseudolife_memory/compose/docker-compose.yml", overlays[1])):
+        for base_path, overlay_path in ((ROOT / "ops/docker-compose.yml", ROOT / "ops/docker-compose.rust-ghcr.yml"),):
             base, overlay = service(base_path), service(overlay_path)
             # A `user:` would skip the bootstrap and fail on root-owned volumes;
             # the bootstrap needs exactly the base file's four capabilities.

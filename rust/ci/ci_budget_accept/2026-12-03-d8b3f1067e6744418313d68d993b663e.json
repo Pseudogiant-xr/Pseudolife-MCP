@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "21bad79ac36aa839",
+  "fingerprint": "4e47e37f0265dd3c",
+  "reason": "The 'Live tests that read rust/ files' step, which runs only on a Rust-only change, gains tests/test_ops_prune_rollbacks.py: its two wiring tests now read the native update's --keep-rollbacks option and retention (rust/shim/src/cli/update/options.rs, backup.rs) instead of the deleted pseudolife_memory/update_cli.py, so tests/test_suite_classes.py requires it there. The whole file took 2.1 s serially on the Windows host (12 passed); no step or install is added."
+}

@@ -147,7 +147,6 @@ live test_rust_release_image.py
 live test_scheduled_task_lock.py
 live test_schema_version.py
 live test_selfhosted_windows_scripts.py
-live test_service_lock_discipline.py
 live test_shim_autostart.py
 live test_shim_autostart_native_default.py
 live test_shim_cutover.py
