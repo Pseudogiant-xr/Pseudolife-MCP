@@ -1905,9 +1905,9 @@ mod docker_tests {
     }
 
     #[test]
-    fn a_successful_run_prints_its_report_once_after_the_live_lines() {
-        // The report is stdout, which the final message prints; the live
-        // sink sees stderr only.
+    fn a_successful_runs_report_is_left_to_the_final_message() {
+        // The report is stdout, which only the final message prints; the
+        // live echo carries the host's own lines and stderr, never stdout.
         let echoed = std::sync::Mutex::new(String::new());
         let report = "flat migration: migrated; entries=3; capacity=5250\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
         let calls = RefCell::new(Vec::new());
