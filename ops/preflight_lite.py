@@ -58,8 +58,8 @@ def refusal(containers: list[dict], *, configured: bool, recorded_volumes: bool,
         'https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#move-a-lite-bank-to-docker): '
         'stop the lite daemon and clients, back the stopped bank up with the pip release that still opens it '
         '(pseudolife-mcp 0.23.x, installed into its own virtualenv as the guide shows, '
-        'because the native client refuses a lite bank), '
-        f'giving it --data-dir "{bank}" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, '
+        'because the native client refuses a lite bank): '
+        f'run that virtualenv\'s pseudolife-mcp backup --data-dir "{bank}" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, '
         'move only embedded_pg to a preserved sibling, install Docker, then explicitly restore both artifacts. '
         'Keep the lite bank and its backups until the Docker bank is verified. Nothing changed.'
     )

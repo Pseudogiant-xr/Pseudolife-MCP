@@ -494,9 +494,12 @@ fn initialized_lite_bank_refuses_before_docker_takes_the_free_port() {
     // #2014 item 2: the backup runs with the pip release the guide installs,
     // because the native client refuses a lite bank; no step names a bare
     // `pseudolife-mcp backup` that the native client on PATH would refuse.
-    assert!(!message.contains("pseudolife-mcp backup"), "{message}");
+    assert!(!message.contains("run pseudolife-mcp backup"), "{message}");
     assert!(
-        message.contains("pip release that still opens it")
+        message.contains(&format!(
+            "run that virtualenv's pseudolife-mcp backup --data-dir \"{}\" --out",
+            bank.display()
+        )) && message.contains("pip release that still opens it")
             && message.contains("0.23.x")
             && message.contains("own virtualenv")
             && message.contains("the native client refuses a lite bank"),

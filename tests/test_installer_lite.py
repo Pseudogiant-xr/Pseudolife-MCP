@@ -53,8 +53,9 @@ def test_lite_refusal_backs_up_with_the_pip_release_in_both_copies(tmp_path, mon
     message = module.refusal([], configured=False, recorded_volumes=False,
                              port_busy=lambda port: False)
     assert message is not None
-    assert "pseudolife-mcp backup" not in message
-    for required in ("pip release that still opens it", "0.23.x", "own virtualenv",
+    assert "run pseudolife-mcp backup" not in message
+    for required in (f"run that virtualenv's pseudolife-mcp backup --data-dir \"{bank}\" --out",
+                     "pip release that still opens it", "0.23.x", "own virtualenv",
                      "the native client refuses a lite bank",
                      "configuration.md#move-a-lite-bank-to-docker", "Nothing changed."):
         assert required in message, required
