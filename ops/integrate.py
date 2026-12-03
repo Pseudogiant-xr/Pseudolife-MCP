@@ -16,6 +16,8 @@ tests"); the walkthrough is `docs/dev/merge-batches.md`.
                                               # again without its dropped culprit,
                                               # no suite ("After a drop")
     python ops/integrate.py suite             # its full suite on the remote machine
+                                              # (only the real-client tests for a
+                                              # Rust-only batch)
     python ops/integrate.py harness
     python ops/integrate.py open --suite <suite.json> --harness <harness.json>
                                               # push it, open its PR
@@ -62,6 +64,7 @@ import functools
 import importlib.util
 import json
 import os
+import shutil
 import re
 import secrets
 import subprocess
@@ -3801,8 +3804,19 @@ def build(args: argparse.Namespace) -> int:
                 "but the census")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
-        next_step = "for local gates" if parent else "then after the suite open"
-        print(f"\n{rust}\nwould build {plan.branch}, {next_step}:\n"
+        verdict, why = (None, "") if plan.after_drop else _rust_only(plan)
+        selection, cannot = _real_client_selection(plan.head) if verdict else (None, "")
+        suite_gate = (f"no local suite or harness: built after a drop ({AFTER_DROP_DOC})"
+                      if plan.after_drop else
+                      f"would need only the local real-client tests (`{SUITE_COMMAND}`, "
+                      f"{len(selection)} test files): Rust-only batch ({why})" if selection else
+                      f"would need the local suite (`{SUITE_COMMAND}`)"
+                      + (f": cannot tell whether it is Rust-only ({why})" if verdict is None and why
+                         else f": Rust-only batch, but cannot select its real-client tests ({cannot})"
+                         if verdict else ""))
+        next_step = ("for local gates" if parent else "then open" if plan.after_drop else
+                     "then after the suite open")
+        print(f"\n{rust}\n{suite_gate}\nwould build {plan.branch}, {next_step}:\n"
               f"  {plan.title}\n\n{body(plan)}")
         _report_drops(plan, None, True)
         return 0
@@ -3841,17 +3855,39 @@ def build(args: argparse.Namespace) -> int:
               "this checkout: python ops/integrate.py open; then `merge` once `test` "
               "passes on the new head.")
         return 0
+    note = _rust_only_note(plan)
+    selection, cannot = _real_client_selection(plan.head) if note else (None, "")
+    if note and selection is None:
+        print(f"integrate: Rust-only batch, but its real-client tests cannot be selected "
+              f"({cannot}), so the full suite runs", flush=True)
     if parent:
-        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run `suite` and "
-              f"`harness` here. After #{parent.pr} merges, switch a clean worktree to "
+        gates = ("`suite` (only its real-client tests: Rust-only batch) and `harness`" if selection
+                 else "`suite` and `harness`")
+        print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run {gates} here. "
+              f"After #{parent.pr} merges, switch a clean worktree to "
               f"{REMOTE}/{BASE} and run `build --from-stacked {plan.branch}`.")
+        return 0
+    harness_step = (f"python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} "
+                    "on the Windows dev VM)")
+    if selection:
+        print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
+              "has started. Next, on this checkout:\n"
+              f"  1. {SUITE_COMMAND}   (Rust-only batch: "
+              f"{note.removeprefix(RUST_ONLY_SUITE + ': ')}; so only the {len(selection)} test "
+              f"files the real native client reaches ({REAL_CLIENT_CHANNEL}), on the remote "
+              "machine with the client built from this head; maintainer ruling, 3 December 2026)\n"
+              f"  2. {harness_step}\n"
+              "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
+              "A red run: bisect locally, drop the culprit, switch back with "
+              f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
+              "again.")
         return 0
     print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
           "has started. Next, on this checkout:\n"
           f"  1. {SUITE_COMMAND}   (the full suite on the remote machine, the batch "
           "head carried as a bundle; writes ~/.pseudolife-mcp/suite-results/*.json;\n"
           f"     {REAL_CLIENT_NOTE}; {SUITE_LOCAL_NOTE})\n"
-          f"  2. python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} on the Windows dev VM)\n"
+          f"  2. {harness_step}\n"
           "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
           "A red suite: bisect locally, drop the culprit, switch back with "
           f"`git switch --detach {REMOTE}/{BASE}`, remove the local branch and build "
@@ -3878,6 +3914,225 @@ SUITE_LOCAL_NOTE = ("only while this PC is declared available may it run here in
 REAL_CLIENT_SAID = "real client: yes"
 
 
+# A batch whose diff CI calls Rust-only skips the hosted Python suite lanes
+# (`test` and the lite lanes) on its pull request and on its master push, and
+# the next nightly runs them on master's tip, so its local suite runs only
+# the real-client tests no hosted lane runs for it (maintainer ruling, 3
+# December 2026); the harness gate, the compile check and the hosted batch
+# run stay. The decision is CI's own: ci.yml's
+# scope step, read from master (never the batch head, whose members could
+# rewrite it) and run under bash on the batch's diff with a stand-in for its
+# one `git diff`, as it runs on the batch pull request. Anything it cannot
+# decide needs the suite.
+CI_WORKFLOW = ".github/workflows/ci.yml"
+RUST_ONLY_SUITE = "not required, Rust-only batch"
+_SCOPE_DIFF = "diff --no-renames --name-only HEAD^1 HEAD"
+_SCOPE_STUB = r'''
+git() {
+  if [ "$*" != "$PL_SCOPE_DIFF" ]; then printf 'git %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; fi
+  if [ -n "$PL_FILES" ]; then printf '%s\n' "$PL_FILES"; fi
+}
+python3() { printf 'python3 %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
+python() { printf 'python %s\n' "$*" >> "$PL_UNEXPECTED"; return 97; }
+'''
+
+
+def _scope_bash() -> str | None:
+    """A bash to run the scope step with, never one inside the batch checkout,
+    whose members choose its files: on Windows, Git for Windows' own (never
+    System32's, which starts WSL, and never a PATH search, which tries the
+    current folder first); elsewhere the PATH's, outside the checkout."""
+    if os.name == "nt":
+        try:
+            # <git>/mingw64/libexec/git-core (or <git>/libexec/git-core) -> <git>/bin/bash.exe
+            core = Path(_out("--exec-path"))
+            roots = [core.parents[2], core.parents[1]]
+        except (Refusal, IndexError):
+            roots = []
+        roots += [Path(r"C:\Program Files\Git")]
+        candidates = [root / "bin" / "bash.exe" for root in roots]
+    else:
+        found = shutil.which("bash")
+        candidates = [Path(found)] if found else []
+    for candidate in candidates:
+        if candidate.is_absolute() and candidate.is_file() and _outside_checkout(candidate) \
+                and "system32" not in str(candidate.resolve()).lower():
+            return str(candidate.resolve())
+    return None
+
+
+def _outside_checkout(path: Path) -> bool:
+    try:
+        checkouts = {Path.cwd().resolve(), Path(_out("rev-parse", "--show-toplevel")).resolve()}
+    except Refusal:
+        checkouts = {Path.cwd().resolve()}
+    resolved = path.resolve()
+    return not any(c == resolved or c in resolved.parents for c in checkouts)
+
+
+def _scope_tool_path(bash: str) -> list[str]:
+    """The PATH the scope step runs with: the tools beside its bash (Git for
+    Windows' usr/bin and bin), or the system's, never the caller's PATH."""
+    where = Path(bash).parent
+    dirs = ([where.parent / "usr" / "bin", where] if os.name == "nt"
+            else [where, Path("/usr/bin"), Path("/bin")])
+    return list(dict.fromkeys(str(d) for d in dirs if d.is_dir() and _outside_checkout(d)))
+
+
+def _rust_only(plan: Plan) -> tuple[bool | None, str]:
+    """(True, how) when CI's scope step says `rust_only=true` for this batch's
+    diff, (False, "") when it says the Python lanes run, and (None, why) when
+    it cannot be run as CI runs it, which needs the suite like False."""
+    master = plan.bundle_base
+    try:
+        # Git's defaults, as on the hosted runner: a non-ASCII path stays quoted
+        # (and so outside CI's rust/ allowlist) whatever this checkout's config says.
+        files = _out("-c", "core.quotePath=true", "-c", "diff.relative=false",
+                     "diff", "--no-renames", "--name-only", plan.base_sha, plan.head)
+        jobs = _workflow(_out("show", f"{master}:{CI_WORKFLOW}"), f"{CI_WORKFLOW} at {master[:12]}")["jobs"]
+        steps = (jobs.get("scope") or {}).get("steps") or []
+        step = next((s for s in steps if isinstance(s, dict) and s.get("id") == "scope"), None)
+        if step is None or step.get("shell") != "bash" or not isinstance(step.get("run"), str):
+            raise ValueError(f"{CI_WORKFLOW} at {master[:12]} has no bash scope step")
+        bash = _scope_bash()
+        if bash is None:
+            raise ValueError("no bash to run its scope step (Git Bash on Windows)")
+        with tempfile.TemporaryDirectory(prefix="integrate-scope-") as tmp:
+            output, unexpected = Path(tmp) / "github_output", Path(tmp) / "unexpected"
+            output.write_text("", encoding="utf-8")
+            # The batch pull request's head ref: a stacked batch opens as integrate/*.
+            head_ref = PREFIX + plan.branch.split("/", 1)[-1]
+            # Only what the step reads, and a PATH of bash's own tools: nothing
+            # from this shell (BASH_ENV, exported functions, a PATH entry inside
+            # the batch checkout) can reach the verdict.
+            env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
+                   if key in os.environ}
+            env.update({"PATH": os.pathsep.join(_scope_tool_path(bash)), "EVENT_NAME": "pull_request",
+                        "MERGE_GROUP_BASE_REF": "", "HEAD_REF": head_ref, "BEFORE": "",
+                        "GITHUB_OUTPUT": output.as_posix(), "PL_UNEXPECTED": unexpected.as_posix(),
+                        "PL_FILES": files, "PL_SCOPE_DIFF": _SCOPE_DIFF})
+            # Actions runs a bash step as `bash --noprofile --norc -eo pipefail {0}`.
+            script = Path(tmp) / "scope.sh"
+            script.write_text("set -eo pipefail\n" + _SCOPE_STUB + step["run"], encoding="utf-8", newline="\n")
+            proc = _run([bash, "--noprofile", "--norc", script.as_posix()], check=False, env=env,
+                        cwd=tmp, timeout=60)
+            said = [line for line in output.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if unexpected.exists():
+                raise ValueError("its scope step made a call other than the batch's diff: "
+                                 + unexpected.read_text(encoding="utf-8").strip().replace("\n", "; "))
+        if proc.returncode:
+            raise ValueError(f"its scope step exited {proc.returncode}: "
+                             + ((proc.stderr or "").strip().splitlines() or ["no output"])[-1])
+    except (Refusal, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
+    # One `name=value` per line, as GitHub reads the file, so
+    # `python=false rust_only=true` on one line is a `python` that is not
+    # `false`. Other outputs the step may add (an older one wrote
+    # include_frozen) do not bear on the lanes; two values for one name, or
+    # neither verdict, decide nothing.
+    values = dict(line.partition("=")[::2] for line in said)
+    if len(values) == len(said):
+        if values.get("python") == "false" and values.get("rust_only") == "true":
+            return True, (f"CI's scope step ({CI_WORKFLOW} at {master[:12]}) says `rust_only=true` for "
+                          f"`{plan.base_sha[:12]}..{plan.head[:12]}`, so hosted CI skips the Python "
+                          "suite lanes for it too")
+        if values.get("python") == "true" and "rust_only" not in values:
+            return False, ""
+    return None, f"its scope step said {'; '.join(said) or 'nothing'}"
+
+
+def _rust_only_note(plan: Plan) -> str | None:
+    """The suite line for a Rust-only batch, or None (printing why when the
+    classifier could not decide) for one that needs the suite."""
+    verdict, why = _rust_only(plan)
+    if verdict is None:
+        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
+              "suite runs", flush=True)
+    return f"{RUST_ONLY_SUITE}: {why}" if verdict else None
+
+
+# A Rust-only batch's local run keeps the tests the real native client
+# reaches, since no hosted lane on its pull request or master push runs them
+# (#1634). The client reaches a test only through this variable, which
+# ops/wsl-suite.sh exports once it built the client, so the selection is every
+# test file at the batch head that names it or imports, directly or through
+# other modules under tests/, one that does. Over-selecting costs minutes;
+# anything it cannot decide runs the full suite.
+REAL_CLIENT_CHANNEL = "PSEUDOLIFE_NATIVE_TEST_BINARY"
+_TEST_FILE_RE = re.compile(r"tests/(?:.+/)?test_[^/]*\.py")
+
+
+def _module_names(text: str) -> set[str]:
+    """Every module a Python source may load: each component of what it
+    imports, and each helper (not a test_ file) a string names as a module
+    or a .py file, as runpy, importlib or a subprocess would take it."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found |= {part for a in node.names for part in a.name.split(".")}
+        elif isinstance(node, ast.ImportFrom):
+            found |= set((node.module or "").split(".")) | {a.name for a in node.names}
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            value = node.value.strip()
+            last = value.replace("\\", "/").rsplit("/", 1)[-1]
+            name = (last[:-3] if last.endswith(".py") else value.rsplit(".", 1)[-1]
+                    if re.fullmatch(r"[A-Za-z_][\w.]*", value) else "")
+            if name and not name.startswith("test_"):
+                found.add(name)
+    return found - {""}
+
+
+def _module_stem(path: str) -> str:
+    """The name a file under tests/ is loaded by (a package by its folder)."""
+    folder, _, name = path.rpartition("/")
+    return folder.rsplit("/", 1)[-1] if name == "__init__.py" else name[:-3]
+
+
+def _real_client_selection(rev: str) -> tuple[list[str] | None, str]:
+    """(the test files the real native client reaches at `rev`, "") or
+    (None, why it cannot tell), which needs the full suite."""
+    try:
+        # -z: a quoted name would otherwise fail the .py filter and vanish.
+        names = [n for n in git("ls-tree", "-r", "-z", "--name-only", rev, "--", "tests/")
+                 .stdout.split("\0") if n.endswith(".py")]
+        blobs = subprocess.run(["git", "cat-file", "--batch"], capture_output=True, check=True,
+                               input="".join(f"{rev}:{n}\n" for n in names).encode("utf-8")).stdout
+        texts, at = {}, 0
+        for name in names:
+            end = blobs.index(b"\n", at)
+            _, kind, size = blobs[at:end].decode("ascii").split()
+            if kind != "blob":
+                raise ValueError(f"{name} is a {kind}")
+            texts[name] = blobs[end + 1:end + 1 + int(size)].decode("utf-8")
+            at = end + 1 + int(size) + 1
+        imports = {n: _module_names(t) for n, t in texts.items()}
+        # A module elsewhere that names it could hand the client to a test
+        # the walk below never sees (this file only reads it).
+        found = git("grep", "-l", "-F", REAL_CLIENT_CHANNEL, rev, "--", "*.py", ":!tests/",
+                    ":!ops/integrate.py", check=False)
+        if found.returncode not in (0, 1):
+            raise ValueError(f"git grep exited {found.returncode}")
+        outside = [hit.split(":", 1)[-1] for hit in found.stdout.splitlines()]
+    except (Refusal, OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
+        return None, f"cannot read the tests at {rev[:12]}: {exc}"
+    if outside:
+        return None, f"{', '.join(outside)} outside tests/ names {REAL_CLIENT_CHANNEL}"
+    reached = {n for n, t in texts.items() if REAL_CLIENT_CHANNEL in t}
+    while True:
+        stems = {_module_stem(n) for n in reached}
+        more = {n for n in names if n not in reached and imports[n] & stems}
+        if not more:
+            break
+        reached |= more
+    shared = sorted(n for n in reached if n.rsplit("/", 1)[-1] == "conftest.py")
+    if shared:
+        return None, f"{', '.join(shared)} reaches {REAL_CLIENT_CHANNEL}, so any test may"
+    selection = sorted(n for n in reached if _TEST_FILE_RE.fullmatch(n))
+    if not selection:
+        return None, f"no test file at {rev[:12]} reaches {REAL_CLIENT_CHANNEL}"
+    return selection, ""
+
+
 def _real_client_refusal(why: str, head: str) -> Refusal:
     return Refusal(f"{why}. The suite needs the native client built from its tested head "
                    f"(#1634); rerun on this checkout at {head[:8]} with `{SUITE_COMMAND}`, "
@@ -3889,14 +4144,16 @@ def _suite_results_dir() -> Path:
     return Path.home() / ".pseudolife-mcp" / "suite-results"
 
 
-def _run_remote_suite(head: str) -> int:
-    """The batch's full suite on the remote machine (ops/remote-suite.ps1,
-    this checkout's own), with the real native client; its output streams."""
+def _run_remote_suite(head: str, selection: list[str] | None = None) -> int:
+    """The batch's full suite (or only `selection`, a Rust-only batch's
+    real-client tests) on the remote machine (ops/remote-suite.ps1, this
+    checkout's own), with the real native client; its output streams."""
     env = {**os.environ, "PSEUDOLIFE_SUITE_WHERE": "remote",
            "PSEUDOLIFE_SUITE_NATIVE_CLIENT": "1"}
     script = Path(_out("rev-parse", "--show-toplevel")) / "ops" / "remote-suite.ps1"
     try:
-        return subprocess.run(["pwsh", "-NoProfile", "-File", str(script)], env=env).returncode
+        return subprocess.run(["pwsh", "-NoProfile", "-File", str(script), *(selection or [])],
+                              env=env).returncode
     except FileNotFoundError:
         raise Refusal("pwsh is not on PATH; ops/remote-suite.ps1 needs PowerShell 7") from None
 
@@ -3911,11 +4168,29 @@ def suite(args: argparse.Namespace) -> int:
     if plan.rust_check not in RUST_CHECK_OK:
         raise Refusal(f"{_rust_check_refusal(plan)}. The full suite does not run on a "
                       "head that did not pass the Rust compile check")
+    verdict, why = _rust_only(plan)
+    selection = None
+    if verdict:
+        selection, cannot = _real_client_selection(head)
+        if selection is None:
+            print(f"integrate: Rust-only batch ({why}), but its real-client tests cannot be "
+                  f"selected ({cannot}), so the full suite runs", flush=True)
+    elif verdict is None:
+        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
+              "suite runs", flush=True)
     started = time.time()
-    print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
-          "real native client; the batch head travels as a bundle, nothing is pushed",
-          flush=True)
-    code = _run_remote_suite(head)
+    if selection:
+        print(f"integrate: Rust-only batch; {why}, and the next nightly runs them on master's "
+              f"tip. Running only the {len(selection)} test files the real native client "
+              f"reaches ({REAL_CLIENT_CHANNEL}) at {head[:12]} on the remote machine, with the "
+              "client built from it; the batch head travels as a bundle, nothing is pushed",
+              flush=True)
+        code = _run_remote_suite(head, selection)
+    else:
+        print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
+              "real native client; the batch head travels as a bundle, nothing is pushed",
+              flush=True)
+        code = _run_remote_suite(head)
     results = sorted((p for p in _suite_results_dir().glob(f"*-remote-{head[:8]}.json")
                       if p.stat().st_mtime >= started - 1), key=lambda p: p.stat().st_mtime)
     if not results:
@@ -3938,9 +4213,11 @@ def _same_tree_note(note: str, head: str, source: StackSource | None) -> str:
     return note
 
 
-def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None = None) -> str:
+def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None = None,
+                plan: Plan | None = None) -> str:
     """The "Local full suite" line, from a passing result for exactly `head`
-    that ran the real native client built from it."""
+    that ran the real native client built from it: the full suite, or, for a
+    Rust-only batch (`plan`), exactly its real-client tests."""
     if args.suite_note:
         if head[:8] not in args.suite_note:
             raise Refusal(f"a --suite-note must name the batch head it ran on "
@@ -3976,10 +4253,16 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
         raise Refusal("the suite result does not record its pytest arguments "
                       "(written by an older ops/remote-suite.ps1), so it cannot "
                       "show a full run; rerun it, or give `--suite-note`")
+    rust_only = None
     if result["args"]:
-        raise Refusal(f"the suite result is a selected run ({result['args']}), not "
-                      "the full suite; run `ops/remote-suite.ps1` with no pytest "
-                      "arguments")
+        verdict, why = _rust_only(plan) if plan else (None, "")
+        selection, _ = _real_client_selection(head) if verdict else (None, "")
+        if selection is None or result["args"] != selection:
+            raise Refusal(f"the suite result is a selected run ({result['args']}), not "
+                          "the full suite" + (" nor exactly this Rust-only batch's "
+                          f"{len(selection)} real-client test files" if selection else "")
+                          + f"; run `{SUITE_COMMAND}` on this checkout, which picks the run")
+        rust_only = (why, len(selection))
     if result.get("exit_code") != 0:
         raise Refusal(f"the suite failed on this head (exit {result.get('exit_code')}: "
                       f"{result.get('summary')}); bisect locally and drop the culprit")
@@ -3995,6 +4278,9 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
             f"{head[:12]}", batch_head)
     note = (f"passed at `{head}` on {result.get('machine', 'an unnamed machine')}, "
             f"with the real native client built from it: {result.get('summary', '')}")
+    if rust_only:
+        why, count = rust_only
+        note = f"{RUST_ONLY_SUITE}: {why}; its {count} real-client test files {note}"
     return _same_tree_note(note, head, source)
 
 
@@ -4192,11 +4478,13 @@ def open_(args: argparse.Namespace) -> int:
     if plan.stacked_source:
         _require_clean_stack(Path.cwd())
     source = _check_stack_reuse(plan)
-    _, _, waived = _after_drop_rulings(None, None, [], plan)
-    skipped = waived[0] if waived else ""
-    # The fast path waives absent evidence, never evidence of a known failure.
-    suite = (skipped if skipped and args.suite is None and args.suite_note is None
-             else _suite_line(args, head, source))
+    _, _, after_drop = _after_drop_rulings(None, None, [], plan)
+    skipped = after_drop[0] if after_drop else ""
+    # The fast path waives absent suite evidence, never evidence of a known
+    # failure; a Rust-only batch gives its real-client run's result.
+    absent = args.suite is None and args.suite_note is None
+    waived = skipped if absent else None
+    suite = waived or _suite_line(args, head, source, plan)
     harness = (skipped if skipped and args.harness is None
                else _gate_result_line(args.harness, head, source))
     if plan.after_drop:
