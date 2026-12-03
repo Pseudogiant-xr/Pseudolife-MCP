@@ -654,7 +654,9 @@ const UNVERIFIED_RECOVERY: &str = "a paired restore for an explicit DSN is not a
 const RECOVERY_WARNING: &str = "WARNING: external recovery acknowledged for this bank AND config; use your rehearsed tooling to restore the backup pair; no automatic restore is available.";
 
 type Environment = super::update::seams::Environment;
-type Runner<'a> = dyn FnMut(&[String], Option<&Environment>, u64) -> (i32, String) + 'a;
+type Sink<'s> = super::update::seams::StderrSink<'s>;
+type Runner<'a> =
+    dyn FnMut(&[String], Option<&Environment>, u64, Option<&mut Sink<'_>>) -> (i32, String) + 'a;
 
 /// What `--docker` needs from the host, so tests run it without Docker.
 struct DockerHost<'a> {
@@ -662,9 +664,12 @@ struct DockerHost<'a> {
     docker: Option<String>,
     /// This process's environment, which the docker CLI keeps.
     environment: Environment,
-    /// argv, the child's whole environment (None: this process's), timeout;
-    /// returns the exit code and the captured stdout, or stderr on failure.
+    /// argv, the child's whole environment (None: this process's), timeout
+    /// and an optional sink that sees its stderr as it arrives; returns the
+    /// exit code and the captured stdout, or stderr on failure.
     run: Box<Runner<'a>>,
+    /// Where the host's own progress and the migration's live lines go.
+    echo: Box<dyn FnMut(&str) + Send + 'a>,
 }
 
 impl DockerHost<'static> {
@@ -677,10 +682,61 @@ impl DockerHost<'static> {
                     Some((key.into_string().ok()?, value.into_string().ok()?))
                 })
                 .collect(),
-            run: Box::new(|argv, env, timeout| {
-                super::update::seams::run_cli(argv, env, timeout, false)
+            run: Box::new(|argv, env, timeout, sink| match sink {
+                Some(sink) => super::update::seams::run_cli_tee_stderr(argv, env, timeout, sink),
+                None => super::update::seams::run_cli(argv, env, timeout, false),
             }),
+            echo: Box::new(|text| emit(false, text)),
         }
+    }
+}
+
+/// The migration's stderr as it arrives, a line at a time: docker's image
+/// pull is shown at once; the migration's own recovery warning is dropped,
+/// because the host printed it before the run; and nothing is shown from
+/// its first refusal or `docker:` error on, because the final message
+/// repeats the refusal and replaces docker's advice with its own.
+struct LiveStderr<E: FnMut(&str)> {
+    pending: Vec<u8>,
+    held: bool,
+    echo: E,
+}
+
+impl<E: FnMut(&str)> LiveStderr<E> {
+    fn new(echo: E) -> Self {
+        LiveStderr {
+            pending: Vec::new(),
+            held: false,
+            echo,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.pending.extend_from_slice(bytes);
+        while let Some(end) = self.pending.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            self.line(&line);
+        }
+    }
+
+    /// A last line the run ended without a newline.
+    fn finish(&mut self) {
+        if !self.pending.is_empty() {
+            let line = std::mem::take(&mut self.pending);
+            self.line(&line);
+        }
+    }
+
+    fn line(&mut self, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let text = text.trim_end_matches(['\n', '\r']);
+        if text.contains("migrate-flat refused:") || text.trim_start().starts_with("docker: ") {
+            self.held = true;
+        }
+        if self.held || text.starts_with("WARNING: external recovery acknowledged") {
+            return;
+        }
+        (self.echo)(&format!("{text}\n"));
     }
 }
 
@@ -798,7 +854,12 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
             .map(str::to_owned)
             .collect()
     };
-    let (code, out) = (host.run)(&command(&["container", "inspect", container]), None, 60);
+    let (code, out) = (host.run)(
+        &command(&["container", "inspect", container]),
+        None,
+        60,
+        None,
+    );
     if code != 0 {
         // docker prints `[]` on stdout for a missing container AND when it
         // cannot reach its daemon, so the runner never returns the stderr
@@ -809,6 +870,7 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
             &command(&["version", "--format", "{{.Server.Version}}"]),
             None,
             60,
+            None,
         );
         return Err(refuse(if code != 0 {
             "Docker is not answering here (`docker info` shows why); start Docker, or run this as a user allowed to use it, then retry; nothing changed".to_owned()
@@ -867,7 +929,7 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
     }
     // A migration this command started earlier and its client lost (a
     // timeout, a killed or Windows client) may still be running in it.
-    let (code, out) = (host.run)(&command(&["container", "inspect", &helper]), None, 60);
+    let (code, out) = (host.run)(&command(&["container", "inspect", &helper]), None, 60, None);
     if code == 0 {
         let status = serde_json::from_str::<Value>(&out)
             .ok()
@@ -954,14 +1016,18 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
         .into_iter()
         .map(str::to_owned),
     );
-    emit(false, &format!("{RECOVERY_WARNING}\n"));
-    emit(
-        false,
-        &format!(
-            "running the migration in {image} against {container}'s volumes; it prints nothing until it finishes...\n"
-        ),
+    (host.echo)(&format!("{RECOVERY_WARNING}\n"));
+    (host.echo)(&format!(
+        "running the migration in {image} against {container}'s volumes; docker's own output shows here as it comes, but the migration prints nothing more until it finishes, and on a large bank its backup alone can take a long time...\n"
+    ));
+    let mut live = LiveStderr::new(&mut host.echo);
+    let (code, out) = (host.run)(
+        &argv,
+        Some(&environment),
+        DOCKER_TIMEOUT_SECONDS,
+        Some(&mut |bytes: &[u8]| live.feed(bytes)),
     );
-    let (code, out) = (host.run)(&argv, Some(&environment), DOCKER_TIMEOUT_SECONDS);
+    live.finish();
     // Where the backup pair is, from the host, and the command to repeat.
     let recovery = |text: &str| {
         let mut note = String::new();
@@ -1096,15 +1162,21 @@ mod docker_tests {
                 ),
                 ("PSEUDOLIFE_MCP_TOKEN".to_owned(), "host-bearer".to_owned()),
             ]),
-            run: Box::new(move |argv, env, timeout| {
+            run: Box::new(move |argv, env, timeout, sink| {
                 calls
                     .borrow_mut()
                     .push((argv.to_vec(), env.cloned(), timeout));
-                replies
+                let reply = replies
                     .borrow_mut()
                     .next()
-                    .expect("an unexpected docker call")
+                    .expect("an unexpected docker call");
+                // A failed run's reply is its stderr, which a sink sees.
+                if let Some(sink) = sink.filter(|_| reply.0 != 0) {
+                    sink(reply.1.as_bytes());
+                }
+                reply
             }),
+            echo: Box::new(|_| {}),
         }
     }
 
@@ -1112,7 +1184,8 @@ mod docker_tests {
         DockerHost {
             docker: Some("docker".into()),
             environment: Environment::new(),
-            run: Box::new(|argv, _, _| panic!("docker was called: {argv:?}")),
+            run: Box::new(|argv, _, _, _| panic!("docker was called: {argv:?}")),
+            echo: Box::new(|text| panic!("printed before any docker call: {text}")),
         }
     }
 
@@ -1728,6 +1801,180 @@ mod docker_tests {
             "{error}"
         );
         assert!(!error.contains("--image"), "{error}");
+    }
+
+    /// A host whose migration run writes `chunks` to its stderr sink one by
+    /// one and records, after each, everything printed so far; it then
+    /// returns `code` with the whole stderr, as the capture does.
+    fn live_host<'a>(
+        shown: &'a std::sync::Mutex<String>,
+        snapshots: &'a std::sync::Mutex<Vec<String>>,
+        chunks: Vec<&'static str>,
+        code: i32,
+    ) -> DockerHost<'a> {
+        let mut replies = to_the_run((code, chunks.concat())).into_iter();
+        DockerHost {
+            docker: Some("docker".into()),
+            environment: Environment::new(),
+            run: Box::new(move |_, _, _, mut sink| {
+                let reply = replies.next().expect("an unexpected docker call");
+                if replies.len() == 0 {
+                    for chunk in &chunks {
+                        if let Some(sink) = sink.as_deref_mut() {
+                            sink(chunk.as_bytes());
+                        }
+                        snapshots
+                            .lock()
+                            .unwrap()
+                            .push(shown.lock().unwrap().clone());
+                    }
+                }
+                reply
+            }),
+            echo: Box::new(move |text| shown.lock().unwrap().push_str(text)),
+        }
+    }
+
+    #[test]
+    fn the_migrations_stderr_is_shown_while_it_runs() {
+        // #2116: an image pull (and anything else docker says before the
+        // migration ends) was held until the run returned.
+        let shown = std::sync::Mutex::new(String::new());
+        let snapshots = std::sync::Mutex::new(Vec::new());
+        let refusal = "migrate-flat refused: the bank writer is running; stop the daemon and retry migrate-flat --apply; nothing changed\n";
+        let mut host = live_host(
+            &shown,
+            &snapshots,
+            vec![
+                "Unable to find image 'ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:9.9.9' locally\n9.9.9: Pull",
+                "ing from pseudogiant-xr/pseudolife-daemon-rust\r\n",
+                "WARNING: external recovery acknowledged for this bank AND config; use your rehearsed tooling to restore the backup pair; no automatic restore is available.\n",
+                refusal,
+            ],
+            1,
+        );
+        let error = docker_migrate(&full(), &mut host).unwrap_err();
+        drop(host);
+        let snapshots = snapshots.into_inner().unwrap();
+        let shown = shown.into_inner().unwrap();
+        // Shown before the run returned, a whole line at a time, even when a
+        // line arrives in two chunks.
+        assert!(
+            snapshots[0].ends_with(
+                "Unable to find image 'ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:9.9.9' locally\n"
+            ),
+            "{snapshots:?}"
+        );
+        assert!(
+            snapshots[1].ends_with("9.9.9: Pulling from pseudogiant-xr/pseudolife-daemon-rust\n"),
+            "{snapshots:?}"
+        );
+        // The host's own warning, once; the migration's copy is dropped.
+        assert_eq!(
+            shown.matches("WARNING: external recovery").count(),
+            1,
+            "{shown}"
+        );
+        assert!(
+            shown.starts_with(&format!("{RECOVERY_WARNING}\n")),
+            "{shown}"
+        );
+        // The refusal is printed once, by the final message.
+        assert!(!shown.contains("migrate-flat refused:"), "{shown}");
+        assert!(error.starts_with(refusal.trim_end()), "{error}");
+
+        // docker's own advice for a name in use (remove the container) is
+        // replaced, not shown.
+        let shown = std::sync::Mutex::new(String::new());
+        let snapshots = std::sync::Mutex::new(Vec::new());
+        let mut host = live_host(
+            &shown,
+            &snapshots,
+            vec![
+                "docker: Error response from daemon: Conflict. The container name \"/pseudolife-mcp-daemon-migrate-flat\" is already in use by container \"8e28\". You have to remove (or rename) that container to be able to reuse that name.\n",
+                "\nRun 'docker run --help' for more information",
+            ],
+            125,
+        );
+        let error = docker_migrate(&full(), &mut host).unwrap_err();
+        drop(host);
+        let shown = shown.into_inner().unwrap();
+        assert!(!shown.contains("remove (or rename)"), "{shown}");
+        assert!(!shown.contains("docker run --help"), "{shown}");
+        assert!(error.contains("rather than removing it"), "{error}");
+    }
+
+    #[test]
+    fn a_successful_run_prints_its_report_once_after_the_live_lines() {
+        // The report is stdout, which the final message prints; the live
+        // sink sees stderr only.
+        let echoed = std::sync::Mutex::new(String::new());
+        let report = "flat migration: migrated; entries=3; capacity=5250\nbank dump: /data/backups/migrate-flat-abc/pseudolife_lite_memory-1.sql.gz\n";
+        let calls = RefCell::new(Vec::new());
+        let mut host = host(&calls, to_the_run((0, report.into())));
+        host.echo = Box::new(|text| echoed.lock().unwrap().push_str(text));
+        let text = docker_migrate(&full(), &mut host).unwrap();
+        drop(host);
+        assert!(text.starts_with(report), "{text}");
+        let echoed = echoed.into_inner().unwrap();
+        assert!(!echoed.contains("flat migration:"), "{echoed}");
+        assert!(
+            echoed.contains("prints nothing more until it finishes"),
+            "{echoed}"
+        );
+    }
+
+    #[test]
+    #[ignore = "spawns a real child; run by hand on each OS (#2116)"]
+    fn the_runner_hands_over_stderr_before_the_child_exits() {
+        // The real runner's tee: a line the child writes, then a pause,
+        // reaches the sink well before the child ends.
+        #[cfg(unix)]
+        let argv: Vec<String> = [
+            "sh",
+            "-c",
+            "echo first >&2; sleep 3; echo second >&2; echo out",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        #[cfg(windows)]
+        let argv: Vec<String> = [
+            "cmd",
+            "/d",
+            "/c",
+            "echo first 1>&2 & ping -n 4 127.0.0.1 >nul & echo second 1>&2 & echo out",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let started = std::time::Instant::now();
+        let mut seen: Vec<(std::time::Duration, String)> = Vec::new();
+        let (code, out) = super::super::update::seams::run_cli_tee_stderr(
+            &argv,
+            None,
+            60,
+            &mut |bytes: &[u8]| {
+                seen.push((
+                    started.elapsed(),
+                    String::from_utf8_lossy(bytes).into_owned(),
+                ))
+            },
+        );
+        let ended = started.elapsed();
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(out.trim(), "out");
+        let first = seen
+            .iter()
+            .find(|(_, text)| text.contains("first"))
+            .expect("first line seen");
+        assert!(
+            ended - first.0 >= std::time::Duration::from_secs(2),
+            "first line at {:?}, child ended at {ended:?}: {seen:?}",
+            first.0
+        );
+        assert!(
+            seen.iter().any(|(_, text)| text.contains("second")),
+            "{seen:?}"
+        );
     }
 
     #[test]
