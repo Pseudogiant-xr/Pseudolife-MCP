@@ -2066,8 +2066,8 @@ def test_a_board_less_holder_of_this_machines_lease_lock_is_waited_for(
         assert suite_lock._try_lock(lease)  # the board-less holder
         fake_lease.show(FREE_BOARD)
         assert not mirror.admitted(0.01)  # free board: this run's hold starts and waits
-        assert len(fake_lease.calls("hold")) == 1
         assert fake_lease.wait_for(lambda: mirror._hold.poll() == 75)
+        assert len(fake_lease.calls("hold")) == 1
         assert not mirror.admitted(0.01)
         assert mirror._hold is None
         assert mirror.blocked_by() == (
@@ -2110,45 +2110,92 @@ def test_fail_mode_refuses_a_board_less_holder_of_this_machines_lease_lock(
         lease.close()
 
 
-@pytest.mark.parametrize("case", ["free lease lock", "held sibling slot"])
-def test_a_free_lease_lock_or_a_held_sibling_slot_still_admits_the_run(
+@pytest.mark.parametrize("case", ["free lease lock", "held sibling slot", "full run queued"])
+def test_a_free_lease_lock_or_a_neighbours_hold_still_admits_the_run(
         fake_lease, monkeypatch, tmp_path, case):
     # The near misses of the wait above. A free lease lock admits at once,
-    # on one hold. With PSEUDOLIFE_SUITE_SLOTS=2 and a sibling slot held, the
-    # board-less holder of the lease lock may be that sibling's hold, which
-    # cannot be told apart, so the run is admitted on its own slot, as before.
+    # on one hold. A board-less holder that cannot be told from a
+    # neighbour's hold admits the run on its own slot, as before: with
+    # PSEUDOLIFE_SUITE_SLOTS=2 a held sibling slot's hold; and the enclosing
+    # `lease run full-suite --no-board` of a full run queued for this run's
+    # slot, which would otherwise wait for this run while this run waits for
+    # its lease lock (Codex review).
     monkeypatch.setattr(suite_lock, "HOLD_LOCK_TIMEOUT", "1s")
     locks = tmp_path / "locks"
     locks.mkdir()
-    sibling = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
-                               stdin=subprocess.PIPE)
-    handles = [_slot_held_by(locks, 1, os.getpid())]  # this run's slot
-    lease = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
-    handles.append(lease)
-    if case == "held sibling slot":
-        handles.append(_slot_held_by(locks, 0, sibling.pid))
-        assert suite_lock._try_lock(lease)  # held, and not on the board
-    fake_lease.show(FREE_BOARD)
-    mirror = suite_lock.NativeBoardMirror(
-        "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
-        expect=5, worktree="wt", directory=locks, out=io.StringIO(),
-        environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
+    handles = []
+    other = None
+    mirror = None
     try:
+        handles.append(_slot_held_by(locks, 1, os.getpid()))  # this run's slot
+        lease = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
+        handles.append(lease)
+        if case != "free lease lock":
+            other = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                     stdin=subprocess.PIPE)
+            if case == "held sibling slot":
+                handles.append(_slot_held_by(locks, 0, other.pid))
+            else:
+                queue = locks / suite_lock.QUEUE_DIR
+                queue.mkdir()
+                ticket = open(queue / f"{time.time_ns():020d}-{other.pid}"  # noqa: SIM115
+                              f"{suite_lock.TICKET_SUFFIX}", "xb")
+                handles.append(ticket)
+                assert suite_lock._try_lock(ticket)  # a live waiter
+            assert suite_lock._try_lock(lease)  # held, and not on the board
+        fake_lease.show(FREE_BOARD)
+        mirror = suite_lock.NativeBoardMirror(
+            "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
+            expect=5, worktree="wt", directory=locks, out=io.StringIO(),
+            environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
         assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
         assert len(fake_lease.calls("hold")) == 1
         assert mirror.blocked_by() is None
         if case == "free lease lock":
             assert mirror._hold.poll() is None  # the hold took the lock and the lease
+            assert mirror.admitted_by() == "the board"
         else:
             assert mirror._hold.poll() == 75
+            assert mirror.admitted_by() == "the local lock alone"
     finally:
-        mirror.release(20)
-        if case == "held sibling slot":
-            suite_lock._unlock(lease)
+        if mirror is not None:
+            mirror.release(20)
         for handle in handles:
             handle.close()
-        sibling.stdin.close()
-        sibling.wait()
+        if other is not None:
+            other.stdin.close()
+            other.wait()
+
+
+def test_a_lease_lock_freed_just_after_the_hold_gave_up_starts_a_new_hold(
+        fake_lease, tmp_path):
+    # The hold gave up with 75, but the lease lock is free by the time the
+    # mirror looks: the run starts a new hold rather than running with no
+    # board lease (Opus review).
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    own = _slot_held_by(locks, 0, os.getpid())
+    (fake_lease.leases / "lease-full-suite.lock").touch()  # there, and free
+    fake_lease.show(FREE_BOARD, hold_exit=75)
+    mirror = suite_lock.NativeBoardMirror(
+        "full-suite", fake_lease.mirror().client, purpose="pytest pid 1 in wt",
+        expect=5, worktree="wt", directory=locks, out=io.StringIO(),
+        environ={"PSEUDOLIFE_LEASE_LOCK_DIR": str(fake_lease.leases)})
+
+    def started_again() -> bool:
+        assert not mirror.admitted(0.01)  # never admitted on the hold that gave up
+        return len(fake_lease.calls("hold")) >= 2
+
+    try:
+        assert fake_lease.wait_for(started_again)
+        assert mirror.blocked_by() is None
+        fake_lease.show(FREE_BOARD)  # the next hold takes the lock and the lease
+        assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+        assert mirror._hold is not None and mirror._hold.poll() is None
+        assert mirror.admitted_by() == "the board"
+    finally:
+        mirror.release(20)
+        own.close()
 
 
 UNREACHABLE_BOARD = {"available": False, "holder": None, "reason": (

@@ -1051,8 +1051,9 @@ class NativeBoardMirror:
     grant. A hold that gives up on this machine's lease lock (exit 75) while
     the board shows no holder meets a process here that holds the lock off
     the board (``lease run --no-board``, one without a bearer): the run waits
-    until the lock is free and then starts a new hold, unless a sibling slot
-    is held, whose board-less hold cannot be told apart (#2136). A board
+    until the lock is free and then starts a new hold, unless that process
+    cannot be told from a neighbour's hold (a held sibling slot, or the
+    ``lease run`` of a full run queued here) (#2136). A board
     that does not answer or refuses never stops the run: two failed checks,
     or the answer window, and the local lock alone admits it, with a line on
     stderr; :meth:`admitted_by` names what admitted the run."""
@@ -1193,17 +1194,43 @@ class NativeBoardMirror:
                 return True
         return False
 
-    def _lease_lock_held_off_the_board(self) -> str | None:
+    def _full_run_queued(self) -> bool:
+        """Whether another process's full run is queued for this lock
+        directory's slots (a live ticket not this process's)."""
+        if self.directory is None:
+            return False
+        queue_dir = self.directory / QUEUE_DIR
+        try:
+            names = os.listdir(queue_dir)
+        except OSError:
+            return False
+        for name in names:
+            key = _ticket_key(name)
+            # young=True: only look, never delete another waiter's ticket
+            if (key is not None and key[1] != os.getpid()
+                    and _still_held(queue_dir / name, young=True)):
+                return True
+        return False
+
+    def _lease_lock_off_the_board(self) -> bool | None:
         """With no board holder this run waits for and no hold of this run
-        running: the wait notice when this machine's lease lock is held all
-        the same and no sibling slot is held, else None. (``lease check``'s ``local.state``
-        cannot say this: for a suite lease it reports the first held suite
-        slot, which is this run's own.)"""
-        lock = lease_lock_file(self.name, self._environ)
-        if _probe_lock(lock) is not True or self._sibling_slot_held():
+        running: whether this machine's lease lock is held (True) or free
+        (False) by a process the board does not show, or None when that
+        cannot be told. A held sibling slot's hold cannot be told apart from
+        such a process, nor can the enclosing ``lease run`` of a full run
+        queued here (``lease run full-suite --no-board -- pytest tests/``),
+        which waits for this run's slot while this run would wait for its
+        lease lock: both read None, and the run is admitted as before.
+        (``lease check``'s ``local.state`` cannot say this: for a suite lease
+        it reports the first held suite slot, which is this run's own.)"""
+        if self._sibling_slot_held() or self._full_run_queued():
             return None
-        return (f"a process here holds the {self.name} lease lock ({lock}) but the "
-                f"board does not show it")
+        return _probe_lock(lease_lock_file(self.name, self._environ))
+
+    def _lease_lock_notice(self) -> str:
+        return (f"a process here holds the {self.name} lease lock "
+                f"({lease_lock_file(self.name, self._environ)}) but the board does "
+                f"not show it")
 
     def _own_label(self, holder) -> bool:
         """Whether ``holder`` carries this machine's own mirror label (never
@@ -1259,15 +1286,16 @@ class NativeBoardMirror:
             return self._confirm(poll)
         if self._lock_wait:
             # A board-less holder of the lease lock: probe the lock, never
-            # the board, until it is free (or a sibling slot is held), then
-            # check again and start a new hold.
-            blocker = self._lease_lock_held_off_the_board()
-            if blocker is not None:
-                self._blocker = blocker
+            # the board, until it is free (or it cannot be told from a
+            # neighbour's hold), then check again and start a new hold.
+            if self._lease_lock_off_the_board() is True:
+                self._blocker = self._lease_lock_notice()
                 time.sleep(poll)
                 return False
             self._lock_wait = False
             self._blocker = None
+            self._first_check = time.monotonic()  # a fresh answer window
+            self._failures = 0
         board = self._check()
         if board is None:
             if self._failed(self._first_check):
@@ -1297,15 +1325,19 @@ class NativeBoardMirror:
             # first check would have.
             board = self._check()
             blocker = None if board is None else self._waits_behind(board)
+            restart = False
             if blocker is None and board is not None:
                 # No holder the board shows for this run to wait for, yet the
                 # lock stayed held: a process here holds it off the board, so
-                # wait for the lock
-                # (#2136); a sibling slot's hold cannot be told apart from
-                # one, so a held sibling slot admits the run as before.
-                blocker = self._lease_lock_held_off_the_board()
-                self._lock_wait = blocker is not None
-            if blocker is not None:
+                # wait for the lock (#2136), or start a new hold at once if
+                # it has just been freed. One that cannot be told from a
+                # neighbour's hold admits the run as before.
+                state = self._lease_lock_off_the_board()
+                if state is True:
+                    blocker = self._lease_lock_notice()
+                    self._lock_wait = True
+                restart = state is False
+            if blocker is not None or restart:
                 self._blocker, self._waiting_on = blocker, None
                 self._send_back()
                 time.sleep(poll)
