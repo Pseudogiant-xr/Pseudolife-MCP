@@ -1709,6 +1709,21 @@ def put(path, text):
     raise SystemExit(f"fake client: could not replace {path}")
 
 
+def take(handle):
+    # The suite lock's own lock call (tests/suite_lock.py _try_lock).
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 def load():
     for _ in range(200):
         try:
@@ -1740,18 +1755,32 @@ if args[:2] == ["lease", "hold"]:
     shown = load()
     if "hold_exit" in shown:
         sys.exit(shown["hold_exit"])
+    lock_dir = os.environ.get("PSEUDOLIFE_LEASE_LOCK_DIR")
+    if lock_dir:
+        # Like `lease hold`: the lease's lock file here first; one another
+        # process holds ends the hold with 75 once --timeout passes.
+        lock = open(Path(lock_dir) / f"lease-{args[2]}.lock", "a+b")
+        limit = (float(args[args.index("--timeout") + 1].rstrip("s"))
+                 if "--timeout" in args else 3600.0)
+        end = time.monotonic() + limit
+        while not take(lock):
+            if time.monotonic() >= end:
+                sys.exit(75)
+            time.sleep(0.05)
     board = shown.get("board")
     if isinstance(board, dict) and board.get("available"):
         # The board's answer to the hold: the lease (`lease hold` registers
         # as lease-hold@<instance id>, and its purpose is the run's), or a
-        # queue behind the holder `taken_by` names, who got there first.
+        # queue behind the holder it already shows (each hold registers as
+        # a new agent, so the daemon never hands it another's lease) or
+        # behind the holder `taken_by` names, who got there first.
         try:
             instance = (Path(os.environ["PSEUDOLIFE_LEASE_LOCK_DIR"]) / "instance.id"
                         ).read_text(encoding="ascii").strip()
             label = f"lease-hold@{instance}"
-        except OSError:
+        except (KeyError, OSError):
             label = "lease-hold"
-        board["holder"] = shown.get("taken_by") or {
+        board["holder"] = shown.get("taken_by") or board.get("holder") or {
             "label": label, "name": "", "purpose": args[args.index("--purpose") + 1]}
         put(state, json.dumps(shown))
     pid = int(args[args.index("--while-pid") + 1])
@@ -1926,8 +1955,9 @@ def test_no_board_admits_the_run_on_its_second_check(fake_lease):
 def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_here(
         fake_lease, lock):
     # A killed run's record under this machine's own `lease hold` label: the
-    # OS lock already rules it. The same label while a `lease hold` of the
-    # lease runs here (its lock file held) is a live holder.
+    # OS lock already rules it, so it never sends this run's hold back. The
+    # same label while a `lease hold` of the lease runs here (its lock file
+    # held) is a live holder (conductor review of #2127).
     (fake_lease.leases / "instance.id").write_text("0123456789ab\n", encoding="ascii")
     leftover = {"available": True, "queued": 0, "holder": {
         "label": "lease-hold@0123456789ab", "name": "", "purpose": "pytest pid 7 in wt"}}
@@ -1944,7 +1974,23 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
             assert not mirror.admitted(0.01)
             assert "held by lease-hold@0123456789ab" in mirror.blocked_by()
         else:
+            # The daemon queues this run's hold behind the leftover (each
+            # hold registers as a new agent) until the leftover's TTL lapses,
+            # and the hold now owns the lease lock here. The hold is kept,
+            # never sent back and started again: each start and send-back
+            # costs the peers an acquired and a released notice.
+            began = time.monotonic()
+            while time.monotonic() - began < 1.5:
+                assert not mirror.admitted(0.01)
+            assert len(fake_lease.calls("hold")) == 1
+            assert mirror._hold is not None and mirror._hold.poll() is None
+            assert "earlier hold" in mirror.blocked_by()
+            # The leftover lapses and the board grants the queued hold.
+            fake_lease.show({"available": True, "queued": 0, "holder": {
+                "label": "lease-hold@0123456789ab", "name": "",
+                "purpose": "pytest pid 1 in wt"}})
             assert fake_lease.wait_for(lambda: mirror.admitted(0.01))
+            assert len(fake_lease.calls("hold")) == 1
     finally:
         mirror.release(20)
         if handle is not None:
