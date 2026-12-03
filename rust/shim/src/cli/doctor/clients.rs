@@ -570,12 +570,14 @@ pub(super) fn codex_hooks(env: &Env) -> Res<CodexHooks> {
 /// runs the plugin's `commandWindows` overrides (PowerShell 7) and never
 /// needs it.
 pub(super) enum GitBashNeed {
-    /// The plugin is installed in Claude Code and not disabled there.
+    /// The plugin is installed in Claude Code, at any scope. A user-level
+    /// disable does not waive it: a project's settings can enable it again,
+    /// and doctor cannot see every project.
     ClaudePlugin,
     /// No configured client runs a Bash hook; the text says why.
     NotNeeded(&'static str),
-    /// The Claude Code plugin list or settings could not be read, so the
-    /// check still applies.
+    /// The Claude Code plugin list could not be read, so the check still
+    /// applies.
     Unknown(String),
 }
 
@@ -586,21 +588,22 @@ impl GitBashNeed {
 
     fn line(&self) -> String {
         match self {
-            Self::ClaudePlugin => {
-                "yes (the Pseudolife plugin is installed in Claude Code, which runs its hook commands through Git Bash)".into()
+            Self::ClaudePlugin => "yes (the Pseudolife plugin is installed in Claude Code, \
+which runs its Bash hook commands through Git Bash wherever it is enabled)"
+                .into(),
+            // Codex runs the plugin's `commandWindows` overrides in
+            // PowerShell, and installer-written Claude Code hooks are plain
+            // `pseudolife-mcp` commands that run without Bash.
+            Self::NotNeeded(why) => {
+                format!("no ({why}; only the plugin's Bash hook commands need Git Bash)")
             }
-            Self::NotNeeded(why) => format!(
-                "no ({why}; Codex runs the plugin's Windows hooks in PowerShell)"
-            ),
-            Self::Unknown(cause) => format!(
-                "unknown, so it is checked ({cause})"
-            ),
+            Self::Unknown(cause) => format!("unknown, so it is checked ({cause})"),
         }
     }
 }
 
-/// The Claude Code plugin list and its enabled state: structured reads of
-/// `plugins/installed_plugins.json` and `settings.json`, never a text match.
+/// Claude Code's plugin list, a structured read of
+/// `plugins/installed_plugins.json`, never a text match.
 pub(super) fn git_bash_need(env: &Env) -> GitBashNeed {
     let read = |path: &str, label: &str| -> Res<Option<Value>> {
         Ok(read_optional(path, label)?
@@ -614,23 +617,9 @@ pub(super) fn git_bash_need(env: &Env) -> GitBashNeed {
     };
     let installed = join(&join(&config, "plugins"), "installed_plugins.json");
     match read(&installed, "Claude Code installed_plugins.json") {
-        Err(cause) => return GitBashNeed::Unknown(cause.to_string()),
-        Ok(record) if !record.as_ref().is_some_and(plugin_listed) => {
-            return GitBashNeed::NotNeeded("the Pseudolife plugin is not installed in Claude Code");
-        }
-        Ok(_) => {}
-    }
-    match read(&join(&config, "settings.json"), "Claude Code settings.json") {
         Err(cause) => GitBashNeed::Unknown(cause.to_string()),
-        Ok(Some(settings))
-            if settings
-                .get("enabledPlugins")
-                .and_then(|enabled| enabled.get(PLUGIN_ID))
-                == Some(&Value::Bool(false)) =>
-        {
-            GitBashNeed::NotNeeded("the Pseudolife plugin is disabled in Claude Code")
-        }
-        Ok(_) => GitBashNeed::ClaudePlugin,
+        Ok(record) if record.as_ref().is_some_and(plugin_listed) => GitBashNeed::ClaudePlugin,
+        Ok(_) => GitBashNeed::NotNeeded("the Pseudolife plugin is not installed in Claude Code"),
     }
 }
 
@@ -750,13 +739,21 @@ pub(super) fn git_bash_fields(
         (None, _) if !need.required() => {}
         (None, _) => report.push((
             "git_bash_recovery",
-            json!(
+            json!(format!(
                 "Claude Code runs the plugin's hook commands through Git Bash and found \
 none: install Git for Windows (the default location, or put its cmd \
 directory on PATH), or set CLAUDE_CODE_GIT_BASH_PATH to its bin\\bash.exe \
 in the env block of ~/.claude/settings.json; then restart Claude Code. \
-Codex hooks run in PowerShell and are unaffected."
-            ),
+If you do not use Claude Code on this machine, uninstall the Pseudolife \
+plugin there instead (/plugin in Claude Code). Codex hooks run in \
+PowerShell and are unaffected.{}",
+                if matches!(need, GitBashNeed::Unknown(_)) {
+                    " Doctor could not read Claude Code's plugin list \
+(see git_bash_required); if the plugin is not installed, correct that file instead."
+                } else {
+                    ""
+                }
+            )),
         )),
         (Some(git_bash), true) => report.push((
             "git_bash_recovery",
@@ -1001,20 +998,19 @@ mod native_tests {
         home.claude_plugin();
         assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
         assert!(need(&home).required());
-        // Enabled unless settings.json disables it, as the wake check reads it.
-        home.write(
-            ".claude/settings.json",
-            &json!({"enabledPlugins": {PLUGIN_ID: true}}),
-        );
-        assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
+        // A user-level disable keeps the check: a project's settings can
+        // enable the plugin again, and doctor cannot see every project.
         home.write(
             ".claude/settings.json",
             &json!({"enabledPlugins": {PLUGIN_ID: false}}),
         );
         let disabled = need(&home);
-        assert!(matches!(disabled, GitBashNeed::NotNeeded(_)));
-        assert!(!disabled.required());
-        assert!(disabled.line().starts_with("no ("), "{}", disabled.line());
+        assert!(matches!(disabled, GitBashNeed::ClaudePlugin));
+        assert!(disabled.required());
+        assert!(disabled.line().starts_with("yes ("), "{}", disabled.line());
+        let none = need(&test_home::Home::new("none-line"));
+        assert!(!none.required());
+        assert!(none.line().starts_with("no ("), "{}", none.line());
     }
 
     #[test]
@@ -1047,10 +1043,12 @@ mod native_tests {
             "{}",
             unknown.line()
         );
+        // settings.json is not part of the decision.
         let home = test_home::Home::new("bad-settings");
-        home.claude_plugin();
         home.write_raw(".claude/settings.json", "{not json");
-        assert!(matches!(need(&home), GitBashNeed::Unknown(_)));
+        assert!(matches!(need(&home), GitBashNeed::NotNeeded(_)));
+        home.claude_plugin();
+        assert!(matches!(need(&home), GitBashNeed::ClaudePlugin));
     }
 
     #[test]
@@ -1079,6 +1077,26 @@ mod native_tests {
         );
         let recovery = claude["git_bash_recovery"].as_str().unwrap();
         assert!(recovery.starts_with("Claude Code") && recovery.contains("Git for Windows"));
+        assert!(
+            recovery.contains("uninstall the Pseudolife plugin"),
+            "{recovery}"
+        );
+        assert!(!recovery.contains("could not read"), "{recovery}");
+        // An unreadable plugin list keeps the check and names both fixes.
+        let unknown = fields(&GitBashNeed::Unknown(
+            "Claude Code installed_plugins.json: invalid JSON".into(),
+        ));
+        assert!(
+            unknown["git_bash_required"]
+                .as_str()
+                .unwrap()
+                .contains("installed_plugins.json")
+        );
+        let recovery = unknown["git_bash_recovery"].as_str().unwrap();
+        assert!(
+            recovery.contains("Git for Windows") && recovery.contains("correct that file instead"),
+            "{recovery}"
+        );
         // Where Git Bash was found nothing new is reported.
         let found = git_bash_fields(
             Some("bash.exe".into()),

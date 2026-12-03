@@ -1544,7 +1544,9 @@ mod tests {
             assert_eq!(map["recovery"], map["git_bash_recovery"]);
             let recovery = map["recovery"].as_str().unwrap();
             assert!(
-                recovery.starts_with("Claude Code") && recovery.contains("install Git for Windows"),
+                recovery.starts_with("Claude Code")
+                    && recovery.contains("install Git for Windows")
+                    && recovery.contains("uninstall the Pseudolife plugin"),
                 "{recovery}"
             );
             assert!(

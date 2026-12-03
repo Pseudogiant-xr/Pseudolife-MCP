@@ -380,10 +380,11 @@ fn report(output: &Output) -> serde_json::Map<String, Value> {
     map
 }
 
-const GIT_BASH_KEYS: [&str; 4] = [
+const GIT_BASH_KEYS: [&str; 5] = [
     "git_bash",
     "bash_on_path",
     "bash_on_path_is_wsl_launcher",
+    "git_bash_required",
     "git_bash_recovery",
 ];
 
