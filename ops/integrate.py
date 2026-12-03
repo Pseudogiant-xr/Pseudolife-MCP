@@ -1975,9 +1975,9 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     return git("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
 
 
-# The files of the release-procedure skill's eight-file version cut that
-# lie inside the frozen package: the only package paths a cut may change,
-# label or no label.
+# The one frozen-package file a release cut changed (the packaged compose
+# copy): the only package path a cut may change, label or no label. Read only
+# for a base that still carries the freeze; master has deleted the package.
 CUT_FROZEN_FILES = frozenset({"pseudolife_memory/compose/docker-compose.yml"})
 # The open pull requests build lists to find any a member's head carries; a
 # listing that reaches this many may be cut off, so build refuses.

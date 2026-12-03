@@ -324,8 +324,9 @@ jobs:
       # self-test (no CLI runs; its recording checks read files
       # only), run here so a pull request's own checks see it rather than
       # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
-      # 0.5 min hosted (2026-11-14). Two of its mail-row cases import
-      # pseudolife_memory.coordination_adapter, which needs httpx.
+      # 0.5 min hosted (2026-11-14). httpx was for two mail-row cases that
+      # imported the deleted Python package; none of these files imports it
+      # now, and dropping it from the install is a follow-up.
       - name: Check port inventories and producer census
         working-directory: .
         shell: pwsh

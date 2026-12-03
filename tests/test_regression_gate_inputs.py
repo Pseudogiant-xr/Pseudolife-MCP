@@ -236,7 +236,7 @@ function Get-NetTCPConnection {{
 }}
 function Test-GpuBusy {{ return $script:mockBusy }}
 function Test-GpuLeaseHeld {{ return $script:mockLeased }}
-function Get-LeaseCli {{ return [pscustomobject]@{{ File = 'python'; Lead = @('-m', 'pseudolife_memory.cli') }} }}
+function Get-LeaseCli {{ return [pscustomobject]@{{ File = 'pseudolife-mcp'; Lead = @() }} }}
 function Start-Sleep {{}}
 function Test-Path {{ return $false }}
 function Wait-QwenEndpoint {{ return $script:mockReady }}

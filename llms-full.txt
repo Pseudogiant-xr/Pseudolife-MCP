@@ -6037,9 +6037,7 @@ busy-check, which stays the guard against anything that takes no lease), and
 right after it launches a server it holds `gpu` for that server's pid, so the
 lease covers the model load. It checks the hold a moment later and says so if
 the hold could not take the lock (another process got it since the check) or
-could not run. It runs the CLI from the checkout (`$env:PSEUDOLIFE_LEASE_PYTHON`,
-else the checkout's `.venv`, else `python` on PATH, each as
-`-m pseudolife_memory.cli`), and only then a `pseudolife-mcp` on PATH.
+could not run. It runs the `pseudolife-mcp` on PATH.
 
 `lease check NAME` is the launch gate for an orchestrator, in place of watching
 process CPU: it prints the local lock's state and the board's holder with the
