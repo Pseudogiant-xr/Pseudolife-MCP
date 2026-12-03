@@ -541,20 +541,15 @@ fn a_healthy_daemon_is_checked_through_this_runtimes_own_shim() {
     assert_eq!(map["coordination_tools_present"], json!(true));
     assert_eq!(map["ok"], json!(false));
     assert_eq!(output.status.code(), Some(1));
-    if map.get("git_bash") == Some(&Value::Null) {
-        // A Windows host without Git for Windows: GitBashMissing names the
-        // failure and its recovery replaces the handshake's.
-        assert_eq!(map["error"], json!("GitBashMissing"));
-        assert_eq!(map["recovery"], map["git_bash_recovery"]);
-    } else {
-        assert!(!map.contains_key("error"));
-        assert_eq!(
-            map["recovery"],
-            json!(
-                "Check shim stderr and daemon MCP access, then compare daemon and shim versions; update the component missing instructions or annotations and reconnect."
-            )
-        );
-    }
+    // This home configures no Claude Code plugin, so even a Windows host
+    // without Git for Windows keeps the handshake's failure (#1865).
+    assert!(!map.contains_key("error"));
+    assert_eq!(
+        map["recovery"],
+        json!(
+            "Check shim stderr and daemon MCP access, then compare daemon and shim versions; update the component missing instructions or annotations and reconnect."
+        )
+    );
     assert_eq!(
         map["wake"]["caps"],
         json!("unknown (the daemon does not report them; update it)")
@@ -952,17 +947,15 @@ fn assert_ordinary(map: &serde_json::Map<String, Value>, output: &Output) {
     assert!(map["wake"].get("codex").is_some());
 }
 
-/// A healthy daemon: the handshake ran, and `ok` follows Git Bash alone.
+/// A healthy daemon: the handshake ran and the report is ok. These homes
+/// configure no Claude Code plugin, so a Windows host without Git for
+/// Windows passes too (#1865).
 fn assert_handshake_passed(map: &serde_json::Map<String, Value>, output: &Output) {
     assert_eq!(map["daemon_version"], json!(env!("CARGO_PKG_VERSION")));
     assert_eq!(map["tool_count"], json!(3), "{map:?}");
     assert_eq!(map["instructions_present"], json!(true));
-    let git_bash_missing = map.get("git_bash") == Some(&Value::Null);
-    assert_eq!(map["ok"], json!(!git_bash_missing), "{map:?}");
-    assert_eq!(
-        output.status.code(),
-        Some(if git_bash_missing { 1 } else { 0 })
-    );
+    assert_eq!(map["ok"], json!(true), "{map:?}");
+    assert_eq!(output.status.code(), Some(0));
 }
 
 #[test]

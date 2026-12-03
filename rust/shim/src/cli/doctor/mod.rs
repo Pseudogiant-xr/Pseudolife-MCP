@@ -726,14 +726,15 @@ fn coordination_snapshot(
     })
 }
 
-/// doctor_cli.py:660-674: no Git Bash, then passkeys the daemon refuses,
-/// fail the report; an earlier error keeps its name and recovery.
+/// No Git Bash where a configured client needs it, then passkeys the daemon
+/// refuses, fail the report; an earlier error keeps its name and recovery.
 fn finalize(
     report: &mut Map<String, Value>,
+    git_bash_required: bool,
     maintainer_invalid: bool,
     maintainer_recovery: Option<Value>,
 ) {
-    if report.get("git_bash") == Some(&Value::Null) {
+    if git_bash_required && report.get("git_bash") == Some(&Value::Null) {
         put(report, "ok", json!(false));
         if !report.contains_key("error") {
             put(report, "error", json!("GitBashMissing"));
@@ -861,21 +862,20 @@ async fn diagnose(
     if token.as_deref().is_some_and(|token| !sendable(token)) {
         problem = Some(BearerProblem::Unsendable);
     }
-    let git_bash = if pyenv::WINDOWS {
-        Some(
-            clients::git_bash_report(&env, token.as_deref()).unwrap_or_else(|cause| {
-                vec![(
-                    "git_bash",
-                    json!(unread(
-                        "the Claude Code settings or PATH that locate Git Bash",
-                        &cause
-                    )),
-                )]
-            }),
-        )
-    } else {
-        None
-    };
+    // Only a configured client that runs Bash hooks makes a missing Git
+    // Bash a failure (#1865).
+    let git_bash_need = pyenv::WINDOWS.then(|| clients::git_bash_need(&env));
+    let git_bash = git_bash_need.as_ref().map(|need| {
+        clients::git_bash_report(&env, token.as_deref(), need).unwrap_or_else(|cause| {
+            vec![(
+                "git_bash",
+                json!(unread(
+                    "the Claude Code settings or PATH that locate Git Bash",
+                    &cause
+                )),
+            )]
+        })
+    });
     let claude_wake = clients::claude_code_wake(&env).unwrap_or_else(|cause| {
         clients::ClaudeWake::Fixed(
             json!({"registered": unread("~/.claude.json or the Claude Code plugin list", &cause)}),
@@ -1313,7 +1313,15 @@ async fn diagnose(
     if args.agent_state.is_some() && !registered {
         put(&mut report, "ok", json!(false));
     }
-    finalize(&mut report, maintainer_invalid, maintainer_recovery);
+    let git_bash_required = git_bash_need
+        .as_ref()
+        .is_some_and(clients::GitBashNeed::required);
+    finalize(
+        &mut report,
+        git_bash_required,
+        maintainer_invalid,
+        maintainer_recovery,
+    );
     put(&mut report, "path_resolution", resolution);
     // A store the retired tunnel command left: one informational pointer
     // at its cleanup, from the directory listing alone; an absent or empty
@@ -1473,7 +1481,7 @@ mod tests {
         // its default directory: doctor_cli.py hard-codes those paths.
         let mut fresh = report(json!({"ok": true, "git_bash": null,
             "git_bash_recovery": "install Git", "wake": {}}));
-        finalize(&mut fresh, false, None);
+        finalize(&mut fresh, true, false, None);
         assert_eq!(
             Value::Object(fresh),
             json!({"ok": false, "git_bash": null, "git_bash_recovery": "install Git",
@@ -1481,16 +1489,71 @@ mod tests {
         );
         let mut earlier = report(json!({"ok": false, "error": "DaemonUnavailable",
             "recovery": "start it", "git_bash": null, "git_bash_recovery": "install Git"}));
-        finalize(&mut earlier, true, Some(json!("fix passkeys")));
+        finalize(&mut earlier, true, true, Some(json!("fix passkeys")));
         assert_eq!(earlier["error"], json!("DaemonUnavailable"));
         assert_eq!(earlier["recovery"], json!("start it"));
         let mut passkeys = report(json!({"ok": true, "git_bash": "bash.exe"}));
-        finalize(&mut passkeys, true, Some(json!("fix passkeys")));
+        finalize(&mut passkeys, true, true, Some(json!("fix passkeys")));
         assert_eq!(
             Value::Object(passkeys),
             json!({"ok": false, "git_bash": "bash.exe", "error": "MaintainerPasskeysInvalid",
                    "recovery": "fix passkeys"})
         );
+    }
+
+    /// #1865: the report a Windows host gets with no Git Bash, from the
+    /// clients configured in a throwaway home.
+    fn without_git_bash(home: &clients::test_home::Home) -> Map<String, Value> {
+        let need = clients::git_bash_need(&home.env());
+        let mut map = report(json!({"ok": true}));
+        for (key, value) in clients::git_bash_fields(None, None, false, None, &need) {
+            put(&mut map, key, value);
+        }
+        finalize(&mut map, need.required(), false, None);
+        map
+    }
+
+    #[test]
+    fn a_codex_only_client_without_git_bash_is_healthy() {
+        let home = clients::test_home::Home::new("codex-only");
+        home.codex();
+        let map = without_git_bash(&home);
+        assert_eq!(map["ok"], json!(true), "{map:?}");
+        assert!(!map.contains_key("error"), "{map:?}");
+        assert!(!map.contains_key("git_bash_recovery"), "{map:?}");
+        assert_eq!(map["git_bash"], Value::Null);
+        assert!(
+            map["git_bash_required"]
+                .as_str()
+                .unwrap()
+                .starts_with("no (")
+        );
+    }
+
+    #[test]
+    fn claude_code_without_git_bash_still_fails_and_names_the_fix() {
+        for both in [false, true] {
+            let home = clients::test_home::Home::new("claude-code");
+            home.claude_plugin();
+            if both {
+                home.codex();
+            }
+            let map = without_git_bash(&home);
+            assert_eq!(map["ok"], json!(false), "{map:?}");
+            assert_eq!(map["error"], json!("GitBashMissing"));
+            assert_eq!(map["recovery"], map["git_bash_recovery"]);
+            let recovery = map["recovery"].as_str().unwrap();
+            assert!(
+                recovery.starts_with("Claude Code") && recovery.contains("install Git for Windows"),
+                "{recovery}"
+            );
+            assert!(
+                map["git_bash_required"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("yes (")
+            );
+        }
     }
 
     #[test]
