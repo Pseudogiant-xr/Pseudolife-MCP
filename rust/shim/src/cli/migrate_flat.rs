@@ -1027,7 +1027,7 @@ fn docker_migrate(arguments: &Arguments, host: &mut DockerHost) -> Result<String
     );
     (host.echo)(&format!("{RECOVERY_WARNING}\n"));
     (host.echo)(&format!(
-        "running the migration in {image} against {container}'s volumes; its output and docker's show here as they come...\n"
+        "running the migration in {image} against {container}'s volumes; its progress and docker's own output show here as they come, and its report when it ends...\n"
     ));
     let mut live = LiveStderr::new(&mut host.echo);
     let (code, out) = (host.run)(
@@ -1934,7 +1934,10 @@ mod docker_tests {
         assert!(text.starts_with(report), "{text}");
         let echoed = echoed.into_inner().unwrap();
         assert!(!echoed.contains("flat migration:"), "{echoed}");
-        assert!(echoed.contains("show here as they come"), "{echoed}");
+        assert!(
+            echoed.contains("show here as they come, and its report when it ends"),
+            "{echoed}"
+        );
     }
 
     #[test]
