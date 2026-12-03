@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "ea94aab60943604a",
+  "fingerprint": "d2611907ba661eff",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: this job is the union of two accepted changes. One is master's recorded change (accept daa5f0d6, the retired tunnel's parity_scope mapping: no suite, shard or budget entry changes). The other is #2127's install change (accept bd04, which moved the job from d40612b5 to 8715e87d): each shard installs the pinned requirements-tests, requirements-postgres and requirements-harness files instead of CPU torch and the editable package, and its pip cache keys on those files. Neither adds a step; together the install gets cheaper and the shards replay no more cases."
+}

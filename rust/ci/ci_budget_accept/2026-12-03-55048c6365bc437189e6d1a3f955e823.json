@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "18d2926ea5cee0e4",
+  "fingerprint": "370ae33367c26654",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master 96e634c07 and #2127's final head dc25d32fc, the job is exactly as accept 0751 recorded it (fingerprint 370ae333). Only the recorded baseline moved, so that reasoning holds: the package-bound step is gone (no venv, CPU torch or editable install, one fewer pytest run), and the job costs less."
+}

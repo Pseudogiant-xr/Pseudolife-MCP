@@ -1528,9 +1528,9 @@
    "g": "remote",
    "x": 2100,
    "y": 460,
-   "t": "cli/tunnel/",
+   "t": "cli/tunnel.rs",
    "s": "optional OpenAI Secure MCP Tunnel",
-   "p": "rust/shim/src/cli/tunnel/mod.rs",
+   "p": "rust/shim/src/cli/tunnel.rs",
    "d": [
     "setup / status / doctor / verify / run / start / stop / shim / service / update over saved profiles; tunnel_runtime installs OpenAI's tunnel-client (0.0.15, SHA-256-pinned per OS/arch) and runs it with a profile whose MCP command is the stdio shim",
     "tunnel_bridge launches the shim with a scrubbed environment (the profile's token file, OPENAI_API_KEY dropped) and writes payload-free receipts for memory_search / memory_agents; verify prints a nonce prompt to paste into the cloud app",

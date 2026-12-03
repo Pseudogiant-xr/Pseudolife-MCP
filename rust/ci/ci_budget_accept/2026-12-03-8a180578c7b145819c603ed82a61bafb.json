@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "1f366e85d8307772",
+  "fingerprint": "47340ff06168a257",
+  "reason": "Re-recorded after batch #2131 regenerated master's fingerprint baseline: after merging master 96e634c07 and #2127's final head dc25d32fc, the job is exactly as accept 0c9a recorded it (fingerprint 47340ff0). Only the recorded baseline moved, so that reasoning holds: the selection loses the deleted Codex hook setup tests and the package-bound test_shim_python cases, with no step, setup or runner change, so the measured minutes can only fall."
+}
