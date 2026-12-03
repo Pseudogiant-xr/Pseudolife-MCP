@@ -326,7 +326,7 @@ jobs:
       # only the batch's cli shard: 182 passed in 25 s on a Windows desktop,
       # 0.5 min hosted (2026-11-14). httpx was for two mail-row cases that
       # imported the deleted Python package; none of these files imports it
-      # now, and dropping it from the install is a follow-up.
+      # now, and dropping it from the install is #2135.
       - name: Check port inventories and producer census
         working-directory: .
         shell: pwsh

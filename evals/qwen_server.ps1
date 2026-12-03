@@ -69,10 +69,25 @@ $script:RepoRoot         = Split-Path $PSScriptRoot -Parent
 function Get-LeaseCli {
     <# How to run `pseudolife-mcp lease ...` here, as an object with File
        (the program) and Lead (its leading arguments), or $null when there
-       is none: the `pseudolife-mcp` on PATH, which may be an older install
-       without `lease check` (it exits 2, read as a warning).
+       is none. The checkout's own code first, since that is what this file
+       ships with: $env:PSEUDOLIFE_LEASE_PYTHON, else the checkout's .venv
+       python, else `python` on PATH, each run as `-m pseudolife_memory.cli`
+       from the checkout; only then a `pseudolife-mcp` on PATH, which may be
+       an older install without `lease check` (it exits 2, read as a warning).
        An object, not an array: PowerShell unrolls a returned array, and a
        caller's @() wraps it again (2026-09-28 review). #>
+    $module = Join-Path $script:RepoRoot 'pseudolife_memory\cli.py'
+    $lead = @('-m', 'pseudolife_memory.cli')
+    if (Test-Path $module) {
+        foreach ($candidate in @($env:PSEUDOLIFE_LEASE_PYTHON,
+                                 (Join-Path $script:RepoRoot '.venv\Scripts\python.exe'))) {
+            if ($candidate -and (Test-Path $candidate)) {
+                return [pscustomobject]@{ File = $candidate; Lead = $lead }
+            }
+        }
+        $py = Get-Command python -ErrorAction SilentlyContinue
+        if ($py) { return [pscustomobject]@{ File = $py.Source; Lead = $lead } }
+    }
     $exe = Get-Command pseudolife-mcp -ErrorAction SilentlyContinue
     if ($exe) { return [pscustomobject]@{ File = $exe.Source; Lead = @() } }
     return $null

@@ -216,10 +216,10 @@ class = "retained test tooling"
 reason = "The census and contract inventory read frozen package sources from Git at pinned commits, never the working tree; the command patterns only recognize Python CLI calls in shipped producers."
 
 [[rules]]
-globs = ["rust/ci/*oracle.py", "rust/ci/pr_precheck*.py"]
-kinds = ["command", "metadata", "path", "python-import"]
+globs = ["rust/ci/pr_precheck.py"]
+kinds = ["metadata"]
 class = "active dependency"
-reason = "Prechecks and oracle tools still reference package sources or metadata."
+reason = "The precheck selector treats pyproject.toml as a shared input that reaches every golden row."
 
 [[rules]]
 globs = [".github/workflows/ci.yml", ".github/workflows/rust.yml"]
