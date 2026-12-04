@@ -13,11 +13,11 @@ and the command-by-command state is in [CUTOVER.md](../../rust/CUTOVER.md).
 |---|---|
 | 0.23.0, 11 November 2026 | The Rust daemon became the default Docker engine. |
 | 14 November 2026 | The Python package was frozen: behaviour changed in Rust only, under the `Python freeze` check (#1546). |
-| 0.24.0, 14 November 2026 | Every release carried the native client archives; a person could move a machine to the native client with `PSEUDOLIFE_SHIM_ENGINE=native`. |
-| 0.25.0, 22 November 2026 | The opt-in native client installed without host Python and moved Docker banks. 0.25.1 is the last release that publishes the Python daemon image. |
-| 0.26.0, 28 November 2026 | The installers and an attended `update` set up the native client by default, and a release update moves every Docker host to the Rust daemon. Banks that need it are imported through the archived 0.23.1 image (#1778). |
-| 0.27.0, 30 November 2026 | The last wheel. PyPI and the MCP Registry stay at 0.27.0. |
-| 29 November to 2 December 2026 | The frozen package's own tests, the in-process Python evals, the oracle tooling and the stress loop's live-oracle selections were deleted; the Python daemon image's build files went; releases stopped publishing a wheel; the installers stopped installing or falling back to the Python client (#1994); the tunnel (#2121) and update's shadow mode were retired. |
+| 0.24.0, 15 November 2026 | Every release carried the native client archives; a person could move a machine to the native client with `PSEUDOLIFE_SHIM_ENGINE=native`. |
+| 0.25.0, 22 November 2026 | The opt-in native client installed without host Python and moved Docker banks; a legacy bank is imported through the archived 0.23.1 image (#1778). 0.25.1 is the last release that publishes the Python daemon image. |
+| 0.26.0, 28 November 2026 | The installers and an attended `update` set up the native client by default, and an attended release update moves every Docker host to the Rust daemon. |
+| 0.27.0, 29 November 2026 | The last wheel. PyPI and the MCP Registry stay at 0.27.0. |
+| 29 November to 3 December 2026 | The frozen package's own tests, the in-process Python evals, the oracle tooling and the stress loop's live-oracle selections were deleted; the Python daemon image's build files went; releases stopped publishing a wheel; the installers stopped installing or falling back to the Python client; the tunnel (#2121) and update's shadow mode were retired. |
 | 3 December 2026 | The package, its packaging and the `Python freeze` check were deleted (#2128), with the tests' last uses of it (#2127). |
 
 The changelog sections of those releases and the pending `changelog.d/`
@@ -77,6 +77,8 @@ yet run**, not an inferred pass.
 ## Left open
 
 - The installed acceptance matrix above.
+- Proof of the legacy import on disposable copies: old schema, pending
+  counters, a failed import and an already imported bank.
 - A real-process kill of a move's source client after its commit marker
   (`moved.json`) reaches the source and before its move record says
   committed: only the engine model tests cover that window.
