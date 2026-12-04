@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "d2611907ba661eff",
+  "fingerprint": "6bb23b5e74e41520",
+  "reason": "Adds one Linux-only step to the cli shard, the migrate_flat golden replay (#2115). It took 23 s and 24 s for the step's own script on a Linux dev box at 826bdf2e3 (2026-12-04, on a pg0 cluster from lease_ci.py, as dev and as another account), so about +0.5 min on Parity checks / ubuntu-latest / cli (measured 6.8), with no setup added: it uses the cluster the shard already starts, and it runs only when the scope job's migrate_flat output is not false. Windows cli is unchanged. parity_scope.py moves migrate_flat into ROW_SUITES (cli, already in the floor) and adds that output, so no suite, shard or include entry is added and every other shard's steps are unchanged; its later edits are comments only. The +0.5 min fits the runner-minute and longest-job limits; the next measure of a batch that runs the step replaces 6.8."
+}

@@ -202,9 +202,11 @@ RETIRED_KINDS = {"row": "golden-row", "scenario": "golden-scenario"}
 
 
 def replay_rows() -> list[str]:
-    """The CLI harness rows a parity shard replays (parity_scope.ROW_SUITES)."""
-    from parity_scope import ROW_SUITES
-    return sorted(ROW_SUITES)
+    """The CLI harness rows a parity shard replays (parity_scope.ROW_SUITES)
+    that this loop can set up: not the Linux-only rows, whose parity step
+    provides pg0's pg_dump and the harness daemon (parity_scope.LINUX_ONLY_ROWS)."""
+    from parity_scope import LINUX_ONLY_ROWS, ROW_SUITES
+    return sorted(set(ROW_SUITES) - set(LINUX_ONLY_ROWS))
 
 
 def join_case_words(tokens: list[str], kinds: tuple[str, ...] = ("golden-row",)) -> list[str]:
@@ -249,12 +251,18 @@ def parse_replay(kind: str, selection: str, tokens: list[str]) -> list[str]:
                          "stress job, so split the dispatch. The cap counts items, not minutes: a whole W1-C "
                          "row alone can take 20-36 minutes, so give long rows a loop each")
     if kind == "golden-row":
+        from parity_scope import LINUX_ONLY_ROWS
         valid = replay_rows()
         for item in items:
             row, slash, case = item.partition("/")
             if not NAME.fullmatch(row) or (slash and not case.strip()):
                 raise ValueError(f"golden-row selection {selection!r}: expected {GOLDEN_ROW_FORM} items, "
                                  "separated by spaces")
+            if row in LINUX_ONLY_ROWS:
+                raise ValueError(f"golden-row selection {selection!r}: {row!r} replays only in its Linux parity "
+                                 "shard, whose step puts pg0's pg_dump on PATH and uses the harness daemon; this "
+                                 "loop sets up neither, so replay it on a Linux dev box instead "
+                                 "(rust/cli_harness/rows/migrate_flat.md)")
             if row not in valid:
                 raise ValueError(f"golden-row selection {selection!r}: {row!r} is not a row a parity shard "
                                  f"replays; choose from {', '.join(valid)}")

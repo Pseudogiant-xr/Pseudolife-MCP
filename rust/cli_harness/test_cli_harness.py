@@ -238,14 +238,20 @@ def test_backup_row_rule_still_compares_owner_and_version(flat_case):
     # The backup row's shared rule is unchanged: owner ids and the server
     # version are still compared there.
     from cli_harness.rows import backup  # noqa: F401 - registers its rule
-    case = flat_case
-    for candidate in (_rewrite_flat_backup(case, owners=[(1001, 1001, "", "")]),
-                      _rewrite_flat_backup(case, dump=lambda text: _server_version(text, b"18.1"))):
-        try:
-            found = compare.diff(case, candidate, ("backup-files",), labels=("golden", "candidate"))
-        except ValueError as exc:
-            found = [f"refused: {exc}"]
-        assert found
+    if os.name == "nt":
+        mine, other = (1000, 1000, "dev", "dev"), (1001, 1001, "runner", "runner")
+    else:
+        import grp
+        import pwd
+        # Owners this host's NSS names, so the rule compares rather than refuses.
+        mine = (os.getuid(), os.getgid(), pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name)
+        other = (0, 0, pwd.getpwuid(0).pw_name, grp.getgrgid(0).gr_name)
+        if mine[:2] == other[:2]:
+            pytest.skip("running as root: no second account to compare")
+    golden = _rewrite_flat_backup(flat_case, owners=[mine])
+    for candidate in (_rewrite_flat_backup(flat_case, owners=[other]),
+                      _rewrite_flat_backup(golden, dump=lambda text: _server_version(text, b"18.1"))):
+        assert compare.diff(golden, candidate, ("backup-files",), labels=("golden", "candidate"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX umask inheritance")

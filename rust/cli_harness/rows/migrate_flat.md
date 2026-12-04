@@ -19,7 +19,9 @@ The Linux cli parity shard replays the committed Linux golden whenever it
 runs, except on a batch pull request whose diff does not reach this row
 (`rust/ci/parity_scope.py` `LINUX_ONLY_ROWS` and `rows_reached`: the row,
 the backup rule it imports, its command's shim code, the whole binary, the
-daemon crate, or anything that reaches every suite). It runs on the shard's
+daemon crate, or anything that reaches every suite). A master push skips the
+shard its batch passed and the nightly skips a push that passed, so a commit
+whose batch did not reach the row has no replay of its own. It runs on the shard's
 pg0 PostgreSQL with that bundle's `pg_dump`, so `flat-migration-files`
 also replaces the dump header's server and `pg_dump` version strings and,
 when every member of the state archive has one owner, that owner's ids and

@@ -122,11 +122,15 @@ ROW_SUITES = {
     "migrate_flat": "cli",
 }
 # Rows only the Linux leg of their suite replays, and only on a run that
-# reaches them (linux_rows; the scope job's ``linux_rows`` output). Windows
-# skips them: their Windows goldens are recorded on the Windows dev VM when
-# the code changes (maintainer, 30 November and 4 December 2026, #2115).
+# reaches them (linux_rows; the scope job writes one true/false output per
+# row). Windows skips them: their Windows goldens are recorded on the Windows
+# dev VM when the code changes (maintainer, 30 November and 4 December 2026,
+# #2115). A master push skips the pairs its batch passed, and the nightly a
+# push that passed, so a commit whose batch did not reach the row gets no
+# replay of its own; the last batch that reached it stands for it.
 # migrate_flat runs the sibling native daemon and pg_dump against the shard's
-# disposable PostgreSQL, about 20 seconds for 35 cases on a Linux dev box.
+# disposable PostgreSQL: 23-24 s for its 35 cases on a Linux dev box
+# (2026-12-04, the parity step's own script).
 LINUX_ONLY_ROWS = ("migrate_flat",)
 # The LINUX_ONLY_ROWS a daemon crate change reaches: the row runs the
 # sibling pseudolife-daemon to migrate the bank.
@@ -611,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     for path, found in row_reasons.items():
         print(f"parity: {path} -> Linux row {', '.join(found)}")
     print(f"parity: Linux-only rows: {', '.join(rows) or 'none'}")
-    needed =builds_needed(options.event, passed, values)
+    needed = builds_needed(options.event, passed, values)
     if not needed:
         print("parity: the merged batch passed every pair and every build on the same tree, "
               "so this push builds nothing: " + ", ".join(build_names()))
