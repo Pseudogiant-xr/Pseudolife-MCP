@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.28.0] - 2026-12-04 — The Python package is deleted, so Rust is the only engine, and the installers, update and backup refuse with a fix that works
+## [0.28.0] - 2026-12-05 — The Python package is deleted, so Rust is the only engine, and the installers, update and doctor refuse with a fix that works
 
 ### Fixed (2026-12-04 — update's Python-host hold and failed-backup messages say what happened and what to run) [#2064]
 - An unattended `pseudolife-mcp update` on a host still running the retired Python daemon now names one command, `pseudolife-mcp update --engine rust --tag <version>`, instead of also telling you to "run pseudolife-mcp update in a terminal". A host already notified about a release may see the reworded notice once more.
