@@ -2,7 +2,7 @@
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
   "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the card text was written for the Python package (retired 1 December 2026) and is not yet re-verified against them. Re-verifying the cards is separate work.",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "schema": 59,
   "verified": "2026-12-01"
  },

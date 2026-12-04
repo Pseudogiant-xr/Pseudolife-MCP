@@ -6,6 +6,393 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-04 — The Python package is deleted, so Rust is the only engine, and the installers, update and backup refuse with a fix that works
+
+### Fixed (2026-12-04 — update's Python-host hold and failed-backup messages say what happened and what to run) [#2064]
+- An unattended `pseudolife-mcp update` on a host still running the retired Python daemon now names one command, `pseudolife-mcp update --engine rust --tag <version>`, instead of also telling you to "run pseudolife-mcp update in a terminal". A host already notified about a release may see the reworded notice once more.
+- When the pre-update backup fails (#1789), the message now says which failure it was: `pg_dump` ran past its 3500-second limit (exit 124); it was killed (exit 137, either the limit or a lack of memory); a program it needs (`timeout`, `sh` or `pg_dump`) was not found (exit 127); Docker could not start it or a program could not be run (exit 126); `docker exec` did not return within the update's 3600 seconds; Docker could not be run on the host; the update was interrupted; or the dump failed with its own exit status. It also shows the last five lines of the dump's output, or points at `docker logs` for the PostgreSQL container when there is none. Passwords from the daemon's connection string or either container's environment are shown as `***`, as is anything shaped like a password or URL credentials. The role and database names stay readable. The update still refuses and deploys nothing. This `pg_dump` failure message no longer suggests `--no-backup`, which engine changes and legacy imports refuse; the messages for other backup failures, such as a failed checkout backup script or an incomplete dump, still do.
+
+### Fixed (2026-12-04 — two refusals name the right thing) [#2070]
+
+- `document_ingest`: when the daemon cannot search a folder on the way to
+  the file, the `document_unreadable` refusal now names that folder and says
+  to make it readable and searchable, instead of telling you to make the
+  file readable. With Docker, both this fix and the one for an unreadable
+  file are now made on the host (`/documents` is a read-only mount of
+  `~/.pseudolife-mcp/documents` by default), not on the container path. A
+  path refused for another reason, such as a name too long for the
+  filesystem, is no longer given a permission fix.
+- Installer: the refusal for a machine that still holds a lite bank no longer
+  tells you to run `pseudolife-mcp backup --data-dir`, which the native client
+  refuses for a lite bank. It now says to back the stopped bank up with the
+  pip release that still opens it (`pseudolife-mcp` 0.23.x in its own
+  virtualenv), as "Move a lite bank to Docker" in the configuration guide
+  shows (part of #2014).
+
+### Fixed (2026-12-04 — `migrate-flat` says when its backup starts, and `--docker` shows it live) [#2116]
+
+- `pseudolife-mcp migrate-flat --apply` now prints one line on stderr just
+  before it starts the backup: "backing up the bank (pg_dump) and its state
+  before migrating; on a large bank this can take a long time...". Before,
+  nothing was printed between the recovery warning and the final report, so
+  a large bank's dump looked like a hang. The line is printed only when the
+  run goes on to its backup, never when it refuses before that or the bank
+  needs no change; a backup that then cannot start (no `pg_dump`, for
+  example) still ends in its own refusal.
+- `pseudolife-mcp migrate-flat --docker` now shows what the migration and
+  docker print (that line, an image pull) as it arrives, instead of holding
+  it until the run ends. The migration's own refusal is still printed once,
+  with the Docker notes after it, and the recovery warning still appears only
+  once.
+
+### Fixed (2026-12-04 — a default install on a 4 GiB host is refused instead of crash-looping) [#1860]
+- The installers (`ops/install.sh`, `ops/install.ps1`) read Docker's memory
+  (`docker info`; under Docker Desktop its VM's memory) once the extractor
+  mode is chosen, before anything is pulled or started. On a host of 4 GiB
+  or less, an install that would take the default mode, `sidecar` (a bundled
+  local model beside the daemon), because no mode was given is refused with
+  what was read, what the sidecar needs, the modes that run no sidecar
+  (`claude-only`, `openai-only`, `endpoint`) and `--extractor sidecar`
+  (`-Extractor sidecar`) to install it anyway. Such an install used to exit
+  0 and then crash-loop: the kernel killed the daemon and the model server
+  in turn.
+- A sidecar mode the user gave by flag, chose in the menu or recorded in an
+  earlier run is not refused on such a host but warned about, so a host
+  with swap or a lighter sidecar model, and a repair rerun, still install.
+- Between 4 and 10 GiB a sidecar install goes on with a one-line note, and
+  so does a daemon-only install below 4 GiB, because those sizes are not
+  measured. A host whose memory Docker does not report is not checked.
+- The install guide states the measured memory points for every host.
+
+### Fixed (2026-12-04 — doctor no longer fails a Codex-only Windows client for missing Git Bash) [#1865]
+
+- On Windows, `pseudolife-mcp doctor` failed with `GitBashMissing` on a machine whose only client is Codex, although Codex runs the plugin's Windows hooks in PowerShell and never uses Git Bash. A missing Git Bash now fails the report only when the Pseudolife plugin is installed in Claude Code (or when Claude Code's plugin list cannot be read). The report says so in a new `git_bash_required` field, present only when Git Bash was not found, and the recovery (install Git for Windows, or uninstall the plugin from a Claude Code you do not use) is shown only where Git Bash is needed.
+
+### Fixed (2026-12-04 — the bash installer can clear a recorded --no-token) [#1983]
+- `ops/install.sh` (and `ops/install-native.sh`) take `--no-token=0`, the
+  bash spelling of PowerShell's `-NoToken:$false`: it clears a `--no-token`
+  an earlier run recorded in `ops/.env`, so the run mints a bearer token, and
+  it is recorded, so later reruns mint too. Until now a recorded `--no-token`
+  was replayed on every rerun and nothing on the command line cleared it, so
+  a host that once installed with it could never pass the Rust daemon's
+  bearer refusal, whose fix ("rerun without --no-token") the rerun ignored
+  (#1983, #1950).
+- The refusals and the board line that named that fix now name the clearing
+  flag in both installers (`--no-token=0`, `-NoToken:$false`). `--no-token`
+  together with `--no-token=0`, or `--no-token=<other value>`, is refused
+  before anything changes, and so is the clear on a client-only install
+  (`--no-token=0`, `-NoToken:$false`), whose daemon and its choices live on
+  another machine.
+
+### Fixed (2026-12-04 — the daily backup task no longer registers a PowerShell that can disappear) [#1659]
+- `ops/install-backup-task.ps1` and `ops/install-worktree-retention.ps1`
+  register the MSI install of PowerShell 7 (`%ProgramFiles%\PowerShell\7\pwsh.exe`)
+  when it exists, as `ops/install-cache-retention.ps1` has since #1650. Before,
+  they preferred the per-user Store alias, which leaves with the Store package:
+  a host that moved PowerShell to the MSI install kept a task that showed Ready
+  while every run failed with 0x80070002, so the daily backup made no backup.
+- Both installers now refuse, register nothing and name the fix when the
+  PowerShell they would register does not exist.
+- A host that already holds the broken task is repaired by running the
+  installer again: the backup installer always re-registers, and the
+  worktree-retention installer re-registers when the PowerShell path changed.
+
+### Fixed (2026-12-04 — two `backup` runs in the same second no longer replace each other's files) [#2073]
+- `pseudolife-mcp backup` of a database-URL or data-directory bank names its files by the second it started. A second run that started in the same second (or in the hour a clock change repeats) into the same `--out` used to replace the first run's finished dump and state archive one file at a time, on Windows as well as Linux and macOS, so a directory could end up holding one run's dump beside the other run's state archive. A backup now never replaces a file another backup published: the later run stops with `a backup stamped <time> already exists in <directory>`, exit code 2. When it had already published its dump and then finds the state archive's name taken, it removes that dump first; if the removal fails, the run fails and names the file to delete. Retry a second later or choose another `--out`. File names are unchanged, so existing backup directories rotate and restore as before.
+- On a filesystem without an exclusive rename (NFS, some FUSE mounts) the backup publishes by hard link, and on one without hard links either (FAT, some SMB mounts) it first claims the name with an exclusive create; both refuse a taken name just as surely. With that last fallback, a backup killed between claiming a name and filling it leaves an empty file under that name (a killed backup elsewhere leaves only a partial `.part` file).
+- Still as before: a run whose state archive fails for any other reason (a full disk, an unreadable entry) leaves the dump it already published.
+
+### Removed (2026-12-03 — the frozen Python package is deleted)
+- The `pseudolife_memory` Python package, frozen since 14 November 2026 and
+  last released as the 0.27.0 wheel, is gone from the repository, with its
+  packaging (`setup.py`, `server.json`, the `[project]` table of
+  `pyproject.toml`, which now holds only the test configuration). The native
+  client and the Rust daemon are the only engine. PyPI and the MCP Registry
+  keep 0.27.0 as their last listing; nothing uploads a newer wheel.
+- A source checkout no longer installs with `pip install -e .`: contributors
+  install the test tooling with
+  `python -m pip install -r rust/ci/requirements-tests.txt`.
+- The Console's fixture dev server (`python -m pseudolife_memory.web.devserver`)
+  went with the package: `npm run dev` proxies to a disposable local daemon on
+  port 8770 instead (`frontend/README.md`).
+- The extractor shim autostart scripts (`ops/install-shim-autostart.*`,
+  `ops/install-codex-shim-autostart.*`) no longer look for an interpreter
+  that imports the package (`ops/shim_python.py` is gone): the shims run
+  only standard-library code, so `--python` / `-PythonExe`, else the
+  `python3` / `python` (or `py -3`) on PATH, is used once it proves to be
+  Python 3.10 or newer. `--native` / `-NativeExe` registers without Python.
+- Removed with the package: `ops/update_clients.py` (use
+  `pseudolife-mcp update --clients-only`), `ops/setup-codex-hooks.py` (the
+  installers set up Codex hooks), `ops/install-autostart.ps1` (it autostarted
+  the Python daemon), `ops/provision_embedding_models.py` (it provisioned the
+  retired Python daemon image; the daemon image runs
+  `pseudolife-daemon provision models`), and the retired shadow mode's
+  comparer `rust/daemon/harness/shadow_compare.py`.
+- The `Python freeze` pull-request check is retired with the package it
+  guarded.
+
+### Changed (2026-12-03 — a batch rebuilt after a drop waits for its own CodeQL result)
+
+- **`python ops/integrate.py merge` no longer carries CodeQL's checks**
+  from a closed batch to the batch rebuilt from it with `build
+  --after-drop`. The analysis reads the whole tree, and the rebuilt head
+  lacks the dropped members' code, so the closed head's result says nothing
+  about it. The `Analyze (<language>)` jobs and the `CodeQL` result code
+  scanning posts must now pass on the new head. One not reported there yet is
+  waited for, and the refusal says so; an `Analyze` job still missing once
+  every run on the new head has finished refuses the fast path, since the
+  CodeQL workflow did not run there. Every other job that succeeded on the
+  closed head is still carried as before.
+
+### Removed (2026-12-02 — update's shadow mode is retired with the Python daemon)
+- `pseudolife-mcp update --shadow` is gone. Shadow mode ran a read-only Rust
+  daemon beside a Python daemon so the two could be compared, and no host runs
+  the Python daemon any more. Every form of the flag (the start
+  `--engine rust --shadow --checkout <repo>`, the removal
+  `--engine python --shadow --checkout <repo>`, a bare `--shadow`, and
+  `-Shadow` / `--shadow` through `ops/update.ps1` and `ops/update.sh`) is now
+  refused before anything runs, says nothing was changed and that nothing
+  replaces the mode, and names the plain `pseudolife-mcp update` (with
+  neither `--shadow` nor `--engine`) for updating the daemon itself.
+- A companion an earlier version left behind is not removed for you:
+  `docs/dev/run-rust-beside-python.md`, which the refusal names, lists how to
+  remove its container, switch off its read-only bank login and, unless the
+  Rust mirror rehearsal still needs it, remove its model cache volume.
+- The release Compose bundle still carries `docker-compose.rust-shadow.yml`,
+  because clients released before this change refuse a bundle without it.
+
+### Fixed (2026-12-02 — update and installer refusals no longer send you to the retired Python engine) [#2100]
+- Several `pseudolife-mcp update` and installer refusals told you to run
+  `pseudolife-mcp update --engine python --checkout <repo>`, which a current
+  checkout refuses because the Python daemon image is retired. Each now names
+  a route that runs today:
+  - A checkout whose engine selection disagrees with the host names
+    `--engine rust --checkout <that checkout>` (with `--allow-dirty` when the
+    run had it).
+  - A host whose Rust daemon a checkout deploy selected, given a release-mode
+    option (`--tag`, `--reinstall`, `--allow-downgrade`, `--env-file`), names
+    `pseudolife-mcp update --checkout <its checkout>` without them, or, for a
+    bearer handover, its checkout form
+    (`--daemon-only --allow-auth-change --env-file <its checkout>/ops/.env`).
+    The installer's refusal for such a host names the same update, quoted,
+    says to name the checkout that deployed it if that is another one, and
+    says the installer does not take it over.
+  - The bearer handover hint for a Python daemon without a bearer names
+    `--tag 0.25.1`, the last release that publishes the Python image, in
+    place of a newer release whose Python image does not exist. For a Python
+    daemon newer than that (one built from a checkout), it names the
+    checkout handover from a checkout at the daemon's own version tag. A
+    failed pull of a Python image newer than 0.25.1 says no release after
+    0.25.1 publishes one and names that tag.
+  - The installer's warning when it cannot record a Python engine choice no
+    longer suggests `--engine python`.
+- What `update` and the installers accept and refuse is unchanged.
+
+### Removed (2026-12-02 — the ChatGPT tunnel command is retired and now tells you how to remove an old setup)
+- `pseudolife-mcp tunnel` no longer sets up, runs, checks or updates a Secure
+  MCP Tunnel for a ChatGPT developer app. Every form, `--help` and the
+  vendor client's `tunnel shim` included, changes nothing, exits 2 and prints
+  this machine's manual cleanup: revoke the runtime key, the tunnel and the
+  ChatGPT app on their OpenAI and ChatGPT pages, remove the autostart with the
+  service manager's own commands, and delete `~/.pseudolife-mcp/tunnel`.
+  [Tunnels](docs/guide/tunnels.md) now holds only that cleanup.
+- An autostart an earlier release registered now fails each time it starts,
+  and systemd and launchd keep restarting it (systemd every 5 seconds) until
+  you remove it. A move to the native client still refuses while one is
+  registered and names how to remove it; on the native client, `update` warns
+  about it.
+- `doctor` and `update` no longer read saved tunnel profiles or refresh a
+  running tunnel. While `~/.pseudolife-mcp/tunnel` still holds anything, each
+  reports one `tunnels` / `tunnel` entry with state `retired` pointing at
+  `pseudolife-mcp tunnel` for the cleanup; it reads only the directory
+  listing and does not fail the update.
+- An updater that refreshes saved tunnels itself (the native client 0.22 to
+  0.24, or the Python client) runs this release's `tunnel update`, which now
+  refuses. While a tunnel process record is saved (native client) or a tunnel
+  runs (Python client), that one update therefore reports its tunnel step
+  failed and exits 5, after the new client is already installed; the next
+  update runs this release's steps and passes.
+- The installers' `--tunnel` / `-Tunnel` refusal now says the tunnel was
+  retired and nothing was changed, and the install summary no longer offers
+  ChatGPT access.
+
+### Fixed (2026-12-02 — the shim's token-file refusal names the fix for its reason)
+- When the daemon requires a bearer and the configured
+  `PSEUDOLIFE_MCP_TOKEN_FILE` cannot be used, the native shim no longer tells
+  you to rerun the installer so it rewrites the file: the installer's writer
+  replaces only a file that is already owner-only, and a client-only install
+  never writes it, so the rerun could not fix a file whose permissions or
+  owner were the problem. The refusal now names the fix for the reason it
+  gives, the same fixes as the configuration guide's "When the shim refuses
+  its token file":
+  - a missing file: restore it or point `PSEUDOLIFE_MCP_TOKEN_FILE` at the
+    file that holds the token; when it is the token file the installer wrote
+    for the client on the daemon's own host, rerunning the installer for
+    that client writes it again;
+  - a file other accounts can read or another account owns:
+    `chmod 600 '<file>'` on Linux and macOS; on Windows, in PowerShell and
+    not elevated, `icacls '<file>' /inheritance:r /grant:r
+    "${env:USERNAME}:F"` (the Command Prompt form is named too), then
+    `icacls '<file>' /remove <account>` for any other account it still
+    lists; a file another account owns, such as one an elevated prompt
+    wrote, is deleted and written again first;
+  - a file holding anything but the token (written as UTF-8 text), a link
+    or non-file, an unreadable file or folder: the one fix for each, and a
+    redirect in a folder above it names that folder and its fix.
+- Which token files the shim accepts is unchanged.
+
+### Changed (2026-12-02 — a Rust-only batch runs only its real-client tests locally)
+- `python ops/integrate.py suite` no longer runs the full Python suite for an integration batch whose diff CI calls Rust-only. It runs only the test files the real native client reaches (those that name `PSEUDOLIFE_NATIVE_TEST_BINARY` or load a module that does), with the client built from the batch head, because no hosted lane on the batch runs them. `open` takes that run's result only when it selected exactly those files (a full-suite result still counts), and records "Local full suite: not required, Rust-only batch" with the run in the batch body. Hosted CI already skips the Python suite lanes for such a batch and its master push, and the next nightly runs them. The decision is CI's own: `ci.yml`'s `scope` step, read from master and run under bash on the batch's diff. Anything it cannot decide (no workflow or step, no bash, an unexpected call, tests it cannot read) runs the full suite as before. The Rust compile check, the harness and the hosted batch run are unchanged.
+
+### Fixed (2026-12-02 — a multi-band bank on a Docker install can be flattened) [#2099]
+- A bank still on a multi-band preset could not be flattened on a Docker
+  install: the daemon refuses to start on it and names `pseudolife-mcp
+  migrate-flat`, which needs `pseudolife-daemon` and `pg_dump` on the host,
+  and a Docker install has neither there. `pseudolife-mcp migrate-flat
+  --docker --apply --external-recovery-verified` now runs the same migration
+  from the Docker host, once, in a throwaway container from the daemon image
+  matching the client, with the stopped daemon container's volumes, network
+  and database URL, as the daemon's own account. It refuses while that
+  container is running or restarting (naming `docker stop`) or an earlier
+  run's migration container still exists, tells a missing container from a
+  Docker it cannot reach, keeps the database URL off every command line, and
+  prints the `docker cp` that copies the backup pair out of the state volume
+  and the `docker start` that brings the daemon back; a run that stops after
+  the backup names that copy and the `--docker` command to run again.
+  `--container NAME` and `--image IMAGE` choose another container or image.
+- `migrate-flat` (either route) now refuses before the backup when it could
+  not replace `config.yaml` afterwards, such as a state directory an older
+  root-run daemon left root-owned, instead of migrating the bank and then
+  stopping with the config unchanged. Only a run that would change the bank
+  checks, so an already-flat bank is still reported unchanged and an
+  interrupted migration still says its bank is migrated. The refusal names
+  the real cause (an account without write permission, or the file
+  system's own error), and on Docker a permission refusal names the repair
+  (starting the daemon container once hands that state back, or the
+  `chown` for a data directory outside the image's state directories).
+- The daemon's multi-band refusal (and `check-config`'s, which `update`
+  relays) now names that route on a Docker install, after
+  `pseudolife-mcp update --clients-only` for a client that predates it; the
+  native route stays as it was.
+- The Rust daemon image now carries `pg_dump` at the bank server's
+  PostgreSQL major (18), from the PostgreSQL project's apt repository, which
+  apt trusts only for the signing key with the pinned fingerprint; only the
+  binary and that repository's `libpq5` are added (about 1.4 MB).
+
+### Fixed (2026-12-02 — `pseudolife-mcp doctor` names the fix for a refused token file)
+- When `pseudolife-mcp doctor` cannot use the token file that the shell or a
+  client registration names in `PSEUDOLIFE_MCP_TOKEN_FILE`, its recovery now
+  gives the fix for the reason the credential check gave, the same fixes as
+  the shim's startup refusal: restore a missing file, `chmod 600 '<file>'` on
+  Linux and macOS or the PowerShell `icacls` commands on Windows for a file
+  others can read, write only the token for a malformed one, or point the
+  setting at another owner-only file. It no longer gives an installer rerun
+  as the general fix, since the installer rewrites only a file that is
+  already owner-only. A path that holds the configured inline token is never
+  printed. What doctor checks is unchanged.
+
+### Changed (2026-12-02 — CodeQL scans batches, master and weekly instead of every pull request push)
+
+- **CodeQL code scanning moves from GitHub's default setup to a workflow**
+  (`.github/workflows/codeql.yml`). It runs the same four analyses
+  (actions, JavaScript/TypeScript, Rust, Python), each with default setup's
+  build mode and category, so existing alerts carry over. It now runs on
+  integration batches, the master push that merges one, weekly on master
+  and by hand. Ordinary pull requests are no longer analysed on every push;
+  their changes are analysed in the batch that lands them, which saves four
+  hosted jobs per push. The Python analysis leaves out the frozen
+  `pseudolife_memory/` package. Default setup has to be switched off in the
+  repository settings for the workflow's uploads to be accepted.
+
+### Removed (2026-12-01 — the installers and checkout updates no longer install or run the Python client)
+- `PSEUDOLIFE_SHIM_ENGINE=python` is refused by `ops/install.sh` and `ops/install.ps1` before anything changes (exit 2): unset it, or set it to `native`. A Python client choice an earlier install recorded in `~/.pseudolife-mcp/client-engine` is refused too (exit 1), naming `PSEUDOLIFE_SHIM_ENGINE=native`, which moves the machine to the native client and removes the record.
+- `pseudolife-mcp update --python-runtime` is refused (exit 2) before anything runs: the Python updater gets no more releases.
+- `ops/update.sh` and `ops/update.ps1` always run the installed native client's `pseudolife-mcp update --checkout`; without a native client that runs checkout deploys they refuse (exit 1), naming the installer, before anything changes. `ops/update.py` is gone, and `--native` / `-Native` change nothing now.
+- The installers no longer start or move the retired Python daemon. A host whose Python daemon runs is refused before anything changes, naming `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` to move it to the Rust daemon first, after `pseudolife-mcp update --clients-only` for a native client older than 0.26.0 (one that answers `/health` without reporting itself healthy is told to restore its health first, since update moves only a healthy daemon); a host whose Python daemon is stopped, and a bank volume no daemon runs, are refused too, naming how to start it, the same update to move it (with the same `--clients-only` step first for a native client older than 0.26.0) and the rerun. A bank volume the installer itself created, while ops/.env records no finished install, is its own unfinished install, which a rerun finishes.
+- The Python-client installer helpers nothing runs any more are deleted: `ops/shim_runtime.py`, `installer_engine.py`, `installer_state.py`, `client_credentials.py`, `plugin_marketplace.py`, `setup-codex-coordination.py`, `register_claude_desktop.py` and the Python preflight (`preflight.sh`, `preflight.ps1`, `preflight.py`); `ops/preflight-native.sh` / `.ps1` is the preflight, and the native client's `pseudolife-mcp installer` steps do the rest.
+
+### Removed (2026-12-01 — the surviving tests no longer need the frozen Python package)
+- 69 test files are deleted: those whose subject was the frozen `pseudolife_memory` package (its service, storage, board store, Python CLI commands, updater, shim and console app) or one of the removed scripts below. Their few cases with a surviving subject moved to the files that test it. The helpers only they used (`tests/coordination_helpers.py`, `tests/dream_helpers.py`, `tests/fake_board.py`) and the `ci.yml` lane entries that named them went too.
+- The surviving test files that only borrowed the package now read what the native code ships instead: the daemon's prompts, served instructions, board texts, tool catalogue and tiers through `tests/rust_consts.py`, the plugin hooks through package-free runners in `tests/hook_helpers.py`, and owner-only fixture files through `rust/harness_support/private_fixture.py`. Twelve of them read `rust/` sources and now run in the guards job's step for Rust-only changes.
+- The offline maintenance scripts that ran only on a Python bank are removed: `ops/backfill_edge_confidence.py`, `ops/dedup_cortex.py`, `ops/migrate_drop_age.py`, `ops/migrate_embeddings.py`, `ops/restore_from_pt.py` and `ops/coordination_probe.py`. Each is kept at the `v0.23.1` tag; a bank below schema v25 is re-embedded with that release, as `docs/runbooks/embedding-v25-migration.md` now says.
+
+### Fixed (2026-12-01 — daemon errors no longer send you to the retired Python engine)
+- The daemon's refusals for an explicit bf16 embedding precision, a non-default
+  reranker, a multi-band preset, CMS counters still in `weights.pt` and the
+  unsupported PostgreSQL TLS and libpq settings no longer suggest keeping or
+  using the Python engine, which is retired. Each names the fix that exists
+  today: the setting to change or remove, `pseudolife-mcp migrate-flat` and
+  what it needs for a multi-band bank, `pseudolife-mcp update --reinstall` on a
+  release install for the counters import, or the certificate, key or
+  revocation list to change. An unsupported libpq setting now names where it
+  was set: the keyword in `PSEUDOLIFE_MCP_DATABASE_URL`, or the `PG*`
+  variable to unset, with a reminder to keep encryption through `sslmode`.
+  What the daemon accepts and refuses is unchanged.
+
+### Removed (2026-11-30 — releases publish no wheel and no MCP Registry entry)
+- 0.27.0 was the last wheel. The release workflow no longer builds or uploads a wheel to PyPI or publishes to the MCP Registry; both listings stay at 0.27.0. Every release still attaches the five native archives, the Compose bundle and `SHA256SUMS`, and publishes the PostgreSQL and Rust daemon images and `RELEASE-READY.json`.
+- A new `approve` job on the protected `release` environment is the maintainer's one approval. It waits until the native archives are attached, and both images and the readiness marker wait for it, so nothing after the archives publishes unapproved. The job fails unless the run's review history holds an approval of the `release` environment, because GitHub creates a missing environment unprotected and would admit the job unapproved.
+- The release guards no longer compare the tag with `pyproject.toml` or `server.json`, which no release job reads any more; the shim crate's version and every native version field are still checked.
+
+### Performance (2026-11-30 — a stress loop builds only what it opens, and replays goldens)
+- A manual `rust.yml` stress dispatch (`mode=stress`) no longer builds the release candidate and harness candidate on both systems for every selection. Its plan names the builds the selection opens, and new `Stress / candidate` and `Stress / candidate harness` jobs build only those, on the loop's own OS. A `cargo:` selection builds none, since its nextest archive holds its tests (one with a database profile builds the stdio candidate, with which `lease_ci.py` prepares PostgreSQL, as every other kind does too); before this, every loop paid about 27 runner-minutes for the four builds (27.37 and 26.68 measured). An iteration whose binaries are missing fails with the build to check instead of running.
+- Two selection kinds replace the retired live `row:` and `scenario:` ones, so a Windows CLI row or `run.py` scenario can still get its 20 hosted runs: `golden-row:<row>[/<case>]` replays a row's committed golden as its parity shard does (`python rust/cli_harness --row <row> --golden`), and `golden-scenario:<scenario>` replays a daemon scenario's (`run.py golden --only <scenario>`) on the binary, slice and flags its parity step uses. Neither starts a Python oracle. The plan refuses a row or scenario no parity shard replays, a case the row's golden lacks, or one with no golden for the loop's OS, and lists the valid ones; an iteration passes only when the replay's summary shows every selected item replayed at least one case and none differed. A replay selection holds at most six items, and a case id holding a space (`container-<no value>`) is typed as it is. A `row:` or `scenario:` selection is now refused with its `golden-` replacement, or told at once that the item has no golden replay.
+
+### Performance (2026-11-30 — the Windows cli parity shard stops setting a batch's pace)
+- `rust/cli_harness/test_update_transactions.py` is split by test function into two files of about equal hosted Windows time: the `cli` parity shard runs the first half in its CLI differential harness step, and the `cli-store` shard runs `test_update_transactions_part2.py` in a new step with the same release candidate, serial run and runners. The shared fixture moved unchanged to `rust/cli_harness/update_transactions_support.py`. On batch runs 46272789572 and 46313166477 the whole file took 13.4 and 17.6 minutes of the Windows `cli` shard (22.9 and 28.2 minutes in all); the second half was 6.8 and 8.8 of them, which now run in `cli-store` (5.8 and 5.1 minutes) instead. Both files together collect the same 324 test cases as before on Windows and Linux.
+
+### Performance (2026-11-30 — the Rust CI job stops re-running tests a feature switch does not change)
+- "Nextest without default features" runs only the tests `codex-delivery` changes: the shim's `board::` unit tests and every `tests/board_*.rs` binary, the `board_without_delivery` contract among them (`--lib --test 'board_*' --test board_without_delivery -E 'test(/^board::/) | binary(/^board_/)' --no-tests fail`; the contract is named on its own too, so a missing one fails the step). Every `codex-delivery` cfg in the shim's sources sits in `src/board.rs` and `src/board/adapter.rs`, and `rust/ci/test_workflow.py` fails when a source site appears outside them or a test file gated on the feature is not a `board_*` binary. The whole-shim pass took 9.52 minutes on hosted Windows and 7.07 on hosted Linux in #2076's run 46256278905; the feature-off check and Clippy still cover every target. The other shim tests no longer run with the feature off on any event.
+- "Daemon override build configurations" is gone (6.45 of Linux's 41.85 minutes in that run). The test-only loopback bind override's absence from production builds is now asserted at the bind decision, with the switch set: `rust/daemon/tests/security_startup.rs` (a trusted `0.0.0.0` bind must reach the listener step as `bind 0.0.0.0:70000`, not `127.0.0.1`) under Nextest on both systems, and `test_release_artifacts_have_no_loopback_bind_override` for both release binaries in the full-CI `cli-store` shard, where `PL_SECURITY_RELEASE_REQUIRED=1` turns a missing binary into a failure instead of a skip. The release half no longer runs on ordinary pull requests.
+
+### Removed (2026-11-30 — the Python daemon image's build files and lock check)
+- The checkout no longer builds the Python daemon image. `ops/Dockerfile.daemon`, its pinned `ops/requirements.lock.txt`, `ops/check_lock_resolves.py` and CI's `lock-resolve` job are deleted, and so is `.github/dependabot.yml`, whose only entry watched that lock (Dependabot security updates for the remaining manifests are unchanged). Releases have published only the Rust daemon image since the release workflow dropped the Python one. The legacy bank import in `pseudolife-mcp update` is unaffected: it pulls the archived Python 0.23.1 image by its pinned digest and never built this Dockerfile.
+- `ops/docker-compose.yml` keeps the daemon's image reference but drops its build block. The build-stamp arguments (`GIT_SHA`, `GIT_DIRTY`, `BUILD_TIME`, `BUILD_SOURCE`) move to `ops/docker-compose.rust-daemon.yml`, so a checkout-built Rust daemon still reports its commit in `/health`.
+- `pseudolife-mcp update --checkout` refuses, before any backup, rollback tag or build, a checkout deploy on a host still running the Python daemon and `--engine python --checkout`, when the checkout cannot build the Python daemon (no daemon build in its Compose configuration, a build whose Dockerfile is gone, or, for `--engine python`, no `ops/Dockerfile.daemon`). Without the refusal the deploy built nothing and reported the running image as deployed. The refusal names the Rust daemon instead, `pseudolife-mcp update --engine rust --checkout <repo>`; a bank below schema v57 or with pending legacy imports first takes release-mode `pseudolife-mcp update`, which imports it through the archived 0.23.1 image, and the stopped-handover refusal for such a bank now says to import it on the deployment it came from, then restore that backup, instead of pointing at `--engine python`. `--engine python` without `--checkout` no longer claims a checkout deploy still takes it. An older checkout that still has the Python build deploys as before.
+- `docs/runbooks/incremental-builds.md`, which covered the Python image's build cache, is deleted.
+
+### Performance (2026-11-30 — ordinary pull requests replay the CLI goldens on Linux only)
+- An ordinary pull request's Rust job no longer replays the committed CLI goldens on Windows. The precheck selector now runs only in the Ubuntu job, so the Windows job skips the selector, its Python runtime, the candidate build and the replay. On #2076's run 46256278905 those steps took 17.4 of the Windows job's 46.7 minutes. Every Windows-only catch of that replay had been a stale Windows recording fixed by a re-record (#1644's `tunnel` junction cases, #1957's three `connect` cases). The batch's parity matrix still replays every row its diff reaches on both systems, and the master push that merges it replays the rest, so such a difference now first shows at the batch. `ops/integrate.py` still finds the "Replay touched PR goldens" step in both jobs and accepts its skip on Windows.
+
+### Performance (2026-11-30 — a batch's master push stops rebuilding what the batch already passed on the same tree)
+- On a push to master that merges an integration batch, `rust.yml` no longer builds the candidate, harness candidate and fixtures artifacts when the batch's own run passed every parity pair and all six of those builds on the same tree: no parity shard runs on such a push, so nothing reads them. The six builds took 33.2 runner-minutes on push run 46223145954. The `Parity` gate accepts the skipped candidate only in that case.
+- On the same kind of push, `ci.yml`'s `guards` job skips its steps when the batch passed `guards` on the same tree with its tree-wide and Rust-reader steps run (a Rust-only batch; 15.5 runner-minutes in job 140900654027). A docs-only batch, whose `guards` ran only the documentation step, does not count. The job still runs and succeeds, so the nightly still sees that the push skipped the Python lanes and runs them.
+- Every other push runs everything as before: a direct push, a merge that is not an `integrate/*` batch, a different tree, a batch job that failed or did not run, an unfinished batch run, or an API error. The Rust jobs still run on every master push. Master's candidate build caches are now refreshed by the nightly, which always runs the builds.
+
+### Changed (2026-11-30 — the installers refuse instead of falling back to the Python client) [#1994]
+- A checkout whose release predates its installer (a clone of master ahead of the newest release, or a version cut whose release is not published yet) is refused before anything changes, with the command that checks out the newest release tag, instead of installing the Python client. This holds whether or not `PSEUDOLIFE_SHIM_ENGINE` was set.
+- A machine where the Python client registered a tunnel to start by itself is refused before anything changes, naming the command that removes the autostart; the installer no longer keeps or installs the Python client for it. `pseudolife-mcp update`'s refusal for the same machine no longer offers staying on the Python client: it names the removal and the move.
+- An arm64 Linux host is refused before anything changes when it would run the daemon, because the daemon and PostgreSQL images are published for Linux x86_64 (amd64) only (#1872); a client-only install there (`--client-only` / `-ClientOnly` against a daemon on an x86_64 host) goes on as before. A release-mode `pseudolife-mcp update` of the daemon on such a host is refused the same way, before anything is pulled; `--clients-only` still updates its client.
+- Every other machine the native client cannot serve is refused the same way, keeping its cause and fix: no native client for the platform or for the checkout's release, a client that does not run on the host (an old glibc or macOS, something blocking it), or a missing Visual C++ runtime on Windows. None of these installs the Python client any more, and no refusal suggests it.
+- Should `runtime install` itself refuse for that tunnel later in the run (its early check timed out, or the release has none), the install stops instead of carrying on with the Python client: before any change it says nothing changed, after one it says it stopped part way and that the native client was not installed.
+
+### Performance (2026-11-30 — ordinary pull requests stop building the disposable daemon image)
+- The `Rust daemon / disposable image` job on an ordinary pull request (any head branch but `integrate/*`) now runs only the steps that build no image, the image-input selection and `rust/daemon/test_container.py`, which run nowhere else. The image build, the offline CLI check, the model provisioning and inference proof, the cold-restart model proof and its artifact run on integration batches, master pushes, the nightly and manual CI, as before. Over the 600 `rust.yml` runs of 19-30 November 2026 no image job failed; the 242 ordinary-PR builds took a median 9.3 runner-minutes against 0.52 for a job whose build was skipped. An image break in an ordinary pull request now first shows in its batch. A failed `scope` job still builds the image.
+
+### Changed (2026-11-30 — a batch opens on its suite and harness results alone)
+- `python ops/integrate.py open` now needs only the local full suite and the Rust harness results. The `shim-tests` gate, its `--shim-tests` option and its far half (`ops/shim-tests-remote.sh`) are gone: that Nextest run on a Linux dev box never caught a failure in the runs measured, while hosted CI runs the shim's tests on Linux and Windows in every batch that changes `rust/`. A missing suite result now names `python ops/integrate.py suite`, the command that makes it.
+
+### Performance (2026-11-29 — the Rust CI job stops repeating two Windows builds)
+- The Rust job's no-default-features check, Clippy and Nextest now select only `pseudolife-stdio`, the one workspace member that declares a default feature (`codex-delivery`). The daemon declares none, and switching `codex-delivery` off changes the features of no package but the shim and the five crates only it pulls in, so the whole-workspace pass rebuilt the daemon as the default pass had and re-ran every daemon test on it; that pass took 13.9 of the 58.7 minutes of hosted Windows on batch run 46218574602. `rust/ci/test_workflow.py` derives the package list from the workspace manifests, implicit path-dependency members included, so a member that gains a default feature fails it until the pass selects that member too.
+- "Daemon override build configurations" runs on Linux only and no longer builds a debug `--features mutants` daemon. The loopback bind override is compiled in only under `cfg!(all(feature = "mutants", debug_assertions))`, which has no OS branch, so the debug and `--release --features mutants` assertions on Linux cover it. Windows still type-checks `--features harness,mutants` in "Check write-path harness targets" and builds the daemon in release in a full run's candidate jobs, so a release-only Windows compile error in an ordinary pull request now first shows in its batch. The step took 17.4 minutes on hosted Windows in that run, and nothing had used the mutants dev build since 16 November 2026.
+
+### Removed (2026-11-29 — the stress loop's live-oracle selections)
+- A manual stress dispatch refuses `row:` and `scenario:` selections, which ran live comparisons against the frozen oracle, and names the pytest and `cargo:` forms to use instead; the `frozen_head` dispatch input, the oracle binding step and the last files of `evals/rust_port/` (its binder) are gone.
+
+### Removed (2026-11-29 — CI stops running the frozen Python package's own tests)
+- The 247 test files that exercised only the frozen `pseudolife_memory` package are deleted, with every switch that selected them: pytest's `--include-frozen` option, the weekly frozen-inclusive nightly, the frozen-inclusive `test` run on a release cut's own pull request (`ops/ci_release_cut.py`) and the package-diff trigger in `ci.yml`'s scope. Every run now collects every `tests/test_*.py` file it names, and `tests/suite_classes.txt` lists each one as `live`.
+- The `test` job's pytest bound is 50 minutes for every run and the job's timeout returns to 65 minutes (it was 87 for the frozen-inclusive selection).
+- Board and channel helpers that live tests imported from deleted files moved unchanged to `tests/coordination_helpers.py`.
+
+### Removed (2026-11-29 — the Python oracle tooling and the harnesses' live Python arm)
+- The CLI golden harness (`rust/cli_harness`) no longer runs or imports the frozen Python package: its live mode (oracle beside candidate), its oracle recorder (`--record`) with the commit-binding checks, and the real Python daemons on disposable banks are gone. `--golden` and `--record-candidate` are what remain, and every parity shard replays without the package. The tunnel row seeds through a kept copy of the frozen profile writer, so its goldens are unchanged.
+- The daemon harness's oracle recorders (the package-importing `gen_*_goldens.py` and vector generators, `record_routes.py`, `record_maintenance.py`, `mcp_binding_table.py`) and the shim's `setup_codex_parity.py` are deleted; the goldens they wrote stay as Rust regression snapshots.
+- `evals/rust_baseline/` and `evals/rust_port/` are deleted (the stress loop's oracle binder with the stress selections, below). The sent startup test's process fixture moves to `rust/daemon/harness/sent_process.py` and the sent serialization corpus to `rust/shim/tests/fixtures/`. The ordinary-PR precheck keeps golden replay only.
+
+### Removed (2026-11-29 — the in-process evals that only measured the frozen Python engine)
+- The eval scripts under `evals/` that imported the frozen `pseudolife_memory` package to benchmark the Python engine in process are deleted, with the tests that existed only for them. The retained evals are the regression gate, the extractor ladder and LongMemEval on the Rust drivers, and the tau-bench plugin. The memory-policy bench and the two prompt generators stay until their remaining consumers move.
+- Their write-ups in `evals/README.md` stay as historical evidence, marked **Historical**. Committed artifacts are unchanged, and every published claim is still checked against them.
+
 ## [0.27.0] - 2026-11-30 — Hardening across the daemon, the native client and the installers, and writes no longer hold up searches while they embed
 
 ### Changed (2026-11-28 — one red Rust CI run reports every lint and test failure)
