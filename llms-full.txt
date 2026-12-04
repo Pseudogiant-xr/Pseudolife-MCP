@@ -5844,10 +5844,11 @@ client-only install refuses `--no-token`, `--no-token=0` and
 `--transport http` too, because the token is the remote daemon's
 ([Installer refusals](install-and-move.md#installer-refusals)).
 An earlier run that recorded `--no-token` in `ops/.env` replays it on every
-rerun until a run passes `--no-token=0` (`-NoToken:$false`), which clears it,
-so that run mints a token unless `--transport http` is given or recorded
-too; `--transport shim` (`-Transport shim`) clears a recorded
-`--transport http` the same way. The native client, the only client the
+rerun until a run passes `--no-token=0` (`-NoToken:$false`), which clears it
+and mints a token; `--transport shim` (`-Transport shim`) clears a recorded
+`--transport http` the same way. A run that clears one but not a recorded
+other is still refused, and a refused run clears nothing, so pass both when
+in doubt. The native client, the only client the
 installers install, needs no Python to mint one. No installer option removes
 a token that is already configured.
 
