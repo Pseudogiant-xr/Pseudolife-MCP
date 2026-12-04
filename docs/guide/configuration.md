@@ -457,10 +457,18 @@ comes from the `X-PL-Board` header on `GET /api/hook/coordination-start`
 (`disabled`, `authentication_required`, `unauthorized`,
 `principal_not_allowed` or `coordination_requires_postgres`).
 
-To keep an open-loopback install with the board dormant, pass `--no-token`
-(`-NoToken`). `--transport http` mints no token either. The native client,
-the only client the installers install, needs no Python to mint one. None of
-these removes a token that is already configured.
+An install can no longer keep the board off by minting no token. The Rust
+daemon, the only daemon an install runs, needs its bearer token, so both
+installers refuse `--no-token` (`-NoToken`), and `--transport http`
+(`-Transport http`) when `ops/.env` holds no token yet, naming the fix and
+changing nothing; a client-only install refuses `--no-token` too, because
+the token is the remote daemon's ([Installer refusals](install-and-move.md#installer-refusals)).
+An earlier run that recorded `--no-token` in `ops/.env` replays it on every
+rerun until a run passes `--no-token=0` (`-NoToken:$false`), which clears it
+so that run mints a token; `--transport shim` (`-Transport shim`) clears a
+recorded `--transport http` the same way. The native client, the only client
+the installers install, needs no Python to mint one. No installer option
+removes a token that is already configured.
 
 ### Coordination diagnostic quickstart
 
@@ -3807,7 +3815,8 @@ runtime. A later update by 0.17.0 or newer installs a correctly labelled
 runtime and removes the mislabelled one once nothing runs from it.
 
 The installer wires this by default (`ops/install.sh` / `ops/install.ps1`;
-pass `--transport http` / `-Transport http` to opt out) because it's the
+pass `--transport http` / `-Transport http` to opt out, which a new install
+refuses until `ops/.env` holds a token, see [Turning the board on](#turning-the-board-on)) because it's the
 mechanism that gives **concurrent** Claude Code sessions distinct identity —
 an `X-PL-Session` header, the strongest of the five
 [session-identity](#session-identity) tiers. Under Claude Code (writer id
@@ -4235,9 +4244,15 @@ nothing when it is there.
 - On Linux the folder is world-readable (`0755`) so the container's daemon
   account can read it, inside the owner-only `~/.pseudolife-mcp`, which
   keeps other users of the machine out; files you copy in need to be
-  readable by others too (the default `umask` makes them so), and a file
-  the daemon cannot read is refused as `document_unreadable` with the
-  `chmod` that fixes it.
+  readable by others too (the default `umask` makes them so). A file the
+  daemon cannot read, or a folder on the way to it that it cannot search,
+  is refused as `document_unreadable`, naming that file or folder and the
+  `chmod` that fixes it (`a+r` on the file and `a+rx` on the folders above
+  it, or `a+rx` on the folder). Run the `chmod` on the host, where
+  `/documents` is `~/.pseudolife-mcp/documents` unless you mounted another
+  folder, not inside the container. A path the daemon cannot reach for
+  another reason, such as a name too long for the filesystem, is refused
+  with the same code and the operating system's error.
 - A daemon that already mounts something else at `/documents` stops
   `pseudolife-mcp update` before anything changes: move that mount to
   another container path and add the path to `memory.reference.ingest_roots`.
@@ -4593,6 +4608,18 @@ first, and it runs as you, so `PSEUDOLIFE_BACKUP_MIRROR` applies. Each run
 is appended to `data\backups\backup-task.log`, headed by the HEAD commit of
 the checkout whose `backup.ps1` it ran.
 
+The task runs PowerShell 7 (`pwsh.exe`), registered by its absolute path,
+because Task Scheduler does not find a Store install of it by name: the MSI
+install's `%ProgramFiles%\PowerShell\7\pwsh.exe` when it exists, otherwise
+the Store install's per-user alias or the `pwsh` running the installer. If
+the `pwsh` it would register does not exist, the installer refuses and
+registers nothing; install PowerShell 7 (https://aka.ms/powershell), or run
+the installer from the `pwsh` the task should use. A task whose runs fail
+with `0x80070002` (the file was not found), for example after PowerShell 7
+moved from the Store install to the MSI one, makes no backup although it
+shows Ready. Repair it by running `ops\install-backup-task.ps1` again, with
+the same `-At` and `-ScriptCheckout` as before: it replaces the task.
+
 If the main checkout cannot follow master (for example, it holds
 uncommitted work), run the backup from a dedicated worktree of master
 instead. Create it with `git worktree add --detach <dir> origin/master`
@@ -4653,10 +4680,14 @@ Use the exact data directory named by preflight; do not substitute another bank.
    directory. Clear an inherited `PSEUDOLIFE_MCP_DATABASE_URL` for this command
    so it cannot select a different server. The backup can temporarily start an
    existing embedded cluster; it never initializes a new one. Keep the exact
-   database dump and state archive paths printed by the command.
+   database dump and state archive paths printed by the command. Run the
+   0.23.x release's own `pseudolife-mcp` by its path, as below: a bare
+   `pseudolife-mcp` may be the native client, which refuses a lite bank. If
+   the machine's own pip install is 0.23.x, its `pseudolife-mcp` path works
+   in place of the virtualenv's.
 
    ```bash
-   env -u PSEUDOLIFE_MCP_DATABASE_URL pseudolife-mcp backup \
+   env -u PSEUDOLIFE_MCP_DATABASE_URL "<venv>/bin/pseudolife-mcp" backup \
      --data-dir "<lite-data-dir>" --out "<new-backup-dir>"
    ```
 
@@ -4664,7 +4695,7 @@ Use the exact data directory named by preflight; do not substitute another bank.
    $migrationOldDsn = $env:PSEUDOLIFE_MCP_DATABASE_URL
    try {
        Remove-Item Env:PSEUDOLIFE_MCP_DATABASE_URL -ErrorAction SilentlyContinue
-       pseudolife-mcp backup --data-dir '<lite-data-dir>' --out '<new-backup-dir>'
+       & '<venv>\Scripts\pseudolife-mcp.exe' backup --data-dir '<lite-data-dir>' --out '<new-backup-dir>'
        if ($LASTEXITCODE -ne 0) { throw 'Lite backup failed; do not continue.' }
    } finally {
        $env:PSEUDOLIFE_MCP_DATABASE_URL = $migrationOldDsn
@@ -4872,7 +4903,11 @@ kept), plus a tar of the daemon's `/data`, both under
 them with `pseudolife-mcp restore --backup-file <dump> --state-archive <state.tgz>`
 or the checkout's `ops/restore.*`; the built-in backup keeps no manifest, row-count
 gate or mirror, and rotates only its own files older than seven days,
-always keeping the newest three of each kind). When the compose files are
+always keeping the newest three of each kind). The built-in dump runs for
+at most 3500 seconds inside the Postgres container, and the `docker exec`
+that runs it for at most 3600 seconds on the host; a dump that runs past its
+limit stops the update with a message naming that limit, and nothing is
+deployed. The checkout's `ops/backup.*` gets 3600 seconds. When the compose files are
 gone AND no env file was found beside them, the update stops unless
 `--env-file` names one: the bundled compose files without the env would
 reset the Postgres password, the volume names and the bearer.

@@ -165,7 +165,10 @@ missing prerequisite, Docker's compose v2 and buildx plugins included),
 then asks which **dream extractor** should consolidate memories —
 
 - **sidecar** — the bundled local CPU model; no Claude plan needed, works
-  for everyone, and keeps every memory on the box (~11.8 GB image);
+  for everyone whose Docker has more than 4 GiB of memory (with less, an
+  install that names no mode is refused rather than given the sidecar; see
+  [memory](docs/guide/install-and-move.md#daemon-engine)), and keeps every
+  memory on the box (~11.8 GB image);
 - **claude-only** — the lightest install: a Claude model via a CLI shim
   (`claude-opus-5-5` by default since 2026-09-29, when it cleared the
   extraction-ladder gate against `claude-opus-5`; needs a logged-in
@@ -220,8 +223,9 @@ and configured wake are separate. Default doctor is read-only; health and a
 configured wake path do not prove delivery. The [coordination diagnostic
 quickstart](docs/guide/configuration.md#coordination-diagnostic-quickstart)
 covers saved-instance checks and an explicitly disposable mail proof.
-`--no-token` / `-NoToken` keeps an open-loopback install with the board
-dormant ([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
+`--no-token` / `-NoToken` is refused: the Rust daemon needs its bearer
+token, and `--no-token=0` / `-NoToken:$false` clears one an earlier run
+recorded ([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
 Linux (Docker Engine): your user must be in the `docker` group —
 `sudo usermod -aG docker $USER`, then log out/in (the preflight checks this).
 Membership of the `docker` group is equivalent to root on that machine:
@@ -546,7 +550,8 @@ The Python daemon is retired: the installer never installs it, refuses
 on it, naming `pseudolife-mcp update`, which moves it to Rust
 ([Daemon engine](docs/guide/install-and-move.md)). The daemon runs
 identically on Windows / macOS / Linux. Requires only Docker (with the compose v2 and
-buildx plugins, which Docker Desktop bundles); besides the Rust daemon and
+buildx plugins, which Docker Desktop bundles), with more than 4 GiB of memory for
+the default sidecar extractor ([memory](docs/guide/install-and-move.md#daemon-engine)); besides the Rust daemon and
 its models: ~0.6 GB Postgres + ~11.8 GB extractor sidecar, built once
 (measured 2026-08-20 with the v3 multi-task bake; skip the sidecar entirely
 with the installer's `claude-only` mode).
