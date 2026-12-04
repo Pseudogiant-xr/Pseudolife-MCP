@@ -131,6 +131,123 @@ def test_migrate_flat_backup_paths_accept_short_aliases(tmp_path, monkeypatch, s
         field: "{HOME}/bank/backups/fixture/" + field for field in ("dump", "state")}
 
 
+# The committed migrate_flat Linux golden replays on hosted CI (#2115), whose
+# PostgreSQL and account are not the recording host's: the row's own rule
+# tokenizes the dump header's two version strings and a single archive owner.
+FLAT_GOLDEN = Path(__file__).resolve().parent / "goldens" / "migrate_flat.linux.json"
+FLAT_CASE = "custom-capacity"
+FLAT_RULES = ("flat-migration-files",)
+
+
+@pytest.fixture
+def flat_case(monkeypatch) -> dict:
+    """The committed case, its backup names read in the recording host's
+    time zone (UTC, ``utc_offset`` 0) whatever this host's is."""
+    import json
+    from cli_harness.rows import backup, migrate_flat  # noqa: F401 - registers their rules
+    case = json.loads(FLAT_GOLDEN.read_text(encoding="utf-8"))["cases"][FLAT_CASE]
+    assert case["utc_offset"] == 0
+
+    def in_window(stamp: bytes, window: list[float]) -> bool:
+        return any(time.strftime("%Y%m%d-%H%M%S", time.gmtime(t)) == stamp.decode()
+                   for t in range(int(window[0]) - 1, int(window[1]) + 2))
+    monkeypatch.setattr(backup, "_in_window", in_window)
+    return case
+
+
+def _rewrite_flat_backup(case: dict, *, dump=None, owners=None) -> dict:
+    """``case`` with its dump text passed through ``dump`` and its state
+    archive's members given ``owners`` ((uid, gid, uname, gname) per member;
+    members beyond the archive's are added as copies of its last)."""
+    import copy
+    import gzip
+    import io
+    import tarfile
+    out = copy.deepcopy(case)
+    for name, value in out["files"].items():
+        if not value.startswith("file:"):
+            continue
+        raw = base64.b64decode(value[5:])
+        if name.endswith(".sql.gz") and dump:
+            raw = gzip.compress(dump(gzip.decompress(raw)), mtime=0)
+        elif name.endswith(".tar.gz") and owners:
+            members = []
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+                for member in tar.getmembers():
+                    members.append((member, tar.extractfile(member).read() if member.isreg() else None))
+            while len(members) < len(owners):
+                last, data = members[-1]
+                extra = copy.copy(last)
+                extra.name = f"{last.name}.{len(members)}"
+                members.append((extra, data))
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+                for (member, data), (uid, gid, uname, gname) in zip(members, owners):
+                    member.uid, member.gid, member.uname, member.gname = uid, gid, uname, gname
+                    tar.addfile(member, io.BytesIO(data) if data is not None else None)
+            raw = buffer.getvalue()
+        out["files"][name] = "file:" + b64(raw)
+    return out
+
+
+def _flat_diff(want: dict, got: dict) -> list:
+    """The replay's difference; a rule that refuses an observation (an owner
+    name this host's NSS does not give that id) is a difference too."""
+    try:
+        return compare.diff(want, got, FLAT_RULES, labels=("golden", "candidate"))
+    except ValueError as exc:
+        return [f"refused: {exc}"]
+
+
+def _server_version(text: bytes, version: bytes) -> bytes:
+    import re
+    return re.sub(rb"(?m)^(-- Dumped from database version ).*$", rb"\g<1>" + version, text)
+
+
+def test_migrate_flat_golden_replays_on_another_server_and_account(flat_case):
+    # A hosted runner: pg0's PostgreSQL 18.1, the runner account (uid 1001).
+    case = flat_case
+    owner = (1001, 1001, "runner", "runner")
+    candidate = _rewrite_flat_backup(case, dump=lambda text: _server_version(text, b"18.1"), owners=[owner])
+    assert _flat_diff(case, candidate) == []
+    # Several members with that one owner still tokenize.
+    golden = _rewrite_flat_backup(case, owners=[(1000, 1000, "dev", "dev")] * 2)
+    assert _flat_diff(golden, _rewrite_flat_backup(case, owners=[owner] * 2)) == []
+
+
+def test_migrate_flat_rule_still_reports_a_changed_dump_body(flat_case):
+    case = flat_case
+    changed = _rewrite_flat_backup(case, dump=lambda text: text.replace(b"SET lock_timeout = 0;",
+                                                                         b"SET lock_timeout = 1;", 1))
+    assert _flat_diff(case, changed)
+    # The header line itself is tokenized only once: a second copy stays raw.
+    doubled = _rewrite_flat_backup(case, dump=lambda text: text + b"-- Dumped by pg_dump version 18.1\n")
+    assert _flat_diff(case, doubled)
+
+
+def test_migrate_flat_rule_keeps_two_owners_raw(flat_case):
+    # One owner is host identity; members owned by two accounts are a real
+    # difference, so they stay raw (and are checked against this host's NSS).
+    case = flat_case
+    golden = _rewrite_flat_backup(case, owners=[(1000, 1000, "dev", "dev")] * 2)
+    mixed = _rewrite_flat_backup(case, owners=[(1001, 1001, "runner", "runner"), (0, 0, "root", "root")])
+    assert _flat_diff(golden, mixed)
+
+
+def test_backup_row_rule_still_compares_owner_and_version(flat_case):
+    # The backup row's shared rule is unchanged: owner ids and the server
+    # version are still compared there.
+    from cli_harness.rows import backup  # noqa: F401 - registers its rule
+    case = flat_case
+    for candidate in (_rewrite_flat_backup(case, owners=[(1001, 1001, "", "")]),
+                      _rewrite_flat_backup(case, dump=lambda text: _server_version(text, b"18.1"))):
+        try:
+            found = compare.diff(case, candidate, ("backup-files",), labels=("golden", "candidate"))
+        except ValueError as exc:
+            found = [f"refused: {exc}"]
+        assert found
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX umask inheritance")
 @pytest.mark.parametrize("inherited", [0o002, 0o077])
 @pytest.mark.parametrize("mode", [["--record-candidate"], ["--golden"]])
