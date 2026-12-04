@@ -1236,8 +1236,9 @@ jobs:
         shell: pwsh
         run: |
           $candidate = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path
-          # The newest bundle, as the backup row's _pg0_version picks it.
-          $bundle = Get-ChildItem -Directory (Join-Path $HOME '.pg0/installation') | Where-Object { Test-Path (Join-Path $_.FullName 'bin') -PathType Container } | Sort-Object Name | Select-Object -Last 1
+          # The newest bundle by version number (a name sort puts 18.10 before 18.9).
+          $root = Join-Path $HOME '.pg0/installation'
+          $bundle = if (Test-Path $root -PathType Container) { Get-ChildItem -Directory $root | Where-Object { Test-Path (Join-Path $_.FullName 'bin') -PathType Container } | Sort-Object { $v = $null; if ([version]::TryParse($_.Name, [ref]$v)) { $v } else { [version]'0.0' } } | Select-Object -Last 1 }
           if (-not $bundle) { throw "no pg0 bundle under ~/.pg0/installation: the disposable PostgreSQL step installs one" }
           $env:PATH = (Join-Path $bundle.FullName 'bin') + [IO.Path]::PathSeparator + $env:PATH
           python rust/cli_harness --row migrate_flat --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-migrate-flat.json')

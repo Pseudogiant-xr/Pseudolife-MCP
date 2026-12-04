@@ -180,6 +180,8 @@ def _rewrite_flat_backup(case: dict, *, dump=None, owners=None) -> dict:
                 extra = copy.copy(last)
                 extra.name = f"{last.name}.{len(members)}"
                 members.append((extra, data))
+            # One owner per member, so no member is dropped from the rewrite.
+            assert len(owners) == len(members), (len(owners), len(members))
             buffer = io.BytesIO()
             with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
                 for (member, data), (uid, gid, uname, gname) in zip(members, owners):
