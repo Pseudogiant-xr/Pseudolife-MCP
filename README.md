@@ -164,8 +164,12 @@ discipline, standing file), runs the preflight (one exact fix line per
 missing prerequisite, Docker's compose v2 and buildx plugins included),
 then asks which **dream extractor** should consolidate memories —
 
-- **sidecar** — the bundled local CPU model; no Claude plan needed, works
-  for everyone, and keeps every memory on the box (~11.8 GB image);
+- **sidecar** — the bundled local CPU model; no Claude plan needed, but
+  it needs the memory for a local model: on a host whose Docker reports
+  4 GiB or less (rounded to the nearest GiB), an install that names no mode
+  is refused rather than given the sidecar
+  ([memory](docs/guide/install-and-move.md#daemon-engine)); keeps every
+  memory on the box (~11.8 GB image);
 - **claude-only** — the lightest install: a Claude model via a CLI shim
   (`claude-opus-5-5` by default since 2026-09-29, when it cleared the
   extraction-ladder gate against `claude-opus-5`; needs a logged-in
@@ -186,7 +190,8 @@ then asks which **dream extractor** should consolidate memories —
 then brings the stack up, installs the selected clients' session hooks
 (where the client has a hook system), registers the MCP transport (the
 stdio shim by default, with a per-provider writer id; direct HTTP via
-`--transport http`), and health-checks the daemon — finishing with a
+`--transport http` carries no token, so it does not work against the
+token-gated daemon an install sets up), and health-checks the daemon — finishing with a
 per-agent ladder of what got wired and what that agent's platform cannot
 support. Codex setup offers one choice to enable automatic memory briefings,
 reminders, and session cleanup (plus, where the agent board is on, a board
@@ -220,8 +225,9 @@ and configured wake are separate. Default doctor is read-only; health and a
 configured wake path do not prove delivery. The [coordination diagnostic
 quickstart](docs/guide/configuration.md#coordination-diagnostic-quickstart)
 covers saved-instance checks and an explicitly disposable mail proof.
-`--no-token` / `-NoToken` keeps an open-loopback install with the board
-dormant ([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
+`--no-token` / `-NoToken` is refused, because an install needs a bearer
+token; `--no-token=0` / `-NoToken:$false` clears a `--no-token` an earlier
+run recorded ([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
 Linux (Docker Engine): your user must be in the `docker` group —
 `sudo usermod -aG docker $USER`, then log out/in (the preflight checks this).
 Membership of the `docker` group is equivalent to root on that machine:
@@ -546,7 +552,9 @@ The Python daemon is retired: the installer never installs it, refuses
 on it, naming `pseudolife-mcp update`, which moves it to Rust
 ([Daemon engine](docs/guide/install-and-move.md)). The daemon runs
 identically on Windows / macOS / Linux. Requires only Docker (with the compose v2 and
-buildx plugins, which Docker Desktop bundles); besides the Rust daemon and
+buildx plugins, which Docker Desktop bundles), with more than 4 GiB of memory
+(as Docker reports it, rounded) for the default sidecar extractor
+([memory](docs/guide/install-and-move.md#daemon-engine)); besides the Rust daemon and
 its models: ~0.6 GB Postgres + ~11.8 GB extractor sidecar, built once
 (measured 2026-08-20 with the v3 multi-task bake; skip the sidecar entirely
 with the installer's `claude-only` mode).
