@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the card text was written for the Python package (retired 1 December 2026) and is not yet re-verified against them. Re-verifying the cards is separate work.",
-  "version": "0.27.0",
+  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the cards were re-verified against those sources for 0.28.0.",
+  "version": "0.28.0",
   "schema": 59,
-  "verified": "2026-12-01"
+  "verified": "2026-12-05"
  },
  "groups": {
   "clients": {
@@ -122,7 +122,7 @@
    "s": "Cortex Console user",
    "p": "",
    "d": [
-    "Talks only to /ui/* and /api/*",
+    "Talks only to /ui/*, /api/* and /health",
     "Bearer token kept in localStorage (pl_token): a Console session minted at sign-in (a pseudolife-mcp console link, a typed code or a passkey, schema v59) or a pasted token; a 401 opens the sign-in dialog"
    ]
   },
@@ -136,7 +136,7 @@
    "p": "plugin/.claude-plugin/plugin.json",
    "d": [
     "Deliberately bundles no MCP server (avoids duplicate tool namespaces)",
-    "Manifest carries no version: Claude Code caches each marketplace commit in its own folder, so updates install beside running sessions; the release is plugin/release.json, pinned to pyproject by test_plugin_packaging",
+    "Manifest carries no version: Claude Code caches each marketplace commit in its own folder, so updates install beside running sessions; the release is plugin/release.json, pinned to the release version (rust/shim/Cargo.toml) by test_plugin_packaging",
     "Served straight from master via marketplace.json — no publish step",
     "hooks.json wires eight bash scripts: session-start (twice, the second for memory-policy), coordination-start, user-prompt-submit, coordination-prompt, session-end, stop-wake, subagent-board and subagent-board-guard (a PreToolUse guard on memory_agents / memory_message); every entry's commandWindows is lifecycle.ps1, Codex's native-Windows override"
    ]
@@ -151,9 +151,9 @@
    "p": "plugin/hooks/",
    "d": [
     "GET /api/hook/session-start → stdout becomes session context",
-    "On resume or compact the daemon serves only drift notices, the episode-handle line and a briefing pointer (after a compaction also hook-instructions.md); the memory-policy request forwards source too",
+    "On resume or compact the daemon serves only notices (newer release or plugin/hooks drift, rejected token, dream stall), the episode-handle line and a pointer carrying the session's handoff (after a compaction also hook-instructions.md); the memory-policy request forwards source too",
     "Fail-open: daemon down → friendly fallback, still exit 0",
-    "Payload capped at 9,500 chars (client caps stdout at 10k)",
+    "Payload capped at 9,500 bytes (UTF-8), under the client's 10k stdout cap",
     "Board state is a sibling SessionStart hook, coordination-start.sh: the per-process shim digest-key record, the <key>.reprint flag on resume / compact / clear, and the board check-in from GET /api/hook/coordination-start (2 s)"
    ]
   },
@@ -217,7 +217,7 @@
     "v50: keeps a Claude Code session's board children current: SubagentStart adds, SubagentStop removes, one 2 s POST /api/hook/subagent naming the session's address (<key>.agent, found as stop-wake.sh finds it) and the payload's agent_id and agent_type; both entries are async in hooks.json (the answer is ignored)",
     "Top-level payload keys only (an escaped copy inside last_assistant_message never matches); a malformed id sends nothing, a malformed type is left out; runs only in a hook Claude Code started for this very session",
     "Fails open: exits 0 and prints nothing on every path, so a down daemon or a refused bearer never holds a subagent back",
-    "Codex loads the same hooks.json: a no-op there (lifecycle.ps1 -Event SubagentBoardStart|SubagentBoardStop exits at once; this script exits in Codex context); the shim links Codex's native subagents to their parent instead; ops/setup-codex-hooks.py treats both events as optional, like Stop"
+    "Codex loads the same hooks.json: a no-op there (lifecycle.ps1 -Event SubagentBoardStart|SubagentBoardStop exits at once; this script exits in Codex context); the shim links Codex's native subagents to their parent instead; installer codex-hooks (codex_hooks/definitions.rs) treats both events as optional, like Stop"
    ]
   },
   {
@@ -229,7 +229,7 @@
    "s": "slash commands",
    "p": "plugin/commands/",
    "d": [
-    "/dream: agent-led consolidation via memory_dream (+ deep mode)",
+    "/dream: an agent judgment session over the review queues via memory_dream (+ deep mode)",
     "/memory-status: /health + memory_stats + console pointer"
    ]
   },
@@ -243,12 +243,12 @@
    "p": "rust/shim/src/main.rs",
    "d": [
     "Fresh upstream HTTP connection PER TOOL CALL — dodges idle-connection reaping that used to hang post-pause calls",
-    "Probes /health; spawns `pseudolife-mcp serve` detached if daemon absent",
-    "A daemon it must not spawn (non-loopback URL, or PSEUDOLIFE_MCP_NO_SPAWN) that misses a 5 s wait starts the session degraded: initialize + tools/list from the per-URL handshake cache (handshake-cache/ under PSEUDOLIFE_AGENT_STATE_DIR, else ~/.pseudolife-mcp), calls retried, a /health watcher emits tools/list_changed on recovery",
+    "Probes /health; starts a local daemon only from PSEUDOLIFE_MCP_SERVE_COMMAND, otherwise waits for one",
+    "A daemon it does not start (no PSEUDOLIFE_MCP_SERVE_COMMAND, a non-loopback URL, or PSEUDOLIFE_MCP_NO_SPAWN) that misses a 5 s wait starts the session degraded: initialize + tools/list from the per-URL handshake cache (handshake-cache/ under PSEUDOLIFE_AGENT_STATE_DIR, else ~/.pseudolife-mcp), calls retried, a /health watcher emits tools/list_changed on recovery",
     "X-PL-Session = Claude Code's session id when the writer is Claude Code (joins the hook's root), else one uid per process; opens no episode (the daemon lazy-opens on the first write); closes only its own key at exit",
     "Re-emits tools/list_changed downstream after memory_toolset tier changes",
-    "Optional channel mode isolates the earlier handshake and serializes labeled events beside tool replies; real-host delivery requires explicit opt-in and verification",
-    "By default asks /api/hook/coordination-start at startup and builds its coordination adapter (Codex: per-thread registry) only where the daemon serves its bearer the board; appends the compact board check-in to the MCP instructions only when the adapter is up (or its registration is being retried after the daemon said yes). A startup registration or board check the daemon did not answer is retried in the background by _LateBoardAdapter, which stands in for the adapter until one lands (for Codex, _LateCodexRegistry builds the per-thread registry on a later yes)",
+    "Optional channel mode declares claude/channel and adds channel-safety text; live channel events are not ported (deferred)",
+    "By default asks /api/hook/coordination-start at startup and builds its coordination adapter (Codex: per-thread registry) only where the daemon serves its bearer the board; appends the compact board check-in to the MCP instructions only when the adapter is up (or its registration is being retried after the daemon said yes). A startup registration or board check the daemon did not answer is retried in the background (board.rs begin_retry), standing in for the adapter until one lands (for Codex, the per-thread registry is built on a later yes)",
     "A process serving many conversations (writer id claude-desktop or tunnel, or PSEUDOLIFE_MCP_SHARED_HOST not off) binds no coordination identity, refuses memory_message / memory_agents update, claim and release with a pointer to a per-session server, and prepends that advice to its instructions; its memory_agents list shows open sessions only"
    ]
   },
@@ -258,12 +258,11 @@
    "x": 330,
    "y": 260,
    "t": "cli.rs",
-   "s": "pseudolife-mcp entry · torch-free",
+   "s": "pseudolife-mcp mode dispatch",
    "p": "rust/shim/src/cli.rs",
    "d": [
-    "(no arg) → shim · serve → daemon · embedded → legacy v0.1 stdio · channel → optional preview transport",
-    "briefing / prompt-hook / doctor / backup / export / import / board-audit / coordination-recovery / wait-mail / conductor-watch (also delegate-watch) / lease / maintainer / test-login / doorbell-prompt-seen / episode-start / episode-end subcommands; version (runtime path and source) and help; host lifecycle: update · connect / invite / pair / expose / tunnel / move · restore · console · migrate-flat",
-    "Heavy imports deferred into serve/embedded branches — shim start is near-instant"
+    "(no arg) or shim → shim · channel → optional preview transport · serve and embedded refuse as retired (cli/retired.rs)",
+    "briefing / prompt-hook / doctor / backup / export / import / board-audit / coordination-recovery / wait-mail / conductor-watch (also delegate-watch) / lease / maintainer / test-login / doorbell-prompt-seen / episode-start / episode-end subcommands; version (runtime path and source) and help; host lifecycle: update · connect / invite / pair / expose / tunnel (retired) / move · restore · console · migrate-flat"
    ]
   },
   {
@@ -276,8 +275,8 @@
    "p": "rust/shim/src/cli/briefing_hook.rs",
    "d": [
     "GET /api/briefing → markdown; --hook-json: GET /api/hook/session-start → hookSpecificOutput JSON; --coordination prints the board check-in from /api/hook/coordination-start instead, empty where the board is off",
-    "Never auto-starts the daemon; prints nothing on any failure",
-    "prompt-hook: the plugin's per-turn memory-change note (GET /api/hook/memory-changes, 2 s, redirects refused) with the same <digest dir>/<sha256(session id)>.mark cursor, saved only after printing; imports no shim or httpx (URL and redirect helpers come from the stdlib-only daemon_url.py), since it runs every turn",
+    "Never auto-starts the daemon; a down daemon or refused request prints nothing",
+    "prompt-hook: the plugin's per-turn memory-change note (GET /api/hook/memory-changes, 2 s, redirects refused) with the same <digest dir>/<sha256(session id)>.mark cursor, saved only after printing",
     "Wired by ops/install-hook for non-plugin installs"
    ]
   },
@@ -307,7 +306,7 @@
     "Export is a live-safe REPEATABLE READ snapshot; import fills a fresh bank only, inside one transaction, ids/HLC/embeddings verbatim",
     "Carries entry dream state but excludes the acknowledgement secret; an imported bank creates its own token identity",
     "Operational coordination_agents, coordination_messages, the coordination_events audit log and the v45 lease tables never enter portable knowledge exports; full database backups retain them",
-    "Serving telemetry stays behind too: retrieval_events/retrieval_uses, slot_reads, lesson_search_events, the dream-run journal, and the outcome_signals.used_ids column (EXCLUDED_COLUMNS)"
+    "Serving telemetry stays behind too: retrieval_events/retrieval_uses, slot_reads, lesson_search_events, the dream-run journal, and the outcome_signals.used_ids column (dropped by the export)"
    ]
   },
   {
@@ -323,11 +322,10 @@
     "The explicit state path is the only resume key: opened O_EXCL/O_NOFOLLOW at owner-only permissions, never overwritten; a failed or cancelled first register releases its empty reservation",
     "60s attachment lease renewed by a 20s heartbeat task; a request retries at most twice (5xx and 429) before the adapter degrades",
     "Registers resumable = a state path exists; note_turn() marks a forwarded tool call and the next heartbeat carries active:true, dropped for the process after one unexpected_parameter from an older daemon",
-    "Renders a per-turn digest from the pending_preview that attach/heartbeat return; the watermark moves only when the text changes; with a digest_path (host session id) the file and its .seen marker are what the prompt hooks read, and deliver_hint() hands each change to a tool result once plus a one-line reminder every HINT_REPEAT_CALLS while mail stays pending",
+    "Renders a per-turn digest from the pending_preview that attach/heartbeat return; the watermark moves only when the text changes; with a digest_path (host session id) the file and its .seen marker are what the prompt hooks read, and deliver_hint() hands each change to a tool result once plus a one-line reminder every 10 tool calls while mail stays pending",
     "An outage pauses the stream and the heartbeat task re-attaches with backoff (1 s to 60 s), replaying unacknowledged mail under the new generation; a restored notice follows the once-per-outage warning",
-    "inbox() long-polls receive (wait_seconds 30), marks one attempt per message per attachment and frames every event with a fixed agent-origin header; acknowledgment stays an explicit model action",
-    "v49: the daemon decides, the shim rings. The adapter declares its ring path (a digest for the Stop hook, or a Codex doorbell) in its register capabilities and as attach's ring, dropping the parameter once for a pre-v48 daemon; a wake on an attach or heartbeat answer (taken once, repeats ignored) becomes <key>.ring (digest watermark, then decision and reason) at ring_at for the Stop hook, and ring_due() offers the same ring to the Codex doorbell once due, dropped when its mail was already seen or nothing is pending; <key>.agent names the address for the park gate and is touched with the digest; .ring, .agent and the hooks' .turn leave with the digest and are swept with it",
-    "v55: the heartbeat sends the harness's title for the session as name (harness_names.py, read in a worker thread: the Claude transcript's custom-title > agent-name > ai-title, or Codex session_index thread_name) only when it changed; a pre-v55 daemon's unexpected_parameter retires it for the process, and an invalid_name or secret_like_body refusal is not resent until the title changes"
+    "pump() (Codex live delivery only) long-polls receive (wait_seconds 30), marks one attempt per message per attachment and frames every event with a fixed agent-origin header; acknowledgment stays an explicit model action",
+    "v49: the daemon decides, the shim rings. The adapter declares its ring path (a digest for the Stop hook, or a Codex doorbell) in its register capabilities and as attach's ring, dropping the parameter once for a pre-v48 daemon; a wake on an attach or heartbeat answer (taken once, repeats ignored) becomes <key>.ring (digest watermark, then decision and reason) at ring_at for the Stop hook, and the Codex doorbell reads the same wake from the adapter's view() once ring_at passes, dropped when its mail was already seen or nothing is pending; <key>.agent names the address for the park gate and is touched with the digest; .ring, .agent and the hooks' .turn leave with the digest and are swept with it"
    ]
   },
   {
@@ -340,9 +338,7 @@
    "p": "rust/shim/src/main.rs",
    "d": [
     "Declares exactly one experimental capability, claude/channel; no mailbox, host launch or implicit receipt",
-    "Serializes every outbound write through one lock, so events never interleave with tool replies on the shared stdout",
-    "Delivery starts only after the client's notifications/initialized; an out-of-order notification cannot open the inbox early",
-    "The caller supplies the inbox and this module owns only that worker's lifetime — stream submission is not proof of host receipt"
+    "Emits no channel events: live delivery is not ported (deferred); the mode adds channel-safety text to the instructions"
    ]
   },
   {
@@ -358,7 +354,7 @@
     "Starts durability autosave, dream sweep, idle-session reaper",
     "/health does a LIVE db ping on a dedicated connection",
     "Reports status: degraded + init_refusal when the engine refuses for good (v25 dim guards; the shim exits on it), or degraded + not_ready while a retry can clear it (bank writer lease held elsewhere, failed store hydration backing off)",
-    "Startup also starts the stored-principal refresher and the release-check thread (GitHub's latest stable release once per updates.check_interval_seconds, 6 h; served on /health updates and in the briefing's update notice); a moved bank's old daemon refuses to start (exit 2)"
+    "Startup also starts the stored-principal refresher and the release-check task (GitHub's latest stable release once per updates.check_interval_seconds, 6 h; served on /health updates and in the SessionStart update notice); a moved bank's old daemon refuses to start (exit 2)"
    ]
   },
   {
@@ -367,16 +363,16 @@
    "x": 660,
    "y": 160,
    "t": "http.rs",
-   "s": "ASGI composition + auth gate",
+   "s": "axum dispatch + auth gate",
    "p": "rust/daemon/src/http.rs",
    "d": [
-    "Route order: /health → /ui → /api/hook/* → /api/pair → /api/* → /mcp",
+    "Route order: /health → / → /ui → /api/hook/* → /api/pair → /api/console/session · passkey-challenge → /api/* → /mcp",
     "Bearer token; tokenless = loopback Origin/Host guard (CSRF / DNS-rebind)",
-    "POST must be exactly application/json (forces CORS preflight)",
-    "Sync service calls always via run_in_executor — never blocks the loop",
-    "POST /api/pair is the one unauthenticated write (pairing-code redemption): any Origin 403, one uniform 400 pairing_refused for every refused code, a failure budget then 429; stored (invited) principals are refused the operator POST paths",
+    "A non-empty POST body must be application/json (media type; forces CORS preflight)",
+    "Blocking work (embedding, static files) runs via spawn_blocking off the async runtime",
+    "POST /api/pair (pairing-code redemption) is pre-auth, like the Console sign-in routes: any Origin 403, one uniform 400 pairing_refused for every refused code, a failure budget then 429; stored (invited) principals are refused the operator POST paths",
     "v54: every /ui/ response (and the / redirect) carries Content-Security-Policy default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; ... frame-ancestors 'none'; form-action 'self', X-Frame-Options DENY and Referrer-Policy no-referrer; /api/maintainer* require a configured bearer (tokenless: 401) and answer MaintainerError codes with their status (409/410/403/404/429/503), never exception text",
-    "X-Content-Type-Options nosniff on every JSON answer (_send_json), every /ui/ response and the / redirect (CONSOLE_SECURITY_HEADERS)"
+    "X-Content-Type-Options nosniff on every JSON answer (json_response), every /ui/ response and the / redirect (static_files SECURITY_HEADERS)"
    ]
   },
   {
@@ -385,16 +381,16 @@
    "x": 940,
    "y": 160,
    "t": "mcp/",
-   "s": "MCPServer (SDK v2) · 38 tools",
+   "s": "streamable HTTP /mcp · 38 tools",
    "p": "rust/daemon/src/mcp/mod.rs",
    "d": [
-    "Every tool is a thin tier-tagged wrapper over MemoryService",
-    "mcp 2.2 line (pinned >=2.2,<2.3 with the shim): the streamable HTTP app passes session_idle_timeout=None, max_sessions=None, keeping 2.1's session lifetime (no idle close, no session cap)",
-    "_async_offload: tool bodies run on worker threads",
+    "Each tool is a ToolFn its module registers (the dispatch registry); tier tags live in tiers.json",
+    "Sessions close after 12 h idle; a principal keeps at most 1,000, its own least recently used dropped first",
+    "Each call runs as its own task, so a disconnect never cancels a tool body",
     "tools/list filtered per principal tier; hidden tools stay callable server-side",
-    "Core memory_agents and memory_message delegate to coordination.py; mailbox authority requires bearer plus private adapter instance binding; dispatch raises CoordinationRefused (a ValueError: public code, optional detail such as an ambiguous prefix's candidates, text code: detail) and notifies each recipient a send's receipts name, so a burst or a prefix send wakes the right adapters",
-    "A refused or failed call is an isError result whose text and structuredContent are one JSON object: {error, message} plus param / accepted / action where the refusal names them; a raiser's code (code attribute, or code / code: detail text) is kept, prose ValueError/TypeError is invalid_argument, FileNotFoundError file_not_found, anything else internal_error with the cause only in the daemon log; mutation: unknown when a write tool's outcome is in doubt (internal_error, coordination_unavailable)",
-    "Strict binding (extra=forbid, schema additionalProperties false): an argument name the tool lacks is refused as unknown_parameter, naming it and never its value, with a did-you-mean guess (_PARAM_ALIASES from the 2026-10-04 transcript review, e.g. limit -> top_k, else difflib) and the accepted list; any other binding failure is invalid_argument with pydantic's per-field sentences, no input echoed"
+    "Core memory_agents and memory_message run the board dispatch (board/mcp.rs → board/dispatch.rs); mailbox authority requires bearer plus private adapter instance binding; refusals are BoardError public codes (optional detail such as an ambiguous prefix's candidates, text code: detail); a send notifies each recipient its receipts name, so a burst or a prefix send wakes the right adapters",
+    "A refused or failed call is an isError result whose text and structuredContent are one JSON object: {error, message} plus param / accepted / action where the refusal names them; a raiser's code (code attribute, or code / code: detail text) is kept, prose type/value errors are invalid_argument, a missing file file_not_found, anything else internal_error with the cause only in the daemon log; mutation: unknown when a write tool's outcome is in doubt (internal_error, coordination_unavailable)",
+    "Strict binding (schema additionalProperties false): an argument name the tool lacks is refused as unknown_parameter, naming it and never its value, with a did-you-mean guess (PARAM_ALIASES, e.g. limit -> top_k, else difflib) and the accepted list; any other binding failure is invalid_argument with per-field sentences, no input echoed"
    ]
   },
   {
@@ -407,7 +403,7 @@
    "p": "rust/daemon/src/mcp/tiers.rs",
    "d": [
     "Resolution: principal override → tier map → stored principal's tier → env default (unset = full; compose sets core)",
-    "12h-TTL principal overrides (PrincipalTierState); visibility is a token lever, NOT security",
+    "12h-TTL principal overrides (tiers::Overrides); visibility is a token lever, NOT security",
     "core = 24 of 38 tools; minimal = 10; mailbox operations additionally require an adapter-held instance credential"
    ]
   },
@@ -422,8 +418,8 @@
    "d": [
     "A NAMED principal from the bearer token outranks X-PL-Writer (2026-08-10)",
     "Then: X-PL-Writer / X-PL-Session → hook pointer → legacy mcp-session-id",
-    "mcp-session-id removed from MCP spec 2026-07-28 — fallback only",
-    "A presented bearer that resolves to no principal raises PrincipalsUnavailable instead of falling back to default"
+    "mcp-session-id read only under the PSEUDOLIFE_LEGACY_TRANSPORT_SESSION hatch",
+    "A bearer matching no principal is refused (401, or 503 principals_unavailable while the stored view is stale), never the default principal"
    ]
   },
   {
@@ -431,16 +427,16 @@
    "g": "daemon",
    "x": 1200,
    "y": 360,
-   "t": "principals.rs",
+   "t": "auth.rs",
    "s": "token → principal map · stored principals",
-   "p": "rust/daemon/src/principals.rs",
+   "p": "rust/daemon/src/auth.rs",
    "d": [
     "PSEUDOLIFE_MCP_TOKENS (token:principal,…) parsed fail-closed; malformed entries skipped",
     "Matched principal IS the writer id and keys the toolset tier",
     "Singular PSEUDOLIFE_MCP_TOKEN → reserved principal 'default' (legacy writer path kept)",
     "Stored principals (v53, principal_store): resolved after the environment from an in-memory snapshot keyed by token SHA-256, refreshed every 10 s off the event loop; 503 principals_unavailable when never loaded or older than 60 s",
-    "principal_admitted(cfg, principal): the one board admission check (allowed_principals, or a stored row with board on); stored principals are refused POST /api/config and /api/daemon-notice",
-    "v59 owner_principals(cfg): environment principals not in coordination.not_owner_principals, owned non-revoked stored rows and maintainer, never daemon; it widens only the Console board snapshot"
+    "principal_admitted(allowed, principal, store): the one board admission check (allowed_principals, or a stored row with board on); stored principals are refused POST /api/config and /api/daemon-notice",
+    "v59 owner_principals (board/console.rs): environment principals not in coordination.not_owner_principals, owned non-revoked stored rows and maintainer, never daemon; it scopes the Console board snapshot and passkey sign-in"
    ]
   },
   {
@@ -454,7 +450,7 @@
    "d": [
     "Hand-enumerated (method,path) → handler; NO generic tool proxy",
     "/api/overview = one-round-trip dashboard aggregate",
-    "Serves the /api/briefing fast-path used by briefing_cli"
+    "Serves the /api/briefing fast-path used by pseudolife-mcp briefing (cli/briefing_hook.rs)"
    ]
   },
   {
@@ -496,9 +492,9 @@
    "s": "config knobs whitelist",
    "p": "rust/daemon/src/config_io.rs",
    "d": [
-    "~80 scalar knobs only — never structural fields",
+    "88 scalar knobs only — never structural fields",
     "Atomic merge into config.yaml (.bak first) + live in-process mutate",
-    "restart-flagged knobs persist only",
+    "Only 7 knobs apply live (apply_live); the rest persist and answer restart_required",
     "v54: coordination.maintainer.* (rp_id, origin, the ring cap) is file-only: a patch naming it is refused config_protected before any knob lookup"
    ]
   },
@@ -511,8 +507,8 @@
    "s": "bounded async receive waits",
    "p": "rust/daemon/src/board/hub.rs",
    "d": [
-    "Every dispatch runs on the hub's own 4-thread pool behind a 16-permit semaphore — never on the loop's default executor the console routes share, never on the event loop",
-    "A waiting receive subscribes to an asyncio.Event OUTSIDE the service lock and clears it BEFORE reading durable state, so a commit during the read cannot fall into a race gap",
+    "Every dispatch runs as its own task behind a 16-permit semaphore, at most 64 calls admitted (wait_capacity_exceeded)",
+    "A waiting receive subscribes to the hub's Event before the loop and clears it BEFORE reading durable state, so a commit during the read cannot fall into a race gap",
     "Caps: 30s wait, 64 waiters, one wait per (agent, attachment, generation) — a second is refused, not queued",
     "A wait timeout still re-reads the authoritative database, covering a restart or any writer outside this loop",
     "Shielded jobs own their capacity until the synchronous work ends; a disconnected caller cannot release it early"
@@ -527,11 +523,11 @@
    "s": "one instance · coarse lock",
    "p": "rust/daemon/src/service.rs",
    "d": [
-    "Owns CMS, cortex, world, lessons, graph, refbank and episodes",
-    "Dream + deep-dream methods live in service_dream.py (DreamOps mixin — one class, one lock at runtime)",
-    "_resolve_writer: X-PL-Session → hook pointer (6h TTL) → legacy header",
+    "Ready holds the bank, cortex, world, lessons, episodes, embedder and HLC; graph and documents stay in Postgres",
+    "Dream + deep-dream live in dream/ (Ready.dream tracking, RunState single-flight)",
+    "resolve_session: X-PL-Session → hook pointer (6h TTL) → legacy mcp-session-id (only under PSEUDOLIFE_LEGACY_TRANSPORT_SESSION)",
     "PersistenceError counter surfaces save failures via /health",
-    "No LLM inside — deterministic Python; the dream is the only LLM path",
+    "No LLM on the request path — deterministic Rust; the dream and the opt-in recall driver llm are the LLM paths",
     "coordination_awareness reads current open roots without initializing a cold bank or using the shared active-session pointer for caller exclusion",
     "Forgetting a source entry cascades: slots whose last source is gone retire, affected digests retire and source-backed dream edges drop"
    ]
@@ -545,11 +541,11 @@
    "s": "Qwen3-Embedding-0.6B · 1024-d",
    "p": "rust/daemon/src/embed.rs",
    "d": [
-    "sentence-transformers; torch or ONNX backend with auto-fallback",
-    "Thread-safe LRU cache; weights baked into the image (HF_HUB_OFFLINE)",
-    "CPU precision cpu_dtype auto: bf16 loaded directly on native-bf16 CPUs, else fp32; rows leave as float32",
+    "ONNX Runtime (ort) over the sentence-transformers layout; no torch path",
+    "Thread-safe LRU cache; pinned weights provisioned on first start into the model cache",
+    "cpu_dtype auto or fp32 runs fp32; an explicit bf16 is refused, naming the fix",
     "Swapped from MiniLM 384-d in schema v25 after a seven-arm shootout",
-    "ONNX loads only an artifact already present locally or in the Hub cache, never an implicit export; native Windows falls back to torch for a nested-module layout"
+    "ONNX loads only an artifact already present (provisioned root, local dir or Hub cache), never an implicit export; a nested-module layout loads directly"
    ]
   },
   {
@@ -558,13 +554,13 @@
    "x": 900,
    "y": 690,
    "t": "store.rs · memory store",
-   "s": "store orchestrator · 5-pool retrieval",
+   "s": "store orchestrator · surprise gate",
    "p": "rust/daemon/src/store.rs",
    "d": [
-    "store(): flat band by default (2026-08-15); promotion walk only under multi-band presets",
-    "retrieve(): neural + slot-index + BM25 + reference + rerank pools",
-    "retrieve_with_trace() powers memory_search(explain=True) diagnostics",
-    "Write-through to Postgres; .pt fallback schema v7 persists entry IDs, dream state, bank secret and display cursor together"
+    "store(): one flat band; multi-band presets and non-balanced retention are refused at startup (migrate-flat)",
+    "search.rs rank(): neural + slot + BM25 + reference pools, then optional rerank",
+    "rank_traced() powers memory_search(explain=true) diagnostics",
+    "Write-through to Postgres entries; CMS counters in cms_counters (v57); a leftover weights.pt is reported, never read"
    ]
   },
   {
@@ -578,8 +574,8 @@
    "d": [
     "Plain cosine stores + novelty surprise gate (neural MLP removed v0.5)",
     "Default: ONE flat band, retention-scored true drop at capacity (2026-08-15 verdict)",
-    "Opt-in continuum preset: 8 tiers, promotion cadence, demotion cascade",
-    "Retention policies: balanced / recency / surprise + reinforcement boost"
+    "Multi-band presets (continuum etc.) are retired: startup refuses them, naming migrate-flat",
+    "Retention: balanced only (others refused at startup) + reinforcement boost"
    ]
   },
   {
@@ -587,11 +583,11 @@
    "g": "engine",
    "x": 640,
    "y": 800,
-   "t": "read/cortex_search.rs",
+   "t": "search.rs · BM25",
    "s": "lexical fusion pool (default on)",
-   "p": "rust/daemon/src/read/cortex_search.rs",
+   "p": "rust/daemon/src/search.rs",
    "d": [
-    "Pure-stdlib Okapi BM25, rebuilt per query",
+    "Okapi BM25 rebuilt per query over the candidate pool",
     "Min-max normalized, weighted-sum fused with dense scores",
     "Cortex-fact BM25 (cortex_enabled) is a separate switch that ships off; weighted_sum fusion by default, rrf selectable"
    ]
@@ -606,8 +602,8 @@
    "p": "rust/daemon/src/slots.rs",
    "d": [
     "Regex-only entity/attribute/value slots on every entry",
-    "Inverted slot-token index — belt-and-suspenders when embeddings miss",
-    "Feeds _promote_slots → cortex (the no-LLM precision floor)"
+    "Slot channel scans each entry's slot tokens per query — catches what embeddings miss",
+    "Feeds slot promotion → cortex only under memory.cortex.auto_promote (off by default)"
    ]
   },
   {
@@ -632,10 +628,10 @@
    "s": "document RAG tier",
    "p": "rust/daemon/src/documents.rs",
    "d": [
-    "Postgres-backed since v57 (reference_chunks): exact cosine ORDER BY distance, chunk id; chunked by _chunk_text (512-token windows, 64 overlap)",
-    "A pre-v57 ChromaDB store is imported once at start by storage/migrate_chroma.py",
+    "Postgres-backed since v57 (reference_chunks): exact cosine ORDER BY distance, chunk id; chunk_text windows of 512×4 code points, 64×4 overlap",
+    "No ChromaDB reader: a pre-v57 store is imported by the archived Python daemon during a release update",
     "Capped pool — never displaces neural memories",
-    "document_parser: PDF (pypdfium2) / HTML / text"
+    "Parser: PDF (PDFium) / HTML / text"
    ]
   },
   {
@@ -644,27 +640,15 @@
    "x": 1160,
    "y": 690,
    "t": "contradiction.rs",
-   "s": "5-path detector · pre-gate",
+   "s": "4-path detector · pre-gate",
    "p": "rust/daemon/src/contradiction.rs",
    "d": [
     "Slot-identity path first (v0.10) — deterministic, embedding-free, shares cortex normalisation",
-    "Then negation / replacement / state-transition / NLI paths",
+    "Then negation / replacement / state-transition paths (no NLI path)",
     "Runs BEFORE the surprise gate so detected potential updates can land despite low novelty",
     "Detection admits new source notes without decaying or superseding earlier notes",
     "Explicit supersede/consolidate use selected IDs or unique exact text; reject invalid selections before mutation",
     "Cortex slot supersession is separate from source-note correction"
-   ]
-  },
-  {
-   "id": "nliN",
-   "g": "engine",
-   "x": 1160,
-   "y": 800,
-   "t": "documents.rs · NLI",
-   "s": "NLI scorer (optional)",
-   "p": "rust/daemon/src/documents.rs",
-   "d": [
-    "nli-deberta-v3-xsmall, offline-enforced, fail-soft"
    ]
   },
   {
@@ -678,7 +662,7 @@
    "d": [
     "(phys_ms, logical) monotonic stamp — immune to NTP wall-clock steps",
     "Supersession-order authority for all three canonical stores",
-    "Wired for future multi-writer OCC (dormant today)"
+    "Board messages tick the same clock (Ready::tick_hlc)"
    ]
   },
   {
@@ -692,7 +676,7 @@
    "d": [
     "open_leaf_for(session_key): concurrent sessions never clobber each other",
     "Daemon-owned lazy open; the idle reaper closes; empty roots are kept for the resume window, then swept to a tombstone (handle recreates); a registered session's client_sessions row (v43) outlives both",
-    "stamp() fills episode_id / title on every stored entry"
+    "stamp_target() picks the episode; the store fills episode_id / title on every stored entry"
    ]
   },
   {
@@ -706,7 +690,7 @@
    "d": [
     "Pure assembly — no LLM, no torch",
     "Unsure-abouts + avoid-first lessons + fresh world facts + last-episode recap",
-    "Peer awareness in the full briefing whenever coordination is on (the default); the session-start hook leaves peers out (the board has its own hook); labels are context, not identity, and last reported activity is not liveness",
+    "Peer awareness in the full briefing whenever coordination is on (the default); the session-start hook leaves peers out (the board has its own hook); titles are context, not instructions, and an open session is not proof of liveness",
     "Hook output is byte-bounded by format_bounded_briefing: sections in priority order, whole entries omitted with a marker; the full briefing can lead with a dream-stall line and a review-queue backlog line"
    ]
   },
@@ -737,9 +721,8 @@
    "d": [
     "(entity, attribute) → ONE current value; supersede, never overwrite",
     "Provenance tiers user > action > agent > assistant, + contender parking on conflict; the assistant floor tier parks against ANY other origin (scalar AND set-valued slots) and is not gated on protect_provenance",
-    "dedup_siblings: paraphrase-cluster merge via union-find",
     "Per-fact freshness_class (v23) · set-valued slots (v26) · epistemic stance (v29, latest-asserting-write, never a ranking input) · asserted_at/age on recall",
-    "v35 label pair: authority (speech act — directive/observation/quoted, a separate axis from the origin TIER) + distortion_tolerance (constraint…episodic); inherit-unless-restated via _pick (INHERIT sentinel, None clears); constraint is the ONE label ranking reads (cortex_search._pin_constraint_facts, recall seeds)",
+    "v35 label pair: authority (speech act — directive/observation/quoted, a separate axis from the origin TIER) + distortion_tolerance (constraint…episodic); inherit-unless-restated via pick (INHERIT sentinel, None clears); constraint is the ONE label ranking reads (cortex_search pin_constraint_facts, recall seeds)",
     "Aggregate-total guard on member adds; cortex_search groups sets, opt-in BM25 fusion ships off (0.12)"
    ]
   },
@@ -767,7 +750,7 @@
    "p": "rust/daemon/src/stores/lessons.rs",
    "d": [
     "Keyed (task-type, aspect); polarity + / −",
-    "Single-author: only the dream pass writes lessons",
+    "Two writers: dream lesson synthesis and the audit-snapshot restore",
     "Fed by memory_outcome signals (append-only outcome_signals log)"
    ]
   },
@@ -777,10 +760,10 @@
    "x": 1420,
    "y": 950,
    "t": "freshness.rs",
-   "s": "decay curves",
+   "s": "decay curves · auto class",
    "p": "rust/daemon/src/freshness.rs",
    "d": [
-    "effective_confidence() + is_stale() (> 2× TTL)",
+    "effective_confidence() + is_stale() (> 2× TTL) in read/cortex_search.rs",
     "Single source of truth shared by ranking and display"
    ]
   },
@@ -807,7 +790,7 @@
    "p": "rust/daemon/src/labels.rs",
    "d": [
     "Deterministic form heuristic, never a model call: authority (directive/observation/quoted) is orthogonal to the origin TIER; distortion_tolerance (constraint…episodic) says how exactly a claim must survive consolidation",
-    "Measured on the live bank (2026-09-03): fires on 86 of 5,435 current facts, 73 judged genuine (0.85 precision) — evals/label_heuristic_audit.py"
+    "Measured on the live bank (2026-09-03): fires on 86 of 5,435 current facts, 73 judged genuine (0.85 precision) — evals/results/label-heuristic-audit-20260903.json"
    ]
   },
   {
@@ -816,12 +799,12 @@
    "x": 1160,
    "y": 1130,
    "t": "config.rs",
-   "s": "AppConfig tree · YAML",
+   "s": "Config tree · YAML",
    "p": "rust/daemon/src/config.rs",
    "d": [
-    "~28 sub-configs; unknown YAML keys ignored",
-    "DSN resolved in service.py from PSEUDOLIFE_MCP_DATABASE_URL",
-    "No DSN → legacy file mode (.pt under data_dir; no document store since v57)",
+    "17 section structs; unknown YAML keys ignored, except under coordination.wake / .maintainer",
+    "DSN read in main.rs from PSEUDOLIFE_MCP_DATABASE_URL",
+    "No DSN → startup refuses (exit 2): the native daemon has no file mode",
     "coordination.enabled defaults on (bearer authentication still required); awareness_limit bounds peer summaries; without the key allowed_principals admits the singular-token principal default plus bank-stored principals with board on; other token-map principals must be listed; audit_retention_days (default 90, 0 = forever) bounds the board audit log",
     "updates.*: check_releases (every 6 h) on; unattended_clients and unattended_daemon off by default",
     "coordination.maintainer (rp_id, origin, maintainer_per_recipient_per_hour 30) is file-only: POST /api/config refuses every coordination.maintainer path with config_protected"
@@ -839,15 +822,15 @@
     "Bearer principal must be admitted (listed in coordination.allowed_principals, or a stored principal with board on); every action except context, register and the leases listing also needs the adapter's X-PL-Agent / X-PL-Agent-Key headers",
     "Per-action parameter allow-lists reject unexpected or missing parameters before any database work",
     "Runs the store on a dedicated mailbox connection under the coordination lock; the service lock is used for cold durable-tier initialization and for full initialization before send, including clock-reseed retries; initialized mailbox calls avoid it, so a dream holding it cannot expire an adapter lease; send waits for clock history before stamping the message",
-    "Failures re-raise through public_error, so callers see a stable code and never a supplied value",
+    "Failures map through BoardError::public, so callers see a stable code and never a supplied value",
     "The prune pass (at most once a minute, on register, send or heartbeat) hands coordination.audit_retention_days to the store",
     "Disabled configuration answers {enabled: false} rather than an error, so a disabled bank stays quiet",
-    "unavailable_reason applies the same gates (enabled, bearer, listed principal, PostgreSQL) without storage I/O; GET /api/hook/coordination-start serves the startup check-in only when it returns none",
+    "unavailable_reason applies the same gates (enabled, bearer, admitted principal) without storage I/O; GET /api/hook/coordination-start serves the startup check-in only when it returns none",
     "v45 lease actions: lease (acquire, renew or queue), release, and leases, a listing the bearer alone may read; memory_agents claim/release map onto them with a day's ttl for claim:<path> and an hour otherwise, and update's expect sets a status's expected end; update's children (up to 8 labels, [] clears) names the subagents running under the caller's address, which only the parent may write",
-    "v49: update's park_reason/park_needs/park_clear_by/park_resume/park_expires and send's clears/urgent pass the allow-lists; park_gate() serves GET /api/hook/park-gate (allow or block plus PARK_GATE_MESSAGE) behind the same gates as the check-in, open on any failure; woke() serves POST /api/hook/woke (ok when the store recorded the marker, empty otherwise) behind the same gates; the store is built with the configured coordination.wake caps; the park request reaches sessions through memory_agents' description and the park gate (PARK_CHECKIN_SENTENCE stays out of CHECKIN_TEXT until a bench run)",
+    "v49: update's park_reason/park_needs/park_clear_by/park_resume/park_expires and send's clears/urgent pass the allow-lists; park_gate() serves GET /api/hook/park-gate (allow or block plus PARK_GATE_MESSAGE) behind the same gates as the check-in, open on any failure; woke() serves POST /api/hook/woke (ok when the store recorded the marker, empty otherwise) behind the same gates; the store is built with the configured coordination.wake caps; the park request reaches sessions through memory_agents' description and the park gate",
     "v50: register's parent_thread passes the allow-list (a Codex native subagent's parent); invalid_parent and child_send_refused are public codes (child_send_refused is a 403 on REST); subagent() serves POST /api/hook/subagent?agent=<id>&event=start|stop&child=<agent_id>&type=<agent_type> for the plugin's SubagentStart/SubagentStop hooks behind the same gates as woke(): ok when the store recorded it, empty otherwise, open on any failure",
     "receive with ack=true acknowledges what it returns in the same call: a compact result (no own address, sequence, HLC, expiry or empty reply_to), acknowledged as a count, ack_missing for mail that left the mailbox in between, continuity only when it reports expired mail or a gap; without ack, receive is unchanged",
-    "delegate_of() answers the plugin hooks' agent= parameter for the delegate brief (session start) and reminder (per prompt): only for an address the bearer's principal owns, with the operator-or-maintainer lease_conductor proof (lease_delegate for a hold under the old name); cached CONDUCTOR_CACHE_SECONDS (60) and never past the lease's expiry; a cache miss waits at most CONDUCTOR_LOOKUP_BUDGET (0.5 s), then the hook gets its usual text",
+    "conductor::reminder answers the memory-changes hook's agent= parameter (per prompt) only for an address the bearer's principal owns, with the operator-or-maintainer lease_conductor proof (lease_delegate for a hold under the old name); cached 60 s and never past the lease's expiry; a cache miss waits at most 0.5 s, then the hook gets its usual text",
     "context returns bank_id and principal; optional X-PL-Bank / X-PL-Principal headers must match them or the call fails bank_identity_mismatch; daemon_notice() posts board-wide notices as the reserved daemon principal; claim / release accept repository-scoped file claims",
     "v54: MAINTAINER_NOTE rides beside a receive result only when it holds a verified maintainer message; send may leave out to when reply_to names the caller's own mail (routed to that message's sender); recipient_reserved is a public code; the store's wake policy takes coordination.maintainer.maintainer_per_recipient_per_hour; the maintainer principal is never admitted, whatever allowed_principals lists"
    ]
@@ -861,7 +844,7 @@
    "s": "extractor abstraction + sweep",
    "p": "rust/daemon/src/dream/mod.rs",
    "d": [
-    "OpenAICompatExtractor: claims · lessons · relations · outcomes (stdlib urllib)",
+    "OpenAI-compatible extractor client: claims · lessons · relations · outcomes (reqwest)",
     "ExtractorError leaves the batch pending (outage) vs empty [] acknowledges it (genuine); per-entry dream_state (v38) picks the work, the cursor is display-only",
     "Batch retry ×3 → per-entry quarantine (poison-pill isolation)",
     "run_sweep_once: compaction every tick; dream on backlog + quiescence",
@@ -895,7 +878,7 @@
    "x": 1160,
    "y": 1290,
    "t": "graph_read.rs",
-   "s": "NetworkX · derive-on-read",
+   "s": "derive-on-read",
    "p": "rust/daemon/src/graph_read.rs",
    "d": [
     "Closed relation vocabulary + fuzzy suggestions on miss",
@@ -919,9 +902,9 @@
    "g": "dream",
    "x": 1160,
    "y": 1510,
-   "t": "dream/relations.rs",
+   "t": "graph_review_actions.rs",
    "s": "typing + edge confidence",
-   "p": "rust/daemon/src/dream/relations.rs",
+   "p": "rust/daemon/src/graph_review_actions.rs",
    "d": [
     "infer_type: service / datastore / file / tool / person / concept…",
     "edge_confidence 0.70 clean / 0.45 related-to / 0.175 violation",
@@ -937,8 +920,8 @@
    "s": "communities · digest",
    "p": "rust/daemon/src/graph_insight.rs",
    "d": [
-    "Louvain (optional Leiden) + god nodes + surprising connections",
-    "build_digest → the session-start “unsure about” block"
+    "Louvain (the leiden setting is ignored) + god nodes + surprising connections",
+    "build_digest → the full briefing's “unsure about” block (GET /api/briefing; the session-start hook omits it)"
    ]
   },
   {
@@ -1007,15 +990,15 @@
    "s": "single-writer backend",
    "p": "rust/daemon/src/storage/mod.rs",
    "d": [
-    "One psycopg conn: autocommit reads + explicit _txn() writes",
-    "_txn COMMITTED check — no phantom RETURNING ids on a dead conn",
+    "One tokio-postgres client: autocommit reads + writes serialised through txn::run",
+    "txn::run: a COMMIT whose answer is lost marks the outcome unknown; the service re-reads the bank before serving again",
     "Heal-on-next-use reconnect; ping() on a dedicated conn for /health",
     "Writer lease: a session advisory lock on that one conn, taken before schema DDL (waits up to 2 s for an exiting holder); a second instance on the bank refuses (WriterLeaseHeld names the holder), and a reconnect must re-take it before serving; a writer_lease_epoch meta row detects another writer in the gap, and then every call refuses (BankChangedHands) until the service re-reads the bank",
     "Dream acknowledgement captures one connection and transaction for exact entry IDs plus display cursor; pre-v38 rows are classified once",
     "Explicit source retirement and trace invalidations commit together; late trace writes lock the same source row",
     "Source forget atomically retires lessons whose last trusted source it removes, unsupported current facts, affected digests and source-backed agent edges before deleting entries; digest regeneration remains durable in meta",
     "Entry reinstatement locks the same row, atomically appends an operation-keyed audit and clears only retirement fields; durable replay precedes target admission",
-    "CoordinationStore uses the same transaction discipline; locked recipient sequence allocation and message insertion commit together, and each mutation's audit event commits with it"
+    "The board store uses the same transaction discipline; locked recipient sequence allocation and message insertion commit together, and each mutation's audit event commits with it"
    ]
   },
   {
@@ -1040,28 +1023,12 @@
    "x": 1760,
    "y": 840,
    "t": "stores/cortex_sync.rs",
-   "s": "row ⇄ dataclass layer",
+   "s": "facts rows ⇄ resident cortex",
    "p": "rust/daemon/src/stores/cortex_sync.rs",
    "d": [
-    "hydrate_* on startup; dirty-slot incremental sync per write",
-    "snapshot_* full rewrite for explicit save / flush / restore",
-    "Auto-links cortex subjects to graph entities",
-    "Hydrates per-entry dream state; ordinary snapshots preserve committed acknowledgement against stale in-memory state"
-   ]
-  },
-  {
-   "id": "migrateN",
-   "g": "storage",
-   "x": 1760,
-   "y": 950,
-   "t": "storage/schema_plan.json",
-   "s": "legacy .pt import",
-   "p": "rust/daemon/src/storage/schema_plan.json",
-   "d": [
-    "Empty bank or a recorded resume; weights_only=True (CWE-502 guard)",
-    "Progress in the legacy_migration meta row — partial imports resume",
-    "Renames sources *.pre-v8.bak — never deletes",
-    "Translates old file entries using the source cursor and target source policy; preserves explicit per-entry state across resumed imports"
+    "hydration at startup (stores/cortex.rs); dirty-slot incremental sync per write",
+    "Autosave and the exit flush write only dirty slots and meta (save_dirty_canonical); no full snapshot rewrite",
+    "Auto-links cortex subjects to graph entities"
    ]
   },
   {
@@ -1075,7 +1042,7 @@
    "d": [
     "db pseudolife_memory, user pseudolife; host port 5433 dodges native PG",
     "pg_isready healthcheck gates daemon start (depends_on healthy)",
-    "Similarity is computed in Python — no HNSW index by design"
+    "Similarity is computed in the daemon (Rust) — no HNSW index by design"
    ]
   },
   {
@@ -1113,7 +1080,7 @@
    "s": "legacy document store",
    "p": "(inside state volume)",
    "d": [
-    "Where document_ingest wrote before schema v57; read once (from a temporary copy) by storage/migrate_chroma.py, never written or removed"
+    "Where document_ingest wrote before schema v57; a release update imports it once through the archived Python daemon, never written or removed"
    ]
   },
   {
@@ -1130,31 +1097,31 @@
     "receive is cursor-based and non-destructive — ordered by per-recipient sequence, nothing is consumed until ack or expiry",
     "ack takes one message_id or several comma-separated (MAX_PAGE): a batch returns receipts in order plus the ids that were not this mailbox's, under the agent row lock so overlapping batches serialize",
     "Receive continuity explains expired unacknowledged mail and seven-day metadata gaps without expired bodies; authenticated history pages retained sends for this instance, with exact peer filtering, separate cursors, audit retention and operator redaction, and no delivery effects. v52 seeks sender and recipient pages separately, gets cursor high-water from two indexed heads and reconstructs only page message lifecycles through the message index; history and Console pin transactions and use transaction-local statement timeouts to bound lock occupancy for large caller-owned histories",
-    "v55 board names: name/name_source on each row, precedence agent (update name; \"\" restores harness_name) > harness (heartbeat name from harness_names.py: the Claude transcript's custom-title > agent-name > ai-title, or Codex session_index thread_name; harness_name always kept, only a shown-name change is written to the audit log) > title (title_names: one indexed UPDATE by episode when a memory_session_title rename resolves a session key, the caller's principal only, none without one); an unnamed row, a lease holder and a waiter read as label + 8-char id (_board_name); names follow the label rule (reserved_name)",
+    "v55 board names: name/name_source on each row, precedence agent (update name; \"\" restores harness_name) > harness (a heartbeat name; harness_name always kept, only a shown-name change is written to the audit log) > title (title_names: one indexed UPDATE by episode when a memory_session_title rename resolves a session key, the caller's principal only, none without one); an unnamed row, a lease holder and a waiter read as label + 8-char id (_board_name); names follow the label rule (reserved_name)",
     "console_snapshot uses a repeatable-read, read-only transaction over roster, unsettled leases, principal-visible pending counts and a bounded metadata-only event timeline; it never receives mail or settles a lease",
-    "v59: console_snapshot's scope is the owner set when the caller's principal is the owner's (principals.owner_principals), else the caller alone; the timeline takes each scope principal's newest events by LATERAL on (principal, seq), merged by seq, and bounds visible mail to each scope agent's newest sent and received messages (CONSOLE_EVENTS_CAP 101); the Rust daemon runs the same SQL (board/console_timeline.sql); mailbox reads stay per principal",
-    "v48: to, reply_to and ack's message ids resolve from a unique prefix of 8-31 lowercase hex characters (is_id_prefix; ambiguous_recipient / ambiguous_message_id / ambiguous_reply carry the candidates' distinguishing prefixes in CoordinationError.detail; to resolves among unrevoked addresses, reply_to and ack among the caller's own mail); to project:<name> or all reaches every attached non-idle peer but the sender (the adapter_available rows of list_agents, _fanout_rows), at most FANOUT_MAX (50), atomically under one request id whose fingerprint covers the resolved address, one row and one send event (payload fanout: {to, recipients}) with its own salt per recipient, counted once against SEND_RATE (distinct request ids); the sender and every recipient are locked in id order after an unlocked read of the set, which is re-read under the locks; send receipts carry recipient_agent_id, the stored wake decision and a path (live for an attached wake-enabled peer, else pull); resolve_agent_id serves the operator CLIs (export --agent against addresses and the log, rebind --agent among registered addresses, revoked included)",
+    "v59: console_snapshot's scope is the owner set when the caller's principal is the owner's (board/console.rs owner_principals), else the caller alone; the timeline takes each scope principal's newest events by LATERAL on (principal, seq), merged by seq, and bounds visible mail to each scope agent's newest sent and received messages (CONSOLE_EVENTS_CAP 101); the Rust daemon runs the same SQL (board/console_timeline.sql); mailbox reads stay per principal",
+    "v48: to, reply_to and ack's message ids resolve from a unique prefix of 8-31 lowercase hex characters (is_id_prefix; ambiguous_recipient / ambiguous_message_id / ambiguous_reply carry the candidates' distinguishing prefixes in BoardError detail; to resolves among unrevoked addresses, reply_to and ack among the caller's own mail); to project:<name> or all reaches every attached non-idle peer but the sender (the adapter_available rows of list_agents, _fanout_rows), at most FANOUT_MAX (50), atomically under one request id whose fingerprint covers the resolved address, one row and one send event (payload fanout: {to, recipients}) with its own salt per recipient, counted once against SEND_RATE (distinct request ids); the sender and every recipient are locked in id order after an unlocked read of the set, which is re-read under the locks; send receipts carry recipient_agent_id, the stored wake decision and a path (live for an attached wake-enabled peer, else pull); resolve_agent_id serves the operator CLIs (export --agent against addresses and the log, rebind --agent among registered addresses, revoked included)",
     "Conservative experiment bounds: 8 KB bodies, 256 pending, 60 sends/minute, 24h bodies, 7-day request keys",
-    "_txn raises CommitOutcomeUnknown (an OperationalError subclass) when COMMIT was sent but no definite answer came back, so lease break and lease conductor say the change may have been committed instead of claiming nothing changed",
+    "A lease break or lease conductor whose COMMIT answer was lost says the change may have been committed (the shim's lease operator) instead of claiming nothing changed",
     "The coordination_hlc_highwater meta row only ever moves forward (numeric compare), so pruning mail cannot regress mailbox stamps",
     "Live delivery is bounded to MAX_ATTEMPTS (3) per message across attachments; the adapter's receive skips exhausted mail, an explicit receive still returns it",
     "prune() removes an address with no retained message once it has had neither its own activity nor a lease for seven days, or one hour when registered resumable:false; a heartbeat renews the lease but is activity only with active:true, and a re-attach under the row's own attachment_id is lease recovery, not activity; list_agents shows peers active within ACTIVE_WINDOW (ATTACHED_IDLE_WINDOW, 3 h, while leased), leased first, stamps each with status_set_at/status_age/status_stale (newest register or status update in the audit log, stale past STATUS_STALE_AFTER = 2 h) and counts the rest as idle_omitted",
     "attach and heartbeat return pending_preview beside pending_count: the PREVIEW_LIMIT (5) oldest pending messages with sender label and a PREVIEW_EXCERPT (100-char) excerpt, read-only, for the shim's turn digest",
     "Every mutation but a heartbeat or a plain lease renewal appends a coordination_events row in its own transaction: a dense seq under a transaction-scoped advisory lock taken last, hash = sha256(prev_hash || canonical row)",
     "receive stamps first_read_at once, pull or delivery, and logs a read; prune logs expire/prune and, given audit_retention_days, cuts the log as a prefix and logs the cut (audit_prune) as the surviving chain's anchor",
-    "audit_events / verify_audit_chain back the operator-only board-audit CLI (export, verify and stats read one snapshot; redact writes; stats hands events, coordination_wakes rows and the suite lock's durations to board_audit_stats.compute_stats, which emits counts, seconds and names only); woke(agent, principal) logs the Stop hook's woke marker as a woke event counting the rings served to the address in the last hour; recover/rebind log operator events and still run on a restored pre-v42 bank, and on a pre-v46 one because only rows with a body name the body column",
+    "audit_events / verify_audit_chain back the operator-only board-audit CLI (export, verify and stats read one snapshot; redact writes; stats hands events, coordination_wakes rows and the suite lock's durations to the shim's board_audit/metrics.rs, which emits counts, seconds and names only); woke(agent, principal) logs the Stop hook's woke marker as a woke event counting the rings served to the address in the last hour; recover/rebind log operator events and still run on a restored pre-v42 bank, and on a pre-v46 one because only rows with a body name the body column",
     "Resource leases (v45): acquire_lease is acquire, renew, or queue once; a freed lease goes to the head of its queue for LEASE_GRANT_WINDOW (300 s, or the waiter's ttl if shorter) and passes on if not renewed; every grant takes a fence from one sequence; grants, releases, expiries and operator breaks are audit events, renewals are not",
     "Every lease mutation, ordinary board listing and prune settles due leases first; the Console read-only snapshot leaves expired holds unsettled, locking the lease row, then waiter rows, then the agent row, then the chain; prune never removes a live holder and deletes a departed waiter's queue rows",
     "Redactable bodies (v46): a send event keeps its body in coordination_events.body, outside the hash, and its hashed payload commits to text_commitment (sha256 of a per-message salt in body_salt plus the body; no length); redact() (operator-only, never dispatched) locks the message row, then the chain, then blanks the body and the live copy and appends a redact event naming the send's seq (audit_copy removed) and returns the new head; a pre-v46 send keeps text in the payload, so only its live copy is taken (audit_copy kept); verify fails body_mismatch (a body its row does not commit to, or one back after its redaction), body_missing (absent without a later operator redact that removed it) or body_not_exported (an export with no body fields); redact clears body and body_salt together (a salt left alone too) and blanks the live row's request fingerprint, and takes the fingerprint even after a short audit retention cut the send event (audit_copy gone); after the commit the board-audit CLI runs VACUUM (ANALYZE) on both tables and vacuums pg_statistic, because ANALYZE copies sampled bodies, salts and fingerprints into the planner statistics; a step Postgres skips with a WARNING (a role without the privilege) is collected by a notice handler and reported as vacuumed false",
     "looks_like_secret refuses credential-shaped message bodies and request ids, statuses, child labels, labels, projects, tasks, episodes, lease names and purposes, and redaction reasons with secret_like_body before the store reads or writes anything for the call, never echoing the text",
     "v49 park record: update's park_* fields set it (park_reason in done/blocked/needs_approval/needs_info/needs_resource/waiting_peer; needs and clear_by 120 chars, resume 240; expires an epoch), a null reason or a status without park fields clears it (a status clearing a standing park adds a warning and the cleared_park values to the result), a field alone needs a standing park; park_gate(agent, principal, since) answers the Stop hook: a live standing park allows unless coordination_wakes has a rung delivery to this agent after since and park_set_at is not strictly later than the newest such delivery (a delivery is its send time, or served_at for a queued no-path ring); without a live park, the current-turn status/park update check and done-shaped status rule still apply, block otherwise",
     "v49 wake decision at send (_wake_decision, on the locked recipient row): hinted while an unparked recipient acted within active_seconds (a parked one is decided on its park); a done park rings only for urgent mail from the maintainer, the maintainer's conductor for the project or its named clearer (reopened), else not_needed with reopen_by, and maintainer / conductor urgency spends authority_per_sender_per_hour; no_path without a live channel or a ring path (capabilities.ring, set by attach's ring); parked with a need: rung for the clearer, anyone, a clears naming the need in whole words or urgent (each within its cap), else withheld with the need; idle unparked (or a lapsed park): rung (reason urgent) for urgent within the same urgent sender cap, else not_needed (no_park), no ring and no row (regular mail never wakes, 2026-10-02; the hourly nudged ring is retired, and a nudged row from before is never served nor delivered live); per-recipient hourly and nightly caps, urgent per sender per hour, ring_at staggered across one sender's burst; each ring is a coordination_wakes row that the recipient's attach and heartbeat answers carry as wake: queued mail and Codex offers until ack or expiry, other rings for WAKE_SERVE_REPEAT (25 s) after first served; unparked urgent Codex mail is capped attention with no steer path",
-    "v50 subagents: register(parent_thread=) on a Codex row (capabilities name codex, episode is the thread) links the row to the most recently active live Codex row for that thread under the same principal (_codex_parent), and a Codex row registering links every row naming its thread (_link_children, one daemon update event per child, before = the row it replaced); prune clears parent_agent_id of the children of a removed parent; send from a row with parent_thread raises child_send_refused before any lookup; _public carries parent_agent_id and subagent. children entries with an agent_id belong to the hooks: subagent_started/subagent_stopped (actor hook) add or remove one by agent_id, labelled <agent_type>#<id8>, idempotent, with their own MAX_HOOK_CHILDREN (8, the oldest replaced past it) outside the parent's MAX_CHILDREN; a parent update keeps them (_parent_children) and is never refused because of them; _live_children hides a hook entry past HOOK_CHILD_TTL (the attached-idle window) and every write drops it; detach clears them all (a daemon update event); a refused children update applies nothing and says so",
+    "v50 subagents: register(parent_thread=) on a Codex row (capabilities name codex, episode is the thread) links the row to the most recently active live Codex row for that thread under the same principal (inline in register), and a Codex row registering links every row naming its thread (_link_children, one daemon update event per child, before = the row it replaced); prune clears parent_agent_id of the children of a removed parent; send from a row with parent_thread raises child_send_refused before any lookup; _public carries parent_agent_id and subagent. children entries with an agent_id belong to the hooks: subagent_started/subagent_stopped (actor hook) add or remove one by agent_id, labelled <agent_type>#<id8>, idempotent, with their own MAX_HOOK_CHILDREN (8, the oldest replaced past it) outside the parent's MAX_CHILDREN; a parent update keeps them (_parent_children) and is never refused because of them; _live_children hides a hook entry past HOOK_CHILD_TTL (the attached-idle window) and every write drops it; detach clears them all (a daemon update event); a refused children update applies nothing and says so",
     "Operator grant: grant_conductor grants the lease conductor:<project> (reason conductor) and vacates a hold under the old name delegate:<project> (lease_break reason renamed); a session asking for a conductor:, delegate: or designated: (the 0.16.0 name) lease gets reserved_lease, a freed grant never passes to a queued session, a conductor hold counts only with the operator's grant record naming that lease for its current fence (lease_conductor, or lease_delegate for an old-named hold made before the 2026-10-31 rename, which keeps its authority until it expires or is re-granted; one a session took under 0.16.0 grants nothing), and a 0.16.0 designated:coordinator: hold grants nothing",
     "v54 maintainer mail: send(maintainer_proof=) only as the reserved MAINTAINER_PRINCIPAL (never reachable from dispatch), one full-id recipient that is a session's own address, stored with origin maintainer and its proof; receive shows origin maintainer with verified {by, label, signed_at} only for such a row (message_origin), or repudiated_at and the withdrawal sentence, and a withdrawn one is never a live turn; history shows it withdrawn the same way (repudiated_at, the sentence in place of an unredacted body), from the live row or, once that is pruned, the maintainer_repudiate audit event the withdrawal appends as its transaction's last write; the pending preview omits maintainer mail and _mailbox_state counts it (maintainer_pending); _wake_decision decides it first: rung whenever a listener is live (done parks and active sessions included), capped above maintainer_per_recipient_per_hour, else no_path, recorded under reason maintainer_message, which _serve_wake serves without a park",
     "v54 reserved names: daemon and maintainer are refused as a to (recipient_reserved), either reserved row is reached only by a routed reply (send without to, reply_to one of the caller's maintainer messages); labels spelling daemon, maintainer, passkey or verified after NFKC, casefold and dropping non-alphanumerics are invalid_label except a reserved sender's own",
-    "v54 role changes take actor operator (host CLI) or maintainer (passkey route), nothing else: grant_conductor, break_lease and assign_coordinator (coordinator:<project> vacated with lease_assign naming the replaced holder, then an ordinary lease; the queue stays); one role per session per project, the other role's live hold broken in the same transaction (lease_break reason one_role, also_broken); acquire_lease refuses coordinator:<project> to that project's live conductor under either name (already_conductor) unless it already holds it, so a pre-v54 session holding both keeps renewing; both role leases locked in name order before any waiter or agent row; _authority accepts a lease_conductor (or old-named lease_delegate) record by either actor for the current fence. CoordinationConnection._txn is re-entrant (inner blocks are savepoints) so a signed action and its nonce commit together",
-    "Reachability: grant_conductor and assign_coordinator return reachable and reason (_listener_path: listener_expired / listener_unknown / wake_disabled) plus, when not reachable, a warning; the grant still succeeds and lease conductor prints the warning; MaintainerStore.roles() carries reachable/reason per role holder"
+    "v54 role changes take actor operator (host CLI) or maintainer (passkey route), nothing else: grant_conductor, break_lease and assign_coordinator (coordinator:<project> vacated with lease_assign naming the replaced holder, then an ordinary lease; the queue stays); one role per session per project, the other role's live hold broken in the same transaction (lease_break reason one_role, also_broken); acquire_lease refuses coordinator:<project> to that project's live conductor under either name (already_conductor) unless it already holds it, so a pre-v54 session holding both keeps renewing; both role leases locked in name order before any waiter or agent row; _authority accepts a lease_conductor (or old-named lease_delegate) record by either actor for the current fence. a signed action and its nonce spend commit in one transaction",
+    "Reachability: grant_conductor and assign_coordinator return reachable and reason (_listener_path: listener_expired / listener_unknown / wake_disabled) plus, when not reachable, a warning; the grant still succeeds and lease conductor prints the warning; the maintainer role listing (read/maintainer.rs) carries reachable/reason per role holder"
    ]
   },
   {
@@ -1173,9 +1140,9 @@
     "Modes: sidecar / claude-* / openai-* / endpoint[-fallback] (-only and endpoint = ~11.8 GB lighter)",
     "Ends with a per-agent [x]/[-]/[!] wiring ladder; /health poll",
     "Client-only mode: -DaemonUrl with -TokenFile / -ReadToken / -PairingCode wires clients to a remote daemon, no Docker, volumes or token minting",
-    "-TestLogin / --test-login: also runs test-login create in the Postgres container (a failure warns, the install stands); a client-only install ignores it with a note",
+    "-TestLogin / --test-login: also runs test-login create in the Postgres container (a failure warns, the install stands); a client-only install refuses it (exit 2)",
     "A daemon install with a token ends by offering maintainer setup: --check first (in place: says so), no terminal prints the command, else one y/N (default no), then maintainer setup --yes; a failure leaves the install complete",
-    "A client-only install (Linux systemd --user, Windows) offers the daily client update job once, y/N (default no), answerable by --client-update-schedule ask|yes|no|HH:MM / -ClientUpdateSchedule (yes = 04:30); it runs update --schedule --daemon-url, leaves an existing job alone, and is not offered with a local daemon container, a pipx/pip shim, no terminal (prints the command) or on macOS"
+    "A client-only install (Linux systemd --user, Windows) offers the daily client update job once, y/N (default no), answerable by --client-update-schedule ask|yes|no|HH:MM / -ClientUpdateSchedule (yes = 04:30); it runs update --schedule --daemon-url, leaves an existing job alone, and is not offered with a local daemon container, a shim that is not a native runtime, no terminal (prints the command) or on macOS"
    ]
   },
   {
@@ -1231,8 +1198,8 @@
     "Maps its switches onto the installed native client's pseudolife-mcp update --checkout <repo> once it answers update --native-capability, else refuses naming the installer (the Python updater and ops/update.py are retired); -ClientsOnly is refused, naming -All and pseudolife-mcp update --clients-only; -NoTestLogin / --no-test-login pass --no-test-login through (skips the checkout-mode test-suite login step)",
     "Refuses a dirty tree, or one git cannot describe, unless -AllowDirty",
     "Stamps git sha / dirty / build time into image labels + /health build",
-    "backup → rollback tag <tag>-pre-update-<ts> (rollback tags retained, not pruned: legacy names cannot prove project ownership)",
-    "compose up -d --no-deps --build pseudolife-daemon ONLY",
+    "rollback tag <ver>-pre-update-pl-<scope>-<ts> → build → backup (tags past --keep-rollbacks, default 2, pruned; legacy and suffixed tags kept)",
+    "compose build, then up -d --no-deps --no-build pseudolife-daemon ONLY",
     "Health poll; prints the exact rollback one-liner",
     "Prunes the BuildKit cache after a healthy deploy (0.11 retention pass)"
    ]
@@ -1246,7 +1213,7 @@
    "s": "pg_dump + state tar",
    "p": "ops/backup.ps1",
    "d": [
-    "gzip -9 in-container → data/backups/; 7-day rotation",
+    "pg_dump -Z9 in-container → data/backups/; 7-day rotation",
     "Optional off-disk mirror with independent retention",
     "Row-count manifest per dump; a >25% drop in entries/facts/lessons holds all rotation",
     "Manifest copied into the daemon → /health last_backup; install-backup-task.ps1 runs it daily"
@@ -1334,8 +1301,7 @@
    "s": "teacher → QLoRA E4B",
    "p": "evals/distill_*.py",
    "d": [
-    "Imports the LIVE production prompt from dream.py — no drift possible",
-    "Claude / Qwen-27B teachers (v3: Opus-5, claims + events) → clean → train → merge → GGUF",
+    "Teacher datagen removed (29 November 2026); kept: clean → QLoRA train → merge (bf16, for GGUF conversion)",
     "Output is the shipped extractor image — the one eval→prod build artifact"
    ]
   },
@@ -1345,13 +1311,12 @@
    "x": 40,
    "y": 1595,
    "t": "subsystem benches",
-   "s": "lesson · relation · memcot · retention…",
+   "s": "embedder · needle · answerability · probes…",
    "p": "evals/",
    "d": [
     "Each isolates one subsystem to settle a design decision",
-    "memcot_bench was promoted into the memory_recall tool",
     "embedder_recall.py picked the v25 Qwen3 backbone (seven-arm shootout)",
-    "Overnight PS1 watchdogs sequence multi-hour unattended runs"
+    "overnight_status.ps1 reports output age for unattended runs"
    ]
   },
   {
@@ -1403,8 +1368,8 @@
    "s": "GitHub Actions test suite",
    "p": ".github/workflows/ci.yml",
    "d": [
-    "The test job uses pgvector on PostgreSQL 18 and installs the test tooling only (rust/ci/requirements-tests.txt). Scope selects the applicable lanes.",
-    "Separate from evals/ — those never run in CI",
+    "The test job uses pgvector on PostgreSQL 18 and installs the test tooling only (rust/ci/requirements-tests.txt and requirements-evals.txt). Scope selects the applicable lanes.",
+    "Separate from evals/: no benchmark runs in CI (tests import eval modules)",
     "Also test-lite-windows / test-lite-macos (Windows and macOS lanes over the live test files) and frontend (type check, vitest, committed-build diff)"
    ]
   },
@@ -1417,7 +1382,7 @@
    "s": "native archives · approval · GHCR · readiness marker",
    "p": ".github/workflows/release.yml",
    "d": [
-    "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml and server.json stay at 0.27.0 and are not checked).",
+    "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml carries no version and server.json is deleted).",
     "The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
     "After the approval: the PostgreSQL image goes to GHCR (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
    ]
@@ -1432,7 +1397,7 @@
    "p": "rust/ci/release_assets.py",
    "d": [
     "pseudolife-mcp-<ver>-<target>.tar.gz (.zip on Windows) for x86_64 and aarch64 Linux (glibc), x86_64 and aarch64 macOS, x86_64 Windows, each holding the one native binary; pseudolife-compose-<ver>.tar.gz; SHA256SUMS over all six",
-    "The GitHub release carries these before the release approval is asked for. The update bridge and native installer verify the downloaded archive with SHA256SUMS. Native discovery requires the full asset set and RELEASE-READY.json."
+    "The GitHub release carries these before the release approval is asked for. The updater and native installer verify the downloaded archive with SHA256SUMS. Native discovery requires the full asset set and RELEASE-READY.json."
    ]
   },
   {
@@ -1459,7 +1424,7 @@
    "s": "native client · pseudolife-mcp without Python",
    "p": "rust/shim",
    "d": [
-    "Crate pseudolife-stdio, released as the pseudolife-mcp binary: the stdio shim and the CLI in one program, installed as a numbered runtime (runtime.json kind native) behind the same launcher as the Python runtimes",
+    "Crate pseudolife-stdio, released as the pseudolife-mcp binary: the stdio shim and the CLI in one program, installed as a numbered runtime (runtime.json kind native) behind the stable pseudolife-mcp launcher",
     "Native commands include update with the full hand-off to the target release's updater and the client-step hand-off, backup and restore for Docker banks, connect, console, conductor-watch, doctor, the hook leaves and expose. Native move handles help, refusals, dry runs, the move and recovery.",
     "tunnel is retired (cli/tunnel.rs): every form changes nothing, exits 2 and prints the manual cleanup of an earlier setup; doctor and update name a non-empty ~/.pseudolife-mcp/tunnel as a retired pointer, from its listing alone",
     "Refuses a lite-tier bank, serve and embedded (cli/retired.rs); starts a local daemon only from PSEUDOLIFE_MCP_SERVE_COMMAND",
@@ -1472,11 +1437,11 @@
    "x": 2100,
    "y": 60,
    "t": "cli/move_cli.rs",
-   "s": "pseudolife-mcp move · Python implementation",
+   "s": "pseudolife-mcp move · help and early refusals",
    "p": "rust/shim/src/cli/move_cli.rs",
    "d": [
-    "Run on the source Docker-tier host; the target is a checkout host reached over key-based ssh (BatchMode); preflight refuses a target bank that is not empty (entries, facts or principals) or shares the source's bank fingerprint",
-    "Stops the source (docker stop, never rm), takes a final pg_dump and fences the database (ALLOW_CONNECTIONS false), copies with a SHA-256 check, restores with ops/restore.sh --apply --no-start; /data/move.json and /data/moved.json keep either daemon from starting outside the move",
+    "Run on the source Docker-tier host; the target is an installed release deployment reached over key-based ssh (BatchMode); preflight refuses a target bank with any used table or the source's own bank fingerprint",
+    "Stops the source (docker stop, never rm), takes a final pg_dump and fences the database (ALLOW_CONNECTIONS false), copies with a SHA-256 check, restores with the target's pseudolife-mcp restore, left stopped; /data/move.json and /data/moved.json keep either daemon from starting outside the move",
     "Carries the environment token identities over ssh stdin (--no-keep-tokens skips), starts the target once, then re-points this machine with connect; a failure or signal while the source is down rolls back in a fixed order, recorded under ~/.pseudolife-mcp/moves/<id>/",
     "The native implementation in rust/shim/src/cli/restore_cli/move_native/ uses an installed Docker release target and refuses checkout handover. It checks target identity and journals recovery."
    ]
@@ -1491,7 +1456,7 @@
    "p": "rust/shim/src/cli/connect/mod.rs",
    "d": [
     "Plan → confirm → verify → apply, all or nothing, across claude-code / codex / claude-desktop / gemini registrations and the hooks' URL + token-file copies; every file backed up and read back; never creates a registration",
-    "Verify = the shim's token-file check, an authenticated no-redirect request and an MCP handshake with the board check-in off (a child run from the temp dir, so a source checkout's package cannot shadow the installed one, given only the target's URL and credential), before anything is written; a remote target gets PSEUDOLIFE_MCP_NO_SPAWN=1; Codex is written through its app-server (codex_connection)",
+    "Verify = the shim's token-file check, an authenticated no-redirect request and an MCP handshake with the board check-in off (a child of this client run from the temp dir, given only the target's URL and credential), before anything is written; a remote target gets PSEUDOLIFE_MCP_NO_SPAWN=1; Codex is written through its app-server (setup/codex.rs)",
     "--code / --read-code joins a bank: runs pair only after confirmation (--dry-run never spends a code), then connects with the new token file"
    ]
   },
@@ -1524,32 +1489,18 @@
    ]
   },
   {
-   "id": "tunnelcli",
-   "g": "remote",
-   "x": 2100,
-   "y": 460,
-   "t": "cli/tunnel.rs",
-   "s": "optional OpenAI Secure MCP Tunnel",
-   "p": "rust/shim/src/cli/tunnel.rs",
-   "d": [
-    "setup / status / doctor / verify / run / start / stop / shim / service / update over saved profiles; tunnel_runtime installs OpenAI's tunnel-client (0.0.15, SHA-256-pinned per OS/arch) and runs it with a profile whose MCP command is the stdio shim",
-    "tunnel_bridge launches the shim with a scrubbed environment (the profile's token file, OPENAI_API_KEY dropped) and writes payload-free receipts for memory_search / memory_agents; verify prints a nonce prompt to paste into the cloud app",
-    "tunnel_profiles keeps secret-free profile JSON plus <name>.key (DPAPI-wrapped on Windows, owner-only elsewhere) under ~/.pseudolife-mcp/tunnel; tunnel_service installs systemd / launchd / schtasks autostart only with --accept-autostart or --persistent"
-   ]
-  },
-  {
    "id": "principalstore",
    "g": "daemon",
    "x": 1460,
    "y": 360,
-   "t": "auth.rs",
+   "t": "principals.rs",
    "s": "stored principals · snapshot + redeem (v53)",
-   "p": "rust/daemon/src/auth.rs",
+   "p": "rust/daemon/src/principals.rs",
    "d": [
     "public.principals keeps only SHA-256 of the token and the pairing code, plus tier (minimal / core / full), board flag, code expiry, paired_at and revoked_at, and (v59) owned, false for invite --someone-else; environment names always shadow stored rows",
-    "PrincipalRefresher reloads the in-memory PrincipalSnapshot every 10 s on its own connection, never under the service or coordination lock nor on the event loop; resolution is one dict lookup by token hash",
-    "redeem() is one conditional UPDATE on the database clock (single use under concurrency; the same code + token hash retried within 600 s still answers); create_invite / list_principals / revoke back the invite CLI",
-    "v58 (principal_activity.py): the HTTP gate notes each request's outcome in memory (a stored or environment principal's last success; a refused bearer's 8-hex SHA-256 prefix and count, never the token), and the refresher writes it to principal_activity / rejected_bearers at most once a minute on its own connection"
+    "The refresher reloads auth's PrincipalStore snapshot every 10 s on its own connection, never under the service or coordination lock; resolution is one map lookup by token hash",
+    "redeem() is one conditional UPDATE on the database clock (single use under concurrency; the same code + token hash retried within 600 s still answers); the invite CLI's create / list / revoke live in the shim (cli/pairing/invite_db.rs)",
+    "v58 (principal_activity.rs): the HTTP gate notes each request's outcome in memory (a stored or environment principal's last success; a refused bearer's 8-hex SHA-256 prefix and count, never the token), and the refresher writes it to principal_activity / rejected_bearers at most once a minute on its own connection"
    ]
   },
   {
@@ -1561,9 +1512,9 @@
    "s": "Codex per-thread board identity + wake",
    "p": "rust/shim/src/board/doorbell.rs",
    "d": [
-    "CodexCoordinationRegistry attaches one coordination adapter per Codex thread (thread id only from the transport's _meta.threadId, a canonical UUID), private state under $CODEX_HOME/pseudolife/agents/",
+    "The board's registry mode (board.rs) attaches one coordination adapter per Codex thread (thread id only from the transport's _meta.threadId, a canonical UUID), private state under $CODEX_HOME/pseudolife/agents/",
     "Doorbell: once the adapter's ring is due (rung or attention), the thread has been quiet 30 s and no earlier notice is unresolved, runs codex queue --thread <id> with fixed text (a count and a nonce) so peer text never enters a user turn; the woken model reads the mail with memory_message receive; any failure disables it for the process",
-    "codex_delivery (opt-in, PSEUDOLIFE_AGENT_WAKE plus a separate host token) pushes events to a loaded thread over a loopback app-server WebSocket and falls back to pull and the doorbell; codex_connection writes Codex's MCP config only through app-server config/batchWrite"
+    "board/delivery.rs (opt-in, PSEUDOLIFE_AGENT_WAKE plus a separate host token) pushes events to a loaded thread over a loopback app-server WebSocket and falls back to pull and the doorbell; setup/codex.rs writes Codex's MCP config only through app-server config/batchWrite"
    ]
   },
   {
@@ -1590,7 +1541,7 @@
    "p": "rust/shim/src/cli/lease/mod.rs",
    "d": [
     "run | hold | check | list | break | conductor (delegate and designate: deprecated aliases); the truth is an OS file lock (os_lock, ~/.pseudolife-mcp/locks) held while the command runs; the board mirrors it through POST /api/coordination/lease | release | leases and keeps the FIFO queue; without a daemon it is flock with a name",
-    "run takes the board lease first, then the OS lock, renewing every ttl/3; hold --while-pid covers a process it did not start; break and conductor are operator-only and open the bank directly; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL, no lite instance) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (daemon_exec.py)",
+    "run takes the board lease first, then the OS lock, renewing every ttl/3; hold --while-pid covers a process it did not start; break and conductor are operator-only and open the bank directly; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); a lite bank is refused",
     "check exits 0 free, 1 held, 70 when the check itself failed, so a gate never reads a crash as held"
    ]
   },
@@ -1603,8 +1554,8 @@
    "s": "operator-only board audit log",
    "p": "rust/shim/src/cli/board_audit/mod.rs",
    "d": [
-    "export (JSON lines in chain order) · verify (walks the hash chain) · redact (one body, with a reason) · stats; reaches the bank directly with the database owner's credentials: no MCP tool, no REST route, never a bearer; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL, no lite instance) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (daemon_exec.py); export --out and the stats report are written on this side, and stats sends this host's suite-lock durations in on stdin",
-    "stats (board_audit_stats.compute_stats, pure) reports mail latency, wake precision against coordination_wakes, park outcomes, sends per session-hour and suite-lock waits as counts, seconds and names only",
+    "export (JSON lines in chain order) · verify (walks the hash chain) · redact (one body, with a reason) · stats; reaches the bank directly with the database owner's credentials: no MCP tool, no REST route, never a bearer; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); a lite bank is refused; export --out and the stats report are written on this side, and stats sends this host's suite-lock durations in on stdin",
+    "stats (metrics.rs, pure) reports mail latency, wake precision against coordination_wakes, park outcomes, sends per session-hour and suite-lock waits as counts, seconds and names only",
     "Exit 0 ok, 1 chain broken or redaction refused, 2 nothing checked or changed"
    ]
   },
@@ -1617,7 +1568,7 @@
    "s": "pseudolife-mcp doctor · read-only diagnostics",
    "p": "rust/shim/src/cli/doctor/mod.rs",
    "d": [
-    "One JSON report: installed versions, credential source, /health (2 s cap), an MCP stdio handshake (instructions, tool count, annotations), wake state, Codex hooks, coordination snapshot, saved tunnels; exit 0 only when ok",
+    "One JSON report: installed versions, credential source, /health (2 s cap), an MCP stdio handshake (instructions, tool count, annotations), wake state, Codex hooks, coordination snapshot, a leftover retired tunnel store; exit 0 only when ok",
     "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>",
     "--agent-state adds a read_only POST /api/coordination/context; --disposable-proof is the one writing mode and needs an explicit PSEUDOLIFE_TEST_DATABASE_URL",
     "maintainer_passkeys, only when the board is on for this token: GET /api/maintainer with the bearer → on (rp_id, origin, active keys, and a note that the database password or a host shell can also reset them) / off (unset) / invalid (the config_problem rule: fails the report, MaintainerPasskeysInvalid, recovery names maintainer setup) / unsupported / not_checked"
@@ -1632,7 +1583,7 @@
    "s": "opt-in daily daemon update",
    "p": "rust/shim/src/cli/update/unattended.rs",
    "d": [
-    "update --schedule HH:MM registers a Task Scheduler task (Windows) or a systemd --user timer (Linux) running update --unattended once a day; on a client-only machine (shim runtime, daemon elsewhere) its own job (Pseudolife Client Update / pseudolife-client-update.timer) carrying --daemon-url, whose run moves the clients to the daemon's release, never past it; --unschedule removes either; refused on a pip install that is not a shim runtime",
+    "update --schedule HH:MM registers a Task Scheduler task (Windows) or a systemd --user timer (Linux) running update --unattended once a day; on a client-only machine (shim runtime, daemon elsewhere) its own job (Pseudolife Client Update / pseudolife-client-update.timer) carrying --daemon-url, whose run moves the clients to the daemon's release, never past it; --unschedule removes either; refused without a daemon container or a shim runtime",
     "Applies a release only when /health updates.unattended_daemon is on and the board lists no active session; takes the update lock, re-checks the board after the backup and before the rollback tag moves, then posts POST /api/daemon-notice",
     "Exit 0 updated · 3 current · 4 held off · 2 could not check · 1 failed; every run appends to ~/.pseudolife-mcp/unattended-update.log"
    ]
@@ -1643,13 +1594,13 @@
    "x": 1080,
    "y": 1895,
    "t": "cli/update/",
-   "s": "pseudolife-mcp update · the Python client's updater",
+   "s": "pseudolife-mcp update · the native client's updater",
    "p": "rust/shim/src/cli/update/mod.rs",
    "d": [
-    "Release mode: newest PyPI version → refuse a downgrade → docker pull the GHCR daemon image (from 0.26.0 this pull fails with nothing changed: there is no Python image; the native updater moves the host) → backup → rollback tag <current>-pre-update-<stamp> (tags retained) → compose up -d --no-deps pseudolife-daemon (GHCR overlay) → health expecting that version → clients (not with --daemon-only)",
-    "Checkout mode (--checkout; what ops/update.* run): clean-tree guard (--allow-dirty) → backup → rollback tag (retained) → HEAD re-checked → up -d --no-deps --build with git sha / dirty / build time stamped → health → clients only with --all → test-suite login (test-login create, never --rotate) when this account has no test-pg.env, the bundled Postgres runs here and the suite's test server (PSEUDOLIFE_TEST_PG_HOST_PORT, else ~/.config/pseudolife-suite/env, else 127.0.0.1:5433) is its published port; a default-only match asks y/N at a terminal and otherwise skips (--no-test-login skips; release mode never) → BuildKit cache prune",
-    "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current, 5 client step failed",
-    "Both Docker modes end (not with --clients-only) with one line naming pseudolife-mcp maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer_setup.passkeys_set_up); at a terminal it offers to run it (default no) after the update lock is released, passing --yes"
+    "Release mode: newest GitHub release with every native asset → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> (older pruned) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only)",
+    "Checkout mode (--checkout; what ops/update.* run): clean-tree guard (--allow-dirty) → rollback tag → HEAD re-checked → compose build with git sha / dirty / build time stamped → backup → older rollback tags pruned → up -d --no-deps --no-build → health → clients only with --all → test-suite login (test-login create, never --rotate) when this account has no test-pg.env, the bundled Postgres runs here and the suite's test server (PSEUDOLIFE_TEST_PG_HOST_PORT, else ~/.config/pseudolife-suite/env, else 127.0.0.1:5433) is its published port; a default-only match asks y/N at a terminal and otherwise skips (--no-test-login skips; release mode never) → BuildKit cache prune",
+    "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current (--check), 4 needs an attended run, 5 client step failed",
+    "Both Docker modes end (not with --clients-only) with one line naming pseudolife-mcp maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer setup --check); at a terminal it offers to run it (default no) after the update lock is released, passing --yes"
    ]
   },
   {
@@ -1661,9 +1612,9 @@
    "s": "moves shim, plugin cache and Codex hooks together",
    "p": "rust/shim/src/cli/update/clients/mod.rs",
    "d": [
-    "Shim: installs a numbered side-by-side runtime (venv, pip --no-deps, version probe, runtime.json written last) behind one stable launcher, migrates registrations to the launcher (each file backed up) and removes runtimes nothing names or runs (never the one the update itself runs from); a release the current runtime was installed from reports current instead of installing again (--reinstall forces it), unless an installed requirement of that runtime falls outside its own pseudolife-mcp's declared ranges (runtimes.requirement_mismatches)",
-    "Plugin: claude plugin marketplace update, a byte compare of marketplace clone and cache, claude plugin update only on a difference, then the compare again as proof; never uninstalls; a failed marketplace update (the CLI's \"Failed to update/refresh marketplace\" line, or a nonzero exit) makes the step failed, never current or refreshed, its detail quoting that line, the remedy and the retry (update_clients.py --only plugin, else update --clients-only); a github-source marketplace is first moved to the HTTPS git source (settings.json and the record backed up; never removed)",
-    "Codex: refreshes manual hook copies, upgrades a plugin copy via codex plugin marketplace upgrade, prints re-approval steps only when an approved hook definition changed; saved tunnels are updated too"
+    "Shim: installs a numbered side-by-side native runtime (release archive checked against SHA256SUMS, runtime.json written last) behind one stable launcher, migrates registrations to the launcher (each file backed up) and removes runtimes nothing names or runs (never the one the update itself runs from); a release the current runtime was installed from reports current instead of installing again (--reinstall forces it)",
+    "Plugin: claude plugin marketplace update, a byte compare of marketplace clone and cache, claude plugin update only on a difference, then the compare again as proof; never uninstalls; a failed marketplace update (the CLI's \"Failed to update/refresh marketplace\" line, or a nonzero exit) makes the step failed, never current or refreshed, its detail giving the exit, the remedy and the retry (pseudolife-mcp update --clients-only); a github-source marketplace is first moved to the HTTPS git source (settings.json and the record backed up; never removed)",
+    "Codex: refreshes manual hook copies, upgrades a plugin copy via codex plugin marketplace upgrade, prints re-approval steps only when an approved hook definition changed; a leftover retired tunnel store is only reported"
    ]
   },
   {
@@ -1675,11 +1626,11 @@
    "s": "passkey-proven maintainer routes (v54)",
    "p": "rust/daemon/src/maintainer_ops.rs",
    "d": [
-    "MaintainerOps: the ten service methods behind /api/maintainer* (status, challenge, enrol, send, role, cancel, revoke, repudiate, sent, inbox), one per route; MemoryService inherits it",
-    "Gate: a configured bearer (tokenless refuses), a request principal the board admits (never maintainer), Postgres, and coordination.maintainer rp_id/origin that pass MaintainerConfig.problem() (https://<rp_id>[:port], or http://localhost[:port] with rp_id localhost; never the scheme's default :443 / :80, which a browser leaves out of the origin), else 409 maintainer_https_required; the origin is never read from a request header",
-    "Stateless challenges (storage/maintainer.py): canonical JSON payload with purpose, nonce, expiry (120 s) and every deciding input, HMAC-SHA256 under the meta row maintainer_secret_v1; the WebAuthn challenge is sha256(payload); completion checks MAC, purpose, expiry, assertion, then spends the nonce in the action's transaction",
-    "maintainer_webauthn.py: strict CBOR/COSE and clientDataJSON parsing with cryptography signatures (ES256 DER, EdDSA, RS256 PKCS#1 v1.5 n>=2048 e=65537; no PSS); UP+UV required; exact origin and rpIdHash; crossOrigin/topOrigin refused; sign-count compare-and-set, a regression flags the key; every failure is assertion_invalid with the check in the log only",
-    "Enrolment: first key by host code (pseudolife-mcp maintainer enrol-code) stays pending until maintainer confirm; later keys need an enrol-approve signature and sit 24 h in quarantine, cancellable by any older key; a key revokes only itself; host revoke and reset (rotates the secret) via maintainer_cli.py",
+    "The ten /api/maintainer* routes (status, challenge, enrol, send, role, cancel, revoke, repudiate, sent, inbox): 7 POST in maintainer_ops.rs, 3 GET in read/maintainer.rs",
+    "Gate: a configured bearer (tokenless refuses), a request principal the board admits (never maintainer), Postgres, and coordination.maintainer rp_id/origin that pass config_problem() (https://<rp_id>[:port], or http://localhost[:port] with rp_id localhost; never the scheme's default :443 / :80, which a browser leaves out of the origin), else 409 maintainer_https_required; the origin is never read from a request header",
+    "Stateless challenges (maintainer_ops.rs): canonical JSON payload with purpose, nonce, expiry (120 s) and every deciding input, HMAC-SHA256 under the meta row maintainer_secret_v1; the WebAuthn challenge is sha256(payload); completion checks MAC, purpose, expiry, assertion, then spends the nonce in the action's transaction",
+    "maintainer_webauthn.rs: strict CBOR/COSE and clientDataJSON parsing with aws-lc-rs signatures (ES256 DER, EdDSA, RS256 PKCS#1 v1.5 n>=2048 e=65537; no PSS); UP+UV required; exact origin and rpIdHash; crossOrigin/topOrigin refused; sign-count compare-and-set, a regression flags the key; every failure is assertion_invalid with the check in the log only",
+    "Enrolment: first key by host code (pseudolife-mcp maintainer enrol-code) stays pending until maintainer confirm; later keys need an enrol-approve signature and sit 24 h in quarantine, cancellable by any older key; a key revokes only itself; host revoke and reset (rotates the secret) via the shim's maintainer CLI (cli/maintainer/)",
     "Signed sends from the lazily registered reserved maintainer row; repudiation marks repudiated_at and, if already acknowledged, sends a maintainer follow-up; role purposes grant-conductor / revoke-conductor (grant-delegate / revoke-delegate are issued under these) / assign-coordinator / revoke-coordinator call the store with actor maintainer, recipient on exactly the payload's project; the holder a role change replaces or evicts is signed too (payload holder, re-checked under both role leases, else 409 role_changed), and a spend re-checks the expiry so a replay straddling it cannot re-spend a pruned nonce"
    ]
   },
@@ -1693,8 +1644,8 @@
    "p": "rust/shim/src/cli/maintainer/mod.rs",
    "d": [
     "enrol-code prints a one-time 10-character base32 code (10 min, stored hashed, refused while any key is pending or active) and waits to print the redeeming key's prefix and label; confirm <prefix> activates it; revoke <prefix>; reset --yes; list",
-    "Opens the bank directly (PSEUDOLIFE_MCP_DATABASE_URL or the lite tier's instance), never through a bearer: what keeps an agent holding only a bearer from enrolling, confirming or revoking a key; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL, no lite instance) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (daemon_exec.py)",
-    "setup (maintainer_setup.py) is the guided first setup: health with auth → tier (the daemon container, else this install) → the daemon's own config and keys read in its environment (docker exec / this interpreter, python -m pseudolife_memory.maintainer_setup state; MaintainerConfig.problem()) → a valid name is kept, else the tailnet HTTPS name (tailscale serve --bg --https=8443, verified, undone if it does not take; Tailscale stopped or without HTTPS certificates is refused) or http://localhost:<port> → one confirmation (--yes) → config write with a backup → docker restart (Docker tier only; a lite or pip daemon is told how to restart it, and a re-run enrols) → enrol-code, then one y/N after the prefix check (N revokes)",
+    "Opens the bank directly (PSEUDOLIFE_MCP_DATABASE_URL), never through a bearer: what keeps an agent holding only a bearer from enrolling, confirming or revoking a key; with no bank in this shell and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); a lite bank is refused",
+    "setup is the guided first setup: health with auth → tier (the daemon container, else this install) → the daemon's own config and keys read in its environment (maintainer setup --host-state, by docker exec or here; config_problem) → a valid name is kept, else the tailnet HTTPS name (tailscale serve --bg --https=8443, verified, undone if it does not take; Tailscale stopped or without HTTPS certificates is refused) or http://localhost:<port> → one confirmation (--yes) → config write with a backup → docker restart (Docker tier only; a local daemon is told how to restart it, and a re-run enrols; a lite bank is refused) → enrol-code, then one y/N after the prefix check (N revokes)",
     "setup --check only answers (0 set up, 1 not, 2 unreadable): what the installers ask before offering the setup"
    ]
   },
@@ -1710,7 +1661,7 @@
     "create (idempotent): role pseudolife_test with LOGIN and CREATEDB only (memberships revoked); REVOKE CONNECT from PUBLIC and the role on each production database (pseudolife_memory, POSTGRES_DB, --bank), and from PUBLIC on template1; leftover run databases handed to it; vector installed in template1, since CREATE EXTENSION vector needs a superuser",
     "Refuses before any change when a role would lose CONNECT with PUBLIC (the PSEUDOLIFE_MCP_DATABASE_URL user, or one connected to a bank now), or when --role names that user",
     "Writes PSEUDOLIFE_TEST_PG_USER / _PASSWORD to an owner-only ~/.pseudolife-mcp/test-pg.env (PSEUDOLIFE_TEST_PG_LOGIN_FILE), which tests/pg_defaults.py reads before ops/.env; a re-run re-applies the file's password; --rotate draws a new one, required when the role exists and no file here holds its password",
-    "Runs psql in the pseudolife-mcp-postgres container as its own superuser (stdlib only, SQL on stdin), or psycopg with --admin-url; the server gets only a SCRAM-SHA-256 verifier; exit 0 done, 1 database failed, 2 usage, 4 refused"
+    "Runs psql in the pseudolife-mcp-postgres container as its own superuser (SQL on stdin), or the native PostgreSQL client with --admin-url; the server gets only a SCRAM-SHA-256 verifier; exit 0 done, 1 database failed, 2 usage, 4 refused"
    ]
   }
  ],
@@ -1730,13 +1681,13 @@
   {
    "f": "updatecli",
    "t": "nativeassets",
-   "l": "update bridge: download + SHA256SUMS check",
+   "l": "download + SHA256SUMS check",
    "k": "deploy"
   },
   {
    "f": "updatecli",
    "t": "nativecli",
-   "l": "update bridge: native client steps",
+   "l": "full hand-off: the newer release's client runs the update",
    "k": "deploy"
   },
   {
@@ -1808,7 +1759,7 @@
   {
    "f": "plugin",
    "t": "hookwake",
-   "l": "registers (opt-in)",
+   "l": "registers (on by default)",
    "k": "control"
   },
   {
@@ -1854,12 +1805,6 @@
    "k": "control"
   },
   {
-   "f": "cli",
-   "t": "daemon",
-   "l": "serve",
-   "k": "control"
-  },
-  {
    "f": "shim",
    "t": "api",
    "l": "/mcp · fresh conn per call · X-PL-Session",
@@ -1868,18 +1813,18 @@
   {
    "f": "shim",
    "t": "daemon",
-   "l": "/health probe · spawn if down",
+   "l": "/health probe · spawns only via SERVE_COMMAND",
    "k": "control"
   },
   {
    "f": "daemon",
    "t": "api",
-   "l": "composes ASGI app",
+   "l": "builds the axum router",
    "k": "control"
   },
   {
    "f": "daemon",
-   "t": "mcpsrv",
+   "t": "service",
    "l": "loops: durability · dream sweep · reaper",
    "k": "control"
   },
@@ -1964,7 +1909,7 @@
   {
    "f": "service",
    "t": "cortexN",
-   "l": "_promote_slots · cortex_write",
+   "l": "slot promotion (opt-in) · cortex_write",
    "k": "data"
   },
   {
@@ -2010,15 +1955,15 @@
    "k": "data"
   },
   {
-   "f": "service",
+   "f": "dream",
    "t": "insight",
-   "l": "digest refresh",
+   "l": "community refresh after a pass",
    "k": "data"
   },
   {
    "f": "cms",
    "t": "bands",
-   "l": "flat band (promotion walk under multi-band presets)",
+   "l": "flat band · capacity eviction",
    "k": "data"
   },
   {
@@ -2036,7 +1981,7 @@
   {
    "f": "cms",
    "t": "slotsN",
-   "l": "slot pool + index",
+   "l": "slot extraction + slot pool",
    "k": "data"
   },
   {
@@ -2052,18 +1997,6 @@
    "k": "data"
   },
   {
-   "f": "cms",
-   "t": "syncN",
-   "l": "hydrate at startup",
-   "k": "control"
-  },
-  {
-   "f": "contradiction",
-   "t": "nliN",
-   "l": "optional 4th path",
-   "k": "alt"
-  },
-  {
    "f": "cortexN",
    "t": "hlcN",
    "l": "HLC tie-break",
@@ -2077,13 +2010,13 @@
   },
   {
    "f": "worldN",
-   "t": "syncN",
+   "t": "pgstorage",
    "l": "dirty-slot sync",
    "k": "data"
   },
   {
    "f": "lessonsN",
-   "t": "syncN",
+   "t": "pgstorage",
    "l": "dirty-slot sync",
    "k": "data"
   },
@@ -2114,7 +2047,7 @@
   {
    "f": "chromaN",
    "t": "refbank",
-   "l": "one-time v57 import",
+   "l": "one-time v57 import (archived Python daemon, via update)",
    "k": "data"
   },
   {
@@ -2204,7 +2137,7 @@
   {
    "f": "syncN",
    "t": "pgstorage",
-   "l": "row ⇄ dataclass",
+   "l": "slot rows ⇄ resident cortex",
    "k": "data"
   },
   {
@@ -2218,12 +2151,6 @@
    "t": "pgN",
    "l": "DSN pseudolife-pg:5432",
    "k": "data"
-  },
-  {
-   "f": "migrateN",
-   "t": "pgstorage",
-   "l": ".pt import (empty bank only)",
-   "k": "legacy"
   },
   {
    "f": "pgN",
@@ -2246,7 +2173,7 @@
   {
    "f": "configN",
    "t": "service",
-   "l": "AppConfig",
+   "l": "Config",
    "k": "control"
   },
   {
@@ -2270,13 +2197,13 @@
   {
    "f": "install",
    "t": "preflight",
-   "l": "step 1",
+   "l": "step 2",
    "k": "deploy"
   },
   {
    "f": "install",
    "t": "compose",
-   "l": "up -d --build",
+   "l": "up -d (--build only when changed)",
    "k": "deploy"
   },
   {
@@ -2288,7 +2215,7 @@
   {
    "f": "install",
    "t": "shimauto",
-   "l": "autostart",
+   "l": "same AtLogOn task (via extractor-shim install-autostart)",
    "k": "deploy"
   },
   {
@@ -2324,13 +2251,13 @@
   {
    "f": "gate",
    "t": "lme",
-   "l": "3-stage gate vs baseline",
+   "l": "KU slice + arms vs Rust baseline",
    "k": "dev"
   },
   {
    "f": "lme",
    "t": "service",
-   "l": "drives library vs bench DB",
+   "l": "drives a disposable Rust daemon",
    "k": "dev"
   },
   {
@@ -2360,7 +2287,7 @@
   {
    "f": "shim",
    "t": "channel",
-   "l": "channel mode · serve_channel owns the connection",
+   "l": "channel mode · Proxy::attach_mode(true)",
    "k": "control"
   },
   {
@@ -2378,19 +2305,19 @@
   {
    "f": "coordhub",
    "t": "coordination",
-   "l": "dispatch in a worker thread",
+   "l": "dispatch in its own task",
    "k": "data"
   },
   {
    "f": "coordination",
    "t": "coordstore",
-   "l": "CoordinationStore on its own connection under the coordination lock",
+   "l": "Store on its own connection under the coordination lock",
    "k": "data"
   },
   {
    "f": "coordstore",
    "t": "pgstorage",
-   "l": "coordination_agents / messages / events / leases · _txn()",
+   "l": "coordination_* tables · own connection",
    "k": "data"
   },
   {
@@ -2402,13 +2329,13 @@
   {
    "f": "updatecli",
    "t": "backup",
-   "l": "backup first (script, else built-in pg_dump)",
+   "l": "backup (script, else built-in pg_dump; checkout mode: after tag and build)",
    "k": "deploy"
   },
   {
    "f": "updatecli",
    "t": "compose",
-   "l": "up -d --no-deps daemon (--build | GHCR image)",
+   "l": "up -d --no-deps daemon (checkout build | GHCR image)",
    "k": "deploy"
   },
   {
@@ -2416,12 +2343,6 @@
    "t": "clientupd",
    "l": "client step (release mode · --all)",
    "k": "deploy"
-  },
-  {
-   "f": "updatecli",
-   "t": "pypi",
-   "l": "newest release",
-   "k": "control"
   },
   {
    "f": "unattended",
@@ -2467,8 +2388,8 @@
   },
   {
    "f": "daemon",
-   "t": "pypi",
-   "l": "release check thread (/health updates)",
+   "t": "nativeassets",
+   "l": "release check task (GitHub latest release · /health updates)",
    "k": "control"
   },
   {
@@ -2480,7 +2401,7 @@
   {
    "f": "leasecli",
    "t": "coordstore",
-   "l": "break · delegate (operator, direct)",
+   "l": "break · conductor (operator, direct)",
    "k": "data"
   },
   {
@@ -2498,7 +2419,7 @@
   {
    "f": "adapter",
    "t": "codexbell",
-   "l": "ring_due()",
+   "l": "view() wake · ring listener",
    "k": "control"
   },
   {
@@ -2556,22 +2477,10 @@
    "k": "control"
   },
   {
-   "f": "movecli",
-   "t": "restore",
-   "l": "restore --apply --no-start on the target",
-   "k": "deploy"
-  },
-  {
    "f": "exposecli",
    "t": "daemon",
    "l": "tailscale TCP forward to loopback",
    "k": "control"
-  },
-  {
-   "f": "tunnelcli",
-   "t": "shim",
-   "l": "vendor client runs the shim via the bridge",
-   "k": "data"
   },
   {
    "f": "greview",
@@ -2600,7 +2509,7 @@
   {
    "f": "routes",
    "t": "maintainerN",
-   "l": "/api/maintainer* → service.maintainer_*",
+   "l": "/api/maintainer* → maintainer_ops::route (POST) · read::maintainer (GET)",
    "k": "data"
   },
   {
@@ -2637,7 +2546,7 @@
  "flows": {
   "store": {
    "name": "store",
-   "desc": "memory_store: Claude Code → shim → /mcp → MemoryService → embed → CMS (contradiction check BEFORE the surprise gate) → the flat band + slot index → regex slot promotion into the cortex → write-through to Postgres.",
+   "desc": "memory_store: Claude Code → shim → /mcp → service → embed → CMS (contradiction check BEFORE the surprise gate) → the flat band + slot extraction → write-through to Postgres → opt-in regex slot promotion into the cortex.",
    "seq": [
     "cc>shim",
     "shim>api",
@@ -2648,13 +2557,13 @@
     "cms>contradiction",
     "cms>bands",
     "cms>slotsN",
-    "service>cortexN",
-    "cms>pgstorage"
+    "cms>pgstorage",
+    "service>cortexN"
    ]
   },
   "recall": {
    "name": "search / recall",
-   "desc": "memory_search & memory_recall: query embedded, then a 5-pool merge — the neural store + slot index + optional BM25 + reference bank + optional cross-encoder rerank. memory_recall wraps it in an iterative graph-hop loop.",
+   "desc": "memory_search & memory_recall: query embedded, then a 5-pool merge — the neural store + slot scan + BM25 (default on) + reference bank + optional cross-encoder rerank. memory_recall wraps it in an iterative graph-hop loop.",
    "seq": [
     "cc>shim",
     "shim>api",
@@ -2674,28 +2583,26 @@
    "name": "dream",
    "desc": "The consolidation cycle: daemon sweep tick → compaction always, dream on backlog + quiescence → extractor LLM (Sonnet shim primary / sidecar fallback) → claims to cortex, lessons, relations to graph → insight digest refresh.",
    "seq": [
-    "daemon>mcpsrv",
-    "mcpsrv>service",
+    "daemon>service",
     "service>dream",
     "dream>sonnet",
     "dream>extractor",
     "dream>cortexN",
     "dream>lessonsN",
     "dream>graphstore",
-    "service>insight",
+    "dream>insight",
     "compactionN>cortexN"
    ]
   },
   "briefing": {
    "name": "briefing",
-   "desc": "SessionStart: plugin hook curls /api/hook/session-start → identity tier-3 registration + episode handle → briefing markdown assembled from graph digest, avoid-first lessons, fresh world facts, and the last episode recap.",
+   "desc": "SessionStart: plugin hook curls /api/hook/session-start → identity tier-3 registration + episode handle → briefing markdown assembled from avoid-first lessons, fresh world facts and the last episode recap (the full GET /api/briefing adds the graph digest's unsure-about items).",
    "seq": [
     "hookstart>api",
     "api>sessionhook",
     "sessionhook>service",
     "service>episodes",
     "service>briefingN",
-    "insight>briefingN",
     "lessonsN>briefingN",
     "worldN>freshnessN"
    ]
@@ -2713,7 +2620,7 @@
   },
   "deploy": {
    "name": "deploy",
-   "desc": "Lifecycle: install (preflight → compose up → hooks). Updates run through pseudolife-mcp update (ops/update.* wrap its checkout mode): backup → rollback tag → daemon-only --no-deps recreate → health poll → client side (shim runtime, plugin cache, Codex hooks). The distilled E4B model is the one eval artifact baked into a shipped image.",
+   "desc": "Lifecycle: install (preflight → compose up → hooks). Updates run through pseudolife-mcp update (ops/update.* wrap its checkout mode): backup → rollback tag (checkout mode: tag → build → backup) → daemon-only --no-deps recreate → health poll → client side (shim runtime, plugin cache, Codex hooks). The distilled E4B model is the one eval artifact baked into a shipped image.",
    "seq": [
     "install>preflight",
     "install>compose",
