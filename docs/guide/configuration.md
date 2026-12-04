@@ -227,7 +227,7 @@ gated on the same allowed-principal list: a bearer whose principal is not listed
 sees no peers and no awareness section in its briefing, and with no bearer token
 configured there is no principal to list, so the board stays dormant on an open
 loopback install: no awareness, no mail and no startup check-in. The
-installers mint a token by default; see [Turning the board on](#turning-the-board-on).
+installers mint a token, and refuse an install that would have none; see [Turning the board on](#turning-the-board-on).
 
 `daemon_notice_principals` (default empty) names the principals that may
 post a board notice as the daemon itself through `POST /api/daemon-notice`:
@@ -457,18 +457,22 @@ comes from the `X-PL-Board` header on `GET /api/hook/coordination-start`
 (`disabled`, `authentication_required`, `unauthorized`,
 `principal_not_allowed` or `coordination_requires_postgres`).
 
-An install can no longer keep the board off by minting no token. The Rust
-daemon, the only daemon an install runs, needs its bearer token, so both
-installers refuse `--no-token` (`-NoToken`), and `--transport http`
-(`-Transport http`) when `ops/.env` holds no token yet, naming the fix and
-changing nothing; a client-only install refuses `--no-token` too, because
-the token is the remote daemon's ([Installer refusals](install-and-move.md#installer-refusals)).
+An install can no longer keep the board off by minting no token. An install
+needs a bearer token, because the installer and `pseudolife-mcp update`
+check the Rust daemon, the only daemon an install runs, with an
+authenticated read. So both installers refuse `--no-token` (`-NoToken`), and
+`--transport http` (`-Transport http`) while no token is set (in `ops/.env`
+or the installer's environment), naming the fix and starting nothing; a
+client-only install refuses `--no-token`, `--no-token=0` and
+`--transport http` too, because the token is the remote daemon's
+([Installer refusals](install-and-move.md#installer-refusals)).
 An earlier run that recorded `--no-token` in `ops/.env` replays it on every
-rerun until a run passes `--no-token=0` (`-NoToken:$false`), which clears it
-so that run mints a token; `--transport shim` (`-Transport shim`) clears a
-recorded `--transport http` the same way. The native client, the only client
-the installers install, needs no Python to mint one. No installer option
-removes a token that is already configured.
+rerun until a run passes `--no-token=0` (`-NoToken:$false`), which clears it,
+so that run mints a token unless `--transport http` is given or recorded
+too; `--transport shim` (`-Transport shim`) clears a recorded
+`--transport http` the same way. The native client, the only client the
+installers install, needs no Python to mint one. No installer option removes
+a token that is already configured.
 
 ### Coordination diagnostic quickstart
 
@@ -3815,8 +3819,9 @@ runtime. A later update by 0.17.0 or newer installs a correctly labelled
 runtime and removes the mislabelled one once nothing runs from it.
 
 The installer wires this by default (`ops/install.sh` / `ops/install.ps1`;
-pass `--transport http` / `-Transport http` to opt out, which a new install
-refuses until `ops/.env` holds a token, see [Turning the board on](#turning-the-board-on)) because it's the
+`--transport http` / `-Transport http` registers direct HTTP instead, which
+carries no token, so a new install refuses it and the daemon refuses an HTTP
+registration's calls once a token is set, see [Turning the board on](#turning-the-board-on)) because it's the
 mechanism that gives **concurrent** Claude Code sessions distinct identity —
 an `X-PL-Session` header, the strongest of the five
 [session-identity](#session-identity) tiers. Under Claude Code (writer id
@@ -4611,14 +4616,15 @@ the checkout whose `backup.ps1` it ran.
 The task runs PowerShell 7 (`pwsh.exe`), registered by its absolute path,
 because Task Scheduler does not find a Store install of it by name: the MSI
 install's `%ProgramFiles%\PowerShell\7\pwsh.exe` when it exists, otherwise
-the Store install's per-user alias or the `pwsh` running the installer. If
-the `pwsh` it would register does not exist, the installer refuses and
-registers nothing; install PowerShell 7 (https://aka.ms/powershell), or run
-the installer from the `pwsh` the task should use. A task whose runs fail
+the first `pwsh` on `PATH` (for a Store install, its per-user alias), or the
+`pwsh` running the installer when none is on `PATH`. If the `pwsh` it would
+register does not exist, the installer refuses and registers nothing;
+install PowerShell 7 (https://aka.ms/powershell). A task whose runs fail
 with `0x80070002` (the file was not found), for example after PowerShell 7
 moved from the Store install to the MSI one, makes no backup although it
-shows Ready. Repair it by running `ops\install-backup-task.ps1` again, with
-the same `-At` and `-ScriptCheckout` as before: it replaces the task.
+shows Ready. Repair it by running the same checkout's
+`ops\install-backup-task.ps1` again, with the same `-At`,
+`-DockerWaitSeconds` and `-ScriptCheckout` as before: it replaces the task.
 
 If the main checkout cannot follow master (for example, it holds
 uncommitted work), run the backup from a dedicated worktree of master
@@ -4907,7 +4913,8 @@ always keeping the newest three of each kind). The built-in dump runs for
 at most 3500 seconds inside the Postgres container, and the `docker exec`
 that runs it for at most 3600 seconds on the host; a dump that runs past its
 limit stops the update with a message naming that limit, and nothing is
-deployed. The checkout's `ops/backup.*` gets 3600 seconds. When the compose files are
+deployed. The checkout's `ops/backup.*` gets 3600 seconds, and a timeout
+there reports only that the backup failed. When the compose files are
 gone AND no env file was found beside them, the update stops unless
 `--env-file` names one: the bundled compose files without the env would
 reset the Postgres password, the volume names and the bearer.
