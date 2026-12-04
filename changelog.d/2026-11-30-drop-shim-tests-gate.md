@@ -1,2 +1,0 @@
-### Changed (2026-11-30 — a batch opens on its suite and harness results alone)
-- `python ops/integrate.py open` now needs only the local full suite and the Rust harness results. The `shim-tests` gate, its `--shim-tests` option and its far half (`ops/shim-tests-remote.sh`) are gone: that Nextest run on a Linux dev box never caught a failure in the runs measured, while hosted CI runs the shim's tests on Linux and Windows in every batch that changes `rust/`. A missing suite result now names `python ops/integrate.py suite`, the command that makes it.
