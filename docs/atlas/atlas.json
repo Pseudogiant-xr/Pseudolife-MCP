@@ -151,7 +151,7 @@
    "p": "plugin/hooks/",
    "d": [
     "GET /api/hook/session-start → stdout becomes session context",
-    "On resume or compact the daemon serves only notices (drift, rejected token, dream stall), the episode-handle line and a pointer carrying the session's handoff (after a compaction also hook-instructions.md); the memory-policy request forwards source too",
+    "On resume or compact the daemon serves only notices (newer release or plugin/hooks drift, rejected token, dream stall), the episode-handle line and a pointer carrying the session's handoff (after a compaction also hook-instructions.md); the memory-policy request forwards source too",
     "Fail-open: daemon down → friendly fallback, still exit 0",
     "Payload capped at 9,500 bytes (UTF-8), under the client's 10k stdout cap",
     "Board state is a sibling SessionStart hook, coordination-start.sh: the per-process shim digest-key record, the <key>.reprint flag on resume / compact / clear, and the board check-in from GET /api/hook/coordination-start (2 s)"
@@ -262,7 +262,7 @@
    "p": "rust/shim/src/cli.rs",
    "d": [
     "(no arg) or shim → shim · channel → optional preview transport · serve and embedded refuse as retired (cli/retired.rs)",
-    "briefing / prompt-hook / doctor / backup / export / import / board-audit / coordination-recovery / wait-mail / conductor-watch (also delegate-watch) / lease / maintainer / test-login / doorbell-prompt-seen / episode-start / episode-end subcommands; version (runtime path and source) and help; host lifecycle: update · connect / invite / pair / expose / tunnel / move · restore · console · migrate-flat"
+    "briefing / prompt-hook / doctor / backup / export / import / board-audit / coordination-recovery / wait-mail / conductor-watch (also delegate-watch) / lease / maintainer / test-login / doorbell-prompt-seen / episode-start / episode-end subcommands; version (runtime path and source) and help; host lifecycle: update · connect / invite / pair / expose / tunnel (retired) / move · restore · console · migrate-flat"
    ]
   },
   {
@@ -389,7 +389,7 @@
     "Each call runs as its own task, so a disconnect never cancels a tool body",
     "tools/list filtered per principal tier; hidden tools stay callable server-side",
     "Core memory_agents and memory_message run the board dispatch (board/mcp.rs → board/dispatch.rs); mailbox authority requires bearer plus private adapter instance binding; refusals are BoardError public codes (optional detail such as an ambiguous prefix's candidates, text code: detail); a send notifies each recipient its receipts name, so a burst or a prefix send wakes the right adapters",
-    "A refused or failed call is an isError result whose text and structuredContent are one JSON object: {error, message} plus param / accepted / action where the refusal names them; a raiser's code (code attribute, or code / code: detail text) is kept, prose ValueError/TypeError is invalid_argument, FileNotFoundError file_not_found, anything else internal_error with the cause only in the daemon log; mutation: unknown when a write tool's outcome is in doubt (internal_error, coordination_unavailable)",
+    "A refused or failed call is an isError result whose text and structuredContent are one JSON object: {error, message} plus param / accepted / action where the refusal names them; a raiser's code (code attribute, or code / code: detail text) is kept, prose type/value errors are invalid_argument, a missing file file_not_found, anything else internal_error with the cause only in the daemon log; mutation: unknown when a write tool's outcome is in doubt (internal_error, coordination_unavailable)",
     "Strict binding (schema additionalProperties false): an argument name the tool lacks is refused as unknown_parameter, naming it and never its value, with a did-you-mean guess (PARAM_ALIASES, e.g. limit -> top_k, else difflib) and the accepted list; any other binding failure is invalid_argument with per-field sentences, no input echoed"
    ]
   },
@@ -435,7 +435,7 @@
     "Matched principal IS the writer id and keys the toolset tier",
     "Singular PSEUDOLIFE_MCP_TOKEN → reserved principal 'default' (legacy writer path kept)",
     "Stored principals (v53, principal_store): resolved after the environment from an in-memory snapshot keyed by token SHA-256, refreshed every 10 s off the event loop; 503 principals_unavailable when never loaded or older than 60 s",
-    "principal_admitted(cfg, principal): the one board admission check (allowed_principals, or a stored row with board on); stored principals are refused POST /api/config and /api/daemon-notice",
+    "principal_admitted(allowed, principal, store): the one board admission check (allowed_principals, or a stored row with board on); stored principals are refused POST /api/config and /api/daemon-notice",
     "v59 owner_principals (board/console.rs): environment principals not in coordination.not_owner_principals, owned non-revoked stored rows and maintainer, never daemon; it scopes the Console board snapshot and passkey sign-in"
    ]
   },
@@ -450,7 +450,7 @@
    "d": [
     "Hand-enumerated (method,path) → handler; NO generic tool proxy",
     "/api/overview = one-round-trip dashboard aggregate",
-    "Serves the /api/briefing fast-path used by briefing_cli"
+    "Serves the /api/briefing fast-path used by pseudolife-mcp briefing (cli/briefing_hook.rs)"
    ]
   },
   {
@@ -555,7 +555,7 @@
    "y": 690,
    "t": "store.rs · memory store",
    "s": "store orchestrator · surprise gate",
-   "p": "rust/daemon/src/store.rs (retrieve: search.rs)",
+   "p": "rust/daemon/src/store.rs",
    "d": [
     "store(): one flat band; multi-band presets and non-balanced retention are refused at startup (migrate-flat)",
     "search.rs rank(): neural + slot + BM25 + reference pools, then optional rerank",
@@ -676,7 +676,7 @@
    "d": [
     "open_leaf_for(session_key): concurrent sessions never clobber each other",
     "Daemon-owned lazy open; the idle reaper closes; empty roots are kept for the resume window, then swept to a tombstone (handle recreates); a registered session's client_sessions row (v43) outlives both",
-    "stamp() fills episode_id / title on every stored entry"
+    "stamp_target() picks the episode; the store fills episode_id / title on every stored entry"
    ]
   },
   {
@@ -761,9 +761,9 @@
    "y": 950,
    "t": "freshness.rs",
    "s": "decay curves · auto class",
-   "p": "rust/daemon/src/freshness.rs (decay: read/cortex_search.rs)",
+   "p": "rust/daemon/src/freshness.rs",
    "d": [
-    "effective_confidence() + is_stale() (> 2× TTL)",
+    "effective_confidence() + is_stale() (> 2× TTL) in read/cortex_search.rs",
     "Single source of truth shared by ranking and display"
    ]
   },
@@ -1026,7 +1026,7 @@
    "s": "facts rows ⇄ resident cortex",
    "p": "rust/daemon/src/stores/cortex_sync.rs",
    "d": [
-    "hydrate_* on startup; dirty-slot incremental sync per write",
+    "hydration at startup (stores/cortex.rs); dirty-slot incremental sync per write",
     "Autosave and the exit flush write only dirty slots and meta (save_dirty_canonical); no full snapshot rewrite",
     "Auto-links cortex subjects to graph entities"
    ]
@@ -1099,8 +1099,8 @@
     "Receive continuity explains expired unacknowledged mail and seven-day metadata gaps without expired bodies; authenticated history pages retained sends for this instance, with exact peer filtering, separate cursors, audit retention and operator redaction, and no delivery effects. v52 seeks sender and recipient pages separately, gets cursor high-water from two indexed heads and reconstructs only page message lifecycles through the message index; history and Console pin transactions and use transaction-local statement timeouts to bound lock occupancy for large caller-owned histories",
     "v55 board names: name/name_source on each row, precedence agent (update name; \"\" restores harness_name) > harness (a heartbeat name; harness_name always kept, only a shown-name change is written to the audit log) > title (title_names: one indexed UPDATE by episode when a memory_session_title rename resolves a session key, the caller's principal only, none without one); an unnamed row, a lease holder and a waiter read as label + 8-char id (_board_name); names follow the label rule (reserved_name)",
     "console_snapshot uses a repeatable-read, read-only transaction over roster, unsettled leases, principal-visible pending counts and a bounded metadata-only event timeline; it never receives mail or settles a lease",
-    "v59: console_snapshot's scope is the owner set when the caller's principal is the owner's (principals.owner_principals), else the caller alone; the timeline takes each scope principal's newest events by LATERAL on (principal, seq), merged by seq, and bounds visible mail to each scope agent's newest sent and received messages (CONSOLE_EVENTS_CAP 101); the Rust daemon runs the same SQL (board/console_timeline.sql); mailbox reads stay per principal",
-    "v48: to, reply_to and ack's message ids resolve from a unique prefix of 8-31 lowercase hex characters (is_id_prefix; ambiguous_recipient / ambiguous_message_id / ambiguous_reply carry the candidates' distinguishing prefixes in CoordinationError.detail; to resolves among unrevoked addresses, reply_to and ack among the caller's own mail); to project:<name> or all reaches every attached non-idle peer but the sender (the adapter_available rows of list_agents, _fanout_rows), at most FANOUT_MAX (50), atomically under one request id whose fingerprint covers the resolved address, one row and one send event (payload fanout: {to, recipients}) with its own salt per recipient, counted once against SEND_RATE (distinct request ids); the sender and every recipient are locked in id order after an unlocked read of the set, which is re-read under the locks; send receipts carry recipient_agent_id, the stored wake decision and a path (live for an attached wake-enabled peer, else pull); resolve_agent_id serves the operator CLIs (export --agent against addresses and the log, rebind --agent among registered addresses, revoked included)",
+    "v59: console_snapshot's scope is the owner set when the caller's principal is the owner's (board/console.rs owner_principals), else the caller alone; the timeline takes each scope principal's newest events by LATERAL on (principal, seq), merged by seq, and bounds visible mail to each scope agent's newest sent and received messages (CONSOLE_EVENTS_CAP 101); the Rust daemon runs the same SQL (board/console_timeline.sql); mailbox reads stay per principal",
+    "v48: to, reply_to and ack's message ids resolve from a unique prefix of 8-31 lowercase hex characters (is_id_prefix; ambiguous_recipient / ambiguous_message_id / ambiguous_reply carry the candidates' distinguishing prefixes in BoardError detail; to resolves among unrevoked addresses, reply_to and ack among the caller's own mail); to project:<name> or all reaches every attached non-idle peer but the sender (the adapter_available rows of list_agents, _fanout_rows), at most FANOUT_MAX (50), atomically under one request id whose fingerprint covers the resolved address, one row and one send event (payload fanout: {to, recipients}) with its own salt per recipient, counted once against SEND_RATE (distinct request ids); the sender and every recipient are locked in id order after an unlocked read of the set, which is re-read under the locks; send receipts carry recipient_agent_id, the stored wake decision and a path (live for an attached wake-enabled peer, else pull); resolve_agent_id serves the operator CLIs (export --agent against addresses and the log, rebind --agent among registered addresses, revoked included)",
     "Conservative experiment bounds: 8 KB bodies, 256 pending, 60 sends/minute, 24h bodies, 7-day request keys",
     "A lease break or lease conductor whose COMMIT answer was lost says the change may have been committed (the shim's lease operator) instead of claiming nothing changed",
     "The coordination_hlc_highwater meta row only ever moves forward (numeric compare), so pruning mail cannot regress mailbox stamps",
@@ -1120,7 +1120,7 @@
     "Operator grant: grant_conductor grants the lease conductor:<project> (reason conductor) and vacates a hold under the old name delegate:<project> (lease_break reason renamed); a session asking for a conductor:, delegate: or designated: (the 0.16.0 name) lease gets reserved_lease, a freed grant never passes to a queued session, a conductor hold counts only with the operator's grant record naming that lease for its current fence (lease_conductor, or lease_delegate for an old-named hold made before the 2026-10-31 rename, which keeps its authority until it expires or is re-granted; one a session took under 0.16.0 grants nothing), and a 0.16.0 designated:coordinator: hold grants nothing",
     "v54 maintainer mail: send(maintainer_proof=) only as the reserved MAINTAINER_PRINCIPAL (never reachable from dispatch), one full-id recipient that is a session's own address, stored with origin maintainer and its proof; receive shows origin maintainer with verified {by, label, signed_at} only for such a row (message_origin), or repudiated_at and the withdrawal sentence, and a withdrawn one is never a live turn; history shows it withdrawn the same way (repudiated_at, the sentence in place of an unredacted body), from the live row or, once that is pruned, the maintainer_repudiate audit event the withdrawal appends as its transaction's last write; the pending preview omits maintainer mail and _mailbox_state counts it (maintainer_pending); _wake_decision decides it first: rung whenever a listener is live (done parks and active sessions included), capped above maintainer_per_recipient_per_hour, else no_path, recorded under reason maintainer_message, which _serve_wake serves without a park",
     "v54 reserved names: daemon and maintainer are refused as a to (recipient_reserved), either reserved row is reached only by a routed reply (send without to, reply_to one of the caller's maintainer messages); labels spelling daemon, maintainer, passkey or verified after NFKC, casefold and dropping non-alphanumerics are invalid_label except a reserved sender's own",
-    "v54 role changes take actor operator (host CLI) or maintainer (passkey route), nothing else: grant_conductor, break_lease and assign_coordinator (coordinator:<project> vacated with lease_assign naming the replaced holder, then an ordinary lease; the queue stays); one role per session per project, the other role's live hold broken in the same transaction (lease_break reason one_role, also_broken); acquire_lease refuses coordinator:<project> to that project's live conductor under either name (already_conductor) unless it already holds it, so a pre-v54 session holding both keeps renewing; both role leases locked in name order before any waiter or agent row; _authority accepts a lease_conductor (or old-named lease_delegate) record by either actor for the current fence. CoordinationConnection._txn is re-entrant (inner blocks are savepoints) so a signed action and its nonce commit together",
+    "v54 role changes take actor operator (host CLI) or maintainer (passkey route), nothing else: grant_conductor, break_lease and assign_coordinator (coordinator:<project> vacated with lease_assign naming the replaced holder, then an ordinary lease; the queue stays); one role per session per project, the other role's live hold broken in the same transaction (lease_break reason one_role, also_broken); acquire_lease refuses coordinator:<project> to that project's live conductor under either name (already_conductor) unless it already holds it, so a pre-v54 session holding both keeps renewing; both role leases locked in name order before any waiter or agent row; _authority accepts a lease_conductor (or old-named lease_delegate) record by either actor for the current fence. a signed action and its nonce spend commit in one transaction",
     "Reachability: grant_conductor and assign_coordinator return reachable and reason (_listener_path: listener_expired / listener_unknown / wake_disabled) plus, when not reachable, a warning; the grant still succeeds and lease conductor prints the warning; the maintainer role listing (read/maintainer.rs) carries reachable/reason per role holder"
    ]
   },
@@ -1213,7 +1213,7 @@
    "s": "pg_dump + state tar",
    "p": "ops/backup.ps1",
    "d": [
-    "gzip -9 in-container → data/backups/; 7-day rotation",
+    "pg_dump -Z9 in-container → data/backups/; 7-day rotation",
     "Optional off-disk mirror with independent retention",
     "Row-count manifest per dump; a >25% drop in entries/facts/lessons holds all rotation",
     "Manifest copied into the daemon → /health last_backup; install-backup-task.ps1 runs it daily"
@@ -1541,7 +1541,7 @@
    "p": "rust/shim/src/cli/lease/mod.rs",
    "d": [
     "run | hold | check | list | break | conductor (delegate and designate: deprecated aliases); the truth is an OS file lock (os_lock, ~/.pseudolife-mcp/locks) held while the command runs; the board mirrors it through POST /api/coordination/lease | release | leases and keeps the FIFO queue; without a daemon it is flock with a name",
-    "run takes the board lease first, then the OS lock, renewing every ttl/3; hold --while-pid covers a process it did not start; break and conductor are operator-only and open the bank directly; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs)",
+    "run takes the board lease first, then the OS lock, renewing every ttl/3; hold --while-pid covers a process it did not start; break and conductor are operator-only and open the bank directly; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); a lite bank is refused",
     "check exits 0 free, 1 held, 70 when the check itself failed, so a gate never reads a crash as held"
    ]
   },
@@ -1554,7 +1554,7 @@
    "s": "operator-only board audit log",
    "p": "rust/shim/src/cli/board_audit/mod.rs",
    "d": [
-    "export (JSON lines in chain order) · verify (walks the hash chain) · redact (one body, with a reason) · stats; reaches the bank directly with the database owner's credentials: no MCP tool, no REST route, never a bearer; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); export --out and the stats report are written on this side, and stats sends this host's suite-lock durations in on stdin",
+    "export (JSON lines in chain order) · verify (walks the hash chain) · redact (one body, with a reason) · stats; reaches the bank directly with the database owner's credentials: no MCP tool, no REST route, never a bearer; with no bank in this shell (no PSEUDOLIFE_MCP_DATABASE_URL) and the pseudolife-mcp-daemon container running here, it re-runs itself there (docker exec, -it at a terminal; PSEUDOLIFE_DAEMON_EXEC stops a second hop) with the same arguments and exit code (pg/resolution.rs); a lite bank is refused; export --out and the stats report are written on this side, and stats sends this host's suite-lock durations in on stdin",
     "stats (metrics.rs, pure) reports mail latency, wake precision against coordination_wakes, park outcomes, sends per session-hour and suite-lock waits as counts, seconds and names only",
     "Exit 0 ok, 1 chain broken or redaction refused, 2 nothing checked or changed"
    ]
@@ -2010,6 +2010,18 @@
   },
   {
    "f": "worldN",
+   "t": "pgstorage",
+   "l": "dirty-slot sync",
+   "k": "data"
+  },
+  {
+   "f": "lessonsN",
+   "t": "pgstorage",
+   "l": "dirty-slot sync",
+   "k": "data"
+  },
+  {
+   "f": "worldN",
    "t": "freshnessN",
    "l": "decay at read",
    "k": "data"
@@ -2317,7 +2329,7 @@
   {
    "f": "updatecli",
    "t": "backup",
-   "l": "backup first (script, else built-in pg_dump)",
+   "l": "backup (script, else built-in pg_dump; checkout mode: after tag and build)",
    "k": "deploy"
   },
   {
@@ -2497,7 +2509,7 @@
   {
    "f": "routes",
    "t": "maintainerN",
-   "l": "/api/maintainer* → maintainer_ops::route",
+   "l": "/api/maintainer* → maintainer_ops::route (POST) · read::maintainer (GET)",
    "k": "data"
   },
   {
