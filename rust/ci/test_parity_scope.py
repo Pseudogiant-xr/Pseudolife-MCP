@@ -681,9 +681,30 @@ def run_main(tmp_path, *arguments, builds="true"):
     assert json.loads(lines[1].removeprefix("selfhosted=")) == parity_scope.selfhosted(values)
     assert lines[2] == f"parity_any={str(bool(values['suite'])).lower()}"
     assert lines[3] == f"builds={builds}"
-    # These runs read no diff, so every Linux-only row replays.
-    assert lines[4] == "migrate_flat=true"
+    # These runs read no diff, so every Linux-only row is chosen, and it
+    # replays exactly when GitHub expands the Linux cli shard it runs in.
+    replays = ("ubuntu-latest", "cli") in pairs_of(expand(values))
+    assert lines[4] == f"migrate_flat={str(replays).lower()}"
     return values
+
+
+@pytest.mark.parametrize("passed, replays", [
+    ([("ubuntu-latest", "cli")], False),
+    ([("ubuntu-latest", "cli"), ("windows-latest", "cli")], False),
+    ([("windows-latest", "cli")], True),
+    ([("ubuntu-latest", "cli-store"), ("ubuntu-latest", "eval")], True),
+])
+def test_a_push_replays_migrate_flat_only_when_its_linux_cli_shard_runs(tmp_path, capsys, passed, replays):
+    # A master push leaves out the pairs its batch passed on the same tree;
+    # with Linux cli left out nothing replays the row, and the output says so.
+    values = run_main(tmp_path, "--event", "push", "--batch-passed", json.dumps(checks(*passed)))
+    assert (("ubuntu-latest", "cli") in pairs_of(expand(values))) is replays
+    printed = capsys.readouterr().out
+    if replays:
+        assert "parity: Linux-only rows: migrate_flat" in printed
+    else:
+        assert ("parity: Linux-only rows: none (the merged batch passed ubuntu-latest/cli on the same "
+                "tree, so nothing replays migrate_flat)") in printed
 
 
 def test_main_takes_the_batch_list_on_a_push(tmp_path, capsys):

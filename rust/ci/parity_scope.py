@@ -97,6 +97,7 @@ SHARDS = [
 # since the freeze (hosted Windows' cli-live and Linux's split H5 suites went
 # with those suites).
 SYSTEMS = ("ubuntu-latest", "windows-latest")
+LINUX = "ubuntu-latest"
 STATIC_EXCLUDE: tuple[dict, ...] = ()
 
 # Every pull request that runs parity at all runs these: the CLI rows most
@@ -123,7 +124,8 @@ ROW_SUITES = {
 }
 # Rows only the Linux leg of their suite replays, and only on a run that
 # reaches them (linux_rows; the scope job writes one true/false output per
-# row). Windows skips them: their Windows goldens are recorded on the Windows
+# row, false also when a master push leaves out the row's Linux shard:
+# rows_replayed). Windows skips them: their Windows goldens are recorded on the Windows
 # dev VM when the code changes (maintainer, 30 November and 4 December 2026,
 # #2115). A master push skips the pairs its batch passed, and the nightly a
 # push that passed, so a commit whose batch did not reach the row gets no
@@ -437,6 +439,19 @@ def linux_rows(event: str, files: list[str] | None) -> tuple[list[str], dict[str
     return [name for name in LINUX_ONLY_ROWS if name in chosen], reasons
 
 
+def rows_replayed(rows: list[str], values: dict) -> tuple[list[str], list[str]]:
+    """Which of these rows replay in the matrix ``values``, and which do not
+    because a master push's merged batch passed their Linux shard on the same
+    tree (``pruned`` left it out), so no job runs their step."""
+    excluded = {(pair["os"], pair["suite"]) for pair in values["exclude"]}
+    replayed, skipped = [], []
+    for name in rows:
+        suite = ROW_SUITES[name]
+        runs = suite in values["suite"] and (LINUX, suite) not in excluded
+        (replayed if runs else skipped).append(name)
+    return replayed, skipped
+
+
 def select(event: str, files: list[str] | None) -> tuple[list[str], dict[str, tuple[str, ...]]]:
     """The suites to run, in matrix order, and why each file widened them."""
     if event != "pull_request" or not files:
@@ -611,10 +626,16 @@ def main(argv: list[str] | None = None) -> int:
         print("parity: the merged batch passed these on the same tree, so they are left out: "
               + ", ".join(left_out(suites, values)))
     print(f"parity: running {len(values['suite'])} of {len(SUITES)} suites: {', '.join(values['suite'])}")
-    rows, row_reasons = linux_rows(options.event, files)
+    chosen, row_reasons = linux_rows(options.event, files)
     for path, found in row_reasons.items():
         print(f"parity: {path} -> Linux row {', '.join(found)}")
-    print(f"parity: Linux-only rows: {', '.join(rows) or 'none'}")
+    rows, passed_rows = rows_replayed(chosen, values)
+    if passed_rows:
+        shards = ", ".join(sorted({f"{LINUX}/{ROW_SUITES[name]}" for name in passed_rows}))
+        print(f"parity: Linux-only rows: {', '.join(rows) or 'none'} (the merged batch passed {shards} "
+              f"on the same tree, so nothing replays {', '.join(passed_rows)})")
+    else:
+        print(f"parity: Linux-only rows: {', '.join(rows) or 'none'}")
     needed = builds_needed(options.event, passed, values)
     if not needed:
         print("parity: the merged batch passed every pair and every build on the same tree, "
@@ -629,7 +650,8 @@ def main(argv: list[str] | None = None) -> int:
         # skips them then, and anything else (empty included) builds.
         output.write(f"builds={str(needed).lower()}\n")
         # One true/false per LINUX_ONLY_ROWS row, read by that row's Linux
-        # replay step, which runs unless this says false.
+        # replay step, which runs unless this says false: true only when the
+        # row is chosen and its Linux shard is in this run's matrix.
         for name in LINUX_ONLY_ROWS:
             output.write(f"{name}={str(name in rows).lower()}\n")
     return 0
