@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "scope",
+  "before": "422e5cdc78a680ee",
+  "fingerprint": "77fd3076885dd11e",
+  "reason": "The scope job's push step passes two more arguments to ops/ci_push_passed.py (--event-schedule from github.event.schedule, --reuse-schedule '23 3 * * 1-6') and one env entry; no step is added and the script refuses before any API call on a non-listed schedule, so the job's cost holds. On a pull request the step does not run (schedule only). Outside this budget, the Sunday weekly schedule now always runs the full rust.yml set (29 jobs, about 267 runner-minutes at the measured medians in ci_budget.json) instead of reusing a passed master push: at most one full run a week, a maintainer decision of 5 December 2026."
+}

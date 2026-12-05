@@ -2,10 +2,10 @@
 
 rust.yml's parity-checks and parity-selfhosted jobs take their suite list and
 include entries from this module, through the scope job's ``parity`` output.
-The nightly, manual CI and merge groups run every suite, and so does a master
-push, less what its merged batch passed (below). A pull request runs the
-suites its diff reaches, never fewer than FLOOR; anything this module cannot
-place runs everything. A divergence in a suite a pull request skipped
+For the nightly, manual CI and merge groups this module selects every suite,
+and for a master push too, less what its merged batch passed (below). A pull
+request runs the suites its diff reaches, never fewer than FLOOR; anything
+this module cannot place runs everything. A divergence in a suite a pull request skipped
 surfaces on the master push that merges it, since that suite never passed on
 the batch.
 

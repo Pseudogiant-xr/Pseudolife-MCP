@@ -156,7 +156,7 @@ jobs:
       # Empty output or an API failure runs every lane as before.
       # Only the weekday cron may reuse (maintainer decision, 5 December
       # 2026): a master push skips the parity pairs its batch passed and a
-      # pull request only the suites its diff reaches, so the Sunday weekly
+      # pull request runs only the suites its diff reaches, so the Sunday weekly
       # run (and any schedule not named here, matched exactly) runs
       # everything, the one run that replays every suite whatever
       # parity_scope.py decides.

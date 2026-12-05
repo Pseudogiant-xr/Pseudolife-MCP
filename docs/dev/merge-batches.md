@@ -135,10 +135,11 @@ Each change waits for hosted CI once, on its batch:
   under the `merge-forward` skill's exceptions skips only what passed on
   the forwarded head itself; with no completed run there, its master push
   runs everything, which is the backstop that skill relies on.
-- **The nightly and manual runs** run everything, as before. The nightly
-  is the full backstop for everything a master push skipped. A weekday
-  nightly (`23 3 * * 1-6`) on a master SHA whose push run already passed
-  reuses that result (`ops/ci_push_passed.py`) and runs no Rust or parity
+- **The nightly and manual runs** run everything, as before, unless a
+  weekday nightly reuses a passed push (below). The Sunday weekly run, and
+  any nightly that does not reuse, is the full backstop for everything a
+  master push skipped. A weekday nightly (`23 3 * * 1-6`) on a master SHA
+  whose push run already passed reuses that result (`ops/ci_push_passed.py`) and runs no Rust or parity
   job, so a suite `rust/ci/parity_scope.py` wrongly left out of every run
   would never replay there. The Sunday weekly run (`23 3 * * 0`), like any
   schedule the push step does not list (matched exactly), never reuses: it

@@ -488,7 +488,6 @@ def test_rust_nightly_only_reuses_a_push_that_ran_rust(checks, reuse):
     assert passed is reuse
 
 
-
 def run_push_step(name, schedule, tmp_path, monkeypatch, checks=RUST_CHECKS):
     """The scope job's push step as the runner shell expands it, against a
     successful push on the same SHA that passed ``checks``."""
