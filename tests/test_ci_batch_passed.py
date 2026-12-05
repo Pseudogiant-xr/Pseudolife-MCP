@@ -582,7 +582,9 @@ def test_the_exact_case_skips_the_builds_and_the_guards_steps(tmp_path):
     assert "guards" in ci, reason
     assert guards_steps_that_run(ci) == [GUARDS_MARKER]
     rust, reason = decide(FakeGitHub(routes(rust_batch_jobs(), workflow=RUST)), workflow=RUST)
-    assert builds_output(tmp_path, rust) == {"parity_any": "false", "builds": "false"}, reason
+    # The batch passed the Linux cli shard too, so nothing replays migrate_flat.
+    assert builds_output(tmp_path, rust) == {"parity_any": "false", "builds": "false",
+                                             "migrate_flat": "false"}, reason
 
 
 NEAR_MISSES = {
@@ -604,7 +606,7 @@ def test_a_near_miss_runs_the_builds_and_guards(tmp_path, case):
         rust_routes[runs_path(RUST)]["workflow_runs"] = [run(workflow=RUST, status="in_progress")]
     rust, reason = decide(FakeGitHub(rust_routes), workflow=RUST)
     assert rust == [], reason
-    assert builds_output(tmp_path, rust) == {"parity_any": "true", "builds": "true"}
+    assert builds_output(tmp_path, rust) == {"parity_any": "true", "builds": "true", "migrate_flat": "true"}
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "skipped"])

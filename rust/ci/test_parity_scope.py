@@ -1,6 +1,7 @@
 """The parity matrix a run gets: every suite, or on a pull request the reached ones."""
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -485,13 +486,16 @@ def test_the_output_is_one_line_of_json(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(parity_scope, "changed_files", lambda: ["rust/cli_harness/rows/doctor.py"])
     assert parity_scope.main(["--event", "pull_request", "--github-output", str(output)]) == 0
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 4 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
+    assert len(lines) == 5 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
     assert lines[2] == "parity_any=true" and lines[3] == "builds=true"
+    # doctor's row does not reach migrate_flat, so its Linux replay is skipped.
+    assert lines[4] == "migrate_flat=false"
     values = json.loads(lines[0].removeprefix("parity="))
     assert values["suite"] == ["eval", "cli", "cli-store", "cli-startup", "w1c-doctor"]
     printed = capsys.readouterr().out
     assert "rust/cli_harness/rows/doctor.py -> w1c-doctor" in printed
     assert "running 5 of 8 suites" in printed
+    assert "Linux-only rows: none" in printed
 
 
 @pytest.mark.parametrize("event, files", [("push", ["rust/cli_harness/rows/doctor.py"]),
@@ -672,12 +676,35 @@ def run_main(tmp_path, *arguments, builds="true"):
     output = tmp_path / "github_output"
     assert parity_scope.main([*arguments, "--github-output", str(output)]) == 0
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 4 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
+    assert len(lines) == 5 and lines[0].startswith("parity=") and lines[1].startswith("selfhosted=")
     values = json.loads(lines[0].removeprefix("parity="))
     assert json.loads(lines[1].removeprefix("selfhosted=")) == parity_scope.selfhosted(values)
     assert lines[2] == f"parity_any={str(bool(values['suite'])).lower()}"
     assert lines[3] == f"builds={builds}"
+    # These runs read no diff, so every Linux-only row is chosen, and it
+    # replays exactly when GitHub expands the Linux cli shard it runs in.
+    replays = ("ubuntu-latest", "cli") in pairs_of(expand(values))
+    assert lines[4] == f"migrate_flat={str(replays).lower()}"
     return values
+
+
+@pytest.mark.parametrize("passed, replays", [
+    ([("ubuntu-latest", "cli")], False),
+    ([("ubuntu-latest", "cli"), ("windows-latest", "cli")], False),
+    ([("windows-latest", "cli")], True),
+    ([("ubuntu-latest", "cli-store"), ("ubuntu-latest", "eval")], True),
+])
+def test_a_push_replays_migrate_flat_only_when_its_linux_cli_shard_runs(tmp_path, capsys, passed, replays):
+    # A master push leaves out the pairs its batch passed on the same tree;
+    # with Linux cli left out nothing replays the row, and the output says so.
+    values = run_main(tmp_path, "--event", "push", "--batch-passed", json.dumps(checks(*passed)))
+    assert (("ubuntu-latest", "cli") in pairs_of(expand(values))) is replays
+    printed = capsys.readouterr().out
+    if replays:
+        assert "parity: Linux-only rows: migrate_flat" in printed
+    else:
+        assert ("parity: Linux-only rows: none (the merged batch passed ubuntu-latest/cli on the same "
+                "tree, so nothing replays migrate_flat)") in printed
 
 
 def test_main_takes_the_batch_list_on_a_push(tmp_path, capsys):
@@ -761,3 +788,113 @@ def test_only_the_exact_build_names_count(name):
     values = parity_scope.pruned(SUITES, checks(*FULL_PAIRS), "push")
     passed = checks(*FULL_PAIRS) + [b for b in BUILDS if b != "Candidate / ubuntu-latest"] + [name]
     assert parity_scope.builds_needed("push", passed, values) is True
+
+
+# migrate_flat replays in the Linux cli shard only, and only when the run
+# reaches it (#2115): its own files, the backup rule it imports, its command's
+# shim code or the whole binary, the daemon it runs, or anything that reaches
+# every suite. An unrelated pull request does not pay for it.
+@pytest.mark.parametrize("path", [
+    "rust/shim/src/cli/migrate_flat.rs", "rust/cli_harness/rows/migrate_flat.py",
+    "rust/cli_harness/rows/migrate_flat.md", "rust/cli_harness/goldens/migrate_flat.linux.json",
+    "rust/cli_harness/goldens/migrate_flat.windows.json", "rust/cli_harness/rows/backup.py",
+    "rust/shim/src/cli/backup/mod.rs", "rust/shim/src/cli/update/engine.rs", "rust/shim/src/main.rs",
+    "rust/shim/src/cli/hook_json.rs", "rust/shim/src/cli/test_login/mod.rs", "rust/daemon/src/server.rs",
+    "rust/cli_harness/normalize.py", "rust/cli_harness/rows/_bank.py", "rust/cli_harness/lease_ci.py",
+    "rust/daemon/harness/run.py", ".github/workflows/rust.yml", "rust/Cargo.lock",
+    "rust/ci/parity_scope.py", "tests/pg_defaults.py", "pyproject.toml",
+])
+def test_a_pull_request_reaching_migrate_flat_replays_it_on_linux(path):
+    assert parity_scope.linux_rows("pull_request", ["docs/guide/install.md", path])[0] == ["migrate_flat"]
+
+
+@pytest.mark.parametrize("path", [
+    "docs/guide/install.md", "rust/PARITY.md", "rust/producer-census.json", "changelog.d/2026-12-04-x.md",
+    "rust/cli_harness/rows/doctor.py", "rust/cli_harness/goldens/audit.linux.json",
+    "rust/cli_harness/specs/CLI-LEASE-core.md", "rust/shim/src/cli/doctor/mod.rs",
+    "rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/transfer/mod.rs",
+    "tests/test_shim.py", "frontend/src/App.tsx", ".github/workflows/ci.yml", "evals/rust_port/cli_argv.py",
+])
+def test_an_unrelated_pull_request_skips_the_migrate_flat_replay(path):
+    rows, reasons = parity_scope.linux_rows("pull_request", [path])
+    assert rows == [] and reasons == {}
+    # The cli shard itself still runs (the floor); only the row is skipped.
+    assert "cli" in select("pull_request", [path])[0]
+
+
+@pytest.mark.parametrize("event, files", [("push", ["docs/guide/install.md"]), ("schedule", None),
+                                          ("workflow_dispatch", None), ("merge_group", ["docs/a.md"]),
+                                          ("pull_request", None), ("pull_request", [])])
+def test_every_full_run_replays_the_linux_only_rows(event, files):
+    assert parity_scope.linux_rows(event, files) == (list(parity_scope.LINUX_ONLY_ROWS), {})
+
+
+def test_main_says_which_file_reached_the_linux_row(tmp_path, monkeypatch, capsys):
+    output = tmp_path / "github_output"
+    monkeypatch.setattr(parity_scope, "changed_files", lambda: ["rust/shim/src/cli/migrate_flat.rs"])
+    assert parity_scope.main(["--event", "pull_request", "--github-output", str(output)]) == 0
+    assert output.read_text(encoding="utf-8").splitlines()[4] == "migrate_flat=true"
+    printed = capsys.readouterr().out
+    assert "parity: rust/shim/src/cli/migrate_flat.rs -> Linux row migrate_flat" in printed
+
+
+def _run_migrate_flat_step(home: Path) -> subprocess.CompletedProcess:
+    """The migrate-flat replay step under the hosted pwsh wrapper, with
+    ``home`` as ``$HOME`` and ``python`` stubbed to print the first PATH entry."""
+    step = next(step for step in raw_workflow()["jobs"]["parity-checks"]["steps"]
+                if step.get("name") == "CLI migrate-flat golden harness")
+    assert step["run"].count("$HOME") == 1
+    bootstrap = r'''$ErrorActionPreference = 'stop'
+function Resolve-Path { [pscustomobject]@{Path='fixture-candidate'} }
+function python { Write-Output ("PATH0=" + ($env:PATH -split [IO.Path]::PathSeparator)[0]); $global:LASTEXITCODE = 0 }
+'''
+    script = step["run"].replace("$HOME", "'%s'" % str(home).replace("'", "''"))
+    wrapper = "\nif ((Test-Path -LiteralPath variable:LASTEXITCODE)) { exit $LASTEXITCODE }\n"
+    return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", bootstrap + script + wrapper],
+                          capture_output=True, text=True, env={**os.environ, "RUNNER_TEMP": str(home)})
+
+
+def test_the_migrate_flat_step_takes_the_newest_pg0_bundle_by_version(tmp_path):
+    # A name sort would put 18.10.0 before 18.9.0; a directory without bin is no bundle.
+    root = tmp_path / ".pg0" / "installation"
+    for name in ("18.9.0", "18.10.0"):
+        (root / name / "bin").mkdir(parents=True)
+    (root / "19.0.0").mkdir()
+    result = _run_migrate_flat_step(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PATH0={root / '18.10.0' / 'bin'}" in result.stdout
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_the_migrate_flat_step_names_a_missing_pg0_bundle(tmp_path, installed):
+    # No installation directory at all, or one with no bundle in it: the same
+    # message, not Get-ChildItem's path error.
+    if installed:
+        (tmp_path / ".pg0" / "installation" / "18.1.0").mkdir(parents=True)
+    result = _run_migrate_flat_step(tmp_path)
+    assert result.returncode != 0
+    assert "no pg0 bundle under ~/.pg0/installation" in result.stdout + result.stderr
+    assert "Cannot find path" not in result.stdout + result.stderr
+
+
+def test_linux_only_rows_replay_in_their_suites_linux_leg_only():
+    # Each Linux-only row is routed to a suite, replayed by exactly one step of
+    # the parity job, and that step runs only on Linux, in that suite, unless
+    # the scope job's output for the row says false.
+    assert parity_scope.LINUX_ONLY_ROWS == ("migrate_flat",)
+    assert not set(parity_scope.LINUX_ONLY_ROWS) & set(parity_scope.UNREPLAYED_ROWS)
+    workflow = raw_workflow()
+    scope = workflow["jobs"]["scope"]["outputs"]
+    steps = workflow["jobs"]["parity-checks"]["steps"]
+    names = [step.get("name") for step in steps]
+    for row in parity_scope.LINUX_ONLY_ROWS:
+        assert scope[row] == "${{ steps.parity.outputs.%s }}" % row
+        replays = [step for step in steps
+                   if re.search(rf"--row {row}\b[^\n]*--golden", step.get("run", ""))]
+        assert len(replays) == 1, row
+        step = replays[0]
+        assert step["if"] == (f"matrix.suite == '{parity_scope.ROW_SUITES[row]}' && runner.os == 'Linux' "
+                              f"&& needs.scope.outputs.{row} != 'false'")
+        # After the shard's disposable PostgreSQL, whose pg0 bundle has the pg_dump.
+        assert names.index(step["name"]) > names.index("Prepare disposable PostgreSQL for CLI lease row")
+        assert ".pg0/installation" in step["run"]

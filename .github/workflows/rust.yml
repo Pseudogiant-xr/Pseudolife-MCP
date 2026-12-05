@@ -127,6 +127,7 @@ jobs:
       push_passed: ${{ steps.push.outputs.passed }}
       parity_any: ${{ steps.parity.outputs.parity_any }}
       builds: ${{ steps.parity.outputs.builds }}
+      migrate_flat: ${{ steps.parity.outputs.migrate_flat }}
       integrate: ${{ steps.trusted.outputs.integrate }}
     steps:
       - uses: actions/checkout@v4
@@ -1221,6 +1222,26 @@ jobs:
           python -m pytest -q -p no:cacheprovider rust/cli_harness/test_lease_operator.py rust/cli_harness/test_lease_transport.py rust/cli_harness/test_pairing_native.py rust/cli_harness/test_transfer_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-lease-operator-differential-harness.xml')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python rust/cli_harness --row lease_operator --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-lease-operator.json')
+          exit $LASTEXITCODE
+      # migrate_flat replays on Linux only, and only when the run reaches it
+      # (parity_scope.LINUX_ONLY_ROWS, the scope job's migrate_flat output);
+      # its Windows golden is recorded on the Windows dev VM (#2115). It
+      # migrates banks on the cluster lease_ci.py started, with the sibling
+      # pseudolife-daemon, and backs them up with that pg0 bundle's pg_dump.
+      # Linux dev box 2026-12-04: 35 cases in 20-22 s; five minutes is far
+      # above that and still bounds a hung case.
+      - name: CLI migrate-flat golden harness
+        if: matrix.suite == 'cli' && runner.os == 'Linux' && needs.scope.outputs.migrate_flat != 'false'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $candidate = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path
+          # The newest bundle by version number (a name sort puts 18.10 before 18.9).
+          $root = Join-Path $HOME '.pg0/installation'
+          $bundle = if (Test-Path $root -PathType Container) { Get-ChildItem -Directory $root | Where-Object { Test-Path (Join-Path $_.FullName 'bin') -PathType Container } | Sort-Object { $v = $null; if ([version]::TryParse($_.Name, [ref]$v)) { $v } else { [version]'0.0' } } | Select-Object -Last 1 }
+          if (-not $bundle) { throw "no pg0 bundle under ~/.pg0/installation: the disposable PostgreSQL step installs one" }
+          $env:PATH = (Join-Path $bundle.FullName 'bin') + [IO.Path]::PathSeparator + $env:PATH
+          python rust/cli_harness --row migrate_flat --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-migrate-flat.json')
           exit $LASTEXITCODE
       # Windows local 2026-10-10: 89-action golden 49s + eight live controls 209s
       # + recovery/control tests 38s; allow about twice the measured 296s gate.

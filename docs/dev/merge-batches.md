@@ -57,8 +57,10 @@ Each change waits for hosted CI once, on its batch:
   parity shard replays committed goldens, which are now Rust regression
   snapshots (`rust/cli_harness/README.md` "Goldens after the freeze"). The rows whose
   only CI replay was a recording the same run made from the oracle (audit,
-  backup, migrate_flat; `rust/ci/parity_scope.py` `UNREPLAYED_ROWS`) are
-  not replayed at all. The precheck never records, and
+  backup; `rust/ci/parity_scope.py` `UNREPLAYED_ROWS`) are not replayed at
+  all. migrate_flat's committed Linux golden replays in the Linux cli shard
+  when a run reaches it (`LINUX_ONLY_ROWS`); its Windows golden is not
+  replayed in CI. The precheck never records, and
   `rust/ci/inventory.py` refuses a step that starts a live comparison in
   any of those jobs. The last exception, cli-store's live security step,
   left on 16 November 2026: Rust tests the Rust job runs now hold the

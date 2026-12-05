@@ -1330,11 +1330,21 @@ def test_a_selection_can_name_golden_replays(selection, parsed):
 
 
 def test_an_unknown_row_is_refused_with_the_rows_a_shard_replays():
-    from parity_scope import ROW_SUITES, UNREPLAYED_ROWS
+    from parity_scope import LINUX_ONLY_ROWS, ROW_SUITES, UNREPLAYED_ROWS
     for row in ("nope", UNREPLAYED_ROWS[0]):
         with pytest.raises(ValueError, match="not a row a parity shard replays") as refused:
             stress.parse(f"golden-row:{row}")
-        assert ", ".join(sorted(ROW_SUITES)) in str(refused.value)
+        assert ", ".join(sorted(set(ROW_SUITES) - set(LINUX_ONLY_ROWS))) in str(refused.value)
+
+
+@pytest.mark.parametrize("item", ["golden-row:migrate_flat", "golden-row:migrate_flat/flat-noop"])
+def test_a_linux_only_row_is_refused_until_the_loop_can_set_it_up(item):
+    # migrate_flat replays only in the Linux cli parity shard (#2115), which
+    # puts pg0's pg_dump on PATH and downloads the harness daemon; the stress
+    # loop does neither, so every iteration would fail on setup.
+    with pytest.raises(ValueError, match="replays only in its Linux parity shard") as refused:
+        stress.parse(item)
+    assert "migrate_flat" in str(refused.value) and "pg_dump" in str(refused.value)
 
 
 def test_an_unknown_scenario_is_refused_with_the_scenarios_a_step_replays():

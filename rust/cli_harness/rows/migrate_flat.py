@@ -221,12 +221,16 @@ def files(obs):
                 path = path.replace(identifier, "<migration-id>")
             row["value"]["backup"][field] = backup._stamp(path.encode(), obs["window"]).decode()
         obs["db"]["tables"]["meta"][row_index] = json.dumps(row, sort_keys=True)
-    backup.backup_files(obs)
+    # CI replays the Linux golden on another host (#2115): the dump's server
+    # and pg_dump versions and the one account owning the state archive's
+    # members are that host's, not the command's.
+    backup.backup_files(obs, host_neutral=True)
 
 
 def cases():
     # The frozen finder (backup_cli._find_pg_dump) also looked in ~/.pg0's
-    # installations first; this unreplayed row now takes PATH alone.
+    # installations first; this row now takes PATH alone (CI puts the pg0
+    # bundle's bin directory there).
     found = shutil.which("pg_dump")
     if found is None:
         raise RuntimeError("migrate_flat parity needs PostgreSQL client tools: put pg_dump on PATH")
