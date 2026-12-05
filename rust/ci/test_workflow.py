@@ -953,7 +953,8 @@ GATE_NEEDS = ["scope", "rust", "candidate", "parity-checks"]
 CANCELLED_IF = "${{ contains(needs.*.result, 'cancelled') }}"
 CANCELLED_STEP = {"name": "A needed job was cancelled", "if": CANCELLED_IF, "run": "exit 1"}
 VERDICT_IF = "${{ !contains(needs.*.result, 'cancelled') }}"
-# The weekday and Sunday schedules run the same required Rust checks.
+# The weekday and Sunday schedules run the same required Rust checks; only
+# the weekday one may reuse a passed push on the same SHA (test_docs_scope.py).
 NIGHTLY = "23 3 * * 1-6"
 WEEKLY = "23 3 * * 0"
 

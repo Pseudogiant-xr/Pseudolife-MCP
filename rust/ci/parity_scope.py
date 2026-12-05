@@ -9,6 +9,12 @@ place runs everything. A divergence in a suite a pull request skipped
 surfaces on the master push that merges it, since that suite never passed on
 the batch.
 
+A weekday nightly that reuses a passed master push on the same SHA
+(ops/ci_push_passed.py) runs no suite, so a suite this module wrongly leaves
+out of a batch is never replayed on that path. The Sunday weekly run never
+reuses a push and replays every suite on master's tip, so such a miss
+surfaces within a week (maintainer decision, 5 December 2026).
+
 A master push leaves out each (os, suite) pair its merged batch already
 passed on the same tree (ops/ci_batch_passed.py names them). Since the Python
 freeze (14 November 2026) no suite compares against a live Python oracle, so

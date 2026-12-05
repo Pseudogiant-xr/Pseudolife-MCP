@@ -7,8 +7,11 @@ on:
   merge_group:
   push:
     branches: [master]
-  # Nightly Monday to Saturday; on Sunday the same hour is the weekly run,
-  # the same Rust checks as the weekday nightly.
+  # Nightly Monday to Saturday; on Sunday the same hour is the weekly run.
+  # A weekday nightly may reuse a passed master push on the same SHA (the
+  # scope job's push step); the weekly run never does, so it runs every Rust
+  # and parity job on master's tip and a rust/ci/parity_scope.py miss
+  # surfaces within a week.
   schedule:
     - cron: '23 3 * * 1-6'
     - cron: '23 3 * * 0'
@@ -151,17 +154,25 @@ jobs:
       # A successful push on this exact SHA already covered the ordinary
       # lanes. Keep nightly-only evidence and its build prerequisites.
       # Empty output or an API failure runs every lane as before.
+      # Only the weekday cron may reuse (maintainer decision, 5 December
+      # 2026): a master push skips the parity pairs its batch passed and a
+      # pull request only the suites its diff reaches, so the Sunday weekly
+      # run (and any schedule not named here, matched exactly) runs
+      # everything, the one run that replays every suite whatever
+      # parity_scope.py decides.
       - name: Check whether this workflow passed on the same master push
         id: push
         if: github.event_name == 'schedule' && github.ref == 'refs/heads/master'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
         # A docs-only push succeeds without Rust coverage. In that case
         # the nightly runs everything on master's tip.
         run: >-
           python3 -m ops.ci_push_passed --workflow .github/workflows/rust.yml --github-output "$GITHUB_OUTPUT"
           --require-job-passed 'Rust / ubuntu-latest' --require-job-passed 'Rust / windows-latest'
+          --event-schedule "$EVENT_SCHEDULE" --reuse-schedule '23 3 * * 1-6'
 
       - name: Classify the change
         id: scope
@@ -1678,8 +1689,10 @@ jobs:
           retention-days: 30
   parity:
     # Only a PR, a merge group, a master push or a weekday nightly may skip
-    # parity checks; manual CI requires them to pass. A nightly reusing a successful push on
-    # the exact SHA skips the Rust and parity jobs. A PR or merge group that
+    # parity checks; manual CI and the Sunday weekly run require them to
+    # pass. A weekday nightly reusing a successful push on the exact SHA
+    # skips the Rust and parity jobs (the scope job's push step never
+    # reports the weekly run reusable). A PR or merge group that
     # scope classified as documentation-only, or a direct docs-only master
     # push, skips the Rust, candidate and
     # parity jobs, a PR scope marked not full (any branch but integrate/*)
