@@ -1,8 +1,11 @@
 """Skip repeated nightly coverage after the same workflow passed on this master SHA.
 
 Nightly-only evidence and its build prerequisites stay in the workflows.
-Any missing evidence or API error leaves all jobs enabled. Standard library
-only, so scope needs no dependency install.
+Any missing evidence or API error leaves all jobs enabled. A workflow that
+names the schedules allowed to reuse a push (``--reuse-schedule``) reuses only
+on an exact match of the cron that fired (``--event-schedule``), so rust.yml's
+Sunday weekly run, left off its list, replays every job on master's tip.
+Standard library only, so scope needs no dependency install.
 """
 from __future__ import annotations
 
@@ -15,15 +18,24 @@ from ops.ci_batch_passed import ApiError, Get, github_get
 
 
 def decide(get: Get, *, repo: str, event: str, ref: str, sha: str, workflow: str,
-           not_if_passed: tuple[str, ...] = (), require_passed: tuple[str, ...] = ()) -> tuple[bool, str]:
+           not_if_passed: tuple[str, ...] = (), require_passed: tuple[str, ...] = (),
+           schedule: str | None = None, reuse_schedules: tuple[str, ...] = ()) -> tuple[bool, str]:
     """Whether this nightly may reuse a successful master push of ``workflow``
     on ``sha``. Not when one of ``not_if_passed`` succeeded in that run: in
     ci.yml, `guards` runs exactly when scope skipped the Python lanes (a
     Rust-only batch's push, since the Python freeze), and such a run still
     concludes success. A lane skipped because the batch had passed it on the
-    same tree is covered, so an ordinary batch push stays reusable."""
+    same tree is covered, so an ordinary batch push stays reusable.
+
+    With ``reuse_schedules`` given, only a run fired by one of those crons,
+    compared exactly, may reuse; any other ``schedule`` (absent, empty,
+    differently spaced or unknown) runs everything. Without it every
+    schedule may reuse (ci.yml's single daily cron)."""
     if event != "schedule" or ref != "refs/heads/master":
         return False, "not a scheduled master run"
+    if reuse_schedules and schedule not in reuse_schedules:
+        return False, (f"schedule {schedule!r} is not one that reuses a push "
+                       f"({', '.join(repr(cron) for cron in reuse_schedules)})")
     query = urlencode({"event": "push", "head_sha": sha, "branch": "master",
                        "status": "success", "per_page": 100})
     try:
@@ -73,6 +85,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="a job whose success in the push run means it skipped lanes the nightly runs")
     parser.add_argument("--require-job-passed", action="append", default=[],
                         help="a job that must have passed in the push run")
+    parser.add_argument("--event-schedule", default=None,
+                        help="the cron that fired this run (github.event.schedule)")
+    parser.add_argument("--reuse-schedule", action="append", default=[],
+                        help="a cron whose runs may reuse the push; when given, any other schedule runs everything")
     options = parser.parse_args(argv)
     passed, reason = False, "no GITHUB_TOKEN"
     try:
@@ -84,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
                                     event=env.get("GITHUB_EVENT_NAME", ""), ref=env.get("GITHUB_REF", ""),
                                     sha=env.get("GITHUB_SHA", ""), workflow=options.workflow,
                                     not_if_passed=tuple(options.not_if_job_passed),
-                                    require_passed=tuple(options.require_job_passed))
+                                    require_passed=tuple(options.require_job_passed),
+                                    schedule=options.event_schedule,
+                                    reuse_schedules=tuple(options.reuse_schedule))
     except Exception as error:  # noqa: BLE001 - an unavailable check must never suppress coverage
         passed, reason = False, f"check failed ({type(error).__name__})"
     print(f"nightly: {'reuse push coverage' if passed else 'run all coverage'}: {reason}")

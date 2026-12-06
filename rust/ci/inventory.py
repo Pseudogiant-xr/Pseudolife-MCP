@@ -17,7 +17,8 @@ from test_workflow import commands
 
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEMS = ["ubuntu-latest", "windows-latest"]
-# Both schedules retain the ordinary Rust checks after source-mutant retirement.
+# Both schedules retain the ordinary Rust checks after source-mutant retirement;
+# only the weekday one may reuse a passed master push (test_docs_scope.py).
 NIGHTLY_CRON = '23 3 * * 1-6'
 WEEKLY_CRON = '23 3 * * 0'
 PARITY_CANCELLED_STEP = {"name": "A needed job was cancelled",

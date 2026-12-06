@@ -15,7 +15,7 @@
     "docs/dev/glossary.md": "23d7e082465bdbb994f976a56e680da4e30aa49de87848b0fac41567254f1341",
     "docs/dev/hosted-acceptance.md": "fc9a67683640296cabbea3f4a89a60bad2660981b82140b96a50399e732676ba",
     "docs/dev/install-ux.md": "167dcf4b0b275720370b785f67726d6f499a7e7df06327ff097dfee1846fe590",
-    "docs/dev/merge-batches.md": "8a89be4b7cc4a54d9f2af82ce04fffd598f2c199037cd15cdd954ad87edaa32d",
+    "docs/dev/merge-batches.md": "787636215cd308749dc651f591bbda7e923962fec304aa17c265da2c1424da1d",
     "docs/dev/native-client-updates.md": "bf67774de2c7e33f9910cb5475f5b266d63265a96d47fa252c927fece052af68",
     "docs/dev/native-runtimes.md": "5ecebf4f4496e960e633b3eeddff0c93e2805b5e94f0babf94bee9d52ed1cc4f",
     "docs/dev/python-retirement.md": "90ad3be14c5e8cec656e1dfcaa3b95729e4ee99eab983e448904858f43ce8de8",
@@ -244,7 +244,7 @@
     "ops/backup.sh": "e178b5305643df7d8812e358b193c806432972fea18c7c9843f851be6e97277e",
     "ops/batch_timeline.py": "dc8140968be897f9db79287355f41eb5ab6a017b0a6372c0927dacbc210968be",
     "ops/ci_batch_passed.py": "d46e67db42324f9c5754a5791354836cc974b81b40ea15c058c70b8da8e2d3cf",
-    "ops/ci_push_passed.py": "14b3c2338e35a66da1bcc6725812f491a03798a46f0011df66be3651f1d0ad55",
+    "ops/ci_push_passed.py": "569048b24c7daa095b4f1a85822280c249cd0750c09ea46a69a14990e2e44bdf",
     "ops/ci_tests.sh": "01a6adc3ec2795f5083ea0326580a10ad083ff68e00efe930d7932d333710fc4",
     "ops/compact-docker-vhdx.ps1": "3aa564ef7824cec3f08b785322df2bc65e4fafed6339926bb21299c56bcc6257",
     "ops/dev-database-lock.ps1": "259a5c310babeeab2ede9252cf3c67875fa629c4e4e1097f4262cdc1759881c2",
@@ -52914,7 +52914,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:699",
+          "location": "docs/dev/merge-batches.md:709",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -53074,7 +53074,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:662",
+          "location": "docs/dev/merge-batches.md:672",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53089,7 +53089,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:671",
+          "location": "docs/dev/merge-batches.md:681",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -71685,7 +71685,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:675",
+      "location": "docs/dev/merge-batches.md:685",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -71699,7 +71699,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:691",
+      "location": "docs/dev/merge-batches.md:701",
       "name": "PSEUDOLIFE_SUITE_CARGO_TARGET_DIR",
       "shape": {
         "channel": "environment",
@@ -71713,7 +71713,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:741",
+      "location": "docs/dev/merge-batches.md:751",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -86166,7 +86166,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:586",
+      "location": "docs/dev/merge-batches.md:596",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -86182,7 +86182,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:588",
+      "location": "docs/dev/merge-batches.md:598",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -86198,7 +86198,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:676",
+      "location": "docs/dev/merge-batches.md:686",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED",
       "shape": {
         "channel": "environment",
@@ -86214,7 +86214,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:681",
+      "location": "docs/dev/merge-batches.md:691",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -90927,7 +90927,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:1046",
+      "location": "docs/dev/merge-batches.md:1056",
       "reason": "forwarded parameters"
     },
     {
@@ -90937,41 +90937,41 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:675",
+      "location": "docs/dev/merge-batches.md:685",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:691",
+      "location": "docs/dev/merge-batches.md:701",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:699",
+      "location": "docs/dev/merge-batches.md:709",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:741",
+      "location": "docs/dev/merge-batches.md:751",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:77",
+      "location": "docs/dev/merge-batches.md:79",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:90",
+      "location": "docs/dev/merge-batches.md:92",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:93",
+      "location": "docs/dev/merge-batches.md:95",
       "reason": "forwarded parameters"
     },
     {

@@ -56,6 +56,13 @@ def rows_for(path: str, owners: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     return ROWS
 
 
+def skipped_rows() -> tuple[str, ...]:
+    """The rows this precheck never replays: those no shard replays and
+    those only the batch's Linux parity shard does."""
+    from parity_scope import LINUX_ONLY_ROWS, UNREPLAYED_ROWS
+    return UNREPLAYED_ROWS + LINUX_ONLY_ROWS
+
+
 def select(files: list[str] | None) -> dict:
     """The rows whose committed goldens this PR replays.
 
@@ -69,10 +76,13 @@ def select(files: list[str] | None) -> dict:
     re-record, and the batch's parity matrix replays each row its diff
     reaches on both systems. ``windows`` stays in the plan, always empty,
     for pr_precheck_run.py's schema.
+
+    The rows only the batch's Linux parity shard replays
+    (parity_scope.LINUX_ONLY_ROWS) stay out too: they need pg_dump and a
+    disposable PostgreSQL this job does not set up for them.
     """
-    from parity_scope import UNREPLAYED_ROWS
     reached = set(ROWS) if files is None else {row for path in files for row in rows_for(path, {})}
-    linux = [row for row in ROWS if row in reached and row not in UNREPLAYED_ROWS]
+    linux = [row for row in ROWS if row in reached and row not in skipped_rows()]
     return {"schema": 1, "linux": linux, "windows": [], "judges": []}
 
 

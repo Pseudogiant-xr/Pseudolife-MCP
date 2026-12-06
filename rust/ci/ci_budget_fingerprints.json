@@ -18,11 +18,11 @@
       "daemon-image": "1a2a14a3fcf967b6",
       "fixtures": "17b3f6468b874a1d",
       "parity": "c428e1b1e849620d",
-      "parity-checks": "d2611907ba661eff",
+      "parity-checks": "040106d446b0d189",
       "parity-pool": "743ed0bdc6621552",
       "parity-windows": "f2a5a7104f953158",
       "rust": "8c210158844a44e4",
-      "scope": "422e5cdc78a680ee"
+      "scope": "4cf83c9463b5fdd6"
     }
   }
 }

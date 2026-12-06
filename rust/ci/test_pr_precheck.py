@@ -56,9 +56,8 @@ def test_budget_metadata_changes_do_not_replay_runtime_cases(path):
 @pytest.mark.parametrize("path", ["rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml",
                                   ".cargo/config.toml", "rust/.cargo/config.toml", "tests/__init__.py"])
 def test_shared_build_inputs_and_test_package_initializer_replay_every_golden_row(path):
-    from parity_scope import UNREPLAYED_ROWS
     selected = precheck.select([path])
-    assert selected["linux"] == [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
+    assert selected["linux"] == [row for row in precheck.ROWS if row not in precheck.skipped_rows()]
     # The frozen judge probes left CI with the Python freeze (14 November 2026).
     assert selected["judges"] == []
 
@@ -151,8 +150,8 @@ def test_the_batch_replays_these_diffs_rows_on_both_systems(files):
 def test_a_windows_recording_edit_reaches_its_rows_batch_shard():
     # Every replayable row: a diff of its Windows recording alone, the kind
     # only the Windows replay used to read, runs that row's shard in the batch.
-    from parity_scope import ROW_SUITES, UNREPLAYED_ROWS
-    rows = [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
+    from parity_scope import ROW_SUITES
+    rows = [row for row in precheck.ROWS if row not in precheck.skipped_rows()]
     assert rows
     for row in rows:
         files = [f"rust/cli_harness/goldens/{row}.windows.json"]
@@ -171,9 +170,8 @@ def test_every_replayable_row_has_a_batch_shard_and_full_runs_take_them_all():
 
 
 def test_missing_diff_selects_all_linux_rows_and_no_windows_rows():
-    from parity_scope import UNREPLAYED_ROWS
     plan = precheck.select(None)
-    assert plan["linux"] == [row for row in precheck.ROWS if row not in UNREPLAYED_ROWS]
+    assert plan["linux"] == [row for row in precheck.ROWS if row not in precheck.skipped_rows()]
     assert plan["windows"] == [] and plan["judges"] == []
 
 
@@ -260,3 +258,15 @@ def test_probe_only_selection_does_not_require_golden_setup(tmp_path, monkeypatc
     assert precheck.main(["--github-output", str(output)]) == 0
     fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert fields["enabled"] == "true" and fields["golden"] == "false" and fields["judges"] == "true"
+
+
+@pytest.mark.parametrize("path", ["rust/shim/src/cli/migrate_flat.rs", "rust/cli_harness/goldens/migrate_flat.linux.json",
+                                  "rust/daemon/src/service.rs", "rust/Cargo.lock"])
+def test_the_linux_only_rows_replay_in_the_batch_shard_never_here(path):
+    # migrate_flat replays in the batch's Linux cli shard only
+    # (parity_scope.LINUX_ONLY_ROWS, #2115); this job has no pg_dump for it.
+    from parity_scope import LINUX_ONLY_ROWS, ROW_SUITES
+    assert "migrate_flat" in LINUX_ONLY_ROWS and ROW_SUITES["migrate_flat"] == "cli"
+    assert "migrate_flat" in precheck.rows_for(path, {})
+    selected = precheck.select([path])
+    assert "migrate_flat" not in selected["linux"] and selected["windows"] == []

@@ -150,3 +150,59 @@ def test_workflows_preserve_nightly_only_evidence_and_its_builds(workflow, skips
         assert "needs.scope.outputs.push_passed != 'true'" in jobs[name]["if"]
     for name in keeps:
         assert "push_passed" not in jobs[name].get("if", "")
+
+
+# rust.yml's Sunday weekly run never reuses a push (maintainer decision,
+# 5 December 2026): it replays every Rust and parity job on master's tip, so a
+# parity_scope.py miss surfaces within a week. Only a schedule on the
+# workflow's allowlist reuses, matched exactly; anything else runs everything.
+NIGHTLY_CRON = "23 3 * * 1-6"
+WEEKLY_CRON = "23 3 * * 0"
+
+
+@pytest.mark.parametrize("schedule, reused", [
+    (NIGHTLY_CRON, True),
+    (WEEKLY_CRON, False),
+    ("", False),
+    (None, False),
+    ("23 3 * * *", False),
+    ("23 3 * * 1-6 ", False),
+    ("23 3  * * 1-6", False),
+    ("23 3 * * 0-6", False),
+])
+def test_only_an_allowlisted_schedule_reuses_a_push(schedule, reused):
+    (passed, reason), calls = decide([RUN], schedule=schedule, reuse_schedules=(NIGHTLY_CRON,))
+    assert passed is reused, reason
+    if not reused:
+        # Refused before any API call, and the log names the cron it saw.
+        assert not calls
+        assert repr(schedule) in reason
+
+
+def test_an_allowlist_without_the_event_schedule_runs_everything():
+    (passed, _), calls = decide([RUN], reuse_schedules=(NIGHTLY_CRON,))
+    assert passed is False and not calls
+
+
+def test_no_allowlist_keeps_reusing_whatever_schedule_fired():
+    # ci.yml's single daily cron passes no allowlist and still reuses.
+    for schedule in (None, "", "17 15 * * *", WEEKLY_CRON):
+        assert decide([RUN], schedule=schedule)[0][0] is True
+
+
+@pytest.mark.parametrize("schedule, written", [(NIGHTLY_CRON, "passed=true\n"),
+                                                (WEEKLY_CRON, "passed=false\n"),
+                                                ("", "passed=false\n")])
+def test_main_passes_the_schedule_and_allowlist_through(schedule, written, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/master")
+    monkeypatch.setenv("GITHUB_SHA", SHA)
+    monkeypatch.setattr(push, "github_get", lambda token, api: lambda path: {"workflow_runs": [RUN]})
+    output = tmp_path / "output"
+    assert push.main(["--workflow", WORKFLOW, "--github-output", str(output),
+                      "--event-schedule", schedule, "--reuse-schedule", NIGHTLY_CRON]) == 0
+    assert output.read_text() == written
+    if written == "passed=false\n":
+        assert repr(schedule) in capsys.readouterr().out

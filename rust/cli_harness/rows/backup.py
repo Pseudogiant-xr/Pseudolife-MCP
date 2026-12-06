@@ -296,29 +296,55 @@ def _owner_name(identifier: int, actual: str, *, group: bool) -> str:
     return "<gid-name>" if group and expected else "<uid-name>" if expected else ""
 
 
-def _tar_view(data: bytes) -> bytes:
-    members = []
+# A single archive owner becomes these tokens under host_neutral.
+_OWNER_TOKENS = {"uid": "<owner-uid>", "gid": "<owner-gid>", "uname": "<owner-name>", "gname": "<owner-group>"}
+
+
+def _tar_view(data: bytes, *, host_neutral: bool = False) -> bytes:
+    """Members by field. ``host_neutral``: when every member has one owner
+    (uid, gid and both names), that owner is the account that wrote the
+    archive, so it becomes the owner tokens without an NSS lookup; members
+    of two owners stay raw."""
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            content = tar.extractfile(member).read() if member.isreg() else b""
-            members.append({
-                "name": member.name, "type": member.type.decode(), "mode": oct(member.mode),
-                "uid": member.uid, "gid": member.gid,
-                "uname": member.uname if WINDOWS else _owner_name(member.uid, member.uname, group=False),
-                "gname": member.gname if WINDOWS else _owner_name(member.gid, member.gname, group=True),
-                "mtime": repr(member.mtime), "size": member.size,
-                "linkname": member.linkname, "devmajor": member.devmajor, "devminor": member.devminor, "sha256": hashlib.sha256(content).hexdigest(),
-            })
+        entries = [(member, tar.extractfile(member).read() if member.isreg() else b"")
+                   for member in tar.getmembers()]
+    one_owner = host_neutral and len({(m.uid, m.gid, m.uname, m.gname) for m, _ in entries}) == 1
+    members = []
+    for member, content in entries:
+        if one_owner:
+            owner = dict(_OWNER_TOKENS)
+        else:
+            owner = {"uid": member.uid, "gid": member.gid,
+                     "uname": member.uname if WINDOWS else _owner_name(member.uid, member.uname, group=False),
+                     "gname": member.gname if WINDOWS else _owner_name(member.gid, member.gname, group=True)}
+        members.append({
+            "name": member.name, "type": member.type.decode(), "mode": oct(member.mode),
+            **owner,
+            "mtime": repr(member.mtime), "size": member.size,
+            "linkname": member.linkname, "devmajor": member.devmajor, "devminor": member.devminor, "sha256": hashlib.sha256(content).hexdigest(),
+        })
     return json.dumps(members, indent=1, ensure_ascii=True).encode()
 
 
 _RESTRICT = re.compile(rb"^\\restrict ([A-Za-z0-9]+)(?=\r?$)", re.M)
 
 
-def _dump_view(data: bytes) -> bytes:
+# The dump header's two version lines (pg_dump writes each once).
+_DUMP_VERSIONS = (re.compile(rb"^-- Dumped from database version [^\r\n]+(?=\r?$)", re.M),
+                  re.compile(rb"^-- Dumped by pg_dump version [^\r\n]+(?=\r?$)", re.M))
+_VERSION_TOKENS = (b"-- Dumped from database version <server-version>",
+                   b"-- Dumped by pg_dump version <pg_dump-version>")
+
+
+def _dump_view(data: bytes, *, host_neutral: bool = False) -> bytes:
     """Decompressed SQL; the per-run key becomes <key> only when exactly one
-    \\restrict and one \\unrestrict carry the same key."""
+    \\restrict and one \\unrestrict carry the same key. ``host_neutral``:
+    each header version line that occurs exactly once becomes its token."""
     text = gzip.decompress(data)
+    if host_neutral:
+        for pattern, token in zip(_DUMP_VERSIONS, _VERSION_TOKENS):
+            if len(pattern.findall(text)) == 1:
+                text = pattern.sub(token, text)
     keys = _RESTRICT.findall(text)
     if len(keys) == 1:
         key = keys[0]
@@ -330,10 +356,13 @@ def _dump_view(data: bytes) -> bytes:
 
 
 @normalize.rule("backup-files")
-def backup_files(obs: dict) -> None:
+def backup_files(obs: dict, *, host_neutral: bool = False) -> None:
     """Timestamps in the new file names (validated against the arm's own
     window), archives read back by member, dumps decompressed. Two files that
-    normalize to one name stay distinct, so an extra file still shows."""
+    normalize to one name stay distinct, so an extra file still shows.
+    ``host_neutral`` (migrate_flat's rule only; this row's rule never sets
+    it): the views tokenize the server and pg_dump versions and a single
+    archive owner (_dump_view, _tar_view)."""
     window = obs["window"]
     for field in ("stdout", "stderr"):
         obs[field] = base64.b64encode(
@@ -347,7 +376,8 @@ def backup_files(obs: dict) -> None:
             new_rel = _stamp(rel.encode("utf-8", "surrogatepass"), window).decode("utf-8", "surrogatepass")
             if field == "files" and value.startswith("file:") and new_rel != rel:
                 data = base64.b64decode(value[5:])
-                view = _tar_view(data) if rel.endswith(".tar.gz") else _dump_view(data)
+                view = (_tar_view(data, host_neutral=host_neutral) if rel.endswith(".tar.gz")
+                        else _dump_view(data, host_neutral=host_neutral))
                 value = "file:" + base64.b64encode(view).decode()
             while new_rel in values:
                 new_rel += " <normalized-collision>"

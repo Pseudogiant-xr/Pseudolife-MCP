@@ -488,6 +488,67 @@ def test_rust_nightly_only_reuses_a_push_that_ran_rust(checks, reuse):
     assert passed is reuse
 
 
+def run_push_step(name, schedule, tmp_path, monkeypatch, checks=RUST_CHECKS):
+    """The scope job's push step as the runner shell expands it, against a
+    successful push on the same SHA that passed ``checks``."""
+    step = next(s for s in workflow(name)["jobs"]["scope"]["steps"] if s.get("id") == "push")
+    output = tmp_path / "output"
+    shell = {"$GITHUB_OUTPUT": str(output)}
+    if "EVENT_SCHEDULE" in step.get("env", {}):
+        shell["$EVENT_SCHEDULE"] = schedule
+    command = [shell.get(word, word) for word in shlex.split(step["run"])]
+    assert command[:3] == ["python3", "-m", "ops.ci_push_passed"]
+    path = f".github/workflows/{name}"
+    sha = "a" * 40
+    run = {"id": 1, "head_sha": sha, "head_branch": "master", "path": path, "event": "push",
+           "head_repository": {"full_name": "example/repo"}, "status": "completed", "conclusion": "success"}
+
+    def get(api_path):
+        if "/jobs?" in api_path:
+            return {"jobs": [{"name": job, "conclusion": "success"} for job in checks]}
+        return {"workflow_runs": [run]}
+
+    for key, value in {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "example/repo",
+                       "GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": MASTER, "GITHUB_SHA": sha}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(ci_push_passed, "github_get", lambda token, api: get)
+    assert ci_push_passed.main(command[3:]) == 0
+    return step, output.read_text()
+
+
+def rust_schedules():
+    events = workflow("rust.yml")[True]
+    return [entry["cron"] for entry in events["schedule"]]
+
+
+def test_the_rust_weekly_run_never_reuses_a_push(tmp_path, monkeypatch):
+    # Maintainer decision (5 December 2026): the Sunday weekly run replays
+    # every Rust and parity job on master's tip, so a parity_scope.py miss
+    # surfaces within a week; the weekday nightlies keep reusing a passed push.
+    nightly, weekly = rust_schedules()
+    assert (nightly, weekly) == ("23 3 * * 1-6", "23 3 * * 0")
+    step, written = run_push_step("rust.yml", nightly, tmp_path, monkeypatch)
+    assert step["env"]["EVENT_SCHEDULE"] == "${{ github.event.schedule }}"
+    command = shlex.split(step["run"])
+    allowlist = [command[index + 1] for index, arg in enumerate(command) if arg == "--reuse-schedule"]
+    assert allowlist == [nightly]
+    assert written == "passed=true\n"
+    (tmp_path / "output").unlink()
+    assert run_push_step("rust.yml", weekly, tmp_path, monkeypatch)[1] == "passed=false\n"
+
+
+@pytest.mark.parametrize("schedule", ["", "23 3 * * *", "23 3 * * 1-6 ", "0 0 * * 0"])
+def test_an_unknown_rust_schedule_runs_everything(schedule, tmp_path, monkeypatch):
+    assert run_push_step("rust.yml", schedule, tmp_path, monkeypatch)[1] == "passed=false\n"
+
+
+def test_ci_yml_nightly_still_reuses_a_push(tmp_path, monkeypatch):
+    # The near miss: ci.yml has one daily schedule and passes no allowlist.
+    step, written = run_push_step("ci.yml", "17 15 * * *", tmp_path, monkeypatch, checks=("test",))
+    assert "--reuse-schedule" not in shlex.split(step["run"])
+    assert written == "passed=true\n"
+
+
 def test_census_drift_is_visible_in_the_push_summary(tmp_path, monkeypatch):
     message = "producer census is stale (report only); regenerate before using it in a port slice\n"
     summary = tmp_path / "summary"

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "scope",
+  "before": "422e5cdc78a680ee",
+  "fingerprint": "67e5482d2bdcb893",
+  "reason": "Exposes one more output of the existing parity step (migrate_flat=true|false, written by parity_scope.py's linux_rows); no step is added, and the scope job's cost is unchanged."
+}
