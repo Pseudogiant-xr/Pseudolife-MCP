@@ -7,26 +7,36 @@ knowledge graph it walks. Part of the [user guide](../../README.md#documentation
 ## Asymmetric query and document encoding
 
 Since schema v25, the default embedding backbone (`Qwen/Qwen3-Embedding-0.6B`)
-is instruction-asymmetric: `memory_search` and every other retrieval probe
-(cortex/world/lesson search, recall seed queries) encode the query text with
-an instruction prefix (`EmbeddingConfig.query_prefix`) that stored documents
-never carry — entries, fact/world/lesson claim text, and slot/entity-name
-embeddings are all encoded bare, and every stored-to-stored comparison
-(dedup, curation, alias candidates, the surprise gate) stays bare on BOTH
-ends. Two distinct threshold effects follow, and they should not be
-conflated. The `min_score` 0.2/0.25 recall floors gate a prefixed-query-to-document
-cosine rather than a doc-to-doc one — their *semantics* shifted, not just
-their scale, and they read somewhat more conservative at the shipped
-defaults. By contrast, `alias_candidate_min_cosine`,
-`curation_min_similarity` and the surprise gate remain doc-to-doc
-comparisons whose cosine *distributions* merely shift with the new model.
-`alias_candidate_min_cosine` was recalibrated from live data on 2026-09-29
-(0.5 to 0.7; see the CHANGELOG entry and
-`evals/results/merge-detector-replay-20260929.json`); the others are left
-unrecalibrated pending live data. See
+is instruction-asymmetric:
+
+- **Queries carry a prefix.** `memory_search` and every other retrieval
+  probe (cortex/world/lesson search, recall seed queries) encode the query
+  text with an instruction prefix (`EmbeddingConfig.query_prefix`) that
+  stored documents never carry.
+- **Stored text is bare.** Entries, fact/world/lesson claim text, and
+  slot/entity-name embeddings are all encoded bare, and every
+  stored-to-stored comparison (dedup, curation, alias candidates, the
+  surprise gate) stays bare on BOTH ends.
+
+Two distinct threshold effects follow, and they should not be conflated:
+
+- The `min_score` 0.2/0.25 recall floors gate a prefixed-query-to-document
+  cosine rather than a doc-to-doc one — their *semantics* shifted, not just
+  their scale, and they read somewhat more conservative at the shipped
+  defaults.
+- By contrast, `alias_candidate_min_cosine`, `curation_min_similarity` and
+  the surprise gate remain doc-to-doc comparisons whose cosine
+  *distributions* merely shift with the new model.
+  `alias_candidate_min_cosine` was recalibrated from live data on 2026-09-29
+  (0.5 to 0.7; see the CHANGELOG entry and
+  `evals/results/merge-detector-replay-20260929.json`); the others are left
+  unrecalibrated pending live data.
+
+See
 [Configuration](configuration.md#built-in-defaults-tuned-for-claudes-use-case)
-for the config fields and the [schema version history](configuration.md#schema-version-history)
-for the v25 cutover itself.
+for the config fields and the
+[schema version history](configuration.md#schema-version-history) for the
+v25 cutover itself.
 
 Explicit corrections do not use a similarity threshold: `memory_supersede`
 and `memory_consolidate` select entry IDs, or unique exact text for legacy
@@ -35,7 +45,7 @@ cannot redirect a correction to a different note.
 
 ## Cross-encoder reranking
 
-```
+```python
 memory_search("which python testing framework do we use", rerank=True)
 ```
 
@@ -43,7 +53,7 @@ After the bi-encoder retrieval builds the top-N candidate set, run
 `cross-encoder/ms-marco-MiniLM-L-6-v2` over each `(query, candidate)`
 pair and fuse the resulting relevance score with the bi-encoder score:
 
-```
+```text
 final = fusion_weight * sigmoid(ce_score) + (1 - fusion_weight) * original
 ```
 
@@ -73,12 +83,12 @@ also record `candidate_count`, `scored_candidates`, and the
 
 The daemon provisions its pinned reranker model with the embedding model
 at install or first start, and loads it in the background when it starts
-(without holding up readiness); reranked calls cost ~10 ms per reranked candidate on CPU (≈ 200 ms wall-clock
-added to a top-20 search). A `reranker.skip_margin` skips the pass when
-the top-2 bi-encoder gap is decisive. If the model fails to load, the
-reranker disables itself for the life of the daemon, logging why, and
-retrieval falls back to bi-encoder ranking — search never breaks because
-of an optional component.
+(without holding up readiness). Reranked calls cost ~10 ms per reranked
+candidate on CPU (≈ 200 ms wall-clock added to a top-20 search). A
+`reranker.skip_margin` skips the pass when the top-2 bi-encoder gap is
+decisive. If the model fails to load, the reranker disables itself for the
+life of the daemon, logging why, and retrieval falls back to bi-encoder
+ranking — search never breaks because of an optional component.
 
 `memory_search(..., rerank=True, explain=True)` surfaces the per-candidate
 `original_score`, `ce_score`, and `fused_score` under `trace.reranker`
@@ -91,7 +101,7 @@ bi-encoder ordering.
 single call. It shipped disabled for a year, which meant every published
 retrieval number measured the dense pool alone.
 
-```
+```python
 memory_search("process_chunk_v2")
 memory_search("ship blocker for v9.42.0")
 ```
@@ -104,7 +114,7 @@ tokens by inverse document frequency, so rare-but-exact tokens count
 for a lot. The BM25 pool runs in parallel with dense retrieval and
 fuses with weighted score-sum:
 
-```
+```text
 final = dense_score + weight * normalized_bm25_score
 ```
 
@@ -147,8 +157,9 @@ memory:
     min_score: 0.1  # floor on normalised BM25 (drops noise)
 ```
 
-No new dependencies — pure stdlib. Cost is one O(N tokens) index
-rebuild per query, ≈ 20-50ms on a 40K-entry bank.
+No external service or stored index: the scorer is built into the daemon. Cost is
+one O(N tokens) index rebuild per query, ≈ 20-50ms on a 40K-entry bank (a
+figure from the retired Python engine, not re-measured on the Rust daemon).
 
 `memory_search(..., bm25=True, explain=True)` records per-hit `raw_bm25`,
 `normalized`, and any BM25-only injections under `trace.bm25`.
@@ -175,7 +186,7 @@ current embedder.** Until 2026-09-25 this page recommended
 measured on the MiniLM embedder (2026-06-19). On the agent searches above
 that pair would flag 26% of searches, including 20% of the searches whose
 hits the agent then reported using, and it caught 3 of the 4 absent-answer
-probes (`evals/serving_policy_replay.py`, since deleted; artifact
+probes (`evals/serving_policy_replay.py`, removed with the Python engine; artifact
 `evals/results/serving-policy-replay-20260925-r3.json`). Leave both knobs at
 their defaults until a real answerability signal exists.
 
@@ -221,7 +232,7 @@ filters. `explain=True` reports dropped entries with
 
 ## Debugging a retrieval miss
 
-```
+```python
 memory_search("why didn't X come back?", sources=["pseudolife"], explain=True)
 ```
 
@@ -243,7 +254,7 @@ means the filters, not the ranking, removed the entry you expected.
 
 Also useful for state-probe queries where recency bias is unwelcome:
 
-```
+```python
 memory_search("current Python version", disable_recency_boost=True)
 ```
 
@@ -256,22 +267,24 @@ for both kill switches.
 
 ## Knowledge graph (ontology-lite)
 
-The cortex's canonical facts are joined to a typed entity graph. Edges use a **closed relation vocabulary** —
-builtins `depends-on`*, `part-of`*, `runs-on`↔`hosts`, `uses`,
-`configures`, `stores-data-in`, `related-to` (* = transitive) — so a
-weak model can't fragment the graph with `depends_on`/`dependsOn`
-variants: common forms normalize automatically, true unknowns are
-rejected *with suggestions*. Soft type hints warn but never reject.
-Transitive closure and inverse mirroring are computed **on read** by
-the daemon inside `memory_graph`; derived edges arrive marked
-`derived: true` with rule provenance, so multi-hop conclusions read as
-plain facts — the server reasons, the model reads.
+The cortex's canonical facts are joined to a typed entity graph. Edges use
+a **closed relation vocabulary** — builtins `depends-on`*, `part-of`*,
+`runs-on`↔`hosts`, `uses`, `configures`, `stores-data-in`, `related-to`
+(* = transitive) — so a weak model can't fragment the graph with
+`depends_on`/`dependsOn` variants: common forms normalize automatically,
+true unknowns are rejected *with suggestions*. Soft type hints warn but
+never reject.
+
+Transitive closure and inverse mirroring are computed **on read** by the
+daemon inside `memory_graph`; derived edges arrive marked `derived: true`
+with rule provenance, so multi-hop conclusions read as plain facts — the
+server reasons, the model reads.
 
 The graph store is Postgres `entities` hub as source of truth, with an
 in-memory derived read-model built on demand behind the daemon's
-`GraphStore` read boundary (`rust/daemon/src/storage/graph.rs`). There is no AGE/Cypher dependency; `memory_graph`
-serves multi-hop queries (neighborhood + derived/inverse edges + shortest
-path).
+`GraphStore` read boundary (`rust/daemon/src/storage/graph.rs`). There is
+no AGE/Cypher dependency; `memory_graph` serves multi-hop queries
+(neighborhood + derived/inverse edges + shortest path).
 
 A merge folds the absorbed node's canonical into the survivor's aliases
 without rewriting the cortex records written under it. Since 2026-09-02
@@ -313,33 +326,42 @@ reads: they are context, not a direct answer.
 
 ### Constraint pinning (schema v35)
 
-TypeRetrieve (arXiv 2608.22752):
-a fact whose `distortion_tolerance` is `constraint` is served *ahead of*
-the cosine ranking, marked `pinned: true`, when it is **in scope** — and
-scope is defined cheaply and precisely, with no second embedding pass:
-in `memory_search`'s cortex block, the query *names the fact's entity*
-(both sides go through the cortex's slot normalisation, so `payments db`
-matches `payments-db`, and the entity must occur as a word-bounded run
-with no letter, digit or combining mark touching it, so `db` does not
-match `payments-database` while `bench server?`, `bench server,` and
-`bench server's` all name `bench server`; an apostrophe inside a word
-binds it, so `don't` does not name `Don`; a raw-string test — it
-does not resolve graph aliases, so a constraint written under an alias
-later folded into another name is pinned by `memory_recall` but not by
-the cortex block, a known open follow-up now that
-`graph.alias_canonical_map` exists); in `memory_recall`, the
-fact's entity is a **seed** of the walk (hop 0 — the entities the query
-itself resolved to; hop-discovered entities are context, not scope, and
-keep record order). Pinning is exemption from ranking, not from
-relevance: a pin must clear the caller's `min_score` floor (the cortex
-block's `guard_min_score`), pins take at most half of `top_k` so the
-ranked answer always keeps the rest, and among pins the best cosine wins
-the slots. A pin displaces the weakest ranked fact rather than growing
-the payload, and
-a pinned fact that never made the ranked list is served in the identical
-shape with its true cosine as `score`, so a reader can see it was pinned,
-not ranked. In recall the pin also guarantees the rule survives the
-per-entity fact cap below. An unlabelled bank is served byte-identically;
+TypeRetrieve (arXiv 2608.22752): a fact whose `distortion_tolerance` is
+`constraint` is served *ahead of* the cosine ranking, marked
+`pinned: true`, when it is **in scope**. Scope is defined cheaply and
+precisely, with no second embedding pass:
+
+- **In `memory_search`'s cortex block**, the query *names the fact's
+  entity*.
+  - Both sides go through the cortex's slot normalisation, so `payments db`
+    matches `payments-db`.
+  - The entity must occur as a word-bounded run with no letter, digit or
+    combining mark touching it, so `db` does not match `payments-database`
+    while `bench server?`, `bench server,` and `bench server's` all name
+    `bench server`.
+  - An apostrophe inside a word binds it, so `don't` does not name `Don`.
+  - It is a raw-string test: it does not resolve graph aliases, so a
+    constraint written under an alias later folded into another name is
+    pinned by `memory_recall` but not by the cortex block, a known open
+    follow-up now that `graph.alias_canonical_map` exists.
+- **In `memory_recall`**, the fact's entity is a **seed** of the walk (hop
+  0 — the entities the query itself resolved to; hop-discovered entities
+  are context, not scope, and keep record order).
+
+Pinning is exemption from ranking, not from relevance:
+
+- A pin must clear the caller's `min_score` floor (the cortex block's
+  `guard_min_score`).
+- Pins take at most half of `top_k` so the ranked answer always keeps the
+  rest, and among pins the best cosine wins the slots.
+- A pin displaces the weakest ranked fact rather than growing the payload.
+- A pinned fact that never made the ranked list is served in the identical
+  shape with its true cosine as `score`, so a reader can see it was pinned,
+  not ranked.
+- In recall the pin also guarantees the rule survives the per-entity fact
+  cap below.
+
+An unlabelled bank is served byte-identically;
 `memory.cortex.pin_constraints = false` restores plain ranking. Under
 `stale_policy = demote` a stale (`slow` / `volatile`) constraint still
 sinks below the fresh ranked facts — staleness is a trust decision and
@@ -359,18 +381,22 @@ instead: the mechanical driver seeds the vocabulary entities the query
 names, and falls back to entities mentioned in the seed hits only when
 the query names none, so a task-phrased recall can pin a rule the query
 never names — but once the query names any known entity, that fallback
-does not run. Two consequences. When you store a rule, name its entity
-the way the task would say it (`bench server`, not `GPU pre-flight
-rule`). The bounded match ends at whitespace, punctuation or a
-possessive `'s`, so "should I start the bench server?" and "the bench
-server's config" name it as well; in `memory_recall`, whose seeds come
-from a raw-text match over entity names, a `.` straight after the name
-does not end it. And a rule that must hold *however* the task is
-phrased — a safety rule, a "never do X" — belongs in the agent's
-standing-instruction surface too (the CLAUDE.md / AGENTS.md block, or
-the client's own always-loaded memory), with the bank holding its why,
-its history and its corrections: an always-loaded line fires without a
-query; a bank entry fires only when the query reaches it.
+does not run.
+
+Two consequences:
+
+1. When you store a rule, name its entity the way the task would say it
+   (`bench server`, not `GPU pre-flight rule`). The bounded match ends at
+   whitespace, punctuation or a possessive `'s`, so "should I start the
+   bench server?" and "the bench server's config" name it as well; in
+   `memory_recall`, whose seeds come from a raw-text match over entity
+   names, a `.` straight after the name does not end it.
+2. A rule that must hold *however* the task is phrased — a safety rule, a
+   "never do X" — belongs in the agent's standing-instruction surface too
+   (the CLAUDE.md / AGENTS.md block, or the client's own always-loaded
+   memory), with the bank holding its why, its history and its corrections:
+   an always-loaded line fires without a query; a bank entry fires only
+   when the query reaches it.
 
 **Return shape:** `seeds`, `entities` (each with current canonical facts),
 `edges` (with a `derived` flag for inferred transitive/inverse links),
@@ -392,17 +418,24 @@ issue #186's live audit (2026-08-21, real daemon) measured one such query
 at 93.7 KB, enough that the calling client refused it. `entities` /
 `edges` / `texts` are each capped (10 / 15 / 6 by default), and each
 entity's `facts` list is separately capped (5). These are NOT flat prefix
-slices — `entities`/`edges` reserve a minimum quota per graph hop so a
-hub seed's own crowded 1-hop ring can't silently push the deeper,
-harder-to-reach hops (the actual reason to call `memory_recall` over
-`memory_search`) out of the response; `edges` also prefers connections
-between two entities that both survived the entity cap; `texts` reserves
-budget for hop-discovered support so it isn't purely a copy of the flat
-seed search. With `verbose=False` (the default), `texts` are also
-truncated to a preview length; `verbose=True` returns full text (though
-the same entity/edge/text counts and per-entity fact cap still apply).
+slices:
+
+- `entities`/`edges` reserve a minimum quota per graph hop so a hub seed's
+  own crowded 1-hop ring can't silently push the deeper, harder-to-reach
+  hops (the actual reason to call `memory_recall` over `memory_search`) out
+  of the response;
+- `edges` also prefers connections between two entities that both survived
+  the entity cap;
+- `texts` reserves budget for hop-discovered support so it isn't purely a
+  copy of the flat seed search.
+
+With `verbose=False` (the default), `texts` are also truncated to a preview
+length; `verbose=True` returns full text (though the same entity/edge/text
+counts and per-entity fact cap still apply).
+
 A probe on the frozen Python engine (`evals/recall_cap_probe.py`, no
-DB/daemon needed, since deleted) exercised this same capping path on a synthetic 41-entity/40-edge
+DB/daemon needed, removed with the Python engine) exercised this same
+capping path on a synthetic 41-entity/40-edge
 fixture graph and recorded a 24.5 KB → 3.8 KB (84.4%) reduction with
 deep-hop entities still present in the result
 (`evals/results/recall-cap-186-payload-probe.json`) — a different, smaller
@@ -422,29 +455,36 @@ set the price of the whole call — measured on a restored copy of the live
 bank at a mean of 89.15 searches and 25.25 s per call (max 205 and
 57.67 s), enough that two live calls timed out at the MCP layer that
 morning. Three knobs bound it, all in the Console's Recall group:
-`memory.recall.max_searches_per_hop` (default 6) re-queries only the top N
-newly discovered entities per hop — ranked by mentions in the seed hits,
-then by lowest degree — while still returning the rest as entities with
-their facts; `max_total_searches` (default 31) and `time_budget_seconds`
-(default 20.0) are hard ceilings over the whole call including the seed
-search. 31 is deliberately a backstop, not a working limit: `hops` is
-clamped to 1..5, so the most the per-hop cap can spend is
-1 + 6 x 5 = 31 and no request the tool accepts is cut by the ceiling —
-only a raised `max_searches_per_hop` reaches it. Hitting either ceiling
-stops the walk and adds `truncated: true` and `searches_issued: N` to the
-response instead of raising, and those two fields are absent when neither
-bound, so a walk that stayed under every cap has an unchanged response.
-Read their absence narrowly: it means no ceiling tripped, NOT that nothing
-was dropped. `max_searches_per_hop` is the cap that binds in ordinary use
-and it deliberately sets no flag, because it changes only which re-queries
-run, never the entities and edges the walk returns. `truncated` claims only
-what it knows: some re-queries, and possibly deeper hops, were skipped, so
-supporting texts and deeper entities may be missing — a ceiling that trips
-inside the last permitted hop's re-queries leaves that hop's entities and
-edges complete and cuts only `texts`. Graph expansion is deliberately
-untouched (the hub gate and
+
+- `memory.recall.max_searches_per_hop` (default 6) re-queries only the top
+  N newly discovered entities per hop — ranked by mentions in the seed
+  hits, then by lowest degree — while still returning the rest as entities
+  with their facts;
+- `max_total_searches` (default 31) and `time_budget_seconds` (default
+  20.0) are hard ceilings over the whole call including the seed search.
+
+31 is deliberately a backstop, not a working limit: `hops` is clamped to
+1..5, so the most the per-hop cap can spend is 1 + 6 x 5 = 31 and no
+request the tool accepts is cut by the ceiling — only a raised
+`max_searches_per_hop` reaches it.
+
+Hitting either ceiling stops the walk and adds `truncated: true` and
+`searches_issued: N` to the response instead of raising, and those two
+fields are absent when neither bound, so a walk that stayed under every cap
+has an unchanged response. Read their absence narrowly: it means no ceiling
+tripped, NOT that nothing was dropped.
+
+- `max_searches_per_hop` is the cap that binds in ordinary use and it
+  deliberately sets no flag, because it changes only which re-queries run,
+  never the entities and edges the walk returns.
+- `truncated` claims only what it knows: some re-queries, and possibly
+  deeper hops, were skipped, so supporting texts and deeper entities may be
+  missing — a ceiling that trips inside the last permitted hop's re-queries
+  leaves that hop's entities and edges complete and cuts only `texts`.
+
+Graph expansion is deliberately untouched (the hub gate and
 `max_entities` already bound it): on the paired 20-question run
-(`evals/recall_fanout_bench.py`, since deleted;
+(`evals/recall_fanout_bench.py`, removed with the Python engine;
 `evals/results/recall-fanout-cap-20260904.json`) the caps took the mean
 call to 12.40 searches and 4.166 s with the entity, edge and iteration
 counts identical on every question and no expected target lost. A fourth

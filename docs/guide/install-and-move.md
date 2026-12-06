@@ -14,130 +14,168 @@ Never hand-write or flatten a compose file to install or move a bank.
 
 The daemon runs on a Linux x86_64 (amd64) Docker host, or through x64
 Docker Desktop running Linux containers on Windows or an Intel Mac: its
-images are published for linux/amd64 only. The installers refuse an arm64 Linux host
-as a daemon host before changing anything; such a machine connects to a
-daemon elsewhere with a client-only install.
+images are published for linux/amd64 only. The installers refuse an arm64
+Linux host as a daemon host before changing anything; such a machine
+connects to a daemon elsewhere with a client-only install.
 
 **Memory.** What a host needs depends on the extractor mode, because the
 default mode, `sidecar`, runs a bundled local model beside the daemon. The
 measured reference points (fresh Linux x64 hosts, 2 CPUs, no swap, watched
-for ten minutes after the install, November 2026): with the sidecar, a
-4 GiB host crash-looped (the kernel killed the daemon and the model server
-in turn) and a 10 GiB host held; without it (`claude-only`, `openai-only`,
-`endpoint`), the daemon alone held on 4 GiB. Sizes between 4 and 10 GiB,
-load from extraction or dreams, and swap were not measured. The installers
-read Docker's memory before anything is pulled (`docker info`, which under
-Docker Desktop is its VM's memory, the limit that applies), rounded to the
-nearest GiB. On a host of 4 GiB or less, an install that would take the
-default `sidecar` because no mode was given is refused before anything
-changes, naming the modes that run no sidecar, or `--extractor sidecar`
-(`-Extractor sidecar`) for a host that can carry it (swap, or a lighter
-sidecar model as [Dreaming](dreaming.md) describes). A sidecar mode
-(`sidecar` or any `-fallback` mode) given by flag, chosen in the menu or
-recorded by an earlier run goes on with a warning instead. Between 4 and
-10 GiB a sidecar install goes on with a one-line note, and so does a
-daemon-only install below 4 GiB. A host whose memory Docker does not report
-is not checked.
+for ten minutes after the install, November 2026):
 
-A new Docker install runs the Rust daemon, from the image the checkout's
-release publishes: it checks free disk space, pulls that image and
-downloads the pinned models (about 2.4 GB, once, into their own
-`pseudolife_rust_models` volume, which stays out of every backup) before
-any container starts, and records the selection once the daemon reports ready at that
-release. The Python daemon is retired, so no install takes it: without a
-bearer token (`--no-token`, or `--transport http` with no token set), or
-when the release publishes no Rust image or its models cannot be
-downloaded, the install refuses with the cause and its fix and starts
-nothing, and `--engine python` (Windows: `-Engine python`) is refused. A
-host whose Python daemon runs is refused before anything changes: move it
-to Rust first with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`
-(on Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first; a native client
-older than 0.26.0 runs `pseudolife-mcp update --clients-only` first), which
-backs up the bank, moves it and checks it, then rerun the installer. One that
-answers `/health` without reporting itself healthy (a 503 included) is
-refused too, told to restore its health first (`docker logs
-pseudolife-mcp-daemon` shows why), because update moves only a healthy
-daemon. A host whose Python daemon is stopped, and a bank volume no daemon
-runs, are refused too, because the installer no longer starts the retired daemon that checks
-and moves a bank: start that daemon with its own compose file, move a
-Python one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (on
-Windows `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first; a native client older
-than 0.26.0 runs `pseudolife-mcp update --clients-only` first), then rerun. A bank volume the installer itself created for an install that never
-finished (ops/.env records no finished install) is not refused: a rerun
-finishes that install.
+- With the sidecar, a 4 GiB host crash-looped (the kernel killed the daemon
+  and the model server in turn) and a 10 GiB host held.
+- Without it (`claude-only`, `openai-only`, `endpoint`), the daemon alone
+  held on 4 GiB.
+- Sizes between 4 and 10 GiB, load from extraction or dreams, and swap were
+  not measured.
+
+The installers read Docker's memory before anything is pulled (`docker
+info`, which under Docker Desktop is its VM's memory, the limit that
+applies), rounded to the nearest GiB:
+
+- On a host of 4 GiB or less, an install that would take the default
+  `sidecar` because no mode was given is refused before anything changes.
+  The refusal names the modes that run no sidecar, or `--extractor sidecar`
+  (`-Extractor sidecar`) for a host that can carry it (swap, or a lighter
+  sidecar model as [Dreaming](dreaming.md) describes).
+- On such a host, a sidecar mode (`sidecar` or any `-fallback` mode) given
+  by flag, chosen in the menu or recorded by an earlier run goes on with a
+  warning instead.
+- Between 4 and 10 GiB a sidecar install goes on with a one-line note, and
+  so does a daemon-only install below 4 GiB.
+- A host whose memory Docker does not report is not checked.
+
+**A new install.** A new Docker install runs the Rust daemon, from the image
+the checkout's release publishes. Before any container starts, it:
+
+1. checks free disk space;
+2. pulls that image;
+3. downloads the pinned models (about 2.4 GB, once, into their own
+   `pseudolife_rust_models` volume, which stays out of every backup).
+
+It records the selection once the daemon reports ready at that release.
 `--engine rust` names the same engine explicitly.
 
-A release-mode `pseudolife-mcp update` moves a Docker host still on the
-Python daemon to the Rust daemon: the Python daemon is retired and gets no
-more fixes, so no release update keeps it, whatever an earlier
-`--engine python` recorded. An ordinary update makes the move from a
-script, an SSH command or an agent's shell too. Before it downloads the
-models or backs anything up, the update asks the Rust image whether it
-supports this bank's configuration (`pseudolife-daemon check-config`: a
-non-default reranker or embedding model, for instance, is not). If that
-check, or anything else before the backup, refuses, the update removes what
-it pulled for the move and stops with the refusal and its fix; the Python
-daemon keeps running as it was, and the next update tries again once the
-cause is fixed. A release that publishes no Rust image is refused the same
-way. The scheduled `--unattended` update does not make the move: on a
-Python host it holds and asks for one attended `pseudolife-mcp update`.
-`--no-backup` is refused on a Python host, and `--engine python` is refused
-in release mode. A checkout deploy refuses it too, before any backup, unless
-the checkout predates 30 November 2026 and still has `ops/Dockerfile.daemon`;
-the refusal names `pseudolife-mcp update --engine rust --checkout <repo>`
-instead. The one run that stays
-on Python is the explicit bearer handover (`--allow-auth-change`): the move
-needs a bearer, so a Python daemon that runs without one first gets it that
-way, and the next attended update moves the host. That handover names
-`--tag 0.25.1`, the last release that publishes the Python daemon image (a
-newer tag fails at the pull with nothing changed); a Python daemon newer
-than 0.25.1 was built from a checkout and takes the checkout handover from a
-checkout at its own version tag
+The Python daemon is retired, so no install takes it. The install refuses
+with the cause and its fix, and starts nothing:
+
+- without a bearer token (`--no-token`, or `--transport http` with no token
+  set);
+- when the release publishes no Rust image, or its models cannot be
+  downloaded.
+
+`--engine python` (Windows: `-Engine python`) is refused.
+
+**A host that already has a daemon or a bank.** The installer refuses these
+before anything changes:
+
+- **A host whose Python daemon runs.** Move it to Rust first with
+  `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (on Windows
+  `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first; a native client older than
+  0.26.0 runs `pseudolife-mcp update --clients-only` first), which backs up
+  the bank, moves it and checks it, then rerun the installer.
+- **A host whose Python daemon answers `/health` without reporting itself
+  healthy** (a 503 included). It is told to restore its health first
+  (`docker logs pseudolife-mcp-daemon` shows why), because update moves only
+  a healthy daemon.
+- **A host whose Python daemon is stopped, and a bank volume no daemon
+  runs.** The installer no longer starts the retired daemon that checks and
+  moves a bank. Start that daemon with its own compose file, move a Python
+  one with `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update` (on Windows
+  `$env:PSEUDOLIFE_SHIM_ENGINE = 'native'` first; a native client older than
+  0.26.0 runs `pseudolife-mcp update --clients-only` first), then rerun.
+
+A bank volume the installer itself created for an install that never
+finished (`ops/.env` records no finished install) is not refused: a rerun
+finishes that install.
+
+**Updating a host still on the Python daemon.** A release-mode
+`pseudolife-mcp update` moves a Docker host still on the Python daemon to
+the Rust daemon: the Python daemon is retired and gets no more fixes, so no
+release update keeps it, whatever an earlier `--engine python` recorded. An
+ordinary update makes the move from a script, an SSH command or an agent's
+shell too.
+
+Before it downloads the models or backs anything up, the update asks the
+Rust image whether it supports this bank's configuration
+(`pseudolife-daemon check-config`: a non-default reranker or embedding
+model, for instance, is not). If that check, or anything else before the
+backup, refuses, the update removes what it pulled for the move and stops
+with the refusal and its fix; the Python daemon keeps running as it was, and
+the next update tries again once the cause is fixed. A release that
+publishes no Rust image is refused the same way.
+
+These do not make the move, or are refused:
+
+- The scheduled `--unattended` update does not make the move: on a Python
+  host it holds and asks for one attended `pseudolife-mcp update`.
+- `--no-backup` is refused on a Python host.
+- `--engine python` is refused in release mode. A checkout deploy refuses it
+  too, before any backup, unless the checkout predates 30 November 2026 and
+  still has `ops/Dockerfile.daemon`; the refusal names
+  `pseudolife-mcp update --engine rust --checkout <repo>` instead.
+
+The one run that stays on Python is the explicit bearer handover
+(`--allow-auth-change`): the move needs a bearer, so a Python daemon that
+runs without one first gets it that way, and the next attended update moves
+the host. That handover names `--tag 0.25.1`, the last release that
+publishes the Python daemon image (a newer tag fails at the pull with
+nothing changed); a Python daemon newer than 0.25.1 was built from a
+checkout and takes the checkout handover from a checkout at its own version
+tag
 ([Changing daemon bearer settings](configuration.md#changing-daemon-bearer-settings)).
-From 0.26.0 the installed updater hands the update to the target
-release's updater; an older one deploys with its own rules. An updater
-older than 0.26.0 does not move a host that chose the Python daemon to
-0.26.0: it stops at the pull of a Python image 0.26.0 does not publish,
-with nothing changed. Run
-`pseudolife-mcp update --clients-only && pseudolife-mcp update` there; the
-first command installs a 0.26.0 or later updater, and the second moves the host.
+
+**Older updaters.** From 0.26.0 the installed updater hands the update to
+the target release's updater; an older one deploys with its own rules. An
+updater older than 0.26.0 does not move a host that chose the Python daemon
+to 0.26.0: it stops at the pull of a Python image 0.26.0 does not publish,
+with nothing changed. Run this there; the first command installs a 0.26.0 or
+later updater, and the second moves the host:
+
+```bash
+pseudolife-mcp update --clients-only && pseudolife-mcp update
+```
+
 A machine still on the Python client runs the frozen Python updater, which
 stays on a recorded Python daemon choice; run `pseudolife-mcp update
 --engine rust` there, or move the machine to the native client first
 ([Native client](#native-client)).
-When the native updater deploys a Rust daemon over a legacy
-bank, it first runs the archived Python 0.23.1 daemon to finish the
+
+**Legacy banks.** When the native updater deploys a Rust daemon over a
+legacy bank, it first runs the archived Python 0.23.1 daemon to finish the
 import. This applies to banks below schema 57, with counters still in
 `weights.pt`, or with an unfinished Chroma import. The archived image is
-available only for Linux amd64, including x64 Docker Desktop running
-Linux containers. A Linux arm64 host cannot run the daemon at all (the
-published images are amd64 only), so the native updater refuses there
-before taking a backup. Restore a verified backup on a Linux amd64 Docker
-host, run the daemon and complete the update there, and connect the arm64
-machine to it as a client. The Python updater uses its own import path.
+available only for Linux amd64, including x64 Docker Desktop running Linux
+containers. A Linux arm64 host cannot run the daemon at all (the published
+images are amd64 only), so the native updater refuses there before taking a
+backup. Restore a verified backup on a Linux amd64 Docker host, run the
+daemon and complete the update there, and connect the arm64 machine to it as
+a client. The Python updater uses its own import path.
 
-A scheduled (`--unattended`) update on a Python host always holds and
-posts one notice, also when the host is already at the newest release,
-because the move to the Rust daemon needs an attended run. Run
-`pseudolife-mcp update` once at a terminal. A scheduled run
-leaves an interrupted attended bridge in place. Use the same command at
+**Scheduled updates on a Python host.** A scheduled (`--unattended`) update
+on a Python host always holds and posts one notice, also when the host is
+already at the newest release, because the move to the Rust daemon needs an
+attended run. Run `pseudolife-mcp update` once at a terminal. A scheduled
+run leaves an interrupted attended bridge in place. Use the same command at
 a terminal to resume it.
 
-A rerun keeps the engine already installed, also after `docker compose
-down`. A Rust daemon stays on the release it was installed or last updated
-to: move it with `pseudolife-mcp update`, not by pulling the checkout and
-rerunning. That update also brings the PostgreSQL container the installer
-created in line with the release's definition, after the backup and before
-the daemon, and restores the previous container if the new one fails its
-health check
-([Docker runtime account](configuration.md#docker-runtime-account)). The installer switches no engine: on a host still on the
-Python daemon it refuses, `--engine rust` included, and names
+**Reruns.** A rerun keeps the engine already installed, also after `docker
+compose down`. A Rust daemon stays on the release it was installed or last
+updated to: move it with `pseudolife-mcp update`, not by pulling the
+checkout and rerunning. That update also brings the PostgreSQL container the
+installer created in line with the release's definition, after the backup
+and before the daemon, and restores the previous container if the new one
+fails its health check
+([Docker runtime account](configuration.md#docker-runtime-account)). The
+installer switches no engine: on a host still on the Python daemon it
+refuses, `--engine rust` included, and names
 `pseudolife-mcp update`, which backs up the bank, tags a rollback, and
-accepts the Rust daemon only after it passes its health check; if it
-fails, it prints the commands that restore the previous one. A Rust daemon selected by checkout-mode
-`update --checkout` is left to that command: the installer refuses and
-names it. `--engine` applies only to a Docker install, so a client-only
-install refuses it.
+accepts the Rust daemon only after it passes its health check; if it fails,
+it prints the commands that restore the previous one. A Rust daemon selected
+by checkout-mode `update --checkout` is left to that command: the installer
+refuses and names it. `--engine` applies only to a Docker install, so a
+client-only install refuses it.
 
 ## Native client
 
@@ -152,6 +190,7 @@ daemon.
 
 The Python client is retired, and the installer never installs it. It
 refuses, changing nothing, when:
+
 - `PSEUDOLIFE_SHIM_ENGINE=python` is set (exit 2): unset it, or set it to
   `native`, and rerun;
 - an earlier install recorded a Python client choice in
@@ -178,18 +217,18 @@ Microsoft Visual C++ Redistributable for x64 to keep using that archive.
 Starting with 0.25.1, the native installers and the native updater's
 hand-off probe identify this loader error when they detect it.
 
-On a machine still on an installer-managed Python client from 0.23.0 or
-later, the frozen Python updater moves it: `pseudolife-mcp update` at a
-terminal, or `pseudolife-mcp update --clients-only` on the newest Python
-release (an older client updates on Python first, then runs
-`pseudolife-mcp update --clients-only`). With a recorded Python choice,
-run `PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`, or
-rerun the installer with that setting. Running sessions keep their runtime.
-New sessions use the native client through the existing launcher. A pip
-or pipx install gets no release after 0.27.0, where PyPI stays: rerun
-the installer to move the machine to the native client. A lite bank moves to
-Docker instead (above). See [The native client](configuration.md#the-native-client) for
-the supported platforms.
+On a machine still on an installer-managed Python client from 0.23.0 or later,
+the frozen Python updater moves it: `pseudolife-mcp update` at a terminal, or
+`pseudolife-mcp update --clients-only` on the newest Python release (an older
+client updates on Python first, then runs `pseudolife-mcp update
+--clients-only`). With a recorded Python choice, run
+`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update --clients-only`, or rerun
+the installer with that setting. Running sessions keep their runtime. New
+sessions use the native client through the existing launcher. A pip or pipx
+install gets no release after 0.27.0, where PyPI stays: rerun the installer to
+move the machine to the native client. A lite bank moves to Docker instead
+(above). See [The native client](configuration.md#the-native-client) for the
+supported platforms.
 
 The tunnel command was retired. A tunnel the Python client registered to
 start by itself blocks the move until that autostart is removed; [the tunnel
@@ -209,10 +248,10 @@ setup and skips Codex registration.
 If the native installer records a setup failure for a requested client (its
 connection, its plugin or hooks, or an unreadable Claude Code plugin
 registry), or native shim autostart fails for an extractor chosen by flag or
-typed at the prompt, it completes the remaining setup and exits with status 5. Its final
-summary names each failure and how to retry. Hooks awaiting approval and
-platforms without native shim autostart produce warnings. Clients selected by
-flag or at the prompt count as requested, including the default accepted
+typed at the prompt, it completes the remaining setup and exits with status 5.
+Its final summary names each failure and how to retry. Hooks awaiting approval
+and platforms without native shim autostart produce warnings. Clients selected
+by flag or at the prompt count as requested, including the default accepted
 with Enter. A rerun treats a restored list as requested only when the saved
 request matches the list. A detected-client failure produces a warning and
 allows a successful exit.
@@ -221,10 +260,12 @@ On reruns, the native installer can check a client without changing its
 registration. It uses read-only helpers to inspect the Pseudolife entry in
 Gemini's configuration, verify the existing bearer token with the daemon,
 and identify connection plans that need only credential verification.
+
 An identical client-only rerun with `--token-file` leaves Codex's
 registration on Codex's own copy of that token while the copy holds the
 same token, and says there is nothing to write; a rotated token in the file
 moves the registration to the file.
+
 For a current registration on a client-only rerun, credential verification
 can wait up to three minutes if the daemon is unreachable. If a grouped
 client-only check fails, the installer checks the clients separately and
@@ -472,11 +513,11 @@ pseudolife-mcp update --env-file "$HOME/pseudolife-stack/.env"
 It backs up, tags the previous image for rollback, recreates only the daemon,
 checks health, then updates clients. The PostgreSQL container belongs to the
 stack, so update leaves it as it is and says so; redeploy the stack from the
-release's `ops/docker-compose.stack.yml` to pick up a change to it. It recognizes the compose project from
-container labels when the original compose files exist on the host (for
-example, a plain compose folder or a manager with a shared compose
-directory). Keep that env file available and identical to the manager's
-environment, especially passwords, tokens and legacy volume names.
+release's `ops/docker-compose.stack.yml` to pick up a change to it. It
+recognizes the compose project from container labels when the original compose
+files exist on the host (for example, a plain compose folder or a manager with
+a shared compose directory). Keep that env file available and identical to the
+manager's environment, especially passwords, tokens and legacy volume names.
 
 If the manager keeps its compose files inside its own container (Portainer
 commonly does), update finds them missing on the host and refuses, naming

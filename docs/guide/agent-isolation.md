@@ -39,13 +39,13 @@ Those need nothing but that access.
 pseudolife-mcp test-login create          # once, on the daemon host, as the maintainer
 ```
 
-Run it where the owner credentials already are: on a Docker install it runs
+Run it where the owner credentials already are. On a Docker install it runs
 `psql` inside the `pseudolife-mcp-postgres` container over the container's
 local socket, as the container's own superuser, so the host never handles the
-owner's password (`--admin-url <superuser URL>` instead, for a server
-elsewhere: leave the password out of the URL and libpq reads `PGPASSWORD`
-or `~/.pgpass`; an error never prints it). It refuses before changing
-anything when that connection is not a superuser. Idempotently, it:
+owner's password. For a server elsewhere, pass `--admin-url <superuser URL>`
+instead: leave the password out of the URL and libpq reads `PGPASSWORD` or
+`~/.pgpass`; an error never prints it. It refuses before changing anything
+when that connection is not a superuser. Idempotently, it:
 
 | What | Why |
 |---|---|
@@ -57,14 +57,14 @@ anything when that connection is not a superuser. Idempotently, it:
 | Writes `~/.pseudolife-mcp/test-pg.env`, owner-only: `PSEUDOLIFE_TEST_PG_USER`, `PSEUDOLIFE_TEST_PG_PASSWORD` | The suite reads it before `ops/.env`, so no checkout needs `ops/.env` |
 
 It prints each change. A second run re-applies the file's password (running
-suites keep working); `--rotate` draws a new one. When the role already
-exists and the file is missing (another account, or a lost file), it
-refuses unless `--rotate`, since a new password stops every other copy of
-the file: copy the current file instead. The server is sent only
-the password's SCRAM-SHA-256 verifier, never the password. It also lists
-other databases `PUBLIC` may still connect to: the test login holds no table
-privileges in a database it does not own, and `--bank DB` closes one. After
-upgrading the Postgres image, run it again to update `vector` in `template1`.
+suites keep working); `--rotate` draws a new one. When the role already exists
+and the file is missing (another account, or a lost file), it refuses unless
+`--rotate`, since a new password stops every other copy of the file: copy the
+current file instead. The server is sent only the password's SCRAM-SHA-256
+verifier, never the password. It also lists other databases `PUBLIC` may still
+connect to: the test login holds no table privileges in a database it does not
+own, and `--bank DB` closes one. After upgrading the Postgres image, run it
+again to update `vector` in `template1`.
 
 A bank restore (`ops/restore.ps1 -Apply`, `ops/restore.sh --apply`)
 recreates the database, and a plain dump carries no database-level grants,
@@ -76,22 +76,24 @@ that reached the bank only through `PUBLIC` loses `CONNECT` and needs a
 `GRANT CONNECT` after the restore. Re-running `test-login create` after
 a restore is the check: it reports the bank as "already closed to PUBLIC".
 
-The installers run it only when asked: `ops/install.ps1 -TestLogin` or
-`ops/install.sh --test-login` runs it once the stack is healthy (a failure
-there only warns). Use that, or the command by hand, on a machine where
-someone runs the test suite against the bundled server, as a contributor
-or an agent account does; an install that only uses its bank has no need
-for a password login that can create databases. A checkout deploy
-(`ops/update.ps1` / `ops/update.sh`) runs it too, since only a contributor's
-host deploys from a checkout: when this account has no login file, the
-bundled Postgres container runs on the host and this account's suite
-connects to it (a host whose suites use a separate test server, like one
-whose bundled Postgres holds the live bank, is skipped; a match on the
-suite's default port alone asks at a terminal, default no, and otherwise
-skips), never with `--rotate`
-(`-NoTestLogin` / `--no-test-login` skips it). A release update
-(`pseudolife-mcp update`) never runs it: an end user's server gets no
-password login that can create databases.
+Who runs it:
+
+- **The installers, only when asked.** `ops/install.ps1 -TestLogin` or
+  `ops/install.sh --test-login` runs it once the stack is healthy (a failure
+  there only warns). Use that, or the command by hand, on a machine where
+  someone runs the test suite against the bundled server, as a contributor
+  or an agent account does. An install that only uses its bank has no need
+  for a password login that can create databases.
+- **A checkout deploy** (`ops/update.ps1` / `ops/update.sh`) runs it too,
+  since only a contributor's host deploys from a checkout. It does so when
+  this account has no login file, the bundled Postgres container runs on the
+  host and this account's suite connects to it. A host whose suites use a
+  separate test server, like one whose bundled Postgres holds the live bank,
+  is skipped; a match on the suite's default port alone asks at a terminal,
+  default no, and otherwise skips. It never runs with `--rotate`, and
+  `-NoTestLogin` / `--no-test-login` skips it.
+- **A release update** (`pseudolife-mcp update`) never runs it: an end
+  user's server gets no password login that can create databases.
 
 The suite logs in with the first of:
 

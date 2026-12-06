@@ -528,8 +528,8 @@ whole-system tables above describe code that no longer ships), and a
 capacity-scaled corpus where **both** arms genuinely evict found the
 banded retention stack ties a single flat policy on gold-evidence
 survival (0.459 vs 0.465, p = 1.0). With every gate a tie, the flat
-store became the default on 2026-08-15; the `continuum` preset remains
-one config line away.
+store became the default on 2026-08-15. The `continuum` preset stayed
+available until the multi-band presets were retired on 2026-11-02.
 
 ## Extraction quality is the dominant factor
 

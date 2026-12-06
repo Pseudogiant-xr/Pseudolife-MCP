@@ -60,18 +60,22 @@ context: the per-turn digest previews up to five pending messages (sender
 label and a 100-character excerpt each), `memory_message(action="receive")`
 returns them in full, and a wake can start a turn in a parked session. A
 session that a hostile page has steered can therefore try to steer its
-peers. The mitigations are provenance-shaped too: agent mail is framed
-as agent-origin under a daemon-verified sender, never as a user
-instruction, and peer text cannot grant user approval; only mail with
-`origin: "maintainer"`, signed by the maintainer's Console passkey, carries
-the maintainer's authority, and only the `receive` result's
-`maintainer_note` proves it; mailbox access
-needs a bearer whose principal is on `coordination.allowed_principals`
-(or a paired machine granted board access) and a registered adapter's own
-credential; wakes are policy-gated and capped; and an open install
-with no token keeps the board dormant. None of that stops a model from
-acting on a persuasive message, so treat peer mail like any other read
-content ([Experimental agent coordination](configuration.md#experimental-agent-coordination)).
+peers. The mitigations are provenance-shaped too:
+
+- Agent mail is framed as agent-origin under a daemon-verified sender, never
+  as a user instruction, and peer text cannot grant user approval.
+- Only mail with `origin: "maintainer"`, signed by the maintainer's Console
+  passkey, carries the maintainer's authority, and only the `receive`
+  result's `maintainer_note` proves it.
+- Mailbox access needs a bearer whose principal is on
+  `coordination.allowed_principals` (or a paired machine granted board
+  access) and a registered adapter's own credential.
+- Wakes are policy-gated and capped.
+- An open install with no token keeps the board dormant.
+
+None of that stops a model from acting on a persuasive message, so treat
+peer mail like any other read content
+([Experimental agent coordination](configuration.md#experimental-agent-coordination)).
 
 **The Console signs maintainer actions.** Maintainer mail and board role
 changes are proven by a passkey tap in the Console, so script running in
@@ -91,13 +95,15 @@ writes the bank as the principal it signed in as, for up to 90 days (30
 from its last use). It works on the Console's `/api` routes only, never on
 `/mcp`, the plugin hooks or the board's mailbox routes, so it cannot act as
 an agent session or send board mail, and only a sign-in from an environment
-token may change the daemon's settings. **A passkey is now a way to get such
-a bearer:** anyone who can use the maintainer passkey at the Console's HTTPS
-address can sign a browser in, and a synced passkey can do that from every
-device in its sync group. Revoking the key (Settings, Your passkeys, or
-`pseudolife-mcp maintainer revoke` on the host) signs out every browser it
-signed in, and Settings, Signed-in browsers, or `pseudolife-mcp console
---list` / `--revoke` shows and ends any one of them.
+token may change the daemon's settings.
+
+**A passkey is now a way to get such a bearer:** anyone who can use the
+maintainer passkey at the Console's HTTPS address can sign a browser in, and
+a synced passkey can do that from every device in its sync group. Revoking
+the key (Settings, Your passkeys, or `pseudolife-mcp maintainer revoke` on
+the host) signs out every browser it signed in, and Settings, Signed-in
+browsers, or `pseudolife-mcp console --list` / `--revoke` shows and ends any
+one of them.
 
 ## Mechanism → threat map
 

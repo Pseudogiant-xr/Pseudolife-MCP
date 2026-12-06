@@ -5,9 +5,10 @@ Restoring it can also restore old attachment and wake permissions. The offline
 recovery command revokes those permissions before agents reconnect, while
 retaining mailbox contents for deliberate recovery.
 
-Do not run this procedure for an ordinary daemon restart. A restart preserves
-credentials and pending mail; an expired attachment can reconnect with a fresh
-lease. A raw database restore cannot be detected automatically.
+> [!IMPORTANT]
+> Do not run this procedure for an ordinary daemon restart. A restart
+> preserves credentials and pending mail; an expired attachment can reconnect
+> with a fresh lease. A raw database restore cannot be detected automatically.
 
 ## Restore procedure
 
@@ -30,7 +31,7 @@ credentials and requires deliberate rebinds.
    PostgreSQL, launch a daemon, load a model or apply schema migrations.
 4. Revoke every restored instance credential and clear attachment/wake state:
 
-   ```console
+   ```bash
    pseudolife-mcp coordination-recovery recover --config <config.yaml> --confirm-daemon-stopped --confirm-restore
    ```
 
@@ -41,7 +42,7 @@ credentials and requires deliberate rebinds.
 5. Rebind only the addresses you intend to resume. Each address must retain its
    original principal, which must appear in `coordination.allowed_principals`:
 
-   ```console
+   ```bash
    pseudolife-mcp coordination-recovery rebind --config <config.yaml> --confirm-daemon-stopped --agent <agent-id, or a unique prefix of 8 or more characters> --principal <principal> --bank-url http://127.0.0.1:8765 --state <new-private-state.json>
    ```
 
@@ -70,11 +71,11 @@ ever serves the bank's mailboxes, and the revocation would protect against
 nothing.
 
 The exemption has a limit: it keeps the mailboxes, not the sessions'
-addresses. A shim discards its saved adapter state when the bank URL
-changes, so every re-pointed session starts with a new address. Mail sent to
-an old address stays in the bank, undelivered. The move's report counts it
-per old address; to give an address back, follow `rebind` (step 5 of the
-restore procedure above). If you ever bring a moved bank's old host back alongside the
+addresses. A shim discards its saved adapter state when the bank URL changes,
+so every re-pointed session starts with a new address. Mail sent to an old
+address stays in the bank, undelivered. The move's report counts it per old
+address; to give an address back, follow `rebind` (step 5 of the restore
+procedure above). If you ever bring a moved bank's old host back alongside the
 new one, it is a second copy, and this procedure applies to it in full.
 
 ## The audit log across a restore
@@ -131,9 +132,10 @@ keeps its own copy of each body for `coordination.audit_retention_days`
 can remove a body sent from schema v46 on with `board-audit redact`; one sent
 before v46 is part of the hashed chain and stays until retention removes it
 (`redact` still blanks its live mailbox copy while one is left).
-Pending capacity
-errors never silently discard mail. The mailbox clock high-water mark survives
-message pruning, so restart with a backward wall clock cannot regress its stamps.
+
+Pending capacity errors never silently discard mail. The mailbox clock
+high-water mark survives message pruning, so restart with a backward wall
+clock cannot regress its stamps.
 
 ### Malformed coordination clock row
 
@@ -142,10 +144,12 @@ mark`, reads included, while `/health` can still report the daemon up. The
 `coordination_hlc_highwater` value in `meta` must be a two-element list of
 non-negative integers: the physical and logical parts of the HLC.
 
-Do not delete this row or reset it to zero. It can be the only surviving bound
-for mailbox-only writes after message pruning. Neither the remaining messages
-nor the cortex, world and lesson records necessarily contain the latest stamp;
-an older backup alone does not cover writes made after that backup.
+> [!CAUTION]
+> Do not delete this row or reset it to zero. It can be the only surviving
+> bound for mailbox-only writes after message pruning. Neither the remaining
+> messages nor the cortex, world and lesson records necessarily contain the
+> latest stamp; an older backup alone does not cover writes made after that
+> backup.
 
 1. Stop the daemon and adapters, take a database backup, and preserve the damaged
    row for diagnosis before editing it.
@@ -171,9 +175,11 @@ an older backup alone does not cover writes made after that backup.
    wall clock moved backward. Verify initialization succeeds before restarting
    the adapters. Retain the backup and repair evidence.
 
-Portable knowledge exports exclude agent mailboxes, credentials, the audit log,
-bank identity and operational metadata. Import also ignores any bank identity in an archive,
-preserving the destination's identity. Full database backups retain it. See
+Portable knowledge exports exclude agent mailboxes, credentials, the audit
+log, bank identity and operational metadata. Import also ignores any bank
+identity in an archive, preserving the destination's identity. Full database
+backups retain it. See
 [configuration](configuration.md#experimental-agent-coordination) for the
-feature's defaults and [the experimental design](../specs/2026-09-11-agent-coordination-design.md)
-for delivery and acknowledgment semantics.
+feature's defaults and [the experimental
+design](../specs/2026-09-11-agent-coordination-design.md) for delivery and
+acknowledgment semantics.

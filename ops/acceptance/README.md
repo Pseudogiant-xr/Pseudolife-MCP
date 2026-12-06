@@ -70,9 +70,9 @@ can run the archived Python image.
 
 Templates use placeholders for fixture arguments and operator-specific
 commands. The writer and checker reject unlisted templates, arbitrary prose,
-paths, names and fields outside the schema. Supply commit and digest values from the
-release evidence. Keep raw argv, environment, stdout, stderr and cleanup
-inventories out of the ledger.
+paths, names and fields outside the schema. Supply commit and digest values
+from the release evidence. Keep raw argv, environment, stdout, stderr and
+cleanup inventories out of the ledger.
 
 ## Stand-in fixture
 
@@ -82,9 +82,10 @@ environment. The child receives no runtime overrides or user-service bus
 settings from the parent. The Windows environment preserves the OS root
 as `SystemRoot` and `windir`. A real Windows run requires a host without
 the `py` launcher, which Windows can resolve outside the staged search
-path. Supply trusted executables by absolute path to
-`prepare_path`.
-Only selected tools enter the child search path. The Bash stand-in checks
+path.
+
+Supply trusted executables by absolute path to `prepare_path`. Only
+selected tools enter the child search path. The Bash stand-in checks
 that `python`, `python3`, `pip` and `py` do not resolve and that `tar` does.
 It verifies a staged checksum manifest is present and leaves a marker in the
 disposable home. The search path is an environment fixture. Real process
