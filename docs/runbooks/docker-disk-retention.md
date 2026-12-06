@@ -49,6 +49,7 @@ Flags on the deploy script:
 .\ops\update.ps1 -KeepCacheHours 24   # tighter retention window for this run
 .\ops\update.ps1 -NoCachePrune        # skip retention entirely
 ```
+
 ```bash
 ./ops/update.sh                          # default: prune, keep 168h
 ./ops/update.sh --keep-cache-hours 24    # tighter window for this run
@@ -71,20 +72,25 @@ all, which is exactly how 51.87GB piled up by 2026-07-28.
 to the registered `prune-build-cache.ps1` call (same defaults: 168h /
 20GB), with `-PruneDanglingImages`. The task is named `Pseudolife-MCP
 Docker cache retention` and runs `pwsh.exe`, by absolute path, with a
-base64-encoded command. Each run writes its output and result (exit 0, or
-the error the script threw and exit 1) to
-`~/.pseudolife-mcp/cache-retention-last.log`, and a run whose retention
-script is gone writes that, with the fix, and exits 2. `StartWhenAvailable` is set on
-purpose — a desktop is often off at 03:00 on a Sunday, and a run that
-silently never happens is the exact failure this task exists to close.
+base64-encoded command.
 
-**Run this installer from the permanent checkout, not a git worktree.**
-It bakes `$PSScriptRoot` — its own directory *at registration time* — into
-the command Task Scheduler stores. It was registered once from a worktree
-during development, purely to verify it works, then **deliberately
-unregistered before merge**: a worktree is deleted once its branch merges,
-and a task still pointing at that path would then fail silently every
-Sunday with nothing to alert an operator. Register it from wherever this
+Each run writes its output and result (exit 0, or the error the script
+threw and exit 1) to `~/.pseudolife-mcp/cache-retention-last.log`, and a run
+whose retention script is gone writes that, with the fix, and exits 2.
+`StartWhenAvailable` is set on purpose — a desktop is often off at 03:00 on
+a Sunday, and a run that silently never happens is the exact failure this
+task exists to close.
+
+> [!IMPORTANT]
+> **Run this installer from the permanent checkout, not a git worktree.**
+> It bakes `$PSScriptRoot` — its own directory *at registration time* — into
+> the command Task Scheduler stores, and a worktree is deleted once its
+> branch merges.
+
+It was registered once from a worktree during development, purely to verify
+it works, then **deliberately unregistered before merge**: a task still
+pointing at a deleted worktree's path would fail silently every Sunday
+with nothing to alert an operator. Register it from wherever this
 repository is permanently checked out, and **re-run the installer any time
 that checkout's location changes** — `Register-ScheduledTask -Force`
 overwrites the existing registration in place, so re-running is always
@@ -110,23 +116,26 @@ Get-ScheduledTaskInfo -TaskName 'Pseudolife-MCP Docker cache retention'
 - Any *other* non-zero `LastTaskResult`, paired with a real `LastRunTime`,
   means the script threw or exited non-zero on that invocation.
 - `LastTaskResult` of **`2147942402`** (`0x80070002`, file not found) with a
-  real `LastRunTime` means Task Scheduler could not find `pwsh.exe` at all:
-  the action was registered as a bare `pwsh.exe`, which resolves against the
-  MACHINE path, and a Store/MSIX PowerShell 7 install does not appear there.
-  The task registers, reports Ready, and fires on schedule while every run
-  dies before the retention script starts — found live 2026-08-20 with the
-  cache at 23.6 GB against its 20 GB ceiling. Fixed 2026-08-20 (the installer
-  now registers an absolute path, preferring the stable per-user app-execution
-  alias `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe` over the versioned
-  package directory, which changes on every Store update). **A registration
-  made before that date keeps the defect — re-run
-  `ops\install-cache-retention.ps1` once to pick up the fix.**
-  It recurred on 2026-11-16 another way: the host replaced the Store install
-  with the MSI one, and the registered alias left with the Store package. The
-  installer now prefers the MSI path (`%ProgramFiles%\PowerShell\7\pwsh.exe`,
-  the same across every 7.x update), refuses to register a pwsh that does not
-  exist, and `-Check` names a registered pwsh that has since gone. No run can
-  report a missing pwsh itself, because it never starts.
+  real `LastRunTime` means Task Scheduler could not find `pwsh.exe` at all.
+  No run can report a missing pwsh itself, because it never starts. It has
+  happened two ways:
+  - **A bare `pwsh.exe`, found live 2026-08-20.** The action was registered
+    as a bare `pwsh.exe`, which resolves against the MACHINE path, and a
+    Store/MSIX PowerShell 7 install does not appear there. The task
+    registers, reports Ready, and fires on schedule while every run dies
+    before the retention script starts; the cache was at 23.6 GB against its
+    20 GB ceiling. Fixed 2026-08-20: the installer now registers an absolute
+    path, preferring the stable per-user app-execution alias
+    `%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe` over the versioned
+    package directory, which changes on every Store update. **A registration
+    made before that date keeps the defect — re-run
+    `ops\install-cache-retention.ps1` once to pick up the fix.**
+  - **The Store install replaced by the MSI one, 2026-11-16.** The host
+    replaced the Store install with the MSI one, and the registered alias
+    left with the Store package. The installer now prefers the MSI path
+    (`%ProgramFiles%\PowerShell\7\pwsh.exe`, the same across every 7.x
+    update), refuses to register a pwsh that does not exist, and `-Check`
+    names a registered pwsh that has since gone.
 - `LastRunTime` should be within the last week once the task has run at all;
   right after a Sunday the machine was off for, expect it shortly after the
   next boot instead, courtesy of `StartWhenAvailable`.
@@ -159,6 +168,7 @@ to cover stretches with no deploys.
 .\ops\prune-build-cache.ps1 -NoTrim     # prune, but skip the fstrim step
 .\ops\prune-build-cache.ps1             # age pass, ceiling pass, fstrim
 ```
+
 ```bash
 ./ops/prune-build-cache.sh --dry-run
 ./ops/prune-build-cache.sh --no-trim
@@ -176,20 +186,25 @@ actually keys on last-used time, and shared layers may not free in full,
 so read the dry-run number as a floor, not a promise.
 
 **What runs, in order, on a real (non-dry-run) invocation:**
+
 1. Age pass — always: `docker builder prune --all --force --filter
    until=<N>h`.
 2. Ceiling pass — only if the cache is still over the size cap *after* the
    age pass: `docker builder prune --all --force --max-used-space <cap>`,
-   repeated (re-measure between passes, max 5). Three exits, only the
-   first quiet: under the ceiling (done); a pass makes no progress —
-   the remaining cache is pinned (live images or a running build) —
-   warns; all 5 passes spent while still over the ceiling warns too.
+   repeated (re-measure between passes, max 5). It ends one of three ways,
+   only the first quiet:
+   - under the ceiling: done;
+   - a pass makes no progress, because the remaining cache is pinned (live
+     images or a running build): warns;
+   - all 5 passes spent while still over the ceiling: warns too.
+
    Warnings never fail the run: it still exits 0.
 3. `fstrim` of the WSL disk (`wsl -d docker-desktop -e sh -c "fstrim -v
    /mnt/docker-desktop-disk"`) — Windows-only in effect, skipped quietly
-   (not a failure) if `wsl` isn't on `PATH` (the case on Linux/macOS), or if the
-   `docker-desktop` distro isn't present. `-NoTrim` / `--no-trim` skips
-   this step outright. A failed fstrim only warns; it never fails the run.
+   (not a failure) if `wsl` isn't on `PATH` (the case on Linux/macOS), or
+   if the `docker-desktop` distro isn't present. `-NoTrim` / `--no-trim`
+   skips this step outright. A failed fstrim only warns; it never fails the
+   run.
 
 **Why age and not "reclaimable".** Minutes after a deploy, `docker builder
 du` reports the whole fresh cache as reclaimable — reclaimable means "not
@@ -237,48 +252,57 @@ and which one to trust:
 
 **The age pass remains the primary mechanism, the ceiling the backstop**:
 aged cache is the cheapest to lose, and its layers free in full once the
-images that held them are cleaned up (old rollback tags removed by hand
-or by `ops/prune-rollbacks.*` run directly). The ceiling loop covers the heavy-build-week
-case where nothing is old enough yet; when the remaining cache is
-genuinely pinned by live images it stalls, warns, and leaves the rest to
-the age pass on a later run.
+images that held them are cleaned up (old rollback tags removed by hand or
+by `ops/prune-rollbacks.*` run directly). The ceiling loop covers the
+heavy-build-week case where nothing is old enough yet; when the remaining
+cache is genuinely pinned by live images it stalls, warns, and leaves the
+rest to the age pass on a later run.
 
 **Rollback images.** During a deploy, once it has tagged this deploy's
 rollback image and before it builds or recreates the daemon, the native
 updater (`pseudolife-mcp update`, which the checkout scripts run) retires
 its own rollback tags: of the tags it stamped for this Compose project (tags
 containing `-pre-update-pl-`, a hash of the project and a timestamp) it
-keeps the newest
-`--keep-rollbacks` (default 2), and never removes this deploy's rollback
-tag or an image a running container uses. It warns `rollback-tag retention
-skipped` and removes nothing when it cannot verify the project. Any other
-rollback tag (a legacy `-pre-` tag from the retired Python updater, or one
-with an operator suffix such as `-keep`) is never removed by a deploy, and
-each keeps the build-cache layers it holds pinned, so the age pass deletes
-their records without freeing those bytes. List them with `docker image ls
---filter reference='*:*-pre-*'`, and remove the ones you no longer need
-with `docker image rm <tag>`, keeping the newest last-good one.
+keeps the newest `--keep-rollbacks` (default 2), and never removes this
+deploy's rollback tag or an image a running container uses. It warns
+`rollback-tag retention skipped` and removes nothing when it cannot verify
+the project.
+
+Any other rollback tag (a legacy `-pre-` tag from the retired Python
+updater, or one with an operator suffix such as `-keep`) is never removed by
+a deploy, and each keeps the build-cache layers it holds pinned, so the age
+pass deletes their records without freeing those bytes. List them with
+`docker image ls --filter reference='*:*-pre-*'`, and remove the ones you no
+longer need with `docker image rm <tag>`, keeping the newest last-good one.
 
 **What these scripts will never do:** remove a tagged image (that's
 `ops/prune-rollbacks.ps1` / `.sh`), touch containers, or run
 `docker system prune` or any volume command. All four are **enforced**, not
 just intended: `tests/test_ops_prune_build_cache.py` fails the run outright if
 `system prune`, `rmi` / `image rm`, any `volume` verb, or any container verb
-(`container`, `docker rm` / `stop` / `kill`) reaches its docker stub. The one
-image call, made only with `-PruneDanglingImages` / `--prune-dangling-images`,
-must be exactly `docker image prune --force`: no `-a` (which would take every
-image no container uses, rollback tags included) and no filter. Docker then
-removes only untagged images that no container, running or stopped, uses. The
+(`container`, `docker rm` / `stop` / `kill`) reaches its docker stub. The
 container verbs were added to that list on 2026-07-29 — until then this
 guarantee was documented but unguarded, so treat a pre-that-date branch as
 convention only.
 
-Never run `docker system prune --volumes` on this host: the bank lives in
-external volumes that a volume prune would take with it. On a default install
-those are `pseudolife-mcp-bank` (the Postgres data — the bank itself) and
-`pseudolife-mcp-state` (daemon state: cortex/graph snapshots and any pre-v57 ChromaDB store), per
-`ops/docker-compose.yml`. Installs predating the rename override both names
-via `PSEUDOLIFE_BANK_VOLUME` / `PSEUDOLIFE_STATE_VOLUME` in the gitignored
+The one image call, made only with `-PruneDanglingImages` /
+`--prune-dangling-images`, must be exactly `docker image prune --force`: no
+`-a` (which would take every image no container uses, rollback tags
+included) and no filter. Docker then removes only untagged images that no
+container, running or stopped, uses.
+
+> [!CAUTION]
+> Never run `docker system prune --volumes` on this host: the bank lives in
+> external volumes that a volume prune would take with it.
+
+On a default install those volumes are, per `ops/docker-compose.yml`:
+
+- `pseudolife-mcp-bank`: the Postgres data — the bank itself;
+- `pseudolife-mcp-state`: daemon state (cortex/graph snapshots and any
+  pre-v57 ChromaDB store).
+
+Installs predating the rename override both names via
+`PSEUDOLIFE_BANK_VOLUME` / `PSEUDOLIFE_STATE_VOLUME` in the gitignored
 `ops/.env`, so check there before assuming the shipped names are what your
 host actually uses:
 
@@ -307,6 +331,7 @@ Default `-Path` is `$env:LOCALAPPDATA\Docker\wsl\disk\docker_data.vhdx`.
 
 **Before it touches anything**, the script checks two things and refuses
 early rather than leaving Docker stopped over a problem it can't fix:
+
 - **`Optimize-VHD` must be importable.** That cmdlet ships with the
   Hyper-V PowerShell module, which Docker Desktop's WSL2 backend does not
   require and which **Windows Home lacks entirely** — there is no toggle
@@ -317,15 +342,20 @@ early rather than leaving Docker stopped over a problem it can't fix:
   path is caught up front instead of surfacing later as an opaque lock
   error after Docker has already been torn down.
 
-**What it does, in order:** requires elevation (throws immediately if
-not); stops Docker Desktop and its helper processes
-(`com.docker.backend`, `com.docker.build`, `vpnkit`); runs
-`wsl --shutdown`; opens the file to confirm nothing still holds a lock on
-it (a genuine lock and a permissions/AV problem are reported as distinct
-errors, not both folded into "still locked, retry"); runs
-`Optimize-VHD -Mode Full`; reports before/after size and the amount
-reclaimed. Docker Desktop is **not** restarted for you — start it manually
-once the script finishes.
+**What it does, in order:**
+
+1. Requires elevation (throws immediately if not).
+2. Stops Docker Desktop and its helper processes (`com.docker.backend`,
+   `com.docker.build`, `vpnkit`).
+3. Runs `wsl --shutdown`.
+4. Opens the file to confirm nothing still holds a lock on it (a genuine
+   lock and a permissions/AV problem are reported as distinct errors, not
+   both folded into "still locked, retry").
+5. Runs `Optimize-VHD -Mode Full`.
+6. Reports before/after size and the amount reclaimed.
+
+Docker Desktop is **not** restarted for you — start it manually once the
+script finishes.
 
 **Measured 2026-07-28.** Prune + fstrim took internal usage from 87GB to
 49.3GB while the file itself stayed at 94.74GB — confirming fstrim alone

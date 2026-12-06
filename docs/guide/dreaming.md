@@ -336,13 +336,14 @@ The default bake is the bespoke
 [Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
 (Gemma 4 E4B QLoRA — the v3 bake is multi-task, claims + dated events;
 the v2 claims-only GGUF stays published on the same repo for rollback);
-constrained machines can bake the lighter **Gemma 4
-E2B QAT** instead (also ladder-verified) — see the `MODEL_URL` and
-`MODEL_SHA256` build-args in `ops/Dockerfile.extractor` (the build checks the
-GGUF against that hash, so a different model needs both), or mount any GGUF over `/models/extractor.gguf`
-via a machine-local `ops/docker-compose.override.yml` (gitignored; example
-in the compose file). A local or LAN model keeps all memory text on your
-network; the same env triple pointed at a hosted endpoint does not.
+constrained machines can bake the lighter **Gemma 4 E2B QAT** instead (also
+ladder-verified) — see the `MODEL_URL` and `MODEL_SHA256` build-args in
+`ops/Dockerfile.extractor` (the build checks the GGUF against that hash, so
+a different model needs both), or mount any GGUF over
+`/models/extractor.gguf` via a machine-local
+`ops/docker-compose.override.yml` (gitignored; example in the compose
+file). A local or LAN model keeps all memory text on your network; the same
+env triple pointed at a hosted endpoint does not.
 
 ## Extractor modes and dreamer models
 
@@ -431,103 +432,118 @@ installer does all of this in one go —
 sidecar entirely; `ops\install.ps1 -Extractor ...` on Windows). The manual
 steps:
 
-1. Register the CLI shim to start automatically — requires a logged-in
+1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
    through the installed native client (`pseudolife-mcp extractor-shim
    install-autostart claude`, as the installers do). Where Python is on
    `PATH` they keep the Python runner (`evals/claude_shim.py`) and print the
    `--native` / `-NativeExe` command that registers the native client
-   instead:
-   - Windows: `ops\install-shim-autostart.ps1` (Task Scheduler, at your
-     logon, `127.0.0.1:8082`; run it from a normal PowerShell 7 window, no
-     elevation: the task is registered for your user only, with a limited
-     token, which Windows lets an unelevated user register, replace and
-     remove. A task of that name registered earlier from an elevated
-     PowerShell is owned by Administrators and cannot be changed from a
-     normal window, so the script refuses before it changes anything and
-     prints the one command that removes it: run that once in a PowerShell
-     opened with Run as administrator from the Start menu, never from a
-     terminal inside Claude Desktop or another Store-packaged app, or that
-     app's next update fails to launch until a reboot — see
-     [anthropics/claude-code#61635](https://github.com/anthropics/claude-code/issues/61635);
-     `-Model` picks the served default —
-     `claude-opus-5-5` since 2026-09-29, when it cleared the paired
-     extraction-ladder gate against `claude-opus-5`, the default the
-     2026-08-02 dreamer comparison chose; the one-shot
-     installer prompts for this choice on Claude-shim installs). Re-running
-     the installer replaces a shim already serving the port: it stops that
-     process tree first, then waits (`-StartupTimeoutSec`, default 90 s)
-     for the new task instance to bind and echoes its startup log lines —
-     and fails, rather than reporting success, if no listener appears.
+   instead.
+
+   - **Windows:** `ops\install-shim-autostart.ps1` (Task Scheduler, at your
+     logon, `127.0.0.1:8082`).
+     - Run it from a normal PowerShell 7 window, no elevation: the task is
+       registered for your user only, with a limited token, which Windows
+       lets an unelevated user register, replace and remove.
+     - A task of that name registered earlier from an elevated PowerShell
+       is owned by Administrators and cannot be changed from a normal
+       window, so the script refuses before it changes anything and prints
+       the one command that removes it. Run that once in a PowerShell
+       opened with Run as administrator from the Start menu, never from a
+       terminal inside Claude Desktop or another Store-packaged app, or that
+       app's next update fails to launch until a reboot — see
+       [anthropics/claude-code#61635](https://github.com/anthropics/claude-code/issues/61635).
+     - `-Model` picks the served default: `claude-opus-5-5` since
+       2026-09-29, when it cleared the paired extraction-ladder gate against
+       `claude-opus-5`, the default the 2026-08-02 dreamer comparison chose.
+       The one-shot installer prompts for this choice on Claude-shim
+       installs.
+     - Re-running the installer replaces a shim already serving the port:
+       it stops that process tree first, then waits (`-StartupTimeoutSec`,
+       default 90 s) for the new task instance to bind and echoes its
+       startup log lines — and fails, rather than reporting success, if no
+       listener appears.
+   - **Linux:** `ops/install-shim-autostart.sh` (systemd `--user` unit, same
+     `--model` choice). It binds the docker bridge IP so the daemon
+     container can reach it: `host-gateway` routes container→host traffic
+     to the bridge, where a loopback bind is invisible. The native
+     registration binds loopback on a host without a `docker0` bridge.
+
    The shim also honors a concrete `claude-*` model named per request, so
    the Console's **Dreamer** card switches the dreamer live — one click
    between `claude-opus-5-5` / `claude-opus-5` / `claude-sonnet-5-5` /
    `claude-sonnet-5` / `claude-haiku-5-5` / `claude-haiku-4-5` /
    `claude-fable-5-1` / `claude-fable-5` (or any `claude-*` name typed in),
-   no shim restart and
-   no settings-source flip; alias names like the compose default
-   `extractor` keep the launch model.
-   - Linux: `ops/install-shim-autostart.sh` (systemd `--user` unit, same
-     `--model` choice; binds the docker bridge IP so the daemon container
-     can reach it (the native registration binds loopback on a host
-     without a `docker0` bridge) — `host-gateway` routes container→host traffic to the
-     bridge, where a loopback bind is invisible).
-   - With the native client, the task or unit runs `pseudolife-mcp
-     extractor-shim claude --env-file <checkout>/ops/.env`, which reads its
-     settings from `ops/.env` at every start; rerun the script with new flags
-     to change them. With the Python runner, both register
-     `python ops/shim_autostart.py run claude` and nothing
-     else: the model, prompt file, port, host, CLI path, interpreter and
-     log file are read from `ops/.env` (`PSEUDOLIFE_CLAUDE_SHIM_MODEL`,
-     `…_PROMPT_FILE`, `…_PORT`, `…_HOST`, `…_CLI`, `…_PYTHON`, `…_LOG`, in
-     a block the installers write from their flags) at every start. To
-     change any of them later, edit that line and run
-     `python ops/shim_autostart.py restart claude` — the task is registered
-     only once. On Windows `restart` stops
-     every `claude_shim.py` on that port that your account may stop, by
-     its command line, and starts the shim itself (the task still starts
-     it at logon), while the installer stops only the shim the runner
-     recorded and refuses when anything else holds the port;
-     on Linux it is `systemctl --user restart`. Run the Windows restart
-     from a plain terminal: the shim starts with that shell's environment
-     (a Claude Code session's own `CLAUDE_CODE_*` variables are dropped,
-     the rest is passed through). `python
-     ops/shim_autostart.py show claude` prints what the next start would
-     run, and warns when the registered task or unit predates the runner
-     and still carries the values on its command line (re-run the
-     installer once to switch it; if it reports that Administrators own
-     the task, run the one elevated line it prints first). The Codex shim
-     is the same with `codex` and `PSEUDOLIFE_CODEX_SHIM_*`
-     (`…_HEALTH_TTL` instead of a prompt file). When no `…_CLI` is set the
-     shim's own lookup applies (`PSEUDOLIFE_SHIM_CLAUDE_CLI` /
-     `PSEUDOLIFE_SHIM_CODEX_CLI`, then the bare `claude` / `codex`). The
-     native shim looks a bare name up only in `PATH`'s absolute
-     directories (on Windows, Codex also in its own install folder), never
-     the working folder or the `--repo` checkout, and on Linux and macOS
-     skips a file without its execute bit; pass `--cli` with a full path
-     to name another.
-   - With neither `--native` nor `--python` (`-NativeExe` / `-PythonExe`),
-     the scripts register through the installed native client when no
-     Python is on `PATH`, and otherwise keep the Python runner and print
-     the command that switches to the native one.
-   - With the Python runner, the shims import only the standard library,
-     so the unit (or task) runs `--python <interpreter>` (Windows:
-     `-PythonExe`), else the `python3`, then `python` (Windows: `python`,
-     then `py -3`) on `PATH`, made absolute. The scripts check it runs and is Python 3.10 or newer
-     before anything is written, print the choice, and refuse rather than
-     register a unit that cannot start: a bare `python3` once registered
-     a unit that exited 1 in a restart loop on a Docker-tier Debian 13
-     host (2026-09-29). The one-shot installers register the autostart
-     after their own shim install, and when a mode switch removes the
-     other family's autostart they say which unit and why.
+   no shim restart and no settings-source flip; alias names like the compose
+   default `extractor` keep the launch model.
+
+   How the autostart runs the shim:
+
+   - **Choosing the runner.** With neither `--native` nor `--python`
+     (`-NativeExe` / `-PythonExe`), the scripts register through the
+     installed native client when no Python is on `PATH`, and otherwise
+     keep the Python runner and print the command that switches to the
+     native one.
+   - **Native client.** The task or unit runs
+     `pseudolife-mcp extractor-shim claude --env-file <checkout>/ops/.env`,
+     which reads its settings from `ops/.env` at every start; rerun the
+     script with new flags to change them.
+   - **Python runner.** Both scripts register
+     `python ops/shim_autostart.py run claude` and nothing else: the model,
+     prompt file, port, host, CLI path, interpreter and log file are read
+     from `ops/.env` (`PSEUDOLIFE_CLAUDE_SHIM_MODEL`, `…_PROMPT_FILE`,
+     `…_PORT`, `…_HOST`, `…_CLI`, `…_PYTHON`, `…_LOG`, in a block the
+     installers write from their flags) at every start.
+     - To change any of them later, edit that line and run
+       `python ops/shim_autostart.py restart claude` — the task is
+       registered only once.
+     - On Windows `restart` stops every `claude_shim.py` on that port that
+       your account may stop, by its command line, and starts the shim
+       itself (the task still starts it at logon), while the installer
+       stops only the shim the runner recorded and refuses when anything
+       else holds the port; on Linux it is `systemctl --user restart`. Run
+       the Windows restart from a plain terminal: the shim starts with that
+       shell's environment (a Claude Code session's own `CLAUDE_CODE_*`
+       variables are dropped, the rest is passed through).
+     - `python ops/shim_autostart.py show claude` prints what the next
+       start would run, and warns when the registered task or unit predates
+       the runner and still carries the values on its command line (re-run
+       the installer once to switch it; if it reports that Administrators
+       own the task, run the one elevated line it prints first).
+     - The shims import only the standard library, so the unit (or task)
+       runs `--python <interpreter>` (Windows: `-PythonExe`), else the
+       `python3`, then `python` (Windows: `python`, then `py -3`) on
+       `PATH`, made absolute. The scripts check it runs and is Python 3.10
+       or newer before anything is written, print the choice, and refuse
+       rather than register a unit that cannot start: a bare `python3` once
+       registered a unit that exited 1 in a restart loop on a Docker-tier
+       Debian 13 host (2026-09-29).
+   - **The Codex shim** is the same with `codex` and
+     `PSEUDOLIFE_CODEX_SHIM_*` (`…_HEALTH_TTL` instead of a prompt file).
+   - **CLI lookup.** When no `…_CLI` is set the shim's own lookup applies
+     (`PSEUDOLIFE_SHIM_CLAUDE_CLI` / `PSEUDOLIFE_SHIM_CODEX_CLI`, then the
+     bare `claude` / `codex`). The native shim looks a bare name up only in
+     `PATH`'s absolute directories (on Windows, Codex also in its own
+     install folder), never the working folder or the `--repo` checkout,
+     and on Linux and macOS skips a file without its execute bit; pass
+     `--cli` with a full path to name another.
+
+   The one-shot installers register the autostart after their own shim
+   install, and when a mode switch removes the other family's autostart
+   they say which unit and why.
 2. Set in `ops/.env` (both vars must flip together — pointing only one at
    the shim leaves dreams silently on the sidecar):
-   `PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:8082/v1`,
-   `PSEUDOLIFE_DREAM_MODEL=extractor`,
-   `PSEUDOLIFE_DREAM_FALLBACK_BASE_URL=http://pseudolife-extractor:8081/v1`,
-   `PSEUDOLIFE_DREAM_FALLBACK_MODEL=extractor`,
-   `PSEUDOLIFE_DREAM_EXTRACTOR_MODE=auto` (or `primary`/`fallback` to force
-   a side — also switchable live in the Console's Extractor panel).
+
+   ```dotenv
+   PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:8082/v1
+   PSEUDOLIFE_DREAM_MODEL=extractor
+   PSEUDOLIFE_DREAM_FALLBACK_BASE_URL=http://pseudolife-extractor:8081/v1
+   PSEUDOLIFE_DREAM_FALLBACK_MODEL=extractor
+   PSEUDOLIFE_DREAM_EXTRACTOR_MODE=auto
+   ```
+
+   `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
+   force a side, and is switchable live in the Console's Extractor panel.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -571,52 +587,65 @@ default. The one-shot installer wires the whole mode:
 ops/install.sh --extractor openai-fallback     # or openai-only; Windows: ops\install.ps1 -Extractor openai-fallback
 ```
 
-which prompts for the GPT dreamer (GPT-5.6 Terra / Sol / Luna, GPT-6 Sol /
-Luna, GPT-6.1 Sol), registers the
-shim to start automatically (`ops/install-codex-shim-autostart.ps1` — Task
-Scheduler, a normal pwsh window, a task for your user only, and the same
-note as the Claude shim above for a task registered earlier from an
-elevated PowerShell; `.sh` — systemd `--user`, docker-bridge bind; both
-register through the native client or, with the Python runner, pick
-and verify the unit's interpreter exactly as the Claude shim's autostart
-does, `--python` / `-PythonExe` naming one), and writes the env triple for
-you. With the Python runner, like the Claude shim's installer, the Windows
-Codex installer stops the shim its runner recorded before it starts the new
-task, refuses when anything else holds the port, and waits for a
-`codex_shim.py` to listen before it reports success, so a re-run with new flags restarts the shim
-on them. The autostart raises the shim's
-health-probe interval to 1800 s (`--health-ttl`) because every `/health`
-refresh is a real CLI call — metered spend on a free ChatGPT tier; a
-stale-ok window only costs one failed primary attempt before the dream
-falls back. To run it by hand instead:
+The installer does three things:
+
+1. It prompts for the GPT dreamer (GPT-5.6 Terra / Sol / Luna, GPT-6 Sol /
+   Luna, GPT-6.1 Sol).
+2. It registers the shim to start automatically:
+   - Windows: `ops/install-codex-shim-autostart.ps1` — Task Scheduler, a
+     normal pwsh window, a task for your user only, and the same note as the
+     Claude shim above for a task registered earlier from an elevated
+     PowerShell.
+   - Linux: `ops/install-codex-shim-autostart.sh` — systemd `--user`,
+     docker-bridge bind.
+
+   Both register through the native client or, with the Python runner, pick
+   and verify the unit's interpreter exactly as the Claude shim's autostart
+   does, `--python` / `-PythonExe` naming one.
+3. It writes the env triple for you.
+
+With the Python runner, like the Claude shim's installer, the Windows Codex
+installer stops the shim its runner recorded before it starts the new task,
+refuses when anything else holds the port, and waits for a `codex_shim.py`
+to listen before it reports success, so a re-run with new flags restarts the
+shim on them.
+
+The autostart raises the shim's health-probe interval to 1800 s
+(`--health-ttl`) because every `/health` refresh is a real CLI call —
+metered spend on a free ChatGPT tier; a stale-ok window only costs one
+failed primary attempt before the dream falls back. To run it by hand
+instead:
 
 ```bash
 pseudolife-mcp extractor-shim codex --repo .    # --model gpt-5.6-sol / gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol to change the default
 ```
 
-then point the env triple at it exactly as in step 2 above, with
+Then point the env triple at it exactly as in step 2 above, with
 `PSEUDOLIFE_DREAM_BASE_URL=http://host.docker.internal:8086/v1` (and, on
 Linux, the same docker-bridge bind note as the Claude shim — pass `--host`
-accordingly). Either way the shim honours a concrete `gpt-*` or `codex-*`
-name per request, so the Console's **Dreamer** card switches between
-`gpt-5.6-sol` / `gpt-5.6-terra` / `gpt-5.6-luna` / `gpt-6-sol` /
-`gpt-6-luna` / `gpt-6.1-sol` live, exactly like the
-Claude presets. On Windows the shim finds the official installer's
-`codex.exe` on its own (the `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\`
-layout is off PATH and rotates on auto-update — the shim re-resolves the
-newest at every start).
+accordingly).
+
+Either way the shim honours a concrete `gpt-*` or `codex-*` name per
+request, so the Console's **Dreamer** card switches between `gpt-5.6-sol` /
+`gpt-5.6-terra` / `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` /
+`gpt-6.1-sol` live, exactly like the Claude presets. On Windows the shim
+finds the official installer's `codex.exe` on its own (the
+`%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
+on auto-update — the shim re-resolves the newest at every start).
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
-Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra and Luna at parity with the Claude
-ceiling rungs on the extraction bench — see the ceiling-probe table in
-`evals/README.md` for the numbers and the single-run caveats. (The shim
-is also live-verified — smoke-tested 2026-08-31 against codex-cli
-0.151.0-alpha on a free ChatGPT tier: health warm-up, a
-production-prompt extraction, and a per-request model switch all pass.)
-And no shim is required for any endpoint that already speaks
-`/v1/chat/completions`: a hosted OpenAI API key or any local runtime
-works directly via the env triple in the previous sections.
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
+and Luna at parity with the Claude ceiling rungs on the extraction bench —
+see the ceiling-probe table in `evals/README.md` for the numbers and the
+single-run caveats. (The shim is also live-verified — smoke-tested
+2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
+warm-up, a production-prompt extraction, and a per-request model switch all
+pass.)
+
+No shim is required for any endpoint that already speaks
+`/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
+directly via the env triple in the previous sections.
 
 ## Reasoning effort — the dreamer's thinking budget
 
@@ -658,7 +687,7 @@ that as a normal outcome (the next sweep tick retries), not an error.
 
 The auto-sweep (Tier 2) fires when:
 
-```
+```text
 backlog ≥ min_batch (8)
   OR  (backlog ≥ 1 AND idle ≥ idle_seconds (600s))
   OR  an episode is awaiting outcome inference
@@ -1014,182 +1043,266 @@ live hypothesis.)
 
 The incremental dream (tiers above) is window-local: it distils only the
 recent MIRAS tail into cortex facts. `memory_dream(action="deep")` is a
-separate full-corpus GRAPH pass (Phase-2 'C'). Its MECHANICAL half also
-runs itself: a need-based tick on the sweep timer applies Steps A/B —
-rescore, guard-passing junk auto-delete, scope stamping, proposal
-filing, snapshot-first — once the bank has grown by
-`memory.deep_dream.auto_min_new_entities` (default 150) since the last
-apply or `auto_interval_days` (default 7) have passed; every apply,
-manual or tick, resets that clock (`auto_tick: false` disables). Step C
-(judgment) is autonomous too, in measured stages: each sweep also sends a
-bounded batch of pending merge proposals — with the same evidence pack the
-review surfaces show, plus a caution line on pairs stamped
-`low_differential` (whose snippets cannot tell the sides apart) — to the
-configured model (`memory.deep_dream.judge_mode`,
-default `shadow`; the dream extractor, or a dedicated `judge_url` serving
+separate full-corpus GRAPH pass (Phase-2 'C').
+
+### The mechanical tick (Steps A and B)
+
+Its MECHANICAL half also runs itself. A need-based tick on the sweep timer
+applies Steps A/B — rescore, guard-passing junk auto-delete, scope stamping,
+proposal filing, snapshot-first — once either of these holds:
+
+- the bank has grown by `memory.deep_dream.auto_min_new_entities` (default
+  150) since the last apply;
+- `auto_interval_days` (default 7) have passed.
+
+Every apply, manual or tick, resets that clock (`auto_tick: false`
+disables).
+
+### The merge judge (Step C)
+
+Step C (judgment) is autonomous too, in measured stages. Each sweep also
+sends a bounded batch of pending merge proposals to the configured model.
+The batch carries the same evidence pack the review surfaces show, plus a
+caution line on pairs stamped `low_differential` (whose snippets cannot tell
+the sides apart).
+
+The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
+model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone), and
-records the verdict + confidence + note on the proposal row (schema v30),
-shown beside the evidence in every review surface. In `auto-reject` mode,
-reject verdicts at/above `judge_reject_min_confidence` are applied
-(`decided_by='dream-judge'`, pair dismissed). A merge reject may also name
-a relation from the link judge's vocabulary (since 2026-09-30) that holds
-from FROM to INTO as the judge was shown them (a file and the concept it
-implements, a component and its parent). The relation never changes the
-verdict or its confidence, which stays about whether the two are different
-things; such a reject is recorded as **relate**. For the merge, relate counts as a
-reject in every gate, and a reject beside a relate is agreement, not a
-`split`. The relation rides on the row's note (`relate:<relation> | …`, and
-`2nd (<model>): relate:<relation> …` for a second opinion); the review
-payloads' `judge` / `judge2` blocks carry it as `relation`. When an
-automatic reject applies and a relate vote was one of its votes, the sweep
-also files that relation (the more confident typed vote's, if both
-related) as a
-link proposal with source `merge-judge-relate`, through the ordinary filing
-gate, unless the relation is not a registered one, is the untyped
-`related-to` (since 2026-10-17), or an edge or link
-proposal already joins the pair (so a reject reopened by a new link's
-evidence change never files a second one). A filing that fails is logged
-and never undoes the reject. The link judge then settles the proposal at
-its own gates; the merge judge never writes an edge, and a shadow verdict
-files nothing. Untyped `related-to` proposals filed before 2026-10-17 stay
-in the Review queue until someone rejects them. A row whose first verdict sat
-below that gate gets a **second opinion** on a later sweep
-(`judge_second_opinion`, optionally `judge_second_model` — both Console knobs) — a fresh batch,
-so an independent sample. The second opinion is asked on the first
-opinion's endpoint unless `judge_second_url` (a Console knob) points it at
-an OpenAI-compatible endpoint of its own, serving `judge_second_model`, so
-the two opinions can come from different providers; that endpoint's bearer
-key is env-only (`PSEUDOLIFE_JUDGE_SECOND_API_KEY`) and goes nowhere else.
-Two rejects at mean >= `judge_reject_min_confidence_2` apply only when the
-two votes came from different models (since 2026-09-30; the same model
-asked twice is one opinion; reject and relate are both rejects here); any
-other disagreement (an accept or a leave against a reject or relate, or an
-accept against a leave) stamps `split` on the note and leaves the row for a
-human. `judge_mode: auto` goes one step further and folds a pair when two
-independent accepts from different models agree on a row that is not
-`low_differential` at mean >= `judge_accept_min_confidence` — with the
-tiebreak's 2-of-3 accept below, the only paths that ever auto-apply an
-accept. A `split` row gets a **third opinion** (schema v56,
-`judge_tiebreak_mode`, default `shadow`) on a later sweep, in a fresh batch,
-from `judge_third_model` — on the first opinion's endpoint unless
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone.
+
+The sweep records the verdict + confidence + note on the proposal row
+(schema v30), shown beside the evidence in every review surface. In
+`auto-reject` mode, reject verdicts at/above `judge_reject_min_confidence`
+are applied (`decided_by='dream-judge'`, pair dismissed).
+
+### Merge rejects that name a relation
+
+A merge reject may also name a relation from the link judge's vocabulary
+(since 2026-09-30) that holds from FROM to INTO as the judge was shown them
+(a file and the concept it implements, a component and its parent). The
+relation never changes the verdict or its confidence, which stays about
+whether the two are different things; such a reject is recorded as
+**relate**.
+
+- For the merge, relate counts as a reject in every gate, and a reject
+  beside a relate is agreement, not a `split`.
+- The relation rides on the row's note (`relate:<relation> | …`, and
+  `2nd (<model>): relate:<relation> …` for a second opinion); the review
+  payloads' `judge` / `judge2` blocks carry it as `relation`.
+
+When an automatic reject applies and a relate vote was one of its votes, the
+sweep also files that relation (the more confident typed vote's, if both
+related) as a link proposal with source `merge-judge-relate`, through the
+ordinary filing gate. It files nothing when:
+
+- the relation is not a registered one;
+- the relation is the untyped `related-to` (since 2026-10-17);
+- an edge or link proposal already joins the pair (so a reject reopened by a
+  new link's evidence change never files a second one).
+
+A filing that fails is logged and never undoes the reject. The link judge
+then settles the proposal at its own gates; the merge judge never writes an
+edge, and a shadow verdict files nothing. Untyped `related-to` proposals
+filed before 2026-10-17 stay in the Review queue until someone rejects them.
+
+### Second opinion
+
+A row still pending after its first verdict, because the gate in
+[The merge judge](#the-merge-judge-step-c) did not apply it, gets a
+**second opinion**
+on a later sweep (`judge_second_opinion`, optionally `judge_second_model` —
+both Console knobs) — a fresh batch, so an independent sample.
+
+The second opinion is asked on the first opinion's endpoint unless
+`judge_second_url` (a Console knob) points it at an OpenAI-compatible
+endpoint of its own, serving `judge_second_model`, so the two opinions can
+come from different providers; that endpoint's bearer key is env-only
+(`PSEUDOLIFE_JUDGE_SECOND_API_KEY`) and goes nowhere else.
+
+What the two votes decide:
+
+- **Two rejects** at mean >= `judge_reject_min_confidence_2` apply only when
+  the two votes came from different models (since 2026-09-30; the same model
+  asked twice is one opinion; reject and relate are both rejects here).
+- **Any other disagreement** (an accept or a leave against a reject or
+  relate, or an accept against a leave) stamps `split` on the note and
+  leaves the row for a human.
+- **Two accepts.** `judge_mode: auto` goes one step further and folds a pair
+  when two independent accepts from different models agree on a row that is
+  not `low_differential` at mean >= `judge_accept_min_confidence` — with the
+  tiebreak's 2-of-3 accept below, the only paths that ever auto-apply an
+  accept.
+
+### Third opinion: the tiebreak
+
+A `split` row gets a **third opinion** (schema v56, `judge_tiebreak_mode`,
+default `shadow`) on a later sweep, in a fresh batch, from
+`judge_third_model` — on the first opinion's endpoint unless
 `judge_third_url` points it at its own, whose bearer key is env-only
-(`PSEUDOLIFE_JUDGE_THIRD_API_KEY`). It is asked only when a third model is
-set (else the result counts `third_opinion_skipped_unconfigured`) and that
-name is neither the first's nor the second's (else
-`third_opinion_skipped_same_model`, no call). The note gains a
+(`PSEUDOLIFE_JUDGE_THIRD_API_KEY`).
+
+It is asked only when a third model is set (else the result counts
+`third_opinion_skipped_unconfigured`) and that name is neither the first's
+nor the second's (else `third_opinion_skipped_same_model`, no call). The
+note gains a
 `| 3rd (<model>): <verdict> <conf> [2-1 reject | 2-1 accept | no majority]`
-tail and the review payloads a `judge3` block. In `auto` a 2-of-3 majority
-applies through the two-vote gates: two reject-class votes at mean >=
-`judge_reject_min_confidence_2` reject (filing a relate vote's link as
-above, under `auto-reject` or `auto`), and two accepts at mean >=
-`judge_accept_min_confidence` fold only under `judge_mode: auto` on a row
-that is not `low_differential`, behind the same guards as the two-vote
-accept (dismissed pairs, analyzer rows, name vetoes, snapshot first). Both
-need the third vote served by a model other than both earlier ones
+tail and the review payloads a `judge3` block.
+
+In `auto` a 2-of-3 majority applies through the two-vote gates:
+
+- two reject-class votes at mean >= `judge_reject_min_confidence_2` reject
+  (filing a relate vote's link as above, under `auto-reject` or `auto`);
+- two accepts at mean >= `judge_accept_min_confidence` fold only under
+  `judge_mode: auto` on a row that is not `low_differential`, behind the
+  same guards as the two-vote accept (dismissed pairs, analyzer rows, name
+  vetoes, snapshot first).
+
+Both need the third vote served by a model other than both earlier ones
 (`tiebreak_refused_same_model` counts the refusals), and the second vote's
 served model known: a second endpoint that named no model leaves only the
 configured name, so the tiebreak is refused with the vote kept
 (`tiebreak_refused_unknown_second`; split rows recorded before v56 carry no
-served model and need a `review_rejudge`). Each later vote keeps the
-endpoint it came from on the row (`judgeN_served_model`, `judgeN_policy`),
-and a tiebreak decision records both, so reconsideration reopens it when
-either endpoint later reports serving another model. `tiebreak_applied`
-counts what it applied (also inside `auto_rejected` / `auto_accepted`). No
-ladder has measured the third vote yet, which is why it ships in shadow.
+served model and need a `review_rejudge`).
+
+Each later vote keeps the endpoint it came from on the row
+(`judgeN_served_model`, `judgeN_policy`), and a tiebreak decision records
+both, so reconsideration reopens it when either endpoint later reports
+serving another model. `tiebreak_applied` counts what it applied (also
+inside `auto_rejected` / `auto_accepted`). No ladder has measured the third
+vote yet, which is why it ships in shadow.
+
 **Promoting a mode keeps the votes.** `judge_tiebreak_mode` and
 `link_judge_two_vote` decide what applies, not what a judge says, so they
 are not part of the judging policy: switching either from `shadow` to
 `auto` keeps every recorded vote, and the next tick applies the gates to
-those votes with no model call. A row the gate refused for a lasting reason
-(no distinct model, an unknown second served model, a name veto, a variant
-conflict, an analyzer-filed row) is left for a human; a graph-snapshot
-failure instead sends the row back to its first opinion next tick. A
-recorded second or third vote whose endpoint has since reported serving
-another model is cleared and asked again, never applied (a cleared second
-vote takes the merge third with it).
+those votes with no model call.
+
+- A row the gate refused for a lasting reason (no distinct model, an unknown
+  second served model, a name veto, a variant conflict, an analyzer-filed
+  row) is left for a human.
+- A graph-snapshot failure instead sends the row back to its first opinion
+  next tick.
+- A recorded second or third vote whose endpoint has since reported serving
+  another model is cleared and asked again, never applied (a cleared second
+  vote takes the merge third with it).
+
 Switching back to `shadow` reopens none of the decisions `auto` took.
 Setting `judge_third_model` or `judge_third_url`, or changing
 `link_two_vote_min_confidence`, does change the policy: every queue's
 recorded verdicts are re-judged once and automatic decisions reconsidered.
-"Different" is decided on what the
-endpoints *served*, not the names they were asked for: a CLI shim answers a
-name outside its own family (a `claude-*` name on the Codex shim) with its
-launch default, which on 2026-09-03 turned a configured `claude-fable-5`
-second opinion into the first opinion's model. Each merge-judge result counts a
-served-vs-requested mismatch (`served_model_mismatch`, with the names in
-`served_model_mismatches`) and logs a warning, and counts same-model reject
-pairs it refused (`auto_reject_refused_same_model`). A second endpoint
-that fails (down, or refusing its key) is reported as
-`second_opinion_error` and never stops that tick's first opinions. When
-the configuration itself makes the second opinion the first model again
-(no `judge_second_url`, and `judge_second_model` empty or equal to the
-first endpoint's model name) the pass is skipped in every mode, shadow
-included: that vote could authorize nothing, so no model call is spent on
-it, the rows keep waiting, and the result counts them
-(`second_opinion_skipped_same_model`). Reviewers then see no same-model
-`judge2` block or `split` tag on those rows; a same-model re-ask flipped
-2 of 129 verdicts on the 2026-08-16 ladder, so little is lost. The sweep logs the merge judge's
-result whenever a tick judged, reconsidered, took second opinions,
-refused a same-model reject, saw a served-model mismatch or lost its
-second endpoint, and (v56) whenever it took third opinions, refused one or
-lost the third endpoint. Since 2026-09-02 the other queues have judges too, each riding the
-same sweep as a bounded batch, all but one defaulting to `shadow`: the
-**link judge** (`link_judge_mode`; `auto` promotes accept verdicts to live
-edges and applies rejects, each at its own gate — a *retype* is only
+
+### Which model actually answered
+
+"Different" is decided on what the endpoints *served*, not the names they
+were asked for: a CLI shim answers a name outside its own family (a
+`claude-*` name on the Codex shim) with its launch default, which on
+2026-09-03 turned a configured `claude-fable-5` second opinion into the
+first opinion's model.
+
+- Each merge-judge result counts a served-vs-requested mismatch
+  (`served_model_mismatch`, with the names in `served_model_mismatches`) and
+  logs a warning, and counts same-model reject pairs it refused
+  (`auto_reject_refused_same_model`).
+- A second endpoint that fails (down, or refusing its key) is reported as
+  `second_opinion_error` and never stops that tick's first opinions.
+- When the configuration itself makes the second opinion the first model
+  again (no `judge_second_url`, and `judge_second_model` empty or equal to
+  the first endpoint's model name) the pass is skipped in every mode, shadow
+  included: that vote could authorize nothing, so no model call is spent on
+  it, the rows keep waiting, and the result counts them
+  (`second_opinion_skipped_same_model`). Reviewers then see no same-model
+  `judge2` block or `split` tag on those rows; a same-model re-ask flipped
+  2 of 129 verdicts on the 2026-08-16 ladder, so little is lost.
+
+The sweep logs the merge judge's result whenever a tick judged,
+reconsidered, took second opinions, refused a same-model reject, saw a
+served-model mismatch or lost its second endpoint, and (v56) whenever it
+took third opinions, refused one or lost the third endpoint.
+
+### Judges for the other queues
+
+Since 2026-09-02 the other queues have judges too, each riding the same
+sweep as a bounded batch, all but one defaulting to `shadow`.
+
+**The link judge** (`link_judge_mode`). `auto` promotes accept verdicts to
+live edges and applies rejects, each at its own gate. A *retype* is only
 recorded, with its corrected relation on the row, for a reviewer to apply,
-because the first ladder scored the judge's relation choice at 0/1; edges
-are reversible, which is why this queue may run auto). Since schema v56 a
-link row whose first accept or reject sat below its 0.8 gate (none of the
-435 pending link rows on the live bank reached it on 2026-10-17) also gets
-a **second opinion** in a fresh batch from the merge judge's second model
-and endpoint (`link_judge_two_vote`, default `shadow`; asked only while
-`judge_second_opinion` is on, and skipped with no call when the
-configuration makes it the first model again). In `auto`, and only while
+because the first ladder scored the judge's relation choice at 0/1. Edges
+are reversible, which is why this queue may run auto.
+
+Since schema v56 a link row whose first accept or reject sat below its 0.8
+gate (none of the 435 pending link rows on the live bank reached it on
+2026-10-17) also gets a **second opinion** in a fresh batch from the merge
+judge's second model and endpoint (`link_judge_two_vote`, default `shadow`;
+asked only while `judge_second_opinion` is on, and skipped with no call when
+the configuration makes it the first model again). In `auto`, and only while
 `link_judge_mode` is `auto`, two agreeing accepts or rejects from different
 models at mean >= `link_two_vote_min_confidence` (0.7) apply; a retype never
-does. Rescoring the 2026-09-29 ladder's 37 link rows at that gate gave 7/7
+does.
+
+Rescoring the 2026-09-29 ladder's 37 link rows at that gate gave 7/7
 and 8/8 correct accepts and 6/6 and 7/7 correct rejects per replicate
 (`evals/results/queue-judge-ladder-20260929-{opus55,sonnet55}.json`), against
 3 accepts and 5 rejects at the single 0.8 gate; the panel is small and
-predates the current inflow, hence shadow. The row's `judge2` block (with
-`relation` for a retype) and a `| 2nd (<model>): … [agree|split]` note tail
-show it; the result counts `second_opinions`, `two_vote_applied` and
-`two_vote_refused_same_model`. While first opinions wait, these second
-opinions take at most half of each batch. Then the **junk judge**
-(`junk_judge_mode`; `auto` deletes only under an evidence bar), the
-**store-curation judge** (`curation_judge_mode`; `auto-distinct` applies
-the reversible dismissal, `auto` also retires — never deletes — a losing
-duplicate slot only when conservative content and metadata checks pass).
-Lessons must have matching guidance categories and case-sensitive text, ignoring
-outer whitespace. Substring
-containment is not enough because a condition, negation or correction can change
-the meaning. Model-invented rewrites stay in review. The survivor stays unchanged;
-the loser's support and provenance remain in its retired row and audit, so an undo
-restores the exact pair. Both records are checked again after inference;
-the retirement and audit commit atomically before the resident state changes.
-The **Step-C candidate judge** (`candidate_judge_mode`, defaulting to `off`)
-works through a deep apply's candidates one
-`judge_batch` slice per sweep tick — `propose` files an edge proposal and
-`dismiss` marks the pair distinct, and every judged pair is memoised for
-`candidate_rejudge_days`. Two mechanical additions stop the queues
-refilling: ordinary sweeps file a bounded slice of the Console's analyzer
-duplicate findings into the merge and link queues (`analyzer_file_duplicates`,
-on by default); a deep apply still performs its full pass. Settling an analyzer
-link also closes its duplicate finding, with bounded reconciliation for earlier
-terminal decisions. `judges_enabled=false` also stops this ordinary-sweep
-filing and reconciliation; explicit deep apply retains its separate switches.
-The optional orphan sweep, once enabled, deletes week-old entities that carry no
-evidence and no mention at all (`orphan_sweep`, off by default, at most
-`orphan_max_per_apply` per pass: it is the one destructive switch that
-would fire on the first apply after an upgrade). Which models
-judge reliably is measured, not assumed: `evals/judge_ladder.py` scored the
-merge judge against ratified triage verdicts
+predates the current inflow, hence shadow.
+
+The row's `judge2` block (with `relation` for a retype) and a
+`| 2nd (<model>): … [agree|split]` note tail show it; the result counts
+`second_opinions`, `two_vote_applied` and `two_vote_refused_same_model`.
+While first opinions wait, these second opinions take at most half of each
+batch.
+
+**The junk judge** (`junk_judge_mode`). `auto` deletes only under an
+evidence bar.
+
+**The store-curation judge** (`curation_judge_mode`). `auto-distinct`
+applies the reversible dismissal; `auto` also retires — never deletes — a
+losing duplicate slot only when conservative content and metadata checks
+pass:
+
+- Lessons must have matching guidance categories and case-sensitive text,
+  ignoring outer whitespace.
+- Substring containment is not enough because a condition, negation or
+  correction can change the meaning.
+- Model-invented rewrites stay in review.
+
+The survivor stays unchanged; the loser's support and provenance remain in
+its retired row and audit, so an undo restores the exact pair. Both records
+are checked again after inference; the retirement and audit commit
+atomically before the resident state changes.
+
+**The Step-C candidate judge** (`candidate_judge_mode`, defaulting to `off`)
+works through a deep apply's candidates one `judge_batch` slice per sweep
+tick — `propose` files an edge proposal and `dismiss` marks the pair
+distinct, and every judged pair is memoised for `candidate_rejudge_days`.
+
+Two mechanical additions stop the queues refilling:
+
+- **Analyzer duplicates.** Ordinary sweeps file a bounded slice of the
+  Console's analyzer duplicate findings into the merge and link queues
+  (`analyzer_file_duplicates`, on by default); a deep apply still performs
+  its full pass. Settling an analyzer link also closes its duplicate
+  finding, with bounded reconciliation for earlier terminal decisions.
+  `judges_enabled=false` also stops this ordinary-sweep filing and
+  reconciliation; explicit deep apply retains its separate switches.
+- **Orphan sweep.** The optional orphan sweep, once enabled, deletes
+  week-old entities that carry no evidence and no mention at all
+  (`orphan_sweep`, off by default, at most `orphan_max_per_apply` per pass:
+  it is the one destructive switch that would fire on the first apply after
+  an upgrade).
+
+### How the judges were measured
+
+Which models judge reliably is measured, not assumed:
+`evals/judge_ladder.py` scored the merge judge against ratified triage
+verdicts
 (`evals/results/judge-ladder-20260816.json`) and `evals/queue_judge_ladder.py`
 scored every queue's judge against the 2026-09-02 blind-panel set
 (`evals/results/queue-judge-panel-20260902.json`), simulating each auto gate.
 Both ran the frozen Python judge path and were deleted with the other frozen
 Python evals on 29 November 2026; their artifacts stay as the evidence.
+
 The measured merge-judge configuration (2026-09-29) is `judge_url` pointing
 at a Claude CLI shim, `judge_model: claude-opus-5-5`,
 `judge_second_model: claude-sonnet-5-5` and `judge_mode: auto-reject`: on
@@ -1199,6 +1312,8 @@ false rejects through the two-vote gate
 (`evals/results/queue-judge-ladder-20260929-*.json`,
 `evals/results/queue-judge-cross-20260929.json`). It is applied by
 configuration; the shipped default stays `shadow`.
+
+### Reconsideration and re-evaluation
 
 Pending judgments are bound to the evidence and policy that produced them.
 Changing the model, prompt, mode or supplied evidence invalidates an old opinion;
@@ -1235,100 +1350,139 @@ connection, a test-like name or low edge confidence is not
 by itself authorization to remove information. Those cases retain their reason
 for review unless an existing, separately guarded maintenance path applies.
 
+### Status blocks: need signal and queue health
+
 The same need signal rides `memory_dream(action="status")` as the
 `deep_dream: {recommended, reason, ...}` block — a harness-agnostic
 nudge any MCP client can surface to its user when a triage session is
 worth scheduling.
 
 Beside it rides a `review_queue` block, the health of the queues that
-Step C drains: `pending` counts for the merge, junk and link queues, the
-age of the oldest pending merge proposal (`oldest_merge_age_days`) and of
-the oldest one no judge has recorded a verdict on
-(`oldest_unjudged_merge_age_days`), the
-configured mode of every judge (`judges_enabled`, `judge_mode`,
-`link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
-`candidate_judge_mode`), `attention: {needed, reasons}` and, since schema
-v56, `judge_agreement`: how often each recorded judge vote agreed with the
+Step C drains. It carries:
+
+- `pending` counts for the merge, junk and link queues;
+- the age of the oldest pending merge proposal (`oldest_merge_age_days`)
+  and of the oldest one no judge has recorded a verdict on
+  (`oldest_unjudged_merge_age_days`);
+- the configured mode of every judge (`judges_enabled`, `judge_mode`,
+  `link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
+  `candidate_judge_mode`);
+- `attention: {needed, reasons}`;
+- since schema v56, `judge_agreement`.
+
+**`judge_agreement`** is how often each recorded judge vote agreed with the
 decision a human (Console) or agent (`memory_graph_review`) later took on
 the same row, over the last 90 days. It is the number a judge mode in
-`shadow` is promoted to `auto` on. Per queue (`merge`, `junk`, `link`) and
-per opinion (`judge`, `judge2`, `judge3`): `voted`, `agree`, `abstain`
-(a `leave`), `precision` and `by_verdict`. `merge.agreed_two` and
-`link.agreed_two` score the rows whose first two opinions agreed from
-distinct models at the two-vote gates (`judge_accept_min_confidence`,
-`judge_reject_min_confidence_2`, `link_two_vote_min_confidence`), what
-the two-vote gates would have applied; `merge.majority_three` the rows
-whose 2-of-3 majority cleared its gate, what the tiebreak would have
-applied. "Distinct models" is the live gates' rule: a pair's two votes
-carry the models their endpoints reported serving, those names differ
-and so do the configured stamps; a majority needs both earlier served
-names known and a third served by a model other than every name heard
-(the first two may share one). A vote whose served name is unknown (an
-endpoint that named no model) is never part of a pair, as the live gate
-refuses it; a first vote recorded before v56 stamped it carries none, so
-its pair is not counted, though the live gate, which reads the judging
-memo while the row is pending, may still apply it until `review_rejudge`
-re-asks it. The accept side also replays, from the audit row, the
-refusals the live accept path applies whatever the votes say: an
-analyzer-filed proposal, a name veto and a variant conflict are left for
-a human, so they never count as what `auto` would have applied. Not
-replayed: the `low_differential` exclusion (computed from the evidence
-at judging time), so the accept side still counts a few rows `auto`
-would skip; the dismissed-pair check (`auto` closes such a row as a
-reject, and a human reject dismisses the pair itself, so it cannot be
-told apart afterwards); and a decided link row goes
-with either endpoint when a later merge or junk delete takes it, so
-links are scored while both endpoints exist. `scored` counts the decisions read, `labels` who
-took them; decisions the judges applied themselves (`dream-judge`,
-`dream-auto`) are not labels, and `unattributed_links` counts decided
-link rows with votes but no `decided_by` (the Console and
-`memory_graph_review` attribute link decisions since 2026-10-18; earlier
-ones, and the dream's own retype pass before it was named, cannot be
-told apart). Merge and junk votes come
-from the snapshot `merge_decisions.votes` keeps from the moment of the
-decision (an accepted merge deletes its proposal row), so decisions from
-before v56 are not scored; link votes stay on their rows. The health
-block costs two aggregate queries plus that scan and never fails the
-status call (a failure is an `error` field). The store-curation listing is not counted: it is
-recomputed on demand and capped at `curation_top_k` per store, so it
-cannot pile up. Attention covers the merge queue, the one that piled
-up; the junk and link counts are reported only. It is needed when the
-pending merge queue reaches
-`memory.deep_dream.review_queue_alert_pending` (default 500) in any
-mode, or when at least `review_queue_alert_min_pending` (default 100)
-merges wait and one of them has waited longer than
-`review_queue_alert_age_days` (default 14): the oldest pending merge
-while no judge applies merge verdicts (`judge_mode` `off` or `shadow`,
-or `judges_enabled: false`), or the oldest merge no judge has recorded
-a verdict on in `auto-reject` / `auto`, which catches a judge that is
-configured but not running. 0 disables either rule. While it is needed,
-the session briefing (`GET /api/briefing`, `pseudolife-mcp briefing`)
-and the SessionStart hook output carry one line naming the count, the
-oldest age, the merge judge's mode and the remedy (`/dream`, and the
-judge modes or the judge endpoint); the plugin's hook, which reports
-the session's start source, leaves it out on a resume or compaction.
+`shadow` is promoted to `auto` on. Its fields:
+
+- Per queue (`merge`, `junk`, `link`) and per opinion (`judge`, `judge2`,
+  `judge3`): `voted`, `agree`, `abstain` (a `leave`), `precision` and
+  `by_verdict`.
+- `merge.agreed_two` and `link.agreed_two` score the rows whose first two
+  opinions agreed from distinct models at the two-vote gates
+  (`judge_accept_min_confidence`, `judge_reject_min_confidence_2`,
+  `link_two_vote_min_confidence`), what the two-vote gates would have
+  applied.
+- `merge.majority_three` scores the rows whose 2-of-3 majority cleared its
+  gate, what the tiebreak would have applied.
+- `scored` counts the decisions read, `labels` who took them. Decisions the
+  judges applied themselves (`dream-judge`, `dream-auto`) are not labels,
+  and `unattributed_links` counts decided link rows with votes but no
+  `decided_by` (the Console and `memory_graph_review` attribute link
+  decisions since 2026-10-18; earlier ones, and the dream's own retype pass
+  before it was named, cannot be told apart).
+
+"Distinct models" is the live gates' rule: a pair's two votes carry the
+models their endpoints reported serving, those names differ and so do the
+configured stamps; a majority needs both earlier served names known and a
+third served by a model other than every name heard (the first two may
+share one). A vote whose served name is unknown (an endpoint that named no
+model) is never part of a pair, as the live gate refuses it. A first vote
+recorded before v56 stamped it carries none, so its pair is not counted,
+though the live gate, which reads the judging memo while the row is
+pending, may still apply it until `review_rejudge` re-asks it.
+
+The accept side also replays, from the audit row, the refusals the live
+accept path applies whatever the votes say: an analyzer-filed proposal, a
+name veto and a variant conflict are left for a human, so they never count
+as what `auto` would have applied. Not replayed:
+
+- the `low_differential` exclusion (computed from the evidence at judging
+  time), so the accept side still counts a few rows `auto` would skip;
+- the dismissed-pair check (`auto` closes such a row as a reject, and a
+  human reject dismisses the pair itself, so it cannot be told apart
+  afterwards).
+
+A decided link row goes with either endpoint when a later merge or junk
+delete takes it, so links are scored while both endpoints exist.
+
+Merge and junk votes come from the snapshot `merge_decisions.votes` keeps
+from the moment of the decision (an accepted merge deletes its proposal
+row), so decisions from before v56 are not scored; link votes stay on their
+rows. The health block costs two aggregate queries plus that scan and never
+fails the status call (a failure is an `error` field). The store-curation
+listing is not counted: it is recomputed on demand and capped at
+`curation_top_k` per store, so it cannot pile up.
+
+**When attention is needed.** Attention covers the merge queue, the one
+that piled up; the junk and link counts are reported only. It is needed
+when either rule holds (0 disables either rule):
+
+- the pending merge queue reaches
+  `memory.deep_dream.review_queue_alert_pending` (default 500) in any mode;
+- at least `review_queue_alert_min_pending` (default 100) merges wait and
+  one of them has waited longer than `review_queue_alert_age_days` (default
+  14). The merge measured is the oldest pending merge while no judge applies
+  merge verdicts (`judge_mode` `off` or `shadow`, or
+  `judges_enabled: false`), or the oldest merge no judge has recorded a
+  verdict on in `auto-reject` / `auto`, which catches a judge that is
+  configured but not running.
+
+While it is needed, the session briefing (`GET /api/briefing`,
+`pseudolife-mcp briefing`) and the SessionStart hook output carry one line
+naming the count, the oldest age, the merge judge's mode and the remedy
+(`/dream`, and the judge modes or the judge endpoint); the plugin's hook,
+which reports the session's start source, leaves it out on a resume or
+compaction.
+
 The defaults come from the live bank: a triage settled the merge queue on
 2026-09-02, and by 2026-09-29 it held 1,016 pending proposals (the merge
 judge in `shadow` from 09-11) without anything saying so.
 
-A
-dry-run (default) returns a preview of what it would change: re-scored
-edges, hard type-violation edges queued for supersession, exact-duplicate
-entity pairs queued for merging, and semantic link *candidates* across
-sessions (each with truncated context snippets; items the apply path would
-dedupe are flagged `already_proposed`). Adding `apply=True` first dumps the
-five graph tables to a JSON forensic record under `data_dir/graph_snapshots/`
-(refusing with `snapshot_failed` if it can't), then commits the safe
-self-clean (re-score + supersede violations + merge exact dups) and returns
-`candidates` for review. The agent then drives Step C in the same session
-(see the `/dream` flow in `examples/commands/dream.md`): judge each
-candidate from its snippets, post the real relations with
-`memory_graph_review(action="propose")` — they land in the review
-queue (`proposed_link` findings) for per-item accept/reject before anything
-reaches live edges — and record clearly-distinct pairs with
-`memory_graph_review(action="dismiss_pair")` so they stop resurfacing. See
-[the deep-dream runbook](../runbooks/deep-dream.md) for the operator
+### Dry-run and apply
+
+A dry-run (default) returns a preview of what it would change:
+
+- re-scored edges;
+- hard type-violation edges queued for supersession;
+- exact-duplicate entity pairs queued for merging;
+- semantic link *candidates* across sessions (each with truncated context
+  snippets; items the apply path would dedupe are flagged
+  `already_proposed`).
+
+Adding `apply=True` does three things, in order:
+
+1. It dumps the five graph tables to a JSON forensic record under
+   `data_dir/graph_snapshots/` (refusing with `snapshot_failed` if it
+   can't).
+2. It commits the safe self-clean (re-score + supersede violations + merge
+   exact dups).
+3. It returns `candidates` for review.
+
+The agent then drives Step C in the same session (see the `/dream` flow in
+`examples/commands/dream.md`):
+
+- judge each candidate from its snippets;
+- post the real relations with `memory_graph_review(action="propose")` —
+  they land in the review queue (`proposed_link` findings) for per-item
+  accept/reject before anything reaches live edges;
+- record clearly-distinct pairs with
+  `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+See [the deep-dream runbook](../runbooks/deep-dream.md) for the operator
 procedure.
+
+### Keeping the queues clean
 
 A duplicate finding whose two names are a source file and its own bare stem
 (`band.py` ↔ `band`) now arrives with `action: "relate"` and a
@@ -1397,7 +1551,7 @@ doesn't yet expose MCP sampling — see
 so near-duplicate cleanup is surfaced as clusters for Claude to consolidate
 deliberately:
 
-```
+```python
 memory_consolidation_candidates(query="MCP transport choice", top_k=20)
 # → {clusters: [{cohesion: 0.84, size: 3, members: [<entry>, ...]}, ...]}
 

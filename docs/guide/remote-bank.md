@@ -8,7 +8,7 @@ Part of the [user guide](../../README.md#documentation).
 
 ## How it fits together
 
-```
+```text
 machine A (daemon host)                 machine B (client only)
   Postgres (loopback only)                Claude Code / Codex session
   daemon  127.0.0.1:8765  <-- tunnel --   stdio shim (pseudolife-mcp)
@@ -40,19 +40,19 @@ memory tools for its whole life unless `/mcp` reconnected it.
   handshake it saw from that daemon URL, kept in `handshake-cache/` under
   `PSEUDOLIFE_AGENT_STATE_DIR` (which the installers set per client), else
   under `~/.pseudolife-mcp/` (one file per URL, the 16 most recently written
-  kept). With no cache it serves no tools until the daemon
-  answers. The served instructions open with a line saying the daemon did not
-  answer at startup.
+  kept). With no cache it serves no tools until the daemon answers. The served
+  instructions open with a line saying the daemon did not answer at startup.
 - **Calls.** Each tool call tries the daemon. One that cannot connect returns
   an MCP error saying the daemon is unreachable and being retried; nothing ran.
   A connection attempt gives up after 5 s.
 - **Recovery.** The shim probes `/health` in the background at growing
-  intervals (1, 2, 5, 10 and 30 s apart, then every 60 s; the intervals keep
+  intervals: 1, 2, 5, 10 and 30 s apart, then every 60 s. The intervals keep
   growing until a request actually gets through, so a `/health` that answers
-  while `/mcp` still fails cannot make the client re-list every second). When the daemon answers, or a call gets
-  through, it sends `notifications/tools/list_changed`, and the client's next
-  `tools/list` returns the live tools. The instructions stay as served: MCP
-  has no notification for changed instructions. A daemon that stops answering
+  while `/mcp` still fails cannot make the client re-list every second. When
+  the daemon answers, or a call gets through, it sends
+  `notifications/tools/list_changed`, and the client's next `tools/list`
+  returns the live tools. The instructions stay as served: MCP has no
+  notification for changed instructions. A daemon that stops answering
   mid-session gets the same treatment.
 
 A loopback daemon the shim starts itself is unchanged: if it never comes up,
@@ -75,13 +75,14 @@ the shim still exits with the recovery commands.
 - The daemon always speaks plain HTTP. TLS, where you need it, comes from the
   tunnel or the proxy. Postgres stays loopback-only on the daemon host.
 
-**A tunnel to loopback bypasses the bind guard.** Traffic forwarded to
-`127.0.0.1:8765` looks local to the daemon, so the refusal above never fires.
-Before exposing anything, confirm `curl -s http://127.0.0.1:8765/health`
-reports `"auth": true` on the daemon host. A default installer run mints the
-token, and the installer refuses a daemon install that would leave the
-daemon without one. A bank an earlier release installed with `--no-token`
-must not be exposed.
+> [!WARNING]
+> **A tunnel to loopback bypasses the bind guard.** Traffic forwarded to
+> `127.0.0.1:8765` looks local to the daemon, so the refusal above never
+> fires. Before exposing anything, confirm
+> `curl -s http://127.0.0.1:8765/health` reports `"auth": true` on the daemon
+> host. A default installer run mints the token, and the installer refuses a
+> daemon install that would leave the daemon without one. A bank an earlier
+> release installed with `--no-token` must not be exposed.
 
 ## Exposing the daemon
 
@@ -140,24 +141,31 @@ the checks around it:
   failed probe says to check from another machine with
   `curl <url>/health` and leaves the forward in place.
 
-`pseudolife-mcp expose status` prints the client URL, or why there is none;
+`pseudolife-mcp expose status` prints the client URL, or why there is none.
+
 `pseudolife-mcp expose off` removes the forward, and only a forward to
 `127.0.0.1:8765`, asking first as `expose tailscale` does, then reads the
 serve status back: exit 0 once the forward is gone, exit 4 if it is still
-there. Forwards on other ports are untouched. A port open to Funnel is
-never reported as exposed and never removed. All three take `--port` for a daemon on another port and
-`--json` for a machine-readable report. Exit codes: 0 done or already in
-that state; 2 usage, declined, or no terminal without `--yes`; 4 refused,
-nothing changed; 5 the result was not the one asked for (undone where the
-forward was this run's, otherwise left alone and named), or could not be
-verified; 130 interrupted (at the question, or a serve that stopped
-with nothing changed). Output from `tailscale` it cannot read is answered
-with `could not read what tailscale ... printed`: exit 4 when nothing was
-changed, exit 5 after a change (`expose off` included), with how to check
-`tailscale serve status` and undo it. Only an ASCII dotted quad counts as
-the tailnet address, and `--port` takes ASCII digits only. `tailscale` is
-found only in absolute `PATH` directories (and its usual install
-location), never in the current directory.
+there. Forwards on other ports are untouched. A port open to Funnel is never
+reported as exposed and never removed.
+
+All three take `--port` for a daemon on another port and `--json` for a
+machine-readable report. Exit codes:
+
+- `0`: done, or already in that state.
+- `2`: usage, declined, or no terminal without `--yes`.
+- `4`: refused, nothing changed.
+- `5`: the result was not the one asked for (undone where the forward was
+  this run's, otherwise left alone and named), or could not be verified.
+- `130`: interrupted (at the question, or a serve that stopped with nothing
+  changed).
+
+Output from `tailscale` it cannot read is answered with `could not read what
+tailscale ... printed`: exit 4 when nothing was changed, exit 5 after a change
+(`expose off` included), with how to check `tailscale serve status` and undo
+it. Only an ASCII dotted quad counts as the tailnet address, and `--port`
+takes ASCII digits only. `tailscale` is found only in absolute `PATH`
+directories (and its usual install location), never in the current directory.
 
 `/health` reports the bank fingerprint as `bank`, the first 16 hex
 characters of the SHA-256 of the bank's coordination identity. The Rust
@@ -448,11 +456,12 @@ new file is owned by Administrators rather than by you, and fails the
 owner-only check. Or let `-ReadToken` write it.
 
 A file the shim refuses (it lost its owner-only permissions in a rotation,
-another account owns it, it is a link) is named in the shim's error with
-the reason. Fix the file by hand: `chmod 600 <file>` on Linux and macOS,
-the `icacls` command above on Windows. A client-only install never rewrites
-it, so rerunning the installer does not repair it. Every reason and its fix, and the Windows rule for folders that
-grant Modify rather than Full Control: [When the shim refuses its token
+another account owns it, it is a link) is named in the shim's error with the
+reason. Fix the file by hand: `chmod 600 <file>` on Linux and macOS, the
+`icacls` command above on Windows. A client-only install never rewrites it, so
+rerunning the installer does not repair it. Every reason and its fix, and the
+Windows rule for folders that grant Modify rather than Full Control: [When the
+shim refuses its token
 file](configuration.md#when-the-shim-refuses-its-token-file).
 
 ### With the installer (client-only path)
@@ -460,7 +469,7 @@ file](configuration.md#when-the-shim-refuses-its-token-file).
 Run the installer on the client machine (`ops/install.sh`, or
 `ops\install.ps1` on Windows). Its first question is where the bank lives:
 
-```
+```text
 Where does the memory bank live?
   1) On this machine (default)
   2) On another machine that already runs it
@@ -847,11 +856,47 @@ is served. It also refuses a target that holds some other bank. Each step is
 safe to repeat. A rerun after an interruption finishes the release, and never
 restores over a bank it has finished giving back.
 
-While such a target holds a copy of this host's bank, no other move starts from this host: only `--resume` of that move, or its `--release-target`, comes first. That way no target is left holding a copy that no command can clear.
+While such a target holds a copy of this host's bank, no other move starts
+from this host: only `--resume` of that move, or its `--release-target`, comes
+first. That way no target is left holding a copy that no command can clear.
 
-A target that no longer holds anything of this host's bank is found so by `--release-target`: neither this move's claim nor its bank. The record is closed and stops holding this host, and nothing is changed there. If the move's gate (`/data/move.json`) is still in front of that other bank, the output names it and the command that removes it, which is for whoever runs that host once they are sure which bank it should serve. A target whose Docker does not answer is never taken for an empty one: the record is kept, and the release says so. So is a gate with no claim and no bank identity behind it, which cannot be told from another bank. If a give-back keeps failing there (for example, the target's move folder was lost, or its own bank cannot be restored), every such failure names the last resort on this host: renaming the move's `record.json`, which closes the record here and leaves the target gated until someone there clears it. With `--json`, `ending` says how a release ended (`given_back`, `nothing_there` or `given_up`), and `released` is true only for a target given back its own bank.
+A target that no longer holds anything of this host's bank is found so by
+`--release-target`: neither this move's claim nor its bank. The record is
+closed and stops holding this host, and nothing is changed there. If the
+move's gate (`/data/move.json`) is still in front of that other bank, the
+output names it and the command that removes it, which is for whoever runs
+that host once they are sure which bank it should serve.
 
-If the target will never answer again, `pseudolife-mcp move --release-target <move id> --target-gone` gives it up on this host only, for good. It does so only while this host's daemon serves its own bank, and only when the target gives no answer as a move target in three attempts, five seconds apart. A target that answers is refused, naming `--release-target`. It asks first, or takes `--yes`; without a terminal and without `--yes` it refuses at once. Nothing is changed on either host. A given-up record is final here: nothing is sent to that target for the move again, and a later `--release-target` or `--resume` of it refuses. The output says what stayed on that host when it was given up, and how whoever runs it clears that by hand. Those steps describe the host as it was then, so they start with a check: if that machine now serves a bank, or a newer move has put one there (the output names a newer move from this host to it), do none of them.
+A target whose Docker does not answer is never taken for an empty one: the
+record is kept, and the release says so. So is a gate with no claim and no
+bank identity behind it, which cannot be told from another bank.
+
+If a give-back keeps failing there (for example, the target's move folder was
+lost, or its own bank cannot be restored), every such failure names the last
+resort on this host: renaming the move's `record.json`, which closes the
+record here and leaves the target gated until someone there clears it.
+
+With `--json`, `ending` says how a release ended (`given_back`,
+`nothing_there` or `given_up`), and `released` is true only for a target given
+back its own bank.
+
+If the target will never answer again, `pseudolife-mcp move --release-target
+<move id> --target-gone` gives it up on this host only, for good. It does so
+only while this host's daemon serves its own bank, and only when the target
+gives no answer as a move target in three attempts, five seconds apart. A
+target that answers is refused, naming `--release-target`.
+
+It asks first, or takes `--yes`; without a terminal and without `--yes` it
+refuses at once. Nothing is changed on either host.
+
+A given-up record is final here: nothing is sent to that target for the move
+again, and a later `--release-target` or `--resume` of it refuses.
+
+The output says what stayed on that host when it was given up, and how whoever
+runs it clears that by hand. Those steps describe the host as it was then, so
+they start with a check: if that machine now serves a bank, or a newer move
+has put one there (the output names a newer move from this host to it), do
+none of them.
 
 For a move that may have applied carried bearer settings, first keep the
 target daemon stopped and gated while restoring its original environment.
@@ -1028,25 +1073,26 @@ grants, so restored objects belong to the target database role; bank principals
 and their MCP identities travel with the data.
 
 Target artifacts and safety backups must stay outside mounted bank directories
-and, for installed-CLI restore, outside checkouts. `--target-work-dir <directory>`
-selects another target artifact root when a custom bind mount overlaps the
-default location. Per-attempt restore safety pairs are kept under its `safety`
-directory. `--target-checkout` and `--target-work-dir` must be absolute target
-paths or begin with `~/`. A checkout target must advertise stopped handover support from its
-own `ops/update.py`, which checkouts no longer carry since the Python updater
-was retired: on such a checkout preflight refuses, saying the target checkout
-updater lacks stopped handover support, and updating the checkout does not
-help. Move to an installed release on the target instead (no
-`--target-checkout`), or use the native client's `move`. For a source authenticated only by stored principals,
-set `PSEUDOLIFE_MCP_TOKEN_FILE` to an existing private source token file. Move
-checks the candidate against active source principals before changing anything,
-sends it through ssh stdin to a private temporary target file for the updater's
-authenticated read, and removes that file after the attempt. It never recovers
-plaintext from the database. Under checkout `--no-keep-tokens`, the target's
-`ops/.env` must explicitly declare its existing `PSEUDOLIFE_MCP_TOKEN` or
-`PSEUDOLIFE_MCP_TOKENS` setting. Empty declarations remain valid for stored
-principals. Repeat the original target-mode, file and work-directory flags when
-using `--resume`.
+and, for installed-CLI restore, outside checkouts. `--target-work-dir
+<directory>` selects another target artifact root when a custom bind mount
+overlaps the default location. Per-attempt restore safety pairs are kept under
+its `safety` directory. `--target-checkout` and `--target-work-dir` must be
+absolute target paths or begin with `~/`. A checkout target must advertise
+stopped handover support from its own `ops/update.py`, which checkouts no
+longer carry since the Python updater was retired: on such a checkout
+preflight refuses, saying the target checkout updater lacks stopped handover
+support, and updating the checkout does not help. Move to an installed release
+on the target instead (no `--target-checkout`), or use the native client's
+`move`. For a source authenticated only by stored principals, set
+`PSEUDOLIFE_MCP_TOKEN_FILE` to an existing private source token file. Move
+checks the candidate against active source principals before changing
+anything, sends it through ssh stdin to a private temporary target file for
+the updater's authenticated read, and removes that file after the attempt. It
+never recovers plaintext from the database. Under checkout `--no-keep-tokens`,
+the target's `ops/.env` must explicitly declare its existing
+`PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKENS` setting. Empty declarations
+remain valid for stored principals. Repeat the original target-mode, file and
+work-directory flags when using `--resume`.
 
 A resume marker is bound to the selected database/storage, rather than granting
 permission over any bank on that host. An untouched original bank is checked
@@ -1183,29 +1229,29 @@ clone), and the rollback says so. The target keeps its resume marker, so
 half-restored bank on the next attempt; `--resume` refuses any bank whose
 marker names another move.
 
-**A target left gated.** While `/data/move.json` is there the target's
-daemon refuses to start, and the bank under it is a clone of the source's.
-To abandon the move there, restore the target's own pre-move safety dump
-(under the move artifact directory's `safety` directory) with
-`pseudolife-mcp restore --yes --leave-stopped --backup-file <that dump> --state-archive
+**A target left gated.** While `/data/move.json` is there the target's daemon
+refuses to start, and the bank under it is a clone of the source's. To abandon
+the move there, restore the target's own pre-move safety dump (under the move
+artifact directory's `safety` directory) with `pseudolife-mcp restore --yes
+--leave-stopped --backup-file <that dump> --state-archive
 <checkout>/data/move-<move id>/target-original-state.tgz`, which replaces
 `/data`, gate included. The move record's `target_state_backup` names this
-verified pre-move archive; a resumed move retains the original. Remove the gate by
-hand (`docker run --rm --volumes-from pseudolife-mcp-daemon <image> rm -f
-/data/move.json`) only to finish a move deliberately, with the source
+verified pre-move archive; a resumed move retains the original. Remove the
+gate by hand (`docker run --rm --volumes-from pseudolife-mcp-daemon <image> rm
+-f /data/move.json`) only to finish a move deliberately, with the source
 stopped and fenced.
 
 **Afterwards** the source is stopped and fenced, never deleted. To roll the
 move back by hand: `docker stop pseudolife-mcp-daemon` on the target, then
 gate it so its next scheduled update cannot bring it back (`docker run --rm
 --entrypoint touch --volumes-from pseudolife-mcp-daemon <image>
-/data/move.json` there); on the source, `docker exec pseudolife-mcp-postgres psql -U pseudolife -d postgres
--c "ALTER DATABASE <db> WITH ALLOW_CONNECTIONS true"`, `docker run --rm
---entrypoint rm --volumes-from pseudolife-mcp-daemon <image> -f
-/data/moved.json` (`docker cp` cannot delete), `docker update
+/data/move.json` there); on the source, `docker exec pseudolife-mcp-postgres
+psql -U pseudolife -d postgres -c "ALTER DATABASE <db> WITH ALLOW_CONNECTIONS
+true"`, `docker run --rm --entrypoint rm --volumes-from pseudolife-mcp-daemon
+<image> -f /data/moved.json` (`docker cp` cannot delete), `docker update
 --restart=unless-stopped pseudolife-mcp-daemon`, `docker start
-pseudolife-mcp-daemon`, and `connect` back. The report prints these with
-the real names filled in.
+pseudolife-mcp-daemon`, and `connect` back. The report prints these with the
+real names filled in.
 
 Sessions get new board addresses on the new URL; see
 [the move exemption](coordination-recovery.md#a-move-is-not-a-restore) for

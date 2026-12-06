@@ -27,7 +27,8 @@ What you get:
   that admits potential updates while preserving earlier source notes;
   whole-note replacement is explicit. (The measured verdict: a preregistered
   ablation campaign found the previous 8-band continuum tied a flat store
-  on every gate, so the simpler structure ships. The multi-band presets were retired on 2026-11-02, and the daemon refuses them at startup.)
+  on every gate, so the simpler structure ships. The multi-band presets
+  were retired on 2026-11-02, and the daemon refuses them at startup.)
 - **Canonical facts, not vibes** — one *current* value per `entity.attribute`
   slot (or a member set, for slots that hold many concurrent values);
   corrections supersede rather than silently overwrite, and the full
@@ -90,8 +91,8 @@ artifact: [Benchmarks](docs/guide/benchmarks.md).
 The installer is the recommended route. It sets up a Docker bank with the
 dream extractor you choose (the bundled local sidecar by default) and wires
 your coding agents through the native `pseudolife-mcp` client, which needs no
-host Python (where it cannot serve the machine, the installer refuses before
-it changes anything and names the fix):
+host Python. Where the native client cannot serve the machine, the installer
+refuses before it changes anything and names the fix.
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -123,15 +124,18 @@ into the new Docker bank.
 ## Durable tier — Docker (recommended for a long-lived bank)
 
 The bank with the bundled extractor, external volumes, health-checked
-services, and backup/rollback tooling. Requires Docker
-(with the compose v2 and buildx plugins) and
-at least one MCP-capable coding agent — Claude Code, Codex, and Gemini CLI
-are wired end-to-end; anything else gets paste-ready config
-([provider matrix](docs/guide/providers.md)). For Portainer, Dockge, Komodo
-or a plain compose folder, use the
+services, and backup/rollback tooling. It requires:
+
+- Docker, with the compose v2 and buildx plugins;
+- at least one MCP-capable coding agent. Claude Code, Codex, and Gemini CLI
+  are wired end-to-end; anything else gets paste-ready config
+  ([provider matrix](docs/guide/providers.md)).
+
+For Portainer, Dockge, Komodo or a plain compose folder, use the
 [supported external-stack path](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager);
-never hand-flatten the source compose. One command from clone to
-first memory:
+never hand-flatten the source compose.
+
+One command from clone to first memory:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -151,107 +155,172 @@ ops\install.ps1         # Windows (pwsh 7+)
 # Other MCP agents (Cursor, Windsurf, Zed, ...): --client generic
 ```
 
-The installer first asks where the memory bank lives: on this machine
-(the default, and everything below), on another machine that already runs
-it (a client-only install that asks for the daemon's URL and a pairing code
-from `pseudolife-mcp invite`, or a token), or on
-this machine with other machines connecting to it (see
-[Sharing one bank across machines](docs/guide/remote-bank.md)). It then
-asks which agents to wire (multi-select, with a capability
-matrix showing exactly what each one gets — session briefing, per-turn
-discipline, standing file), runs the preflight (one exact fix line per
-missing prerequisite, Docker's compose v2 and buildx plugins included),
-then asks which **dream extractor** should consolidate memories —
+### What the installer asks
 
-- **sidecar** — the bundled local CPU model; no Claude plan needed, but
-  it needs the memory for a local model: on a host whose Docker reports
-  4 GiB or less (rounded to the nearest GiB), an install that names no mode
-  is refused rather than given the sidecar
-  ([memory](docs/guide/install-and-move.md#daemon-engine)); keeps every
-  memory on the box (~11.8 GB image);
-- **claude-only** — the lightest install: a Claude model via a CLI shim
-  (`claude-opus-5-5` by default since 2026-09-29, when it cleared the
-  extraction-ladder gate against `claude-opus-5`; needs a logged-in
-  Max-plan `claude` CLI);
-  the sidecar image is **never built or pulled** (~11.8 GB lighter; dreams
-  pause while the shim is down);
-- **claude-fallback** — the Claude shim primary, the bundled sidecar as
-  automatic fallback (Max-plan CLI plus the ~11.8 GB image);
-- **openai-only / openai-fallback** — the same two shapes on an OpenAI
-  subscription: a GPT-5.6 or GPT-6 model (Terra by default) via the Codex CLI
-  shim on a signed-in ChatGPT plan (extraction quality unmeasured — see
-  the [dreaming guide](docs/guide/dreaming.md));
-- **endpoint / endpoint-fallback** — any OpenAI-compatible server you name
+The installer starts with three questions and a preflight, in this order:
+
+1. **Where the memory bank lives:**
+   - on this machine (the default, and everything below);
+   - on another machine that already runs it: a client-only install that
+     asks for the daemon's URL and a pairing code from
+     `pseudolife-mcp invite`, or a token;
+   - on this machine with other machines connecting to it (see
+     [Sharing one bank across machines](docs/guide/remote-bank.md)).
+2. **Which agents to wire.** A multi-select, with a capability matrix
+   showing exactly what each one gets: session briefing, per-turn
+   discipline, standing file.
+3. **The preflight** runs next, with one exact fix line per missing
+   prerequisite, Docker's compose v2 and buildx plugins included.
+4. **Which dream extractor** should consolidate memories
+   ([the modes](#dream-extractor-modes)).
+
+### Dream extractor modes
+
+The **dream extractor** consolidates memories into facts. The modes:
+
+- **sidecar**: the bundled local CPU model (~11.8 GB image). No Claude plan
+  is needed, and it keeps every memory on the box. It needs the memory for
+  a local model: on a host whose Docker reports 4 GiB or less (rounded to
+  the nearest GiB), an install that names no mode is refused rather than
+  given the sidecar
+  ([memory](docs/guide/install-and-move.md#daemon-engine)).
+- **claude-only**: the lightest install. A Claude model runs through a CLI
+  shim: `claude-opus-5-5` by default since 2026-09-29, when it cleared the
+  extraction-ladder gate against `claude-opus-5`. It needs a logged-in
+  Max-plan `claude` CLI. The sidecar image is **never built or pulled**
+  (~11.8 GB lighter), and dreams pause while the shim is down.
+- **claude-fallback**: the Claude shim primary, the bundled sidecar as
+  automatic fallback (Max-plan CLI plus the ~11.8 GB image).
+- **openai-only / openai-fallback**: the same two shapes on an OpenAI
+  subscription: a GPT-5.6 or GPT-6 model (Terra by default) via the Codex
+  CLI shim on a signed-in ChatGPT plan. Extraction quality is unmeasured;
+  see the [dreaming guide](docs/guide/dreaming.md).
+- **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
-  alone or with the sidecar as fallback. The earlier names `sonnet-*` and
-  `codex-*` still work as deprecated spellings —
+  alone or with the sidecar as fallback.
 
-then brings the stack up, installs the selected clients' session hooks
-(where the client has a hook system), registers the MCP transport (the
-stdio shim by default, with a per-provider writer id; direct HTTP via
-`--transport http` carries no token, so it does not work against the
-token-gated daemon an install sets up), and health-checks the daemon — finishing with a
-per-agent ladder of what got wired and what that agent's platform cannot
-support. Codex setup offers one choice to enable automatic memory briefings,
-reminders, and session cleanup (plus, where the agent board is on, a board
-check-in at session start and a new-mail hint per prompt), use standing
-instructions only, or skip.
+The earlier names `sonnet-*` and `codex-*` still work as deprecated
+spellings.
+
+### What the installer sets up
+
+After the questions, the installer:
+
+1. brings the stack up;
+2. installs the selected clients' session hooks, where the client has a
+   hook system;
+3. registers the MCP transport: the stdio shim by default, with a
+   per-provider writer id. Direct HTTP via `--transport http` carries no
+   token, so it does not work against the token-gated daemon an install
+   sets up;
+4. health-checks the daemon;
+5. finishes with a per-agent ladder of what got wired and what that
+   agent's platform cannot support;
+6. opens the Console in your browser, signed in (`pseudolife-mcp console`,
+   which an unattended install names instead of running).
+
+The installer is idempotent: re-run it any time. `--extractor <mode>`
+switches extractor setups. See [unattended installation](#unattended-install)
+for explicit extractor, client and trust choices.
+
+### Codex hooks and standing instructions
+
+Codex setup offers one choice:
+
+- enable automatic memory briefings, reminders, and session cleanup (plus,
+  where the agent board is on, a board check-in at session start and a
+  new-mail hint per prompt);
+- use standing instructions only;
+- skip.
+
 Automatic setup reuses an enabled PseudoLife plugin or installs the three
 lifecycle hooks, backs up configuration, approves only their exact current
-definitions, and verifies execution. If verification fails, the same approval
-allows the standing memory block as a fallback; setup reports the remaining
-repair step. Hook-less providers (Gemini CLI and generic agents) are offered
-the standing block. `--instructions
-append` always writes the block from `examples/CLAUDE.memory.md` into
-`~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md` / `~/.gemini/GEMINI.md`
-(useful for subagent visibility even with hooks).
-Idempotent — re-run any time; `--extractor <mode>` switches extractor
-setups. See [unattended installation](#unattended-install) for explicit
-extractor, client and trust choices.
-Without explicit hook approval, unattended setup does not grant trust; use
-`--codex-hooks skip --instructions append` for instructions only. Explicit
-`--instructions skip` prevents fallback edits.
-The installer also turns the agent board on: it mints a bearer token in
-`ops/.env` (owner-only, never printed) and gives each shim client it wires an
-owner-only token file. Re-running it on an existing install adds that file to
-the Claude Code registration in place. The ladder's last line, and
-`pseudolife-mcp doctor`, say whether the board is on or why it is off. At the
-end it opens the Console in your browser, signed in (`pseudolife-mcp
-console`, which an unattended install names instead of running).
-Use `doctor --host codex` or `--host claude-code` for a compact coordination
-snapshot: reachability, bearer admission, registration evidence, tool inventory
-and configured wake are separate. Default doctor is read-only; health and a
-configured wake path do not prove delivery. The [coordination diagnostic
-quickstart](docs/guide/configuration.md#coordination-diagnostic-quickstart)
-covers saved-instance checks and an explicitly disposable mail proof.
+definitions, and verifies execution. If verification fails, the same
+approval allows the standing memory block as a fallback; setup reports the
+remaining repair step.
+
+Hook-less providers (Gemini CLI and generic agents) are offered the
+standing block.
+
+The related flags:
+
+- `--instructions append` always writes the block from
+  `examples/CLAUDE.memory.md` into `~/.claude/CLAUDE.md` /
+  `~/.codex/AGENTS.md` / `~/.gemini/GEMINI.md` (useful for subagent
+  visibility even with hooks).
+- `--codex-hooks skip --instructions append` sets up instructions only.
+- `--codex-hook-trust yes` / `-CodexHookTrust yes` approves the Codex
+  hooks. Without that explicit approval, unattended setup does not grant
+  trust.
+- Explicit `--instructions skip` prevents fallback edits.
+
+### Agent board and bearer token
+
+The installer also turns the agent board on:
+
+- it mints a bearer token in `ops/.env` (owner-only, never printed);
+- it gives each shim client it wires an owner-only token file;
+- re-running it on an existing install adds that file to the Claude Code
+  registration in place.
+
+The ladder's last line, and `pseudolife-mcp doctor`, say whether the board
+is on or why it is off.
+
 `--no-token` / `-NoToken` is refused, because an install needs a bearer
-token; `--no-token=0` / `-NoToken:$false` clears a `--no-token` an earlier
-run recorded ([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
-Linux (Docker Engine): your user must be in the `docker` group —
-`sudo usermod -aG docker $USER`, then log out/in (the preflight checks this).
-Membership of the `docker` group is equivalent to root on that machine:
-that is how Docker works, not something Pseudolife adds. To avoid granting
-it, run the installer from an account that already uses Docker; rootless
-Docker and Podman are not supported yet
-([#1642](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1642)).
-Docker Engine also needs the buildx plugin, which Docker Desktop bundles:
-the Dockerfiles' `RUN --mount` caches need BuildKit, and without buildx the
-build dies with "the --mount option requires BuildKit". The preflight
-fails without it and prints the install line for each distro (Arch: `sudo
-pacman -S docker-buildx`; Debian/Ubuntu with Docker's repository or Fedora:
-`docker-buildx-plugin`).
-In the Claude and Codex CLI shim extractor modes on Linux, `ops/install.sh`
-also checks that the daemon's container reaches the shim on the host. A
-host firewall such as ufw can drop that traffic, and dreams then pause
-(or fall back to the sidecar) while the shim itself looks healthy; the
-summary marks `[!] Extractor shim`, and a warning above it names the cause.
-When ufw is enabled with a dropping input policy, it names the narrowest rule (`sudo ufw allow from <the daemon's network> to
-<docker0 address> port <shim port> proto tcp`), and `--firewall-rule
-ask|yes|no` (default `ask`) decides whether to add it: `ask` offers it once
-at a terminal, defaulting to no, and probes again once the rule is added; an unattended run
-changes no firewall unless given `--firewall-rule yes`, and prints the
-command instead. `ops/install.ps1` has no equivalent: the check and the
-flag are Linux-only.
+token. `--no-token=0` / `-NoToken:$false` clears a `--no-token` an earlier
+run recorded
+([Turning the board on](docs/guide/configuration.md#turning-the-board-on)).
+
+Use `doctor --host codex` or `--host claude-code` for a compact coordination
+snapshot: reachability, bearer admission, registration evidence, tool
+inventory and configured wake are separate. Default doctor is read-only;
+health and a configured wake path do not prove delivery. The
+[coordination diagnostic quickstart](docs/guide/configuration.md#coordination-diagnostic-quickstart)
+covers saved-instance checks and an explicitly disposable mail proof.
+
+### Linux and Docker Engine notes
+
+**The `docker` group.** On Linux (Docker Engine) your user must be in the
+`docker` group: `sudo usermod -aG docker $USER`, then log out/in (the
+preflight checks this).
+
+> [!WARNING]
+> Membership of the `docker` group is equivalent to root on that machine:
+> that is how Docker works, not something Pseudolife adds. To avoid granting
+> it, run the installer from an account that already uses Docker. Rootless
+> Docker and Podman are not supported yet
+> ([#1642](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1642)).
+
+**buildx.** Docker Engine also needs the buildx plugin, which Docker
+Desktop bundles: the Dockerfiles' `RUN --mount` caches need BuildKit, and
+without buildx the build dies with "the --mount option requires BuildKit".
+The preflight fails without it and prints the install line for each distro:
+
+- Arch: `sudo pacman -S docker-buildx`
+- Debian/Ubuntu with Docker's repository, or Fedora: `docker-buildx-plugin`
+
+**Host firewall.** In the Claude and Codex CLI shim extractor modes on
+Linux, `ops/install.sh` also checks that the daemon's container reaches the
+shim on the host. A host firewall such as ufw can drop that traffic, and
+dreams then pause (or fall back to the sidecar) while the shim itself looks
+healthy. The summary marks `[!] Extractor shim`, and a warning above it
+names the cause.
+
+When ufw is enabled with a dropping input policy, that warning names the
+narrowest rule:
+
+```text
+sudo ufw allow from <the daemon's network> to <docker0 address> port <shim port> proto tcp
+```
+
+`--firewall-rule ask|yes|no` (default `ask`) decides whether to add it:
+
+- `ask` offers it once at a terminal, defaulting to no, and probes again
+  once the rule is added;
+- an unattended run changes no firewall unless given `--firewall-rule yes`,
+  and prints the command instead.
+
+`ops/install.ps1` has no equivalent: the check and the flag are Linux-only.
 
 ### Unattended install
 
@@ -263,51 +332,58 @@ ops/install.sh --yes
 # ops/install.ps1 -Yes
 ```
 
-`--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`, and no terminal on stdin all
-select the same no-prompt behavior. A pseudo-terminal does not identify an
-agent: set that environment variable or pass the flag when no person can
-answer. The header says "Unattended install", and each default choice is
-reported. These options take documented defaults; they do not grant consent
-to optional firewall, exposure, hook trust or scheduled jobs.
+**What selects it.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`, and no
+terminal on stdin all select the same no-prompt behavior. A pseudo-terminal
+does not identify an agent: set that environment variable or pass the flag
+when no person can answer. The header says "Unattended install", and each
+default choice is reported.
 
-A fresh local install uses the CPU sidecar by default; override it with
-`--extractor` / `-Extractor`. A client-only install has no extractor choice.
-Reruns reuse the installer choices recorded in `ops/.env`; explicit flags
-override them. They preserve unchanged managed files and shim runtimes, and
-skip Docker startup/build when the checkout, configuration and running images
-match the last healthy install. Stopped containers use existing images.
-Older endpoint and CLI-shim configurations are recovered from their managed
-settings and shim autostart records. If an older local endpoint named
-`extractor` has no record identifying its family, repeat its original
-extractor flags once; the installer preserves the configuration instead of
-guessing a CLI family from the port.
-Docker reruns also check stack ownership, recorded volumes, credentials and
-ports before changing anything; `--yes` does not bypass these refusals.
-Use the [installer recovery table](docs/guide/install-and-move.md#installer-refusals)
-when preflight stops.
-Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini
-CLIs, or `generic` when none are found. Explicit client flags override this.
-For an existing remote bank, use `--client-only --daemon-url <url>` with
+**What it does not grant.** These options take documented defaults; they do
+not grant consent to optional firewall, exposure, hook trust or scheduled
+jobs.
+
+**The defaults, and what overrides each:**
+
+| Choice | Unattended default | Override |
+|---|---|---|
+| Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, or `generic` when none are found. | Explicit client flags |
+| Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
+| Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
+| Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
+| An `ask` firewall rule | Skipped with the finishing command. | On Linux, `--firewall-rule yes` authorizes that rule |
+| An `ask` client-update schedule | Skipped with the finishing command. | Client-only `--client-update-schedule yes\|HH:MM` opts into its timer |
+
+The Console is not opened; the summary prints `pseudolife-mcp console`.
+The tunnel was retired: `--tunnel` / `-Tunnel` is refused before the host
+changes. See [Tunnels](docs/guide/tunnels.md) to remove one an earlier
+release set up.
+
+**Reruns:**
+
+- Reruns reuse the installer choices recorded in `ops/.env`; explicit flags
+  override them.
+- They preserve unchanged managed files and shim runtimes, and skip Docker
+  startup/build when the checkout, configuration and running images match
+  the last healthy install. Stopped containers use existing images.
+- Older endpoint and CLI-shim configurations are recovered from their
+  managed settings and shim autostart records. If an older local endpoint
+  named `extractor` has no record identifying its family, repeat its
+  original extractor flags once; the installer preserves the configuration
+  instead of guessing a CLI family from the port.
+- Docker reruns also check stack ownership, recorded volumes, credentials
+  and ports before changing anything; `--yes` does not bypass these
+  refusals. Use the
+  [installer recovery table](docs/guide/install-and-move.md#installer-refusals)
+  when preflight stops.
+
+**An existing remote bank.** Use `--client-only --daemon-url <url>` with
 `--token-file <existing-path>` or `--pairing-code <code>` (PowerShell:
 `-ClientOnly`, `-DaemonUrl`, `-TokenFile`, `-PairingCode`). To create a new
 private token file, use `--token-file <new-path> --read-token` and supply
 the token through stdin; PowerShell uses `-TokenFile <new-path> -ReadToken`
 with the same stdin requirement. An unattended run refuses terminal token
 input instead of waiting for it.
-
-Unattended runs keep existing legacy hooks. Codex hooks receive no trust
-without `--codex-hook-trust yes` / `-CodexHookTrust yes`; choose
-`--codex-hooks skip --instructions append` for standing instructions.
-Gemini and generic clients take their standing-instruction prompt's Enter
-default (append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`); use
-`--instructions skip` / `-Instructions skip` to skip that choice.
-An `ask` firewall rule or client-update schedule is skipped with the
-finishing command. On Linux, `--firewall-rule yes` authorizes that rule;
-client-only `--client-update-schedule yes|HH:MM` opts into its timer.
-The Console is not opened; the summary prints `pseudolife-mcp console`.
-The tunnel was retired: `--tunnel` / `-Tunnel` is refused before the host
-changes. See [Tunnels](docs/guide/tunnels.md) to remove one an earlier
-release set up.
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -355,11 +431,11 @@ file runs entirely on defaults).
 ## What this is
 
 A memory engine exposed over MCP. There's no chat UI and no LLM doing the
-thinking — your coding agent is the intelligence; these are tools it calls to store and
-recall what matters. (Models *are* bundled as plumbing: embedding
-weights for retrieval, downloaded once by the Rust daemon, and the
-optional CPU extractor sidecar that
-consolidates memories into facts while you sleep.)
+thinking: your coding agent is the intelligence, and these are tools it
+calls to store and recall what matters. Models *are* bundled as plumbing:
+embedding weights for retrieval, downloaded once by the Rust daemon, and
+the optional CPU extractor sidecar that consolidates memories into facts
+while you sleep.
 
 Where it sits among the common approaches to agent memory — each column
 is a fair tool for what it's for; this table is about *what question each
@@ -380,18 +456,25 @@ alternatives — Mem0, Zep/Graphiti, Letta, Cognee, memU, Memori — and the
 cases where one of them is the better pick:
 [Comparison](docs/guide/comparison.md).
 
-It layers several complementary stores: the **associative store** (a flat
-embedding store ranked by cosine similarity fused with a BM25 lexical pool
-(on by default), with conflict-aware admission and explicit source-note
-replacement; the earlier 8-tier
-banded layout was retired on 2026-11-02); the **cortex** (slot-keyed canonical facts — one *current*
-value per `entity.attribute`, or a member set for set-valued slots — with
-provenance tiers and contender parking instead of silent overwrites); a typed **knowledge graph** over those facts
-with a closed relation vocabulary and on-read inference; the **world
-cortex** (durable *cited* facts about external reality, age-decayed trust);
-**procedural lessons** learned from the agent's own work; and a
-**reference bank** for document RAG, stored in the bank since schema v57. The canonical layers in depth:
-[the memory model](docs/guide/memory-model.md); the graph and multi-hop
+It layers several complementary stores:
+
+- the **associative store**: a flat embedding store ranked by cosine
+  similarity fused with a BM25 lexical pool (on by default), with
+  conflict-aware admission and explicit source-note replacement. The
+  earlier 8-tier banded layout was retired on 2026-11-02;
+- the **cortex**: slot-keyed canonical facts (one *current* value per
+  `entity.attribute`, or a member set for set-valued slots) with provenance
+  tiers and contender parking instead of silent overwrites;
+- a typed **knowledge graph** over those facts, with a closed relation
+  vocabulary and on-read inference;
+- the **world cortex**: durable *cited* facts about external reality, with
+  age-decayed trust;
+- **procedural lessons** learned from the agent's own work;
+- a **reference bank** for document RAG, stored in the bank since schema
+  v57.
+
+The canonical layers in depth:
+[the memory model](docs/guide/memory-model.md). The graph and multi-hop
 recall: [retrieval](docs/guide/retrieval.md).
 
 State lives in Postgres (the durable source of truth) behind a single
@@ -429,10 +512,11 @@ Plus [`evals/README.md`](evals/README.md) (full benchmark methodology) and
 ## Tools exposed
 
 The surface was consolidated 2026-07-02 (55 → 32 tools; now 38 with
-`memory_toolset`, the set-slot pair, coordination and `memory_reinstate`): lifecycle families became verb-dispatched tools
-(`memory_dream`, `memory_forget`, `memory_graph_review`), and
-dump/introspection views moved to the Cortex Console (REST) — the manifest
-is agent context every session, so it stays lean.
+`memory_toolset`, the set-slot pair, coordination and `memory_reinstate`).
+Lifecycle families became verb-dispatched tools (`memory_dream`,
+`memory_forget`, `memory_graph_review`), and dump/introspection views moved
+to the Cortex Console (REST). The manifest is agent context every session,
+so it stays lean.
 
 | Tool | Purpose |
 |------|---------|
@@ -441,10 +525,10 @@ is agent context every session, so it stays lean.
 | `memory_recent(n?, sources?, episodes?, tags?, verbose?)` | Newest stores, timestamp-ordered (debug + session catch-up) |
 | `memory_supersede(old_text?, new_text, entry_id?)` | Correct the selected entry by ID, or one unique exact-text match; ambiguous/missing targets fail closed. Keep the old entry as history; `derived_flagged` names canonical facts built on it (flagged, never rewritten) |
 | `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses any trace invalidation and never confirms derived cortex facts |
-| `memory_forget(scope, ...)` | Forget from one store: `memory` (by text/substring/source/episode/tag — several filters narrow the match, AND across kinds like `memory_search`; a match over `memory.delete_confirm_threshold` entries, default 20, is refused with `would_delete` until the call repeats with `confirm_bulk=true`) and `fact` hard-delete; `world` and `lesson` (by entity/attribute) retire the slot with an audit row — reversible via `memory_graph_review(action="restore_slot")` |
+| `memory_forget(scope, ...)` | Forget from one store: `memory` and `fact` hard-delete; `world` and `lesson` retire the slot with an audit row, reversibly (filters and the bulk-delete confirmation: details below the table) |
 | `memory_stats()` | Store occupancy, hit rates, totals |
-| `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](docs/guide/configuration.md#experimental-agent-coordination)); lists peers active within the hour (three hours while holding a lease), each status with its age and a stale flag past two hours, and each row by its session's `name` (the title Claude Code or Codex shows, else one the agent set with `name`, else its `memory_session_title`, else its label and short id; [board names](docs/guide/configuration.md#board-names-and-finding-a-session)), and counts the rest as `idle_omitted`; `update` sets project, task, status, `expect` (seconds until the status is overdue), `children` (the labels of subagents working under the caller's address, which only read the board; the Claude Code plugin's subagent hooks keep their own entries there, and a Codex subagent's own row carries its `parent_agent_id`) and the park record (why the session stopped, what clears it, who can, what to do then; a plain status clears it), which every listed row carries; `claim`/`release` take or free an advisory `lease`, or an advisory claim on one exact repository file (`worktree` + relative `path` through the stdio shim; a hashed `repository_id` + `path` over direct HTTP; no globs, directories or edit enforcement — [exact repository file claims](docs/guide/configuration.md#exact-repository-file-claims)); unknown episode scope stays unknown, and activity is not a resource reservation |
-| `memory_message(action, to?, text?, request_id?, reply_to?, after?, message_id?, clears?, urgent?, limit?, peer?, ack?)` | Experimental addressed mail: `send` (needs `to`, `text` and a new unique `request_id`; reuse the id only to retry the identical send after an uncertain result) to one agent (its id, or a unique prefix of 8+ hex characters), to `project:<name>` or to `all` (every attached, non-idle peer, at most 50, one request id for the burst, per-recipient receipts), non-destructive `receive` (with `ack=true` it also acknowledges the mail it returns, in a compact result), explicit recipient `ack` (one id or several comma-separated, ids or prefixes), or read-only `history` of this instance's own retained sent and received mail (`limit` ≤ 50, optional exact `peer` id; no delivery, acknowledgement or wake); requires authenticated adapter binding, remains outside memory retrieval, and never grants user approval; a subagent's own address (a Codex subagent) does not send (`child_send_refused`): its parent does. Each receipt carries the daemon's `wake` decision (`hinted`, `not_needed`, `rung`, `withheld` with the parked need, `no_path`, `capped`): a parked peer rings only for mail that clears what it declared it needs (or `urgent` mail), a peer parked `done` only for `urgent` mail from the maintainer, the maintainer's conductor for the project (`pseudolife-mcp lease conductor`) or the park's named clearer, an idle peer that has not parked only for `urgent` mail; plain mail to it waits for its next turn ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)) |
+| `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](docs/guide/configuration.md#experimental-agent-coordination)): `list` peers, `update` your own row, `claim`/`release` an advisory lease or file claim (details below the table) |
+| `memory_message(action, to?, text?, request_id?, reply_to?, after?, message_id?, clears?, urgent?, limit?, peer?, ack?)` | Experimental addressed mail: `send`, non-destructive `receive`, explicit recipient `ack` and read-only `history`; requires authenticated adapter binding, remains outside memory retrieval, and never grants user approval (addressing, receipts and the `wake` decision: details below the table) |
 | `memory_get(entry_id)` / `memory_reinforce(entry_id)` | Dereference a memory id to its full episode (+ `consolidated_into`); reinforce it after finding it useful |
 | `memory_fact_get(entity, attribute, verbose?)` | The one CURRENT canonical value at a slot (+ parked contenders); on an empty slot returns ranked `candidates` (same-entity, then similar slots); aged/contested facts carry a ready-made `correct_with` call (as do `memory_search` / `memory_world_search` hits) |
 | `memory_fact_set(entity, attribute, value, origin?, confidence?, episode?, freshness_class?, authority?, distortion_tolerance?)` | Assert a canonical fact deliberately (insert / confirm / supersede / contest); `freshness_class` (`auto` default) says how fast the slot rots — `auto` infers it from the entity's kind; `authority`/`distortion_tolerance` (`auto` = deterministic form heuristic, no model call) inherit the slot's labels unless restated |
@@ -455,8 +539,8 @@ is agent context every session, so it stays lean.
 | `memory_world_search(query, top_k?, verbose?)` | Search world facts — each carries `effective_confidence`, a `stale` flag, and its citation |
 | `memory_outcome(task, outcome, about?, detail?, polarity?, episode?, used_ids?)` | Record a procedural outcome signal (`success`/`failure`/`correction`); the dream distils signals into lessons. `used_ids` names the search hits the work actually turned on — each credits every `retrieval_events` row in the session window that served it with a `retrieval_uses` label (`used_via=outcome`), the relevance signal a learned reranker trains on; same session, within `use_window_seconds`, or nothing is credited |
 | `memory_lesson_search(query, top_k?, verbose?)` | Recall learned lessons for the task at hand — heed `polarity` `-` dead-ends; `re_verify` flags lessons whose subject facts changed since |
-| `memory_dream(action, limit?, commit_token?, cursor?, apply?, snippets?, run_id?)` | Drive the dream: `status` / `pull` / `commit` / `run` (server-side extractor) / `runs` (audit trail of recent passes) / `rollback` (revert the latest committed pass from its pre-image journal) / `deep` (full-corpus graph consolidation; dry-run unless `apply`, which snapshots the graph tables first; `snippets=false` omits candidate evidence; responses carry evidence-enriched `merge_proposals` for near-duplicate triage, with long lists capped and their full counts under `truncated`) |
-| `memory_graph_review(action?, proposal_id?, proposal_ids?, proposals?, scope?, src?, dst?, relation?, store?)` | Work the review queue: `list` / `propose` / `relate` (link a pair *and* dismiss its duplicate proposal in one call) / `dismiss_pair` / `dismiss_slot_pair` / `restore_slot` / `accept_link` / `reject_link` / `accept_merge` / `accept_junk` / `reject_entity` (merge/entity decisions are audit-stamped `decided_by=agent` over MCP, `human` via Console); `list` takes `scope=<memory source>` (the project scope of the Console's Graph and Review views) to keep only analyzer findings whose entities carry that source — queued proposals (`proposed_link` / `merge_candidate` / `junk_candidate`) always list; omit or `"all"` for everything; it is not a finding-kind filter; `proposal_ids` settles many id-actions in one call; `restore_slot` undoes a `memory_forget(scope="lesson"/"world")` retirement — `store` + the retired `entity\|attribute` key in `src` (or a bare entity to restore every retired aspect). In the slot keys `restore_slot` and `dismiss_slot_pair` take, a literal `\|` inside an entity or attribute is spelled `%7C`; the one bare `\|` joins the two halves, and a key with more than one bare `\|` is refused |
+| `memory_dream(action, limit?, commit_token?, cursor?, apply?, snippets?, run_id?)` | Drive the dream: `status` / `pull` / `commit` / `run` / `runs` / `rollback` / `deep` (details below the table) |
+| `memory_graph_review(action?, proposal_id?, proposal_ids?, proposals?, scope?, src?, dst?, relation?, store?)` | Work the review queue: `list` / `propose` / `relate` / `dismiss_pair` / `dismiss_slot_pair` / `restore_slot` / `accept_link` / `reject_link` / `accept_merge` / `accept_junk` / `reject_entity` (details below the table) |
 | `memory_session_title(title, episode?)` | Name THIS session's auto-opened episode (default titles are generic); `episode` is your session handle from the briefing — concurrent sessions share one HTTP connection, so pass it to land the rename on your own episode |
 | `memory_episode_start(title, hint?, episode?)` / `memory_episode_end(episode?)` | Open/close a nested sub-episode for a substantial task; entries stored while open carry its id; `episode` is your session handle so the nest/pop lands in your own tree when several sessions run concurrently |
 | `memory_episode_summary(id)` | Stats + tag/source distribution + recent entries within an episode |
@@ -472,20 +556,118 @@ is agent context every session, so it stays lean.
 | `document_search(query, top_k?)` | RAG search over the reference bank only |
 | `memory_toolset(action)` | Check or change this principal's visibility tier: `status` / `expand` / `collapse` |
 
+Five rows above are summaries. The rest of what those tools do:
+
+**`memory_forget`**
+
+- Scope `memory` selects by text/substring/source/episode/tag. Several
+  filters narrow the match (AND across kinds, like `memory_search`).
+- In scope `memory`, a match over `memory.delete_confirm_threshold` entries
+  (default 20) is refused with `would_delete` until the call repeats with
+  `confirm_bulk=true`.
+- Scopes `memory` and `fact` hard-delete.
+- Scopes `world` and `lesson` (by entity/attribute) retire the slot with an
+  audit row, reversible via `memory_graph_review(action="restore_slot")`.
+
+**`memory_agents`**
+
+- It lists peers active within the hour (three hours while holding a
+  lease), each status with its age and a stale flag past two hours, and
+  counts the rest as `idle_omitted`.
+- Each row is listed by its session's `name`: the title Claude Code or
+  Codex shows, else one the agent set with `name`, else its
+  `memory_session_title`, else its label and short id
+  ([board names](docs/guide/configuration.md#board-names-and-finding-a-session)).
+- `update` sets project, task, status, `expect` (seconds until the status
+  is overdue), `children` and the park record.
+  - `children` are the labels of subagents working under the caller's
+    address, which only read the board. The Claude Code plugin's subagent
+    hooks keep their own entries there, and a Codex subagent's own row
+    carries its `parent_agent_id`.
+  - The park record says why the session stopped, what clears it, who can,
+    and what to do then. A plain status clears it, and every listed row
+    carries it.
+- `claim`/`release` take or free an advisory `lease`, or an advisory claim
+  on one exact repository file: `worktree` + relative `path` through the
+  stdio shim; a hashed `repository_id` + `path` over direct HTTP; no globs,
+  directories or edit enforcement
+  ([exact repository file claims](docs/guide/configuration.md#exact-repository-file-claims)).
+- Unknown episode scope stays unknown, and activity is not a resource
+  reservation.
+
+**`memory_message`**
+
+- `send` needs `to`, `text` and a new unique `request_id`; reuse the id
+  only to retry the identical send after an uncertain result. It goes to
+  one agent (its id, or a unique prefix of 8+ hex characters), to
+  `project:<name>` or to `all` (every attached, non-idle peer, at most 50,
+  one request id for the burst, per-recipient receipts).
+- `receive` is non-destructive; with `ack=true` it also acknowledges the
+  mail it returns, in a compact result.
+- `ack` is the explicit recipient acknowledgement (one id or several
+  comma-separated, ids or prefixes).
+- `history` is a read-only view of this instance's own retained sent and
+  received mail (`limit` ≤ 50, optional exact `peer` id; no delivery,
+  acknowledgement or wake).
+- A subagent's own address (a Codex subagent) does not send
+  (`child_send_refused`): its parent does.
+- Each receipt carries the daemon's `wake` decision (`hinted`,
+  `not_needed`, `rung`, `withheld` with the parked need, `no_path`,
+  `capped`):
+  - a parked peer rings only for mail that clears what it declared it
+    needs (or `urgent` mail);
+  - a peer parked `done` rings only for `urgent` mail from the maintainer,
+    the maintainer's conductor for the project
+    (`pseudolife-mcp lease conductor`) or the park's named clearer;
+  - an idle peer that has not parked rings only for `urgent` mail; plain
+    mail to it waits for its next turn
+    ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
+
+**`memory_dream`**
+
+- `run` uses the server-side extractor.
+- `runs` is the audit trail of recent passes.
+- `rollback` reverts the latest committed pass from its pre-image journal.
+- `deep` is the full-corpus graph consolidation. It is a dry run unless
+  `apply`, which snapshots the graph tables first. `snippets=false` omits
+  candidate evidence. Responses carry evidence-enriched `merge_proposals`
+  for near-duplicate triage, with long lists capped and their full counts
+  under `truncated`.
+
+**`memory_graph_review`**
+
+- `relate` links a pair *and* dismisses its duplicate proposal in one call.
+- Merge/entity decisions are audit-stamped `decided_by=agent` over MCP,
+  `human` via Console.
+- `list` takes `scope=<memory source>` (the project scope of the Console's
+  Graph and Review views) to keep only analyzer findings whose entities
+  carry that source. Queued proposals (`proposed_link` / `merge_candidate`
+  / `junk_candidate`) always list. Omit it or pass `"all"` for everything;
+  it is not a finding-kind filter.
+- `proposal_ids` settles many id-actions in one call.
+- `restore_slot` undoes a `memory_forget(scope="lesson"/"world")`
+  retirement: `store` + the retired `entity|attribute` key in `src` (or a
+  bare entity to restore every retired aspect).
+- In the slot keys `restore_slot` and `dismiss_slot_pair` take, a literal
+  `|` inside an entity or attribute is spelled `%7C`; the one bare `|`
+  joins the two halves, and a key with more than one bare `|` is refused.
+
 Each tool returns plain JSON. See the daemon's tool catalogue,
-`rust/daemon/src/mcp/tools.jsonl`, for the descriptions — those are what
+`rust/daemon/src/mcp/tools.jsonl`, for the descriptions: those are what
 Claude reads to decide when to call which tool.
-The five recall-path tools return **compact entries** by default (result
-payloads are agent context on every retrieval; search and recent entries
-keep their write `date`), and `memory_fact_get` likewise drops bookkeeping
-keys from its record; pass `verbose=true` for full metadata. Full-table dumps and topology views live in the **Cortex Console**
+
+The five recall-path tools return **compact entries** by default, because
+result payloads are agent context on every retrieval; search and recent
+entries keep their write `date`. `memory_fact_get` likewise drops
+bookkeeping keys from its record. Pass `verbose=true` for full metadata.
+Full-table dumps and topology views live in the **Cortex Console**
 (`/api/*`) and the `pseudolife-mcp briefing` CLI.
 
-**Toolset tiers.** Three visibility tiers — `minimal` (10 tools), `core`
-(24), `full` (38) — filtered per principal at
-`tools/list`; a principal (the named bearer-token identity, or the writer
-id for single-token installs) steps its own tier up or down with
-`memory_toolset` before calling a hidden tool. Defaults, per-client mapping, and weak-model
+**Toolset tiers.** Three visibility tiers, `minimal` (10 tools), `core`
+(24) and `full` (38), are filtered per principal at `tools/list`. A
+principal (the named bearer-token identity, or the writer id for
+single-token installs) steps its own tier up or down with `memory_toolset`
+before calling a hidden tool. Defaults, per-client mapping, and weak-model
 deployments:
 [Configuration — toolset tiers](docs/guide/configuration.md#toolset-tiers).
 
@@ -493,18 +675,17 @@ deployments:
 
 One **memory daemon** owns the bank and serves MCP over streamable HTTP
 at `/mcp`; every Claude Code session (and any LAN agent) attaches to it.
-**Postgres 18 + pgvector** (in Docker) is the durable source of
-truth —
-the in-memory store is a write-through cache hydrated at startup
-(the CMS counters live in the bank too, in `cms_counters` since schema
-v57; there are no MLP weights).
+**Postgres 18 + pgvector** (in Docker) is the durable source of truth. The
+in-memory store is a write-through cache hydrated at startup (the CMS
+counters live in the bank too, in `cms_counters` since schema v57; there
+are no MLP weights).
 
-The daemon runs in Docker. Claude Code attaches through a thin
-stdio **shim** (the installer default — per-session identity,
-needed for concurrent sessions) **or** directly over **HTTP** (simpler for
-a single session):
+The daemon runs in Docker. Claude Code attaches through a thin stdio
+**shim** (the installer default — per-session identity, needed for
+concurrent sessions) **or** directly over **HTTP** (simpler for a single
+session):
 
-```
+```text
 Claude session A ─┐  stdio shim (installer default) or HTTP
 Claude session B ─┼───────────────────► pseudolife-mcp daemon ─► Postgres (Docker)
 LAN agent ────────┘  or stdio shim         (single writer)        pgvector
@@ -513,15 +694,19 @@ LAN agent ────────┘  or stdio shim         (single writer)    
 
 This kills two v0.1 hazards by construction: a single writer means
 concurrent sessions can't clobber each other, and entries are transactional
-so a crash can't wipe the bank. The single writer is enforced: the daemon
-holds a Postgres advisory-lock *writer lease* on its bank. A second daemon,
-or a script or eval that opens the live bank through the service, refuses
-to start and names the process that holds it. Stop the daemon before
-any offline maintenance that opens the bank. If the bank fails to
-load at startup, the daemon serves nothing rather than a partly loaded
-bank, and `/health` reports `degraded` with the reason until a retry
-succeeds. On top of the associative store sit the
-canonical layers — cortex, world facts, lessons, temporal/HLC stamps
+so a crash can't wipe the bank.
+
+- **The single writer is enforced.** The daemon holds a Postgres
+  advisory-lock *writer lease* on its bank. A second daemon, or a script or
+  eval that opens the live bank through the service, refuses to start and
+  names the process that holds it. Stop the daemon before any offline
+  maintenance that opens the bank.
+- **A failed load serves nothing.** If the bank fails to load at startup,
+  the daemon serves nothing rather than a partly loaded bank, and `/health`
+  reports `degraded` with the reason until a retry succeeds.
+
+On top of the associative store sit the canonical layers — cortex, world
+facts, lessons, temporal/HLC stamps
 ([the memory model](docs/guide/memory-model.md)) — joined to a typed
 knowledge graph walkable via `memory_graph` and multi-hop `memory_recall`
 ([retrieval & the graph](docs/guide/retrieval.md)).
@@ -537,26 +722,36 @@ flattening YAML loses that context. For a stack manager, use the
 [supported external-stack path](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager).
 
 The whole stack — Postgres **and** the memory daemon — runs in Docker.
-The daemon needs no host Python or torch installation. The installer installs
-the [native client](docs/guide/install-and-move.md#native-client), which needs
-no host Python either. It is the only client the installer installs: where
-the native client cannot serve the machine the installer refuses, naming the
-fix, and `PSEUDOLIFE_SHIM_ENGINE=python` is refused because the Python client
-is retired. The client is independent of the daemon engine.
-A new install runs the Rust daemon, a small image (about 0.3 GB,
-measured 2026-11-10) that
-downloads its pinned models once (about 2.4 GB) into their own volume.
-The Python daemon is retired: the installer never installs it, refuses
-`--engine python` (Windows: `-Engine python`), and refuses a host still
-on it, naming `pseudolife-mcp update`, which moves it to Rust
-([Daemon engine](docs/guide/install-and-move.md)). The daemon runs
-identically on Windows / macOS / Linux. Requires only Docker (with the compose v2 and
-buildx plugins, which Docker Desktop bundles), with more than 4 GiB of memory
-(as Docker reports it, rounded) for the default sidecar extractor
-([memory](docs/guide/install-and-move.md#daemon-engine)); besides the Rust daemon and
-its models: ~0.6 GB Postgres + ~11.8 GB extractor sidecar, built once
-(measured 2026-08-20 with the v3 multi-task bake; skip the sidecar entirely
-with the installer's `claude-only` mode).
+The daemon runs identically on Windows / macOS / Linux and needs no host
+Python or torch installation.
+
+- **The client.** The installer installs the
+  [native client](docs/guide/install-and-move.md#native-client), which needs
+  no host Python either. It is the only client the installer installs:
+  where the native client cannot serve the machine the installer refuses,
+  naming the fix, and `PSEUDOLIFE_SHIM_ENGINE=python` is refused because
+  the Python client is retired. The client is independent of the daemon
+  engine.
+- **The daemon.** A new install runs the Rust daemon, a small image that
+  downloads its pinned models once into their own volume.
+  The Python daemon is retired: the installer never installs it, refuses
+  `--engine python` (Windows: `-Engine python`), and refuses a host still
+  on it, naming `pseudolife-mcp update`, which moves it to Rust
+  ([Daemon engine](docs/guide/install-and-move.md)).
+- **Requirements.** Only Docker (with the compose v2 and buildx plugins,
+  which Docker Desktop bundles), with more than 4 GiB of memory (as Docker
+  reports it, rounded) for the default sidecar extractor
+  ([memory](docs/guide/install-and-move.md#daemon-engine)).
+
+What it takes on disk:
+
+| Component | Size |
+|---|---|
+| Rust daemon image | about 0.3 GB (measured 2026-11-10) |
+| The daemon's pinned models, downloaded once into their own volume | about 2.4 GB |
+| Postgres + extractor sidecar, built once | ~0.6 GB + ~11.8 GB (measured 2026-08-20 with the v3 multi-task bake) |
+
+Skip the sidecar entirely with the installer's `claude-only` mode.
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -593,10 +788,9 @@ no daemon on its own. Update with `pseudolife-mcp update`
 The daemon serves MCP at `http://127.0.0.1:8765/mcp` and restarts with
 Docker — no logon task needed. The models are fetched once, into the Rust
 daemon's model volume before its first start; every container start after
-that is offline and fast. Wire
-Claude Code in via the stdio shim (installer default) or directly over
-HTTP (both below). Where the data actually lives, and
-how to back it up:
+that is offline and fast. Wire Claude Code in via the stdio shim (installer
+default) or directly over HTTP (both below). Where the data actually lives,
+and how to back it up:
 [Configuration — data layout](docs/guide/configuration.md#data-layout).
 
 **Other machines, one bank:** sessions on a laptop, a server or a container
@@ -611,28 +805,17 @@ host; start with `--dry-run` instead of manually copying volumes.
 
 ## Updating
 
-**Upgrading from before the agent board (no bearer token yet):** this
-migration step applies to installer-managed Docker installations. Rerun
-`ops/install.ps1` (Windows) or `ops/install.sh` (Linux / macOS) with the
-same client selection (sessions can stay open: the shim installs as a new
-runtime beside the running one).
-The installer creates a bearer token for the default shim install and
-migrates the environment of the installer-managed `pseudolife-memory`
-stdio registration for Claude Code in place. Custom registrations are
-preserved; follow the installer's printed credential warnings for Gemini
-or custom registrations. `-All` / `--all` does not
-create the token or migrate the registration environment. Then refresh clients
-with the **Everything at once** recipe below and restart them.
+`pseudolife-mcp update` moves an install to a release. A checkout deploys
+with `ops/update.*`, and an older install may have a one-time step first:
 
-**A plugin marketplace added as `Pseudogiant-xr/Pseudolife-MCP`** (installers up
-to 0.16.1) is refreshed over SSH, which fails on a machine with no GitHub SSH
-key. `pseudolife-mcp update` and the installers move it to the HTTPS URL
-themselves, with backups. If that step reports a failure, the manual fallback
-is: in `settings.json` (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), set the
-`pseudolife-mcp` entry's `source` under `extraKnownMarketplaces` to
-`{"source": "git", "url": "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git"}`,
-then run `claude plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git`
-(never `marketplace remove` it: that uninstalls the plugin).
+- [Update from a release](#update-from-a-release)
+- [Release notices and scheduled updates](#release-notices-and-scheduled-updates)
+- [Update from a checkout](#update-from-a-checkout)
+- [Runtimes and the launcher](#runtimes-and-the-launcher)
+- [Version mismatch notices](#version-mismatch-notices)
+- [One-time steps for older installs](#one-time-steps-for-older-installs)
+
+### Update from a release
 
 **One command, no checkout:** the installed shim updates the whole install
 from a release:
@@ -643,93 +826,88 @@ pseudolife-mcp update --tag 0.27.0
 pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when current
 ```
 
-**The first update from 0.15.0 or earlier** has no such command (that shim
-answers "unknown mode", and that daemon never announces a release): from a
-checkout, `git pull`, then rerun the installer as you installed it, which
-installs the native client (`ops/update.sh` / `ops/update.ps1` refuse until
-it is there); a pipx or pip install of the Python client moves to the
-native client the same way, by rerunning the installer. A lite install does
-not take this path: the lite tier is retired, so move its bank with
-[Move a lite bank to
-Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker) instead. After that, `pseudolife-mcp update` exists.
-On a client-only machine (the daemon on another host), `update` and
-`--clients-only` move this machine's clients to the daemon's release.
-If that endpoint is silent or reports no version, retry with
+On a Docker-tier install it:
+
+1. pulls the pinned GHCR daemon image;
+2. backs the bank up (the checkout's backup script when the compose project
+   still has one, else its own `pg_dump` + state-volume tar into
+   `~/.pseudolife-mcp/backups`);
+3. tags the running image for rollback;
+4. recreates **only** the daemon container from the compose files it was
+   created with (or the release's Compose bundle when the checkout is
+   gone);
+5. waits for `/health` at the new version;
+6. installs the release as a new shim runtime beside the running one;
+7. refreshes the plugin cache and prints the Codex hook step.
+
+The backup stays visible and deliberate: nothing here automates it away.
+
+**One half only.** `--clients-only` / `--daemon-only` take one half. The
+shim itself runs from wherever it was registered, so use its full path when
+`pseudolife-mcp` is not on `PATH`.
+
+**A client-only machine** (the daemon on another host): `update` and
+`--clients-only` move this machine's clients to the daemon's release. If
+that endpoint is silent or reports no version, retry with
 `pseudolife-mcp update --daemon-url https://memory.example.com` for the
 running daemon.
 
-On a Docker-tier install it pulls the pinned GHCR daemon image, backs the
-bank up (the checkout's backup script when the compose project still has
-one, else its own `pg_dump` + state-volume tar into `~/.pseudolife-mcp/
-backups`), tags the running image for rollback, recreates **only** the
-daemon container from the compose files it was created with (or the
-release's Compose bundle when the checkout is gone), waits for `/health`
-at the new version, then installs the release as a new shim runtime beside
-the running one, refreshes the plugin cache and prints the Codex hook
-step. The backup stays visible and deliberate: nothing here automates it
-away. `--clients-only` / `--daemon-only` take one half; the shim itself
-runs from wherever it was registered, so use its full path when
-`pseudolife-mcp` is not on `PATH`.
-
-A Docker host still on the retired Python daemon moves to the Rust daemon
-on its next attended update, after the update has checked the
-configuration, downloaded the models and backed the bank up; if anything
-refuses before the backup the update stops, says why, and leaves the
-Python daemon running as it was. The scheduled `--unattended` update holds
-on such a host until one attended `pseudolife-mcp update` makes the move.
-An updater older than 0.26.0 does not move a host that chose the Python
-daemon: it stops at the pull of a Python image 0.26.0 does not publish,
-with nothing changed. Run
-`pseudolife-mcp update --clients-only && pseudolife-mcp update` there; the
-first command installs a 0.26.0 or later updater. A machine that keeps the Python
-client (and so its frozen updater) runs `pseudolife-mcp update --engine rust`
-instead
-([Daemon engine](docs/guide/install-and-move.md)).
-
-Docker update, backup and restore require at least **8 GiB free** on the
-filesystems their preflight checks; a low-space refusal leaves the bank
-unchanged. Update also refuses a Compose configuration that would change
-the running daemon's bearer settings: restore the original env file, or
-use the explicit [auth handover recipe](docs/guide/configuration.md#changing-daemon-bearer-settings)
+**What it refuses.** Docker update, backup and restore require at least
+**8 GiB free** on the filesystems their preflight checks; a low-space
+refusal leaves the bank unchanged. Update also refuses a Compose
+configuration that would change the running daemon's bearer settings:
+restore the original env file, or use the explicit
+[auth handover recipe](docs/guide/configuration.md#changing-daemon-bearer-settings)
 when the change is intentional.
 
-With `updates.check_releases` enabled (the default), the Rust daemon checks
-GitHub for a stable release with the complete native asset set and
-`RELEASE-READY.json`. An eligible update appears in the session briefing as
-`release X is available — run pseudolife-mcp update`. The native updater
-uses the same readiness requirement when it discovers the latest release.
+### Release notices and scheduled updates
+
+**Release notices.** With `updates.check_releases` enabled (the default),
+the Rust daemon checks GitHub for a stable release with the complete native
+asset set and `RELEASE-READY.json`. An eligible update appears in the
+session briefing as `release X is available — run pseudolife-mcp update`.
+The native updater uses the same readiness requirement when it discovers
+the latest release.
+
 Releases are published on GitHub only: PyPI and the MCP Registry stay at
 0.27.0, the last Python release, so the retired Python daemon and updater,
-which discover releases through PyPI, announce no later release.
-See [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update)
-for client-only and explicit-tag selection. With `updates.unattended_clients: true` in
-`config.yaml` (off by default) a Docker-tier shim on the daemon's host
+which discover releases through PyPI, announce no later release. See
+[Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update) for
+client-only and explicit-tag selection.
+
+**Clients that follow the daemon.** With `updates.unattended_clients: true`
+in `config.yaml` (off by default) a Docker-tier shim on the daemon's host
 installs the daemon's release as its own new runtime and refreshes the
 plugin cache by itself whenever the daemon is newer than it; the daemon
 recreate stays a deliberate command.
-On a headless host, `pseudolife-mcp update --schedule 03:30` installs a
-daily task or timer that applies a new release only while
-`updates.unattended_daemon: true` is set and no session is active on the
-agent board, with the same backup and rollback tag, and posts a board
-notice either way; on a client-only machine the same command installs a
-daily job that moves its shim and plugin cache to the daemon's release, and
-the client-only installer offers to set that job up. Codex keeps its hook approvals across updates (it
-approves the hook definitions, not the scripts), and an update from a
-checkout refreshes manual Codex hook copies itself. Where Codex runs the
+
+**A daily scheduled update.** On a headless host,
+`pseudolife-mcp update --schedule 03:30` installs a daily task or timer
+that applies a new release only while `updates.unattended_daemon: true` is
+set and no session is active on the agent board, with the same backup and
+rollback tag, and posts a board notice either way. On a client-only machine
+the same command installs a daily job that moves its shim and plugin cache
+to the daemon's release, and the client-only installer offers to set that
+job up.
+
+### Codex hook approvals across updates
+
+Codex keeps its hook approvals across updates (it approves the hook
+definitions, not the scripts), and an update from a checkout refreshes
+manual Codex hook copies itself. Where Codex runs the
 plugin's hooks, the client step refreshes Codex's installed plugin copy
 through `codex plugin marketplace upgrade` while the approved hook
-definitions are unchanged ([Codex specifics](docs/guide/providers.md#codex-specifics));
-only a changed `hooks.json` makes every update path print the approval steps.
-See [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
+definitions are unchanged
+([Codex specifics](docs/guide/providers.md#codex-specifics)); only a changed
+`hooks.json` makes every update path print the approval steps. See
+[Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
-**A lite bank:** do not upgrade a lite install in place. The lite tier is
-retired, so move its bank to the Docker tier with [Move a lite bank to
-Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker).
+### Update from a checkout
 
-**Docker tier from a checkout:** after a `git pull` on a branch (or a
-local code change; a release-tag checkout updates with `pseudolife-mcp
-update` above), redeploy the **daemon only** — safely, without touching Postgres
-or the extractor:
+**Docker tier from a checkout:** after a `git pull` on a branch (or a local
+code change; a release-tag checkout updates with `pseudolife-mcp update`
+above), redeploy the **daemon only** — safely, without touching Postgres or
+the extractor:
 
 ```powershell
 .\ops\update.ps1        # Windows
@@ -741,30 +919,36 @@ or the extractor:
 Both are thin wrappers over the installed native client's
 `pseudolife-mcp update --checkout <this checkout>`, so there is one
 implementation; without a native client that runs checkout deploys they
-refuse, naming the installer, and change nothing. It backs up the bank (`pg_dump` + a state-volume tar), tags a rollback
-image (when a previous one exists — it says so loudly when there isn't),
-rebuilds + recreates **only** the daemon, and waits for `/health`.
-It never runs `down -v`. Build cache is pruned automatically after
-every healthy deploy; see
-[Docker disk retention](docs/runbooks/docker-disk-retention.md) for the
-weekly Scheduled Task and the manual `.vhdx` compact. Never run
-`docker system prune --volumes`, which deletes volumes.
+refuse, naming the installer, and change nothing. The deploy:
 
-The image records the commit it was built from, and `/health` reports it
-as `build` (`git_sha`, `dirty`, `built_at`, and `source`: `checkout` or
-`release`). So the script refuses a tree
-with uncommitted or untracked files, and lists them. It also refuses a
-tree git cannot describe (no git, not a clone, or git's `safe.directory`
-refusal, which it quotes). Commit or clean up first, or pass
-`-AllowDirty` / `--allow-dirty` to deploy the tree as it is: stamped
-`dirty: true`, or `unknown` when git cannot describe it. Each deploy
-builds a new image, so the daemon container is recreated even when the
-commit has not changed.
+1. backs up the bank (`pg_dump` + a state-volume tar);
+2. tags a rollback image (when a previous one exists — it says so loudly
+   when there isn't);
+3. rebuilds + recreates **only** the daemon;
+4. waits for `/health`.
+
+It never runs `down -v`. Build cache is pruned automatically after every
+healthy deploy; see
+[Docker disk retention](docs/runbooks/docker-disk-retention.md) for the
+weekly Scheduled Task and the manual `.vhdx` compact.
+
+> [!CAUTION]
+> Never run `docker system prune --volumes`, which deletes volumes.
+
+**A committed tree.** The image records the commit it was built from, and
+`/health` reports it as `build` (`git_sha`, `dirty`, `built_at`, and
+`source`: `checkout` or `release`). So the script refuses a tree with
+uncommitted or untracked files, and lists them. It also refuses a tree git
+cannot describe (no git, not a clone, or git's `safe.directory` refusal,
+which it quotes). Commit or clean up first, or pass `-AllowDirty` /
+`--allow-dirty` to deploy the tree as it is: stamped `dirty: true`, or
+`unknown` when git cannot describe it. Each deploy builds a new image, so
+the daemon container is recreated even when the commit has not changed.
 
 **Everything at once:** the daemon is one of three installs. The **shim**
 your clients launch and the **Claude Code plugin** are separate and do not
-move with it. `-All` / `--all` moves them in the same run, after the
-daemon is healthy:
+move with it. `-All` / `--all` moves them in the same run, after the daemon
+is healthy:
 
 ```powershell
 .\ops\update.ps1 -All   # Windows
@@ -773,67 +957,166 @@ daemon is healthy:
 ./ops/update.sh --all   # Linux / macOS
 ```
 
-No session has to be closed for the shim step. Each shim version installs
-into its own **runtime** (`%LOCALAPPDATA%\pseudolife-mcp\runtimes\NNNNNN`
-on Windows, `~/.local/share/pseudolife-mcp/runtimes/NNNNNN` elsewhere) and
-every client registers one **launcher** path
-(`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` /
-`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`) that starts the newest
-complete runtime. The installer also makes `pseudolife-mcp` typed in a
-terminal reach the launcher. On Linux and macOS
-`~/.local/bin/pseudolife-mcp` becomes a link to it; the old Python
-client's entry there is moved aside as `pseudolife-mcp.python-<stamp>`
-(never deleted), and anything else there is left alone and named (the
-update step links only a free name). When `~/.local/bin` is not on `PATH`,
-the installer says to add it in your shell profile. On Windows the
-installer puts the launcher directory first on your user `PATH`, ahead of
-pipx's and pip's copies; open a new terminal for the name to reach the
-launcher, because a terminal that was already open keeps its old `PATH`.
-`pseudolife-mcp doctor` reports what the name resolves to
-(`path_resolution`) and warns when that is not the launcher; the
-launcher's full path always works.
-The step installs the checkout as a new runtime beside the old one, moves
-any registration that still names a runtime, pipx or virtualenv path to
-the launcher in place (Claude Code, Codex, Claude Desktop and Gemini CLI;
-each file is backed up first as `<file>.bak-<stamp>`), and removes older
-runtimes once no process runs from them and no registration names them.
+No session has to be closed for the shim step
+([runtimes and the launcher](#runtimes-and-the-launcher)). The step:
+
+1. installs the checkout as a new runtime beside the old one;
+2. moves any registration that still names a runtime, pipx or virtualenv
+   path to the launcher in place (Claude Code, Codex, Claude Desktop and
+   Gemini CLI; each file is backed up first as `<file>.bak-<stamp>`);
+3. removes older runtimes once no process runs from them and no
+   registration names them;
+4. refreshes the plugin cache when its bytes differ from the marketplace
+   clone (`claude plugin update` installs the new copy beside the one
+   running sessions use; nothing is uninstalled);
+5. reports whether Codex's hook copy matches the checkout (changed handlers
+   need your approval in Codex's `/hooks`);
+6. ends with a ladder of what moved and which clients need a restart; a
+   client-side step that fails is reported, never a failed deploy.
+
 Sessions already running keep the runtime they started with; the next
-session start uses the new one. It then
-refreshes the plugin cache when its bytes differ from the marketplace
-clone (`claude plugin update` installs the new copy beside the one
-running sessions use; nothing is uninstalled), and reports whether
-Codex's hook copy matches the checkout (changed handlers need your
-approval in Codex's `/hooks`). It ends with a ladder of what moved
-and which clients need a restart; a client-side step that fails is
-reported, never a failed deploy. `pseudolife-mcp update --clients-only`
-moves the clients alone to the newest release (an unreleased plugin or
-shim change takes `-All` / `--all`). The native client has no command to list or
-prune runtimes by hand: the update's shim step removes unused ones. Custom
-registrations are preserved and named. A daemon-side credential change with an old shim leaves the
-two out of step: the Claude Desktop registrar refuses a shim that cannot
-read the selected token file (exit 4), and names the upgrade.
+session start uses the new one. Custom registrations are preserved and
+named.
 
-- **Upgrading past 2026-09-28: board mail starts waking idle sessions.**
-  Once the plugin cache and the shim move (`-All`, then a client restart),
-  a Claude Code session and a Codex task with a `codex` CLI are woken when
-  mail arrives that clears the need they parked on; before this both wake
-  paths were opt-in. Nothing rings for chatter, and rings are capped. To
-  keep the old behaviour, set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env`
-  block of `~/.claude/settings.json` and `PSEUDOLIFE_CODEX_DOORBELL = "0"`
-  in the Codex server's `env` table (`PSEUDOLIFE_AGENT_COORDINATION=0` in
-  either place turns off the board for that client). `pseudolife-mcp
-  doctor` shows each client's wake path under `wake`.
+`pseudolife-mcp update --clients-only` moves the clients alone to the
+newest release (an unreleased plugin or shim change takes `-All` /
+`--all`).
 
-The three tell on each other: `/health` reports the daemon's `version`
-and a digest of the hook scripts it shipped with; the session briefing
-opens with a one-line notice when the plugin's version differs from the
-daemon's (naming `/plugin marketplace update pseudolife-mcp` then
-`/plugin update pseudolife-memory@pseudolife-mcp`, or the daemon redeploy,
-whichever side is behind), or when the version matches but the hooks do
-not (naming the `--all` command above); the shim says so on stderr and
-ahead of its instructions; and `pseudolife-mcp doctor` reports
-`version_mismatch`.
+A daemon-side credential change with an old shim leaves the two out of
+step: the Claude Desktop registrar refuses a shim that cannot read the
+selected token file (exit 4), and names the upgrade.
 
+### Runtimes and the launcher
+
+Each shim version installs into its own **runtime**, and every client
+registers one **launcher** path that starts the newest complete runtime:
+
+| | Windows | Elsewhere |
+|---|---|---|
+| Runtime | `%LOCALAPPDATA%\pseudolife-mcp\runtimes\NNNNNN` | `~/.local/share/pseudolife-mcp/runtimes/NNNNNN` |
+| Launcher | `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` | `~/.local/share/pseudolife-mcp/bin/pseudolife-mcp` |
+
+The installer also makes `pseudolife-mcp` typed in a terminal reach the
+launcher:
+
+- **Linux and macOS:** `~/.local/bin/pseudolife-mcp` becomes a link to it.
+  The old Python client's entry there is moved aside as
+  `pseudolife-mcp.python-<stamp>` (never deleted), and anything else there
+  is left alone and named (the update step links only a free name). When
+  `~/.local/bin` is not on `PATH`, the installer says to add it in your
+  shell profile.
+- **Windows:** the installer puts the launcher directory first on your user
+  `PATH`, ahead of pipx's and pip's copies. Open a new terminal for the
+  name to reach the launcher, because a terminal that was already open
+  keeps its old `PATH`.
+
+`pseudolife-mcp doctor` reports what the name resolves to
+(`path_resolution`) and warns when that is not the launcher; the launcher's
+full path always works.
+
+The native client has no command to list or prune runtimes by hand: the
+update's shim step removes unused ones.
+
+### Version mismatch notices
+
+The three installs tell on each other:
+
+- `/health` reports the daemon's `version` and a digest of the hook scripts
+  it shipped with.
+- The session briefing opens with a one-line notice when the plugin's
+  version differs from the daemon's (naming
+  `/plugin marketplace update pseudolife-mcp` then
+  `/plugin update pseudolife-memory@pseudolife-mcp`, or the daemon
+  redeploy, whichever side is behind), or when the version matches but the
+  hooks do not (naming the `--all` command above).
+- The shim reports the mismatch on stderr and ahead of its instructions.
+- `pseudolife-mcp doctor` reports `version_mismatch`.
+
+### One-time steps for older installs
+
+Each step applies only to an install that predates the change it names.
+
+**Upgrading from before the agent board (no bearer token yet):** this
+migration step applies to installer-managed Docker installations.
+
+1. Rerun `ops/install.ps1` (Windows) or `ops/install.sh` (Linux / macOS)
+   with the same client selection. Sessions can stay open: the shim
+   installs as a new runtime beside the running one.
+2. Refresh clients with the **Everything at once** recipe under
+   [Update from a checkout](#update-from-a-checkout), and restart them.
+
+The installer creates a bearer token for the default shim install and
+migrates the environment of the installer-managed `pseudolife-memory` stdio
+registration for Claude Code in place. Custom registrations are preserved;
+follow the installer's printed credential warnings for Gemini or custom
+registrations. `-All` / `--all` does not create the token or migrate the
+registration environment.
+
+**A plugin marketplace added as `Pseudogiant-xr/Pseudolife-MCP`**
+(installers up to 0.16.1) is refreshed over SSH, which fails on a machine
+with no GitHub SSH key. `pseudolife-mcp update` and the installers move it
+to the HTTPS URL themselves, with backups. If that step reports a failure,
+the manual fallback is:
+
+1. In `settings.json` (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), set the
+   `pseudolife-mcp` entry's `source` under `extraKnownMarketplaces` to
+   `{"source": "git", "url": "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git"}`.
+2. Then run
+   `claude plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git`
+   (never `marketplace remove` it: that uninstalls the plugin).
+
+**The first update from 0.15.0 or earlier** has no `pseudolife-mcp update`
+command (that shim answers "unknown mode", and that daemon never announces
+a release):
+
+1. From a checkout, `git pull`.
+2. Rerun the installer as you installed it, which installs the native
+   client (`ops/update.sh` / `ops/update.ps1` refuse until it is there).
+
+A pipx or pip install of the Python client moves to the native client the
+same way, by rerunning the installer. A lite install does not take this
+path: the lite tier is retired, so move its bank with
+[Move a lite bank to Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker)
+instead. Once the native client is installed, `pseudolife-mcp update`
+exists.
+
+**A Docker host still on the retired Python daemon** moves to the Rust
+daemon on its next attended update, after the update has checked the
+configuration, downloaded the models and backed the bank up. If anything
+refuses before the backup, the update stops, says why, and leaves the
+Python daemon running as it was.
+
+- The scheduled `--unattended` update holds on such a host until one
+  attended `pseudolife-mcp update` makes the move.
+- An updater older than 0.26.0 does not move a host that chose the Python
+  daemon: it stops at the pull of a Python image 0.26.0 does not publish,
+  with nothing changed. Run
+  `pseudolife-mcp update --clients-only && pseudolife-mcp update` there;
+  the first command installs a 0.26.0 or later updater.
+- A machine that keeps the Python client (and so its frozen updater) runs
+  `pseudolife-mcp update --engine rust` instead
+  ([Daemon engine](docs/guide/install-and-move.md)).
+
+**A lite bank:** do not upgrade a lite install in place. The lite tier is
+retired, so move its bank to the Docker tier with
+[Move a lite bank to Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker).
+
+**Upgrading past 2026-09-28: board mail starts waking idle sessions.** Once
+the plugin cache and the shim move (`-All`, then a client restart), a
+Claude Code session and a Codex task with a `codex` CLI are woken when mail
+arrives that clears the need they parked on; before this both wake paths
+were opt-in. Nothing rings for chatter, and rings are capped. To keep the
+old behaviour:
+
+- set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env` block of
+  `~/.claude/settings.json`;
+- set `PSEUDOLIFE_CODEX_DOORBELL = "0"` in the Codex server's `env` table.
+
+`PSEUDOLIFE_AGENT_COORDINATION=0` in either place turns off the board for
+that client. `pseudolife-mcp doctor` shows each client's wake path under
+`wake`.
+
+> [!IMPORTANT]
 > **Two upgrades are not automatic**, because neither can be done safely
 > in place. Both have a step-by-step runbook — backup, dry run, apply,
 > verify, roll back — and a fresh install needs neither:
@@ -856,23 +1139,29 @@ out; an installed plugin is left alone). It wires the session hooks
 `/dream` + `/memory-status` commands. By hand, the same two commands inside
 Claude Code do it:
 
-```
+```text
 /plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
 /plugin install pseudolife-memory@pseudolife-mcp
 ```
 
-The plugin replaces the settings.json hook, and the daemon serves a compact
-memory core and a live briefing as session context. By default
-(`memory_policy.variant: compact`) the full CLAUDE.md block below is not
-served; append it if you want the complete guidance.
-It deliberately does **not** bundle the MCP server: Claude Code loads a
-plugin server alongside any user-registered one with no deduplication, which
-doubled every session's tool namespace next to the installer's registration
-— so the transport is registered exactly once, by `ops/install.*` (stdio
-shim by default — per-session episode identity) or the one-liner below.
-Hooks an earlier install wrote to `~/.claude/settings.json` would duplicate
-the plugin's; the installer offers to remove them once the plugin runs
-(`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` unattended).
+What the plugin changes:
+
+- **It replaces the settings.json hook**, and the daemon serves a compact
+  memory core and a live briefing as session context. By default
+  (`memory_policy.variant: compact`) the full CLAUDE.md block below is not
+  served; append it if you want the complete guidance.
+- **It deliberately does not bundle the MCP server.** Claude Code loads a
+  plugin server alongside any user-registered one with no deduplication,
+  which doubled every session's tool namespace next to the installer's
+  registration. So the transport is registered exactly once, by
+  `ops/install.*` (stdio shim by default — per-session episode identity) or
+  the one-liner below.
+- **Legacy hooks.** Hooks an earlier install wrote to
+  `~/.claude/settings.json` would duplicate the plugin's; the installer
+  offers to remove them once the plugin runs
+  (`--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove`
+  unattended).
+
 Details, non-default ports/tokens, and migration:
 [plugin/README.md](plugin/README.md).
 
@@ -956,30 +1245,40 @@ any `env` keys you added and backing the config up first. It leaves any other
 `pseudolife-memory` entry alone and warns about it. Chat and Cowork then list
 the tools as `mcp__pseudolife-desktop__*`.
 
-Two things differ from the CLI clients. Desktop launches MCP servers with a
-**sanitized environment** — PATH plus a few system variables, none of your
-shell's exports — so `command` must be the shim's absolute path (`which
-pseudolife-mcp` / `Get-Command pseudolife-mcp`), and a token-protected
-daemon needs `"PSEUDOLIFE_MCP_TOKEN_FILE": "/absolute/path/to/a/private/file"`
-in that `env` block: a bearer exported in your OS environment never reaches
-the shim. The symptom of forgetting it is every session failing with
+Two things differ from the CLI clients, because Desktop launches MCP
+servers with a **sanitized environment**: PATH plus a few system variables,
+none of your shell's exports.
+
+- `command` must be the shim's absolute path (`which pseudolife-mcp` /
+  `Get-Command pseudolife-mcp`).
+- A token-protected daemon needs
+  `"PSEUDOLIFE_MCP_TOKEN_FILE": "/absolute/path/to/a/private/file"` in that
+  `env` block: a bearer exported in your OS environment never reaches the
+  shim.
+
+The symptom of a missing token file entry is every session failing with
 *"Couldn't start for Cowork and Code sessions. Error: unhandled errors in a
 TaskGroup (1 sub-exception)"* — a 401 under the SDK's wrapper, which the
-shim now names plainly on stderr at startup. When the daemon is
-token-gated the installer writes that file (owner-only) from
-`PSEUDOLIFE_MCP_TOKEN` in its environment or `ops/.env`, or migrates a
-literal token already in the entry into it; with no token to write it
-says so and exits 3. The shim must also be able to *read* that file:
-releases through 0.15.0 only read the literal `PSEUDOLIFE_MCP_TOKEN`, so
-the registrar probes `<command> --help` for the file form first and
-refuses an older shim (exit 4, nothing written) rather than register an
-entry that would fail with the same TaskGroup error — upgrade the shim
-(re-run the installer: it installs a new runtime beside the running one,
-so no session has to close) and re-run. After any edit, fully quit Desktop from the tray or
-menu-bar icon and relaunch — closing the window does not reload the
-config.
+shim now names plainly on stderr at startup.
 
-Codex — the installer's default (shim mode) wires the same stdio shim, so a
+What the installer does about that token file:
+
+- When the daemon is token-gated the installer writes that file
+  (owner-only) from `PSEUDOLIFE_MCP_TOKEN` in its environment or
+  `ops/.env`, or migrates a literal token already in the entry into it.
+  With no token to write it says so and exits 3.
+- The shim must also be able to *read* that file. Releases through 0.15.0
+  only read the literal `PSEUDOLIFE_MCP_TOKEN`, so the registrar probes
+  `<command> --help` for the file form first and refuses an older shim
+  (exit 4, nothing written) rather than register an entry that would fail
+  with the same TaskGroup error. Upgrade the shim (re-run the installer: it
+  installs a new runtime beside the running one, so no session has to
+  close) and re-run.
+
+After any edit, fully quit Desktop from the tray or menu-bar icon and
+relaunch — closing the window does not reload the config.
+
+**Codex** — the installer's default (shim mode) wires the same stdio shim, so a
 Codex session gets its own tier-1 identity instead of inheriting a
 concurrent Claude session's episode. By hand, with the native client the
 installer set up:
@@ -1009,7 +1308,7 @@ For that Codex HTTP configuration, export `PSEUDOLIFE_MCP_TOKEN` in the
 environment that launches Codex. The token stays out of `config.toml`, and
 Codex reads it when connecting. This is unnecessary for the default stdio shim.
 
-Gemini CLI — same shape (`-s user` matters: Gemini defaults to project
+**Gemini CLI** — same shape (`-s user` matters: Gemini defaults to project
 scope; the `-e` env gives Gemini sessions their own write attribution, and
 the same Docker-tier `PSEUDOLIFE_MCP_NO_SPAWN=1` note as above applies). By
 hand, with the native client the installer set up:
@@ -1068,30 +1367,37 @@ daemon:
 
 ## Recommended agent setup (CLAUDE.md / AGENTS.md)
 
-The server's value depends on the agent using it. The MCP server advertises
-the core loop through protocol-level `instructions`; the shim adds the
-messageboard check-in when its coordination adapter is up.
-The plugin's memory SessionStart hook (also used by verified Codex hooks)
-delivers a short operating guide and a bounded briefing; without the plugin,
-the installer's Claude Code `settings.json` hook
-(`pseudolife-mcp briefing --hook-json`) delivers the same two.
-A separate coordination hook asks the agent to set its project,
-task and status, discover peers, and read pending messages, but only where
-the board is on for that credential (it is on by default behind bearer
-authentication, so an open install or a disabled board adds no check-in).
-Detailed memory
-guidance remains in the bundled standing block. Hooks add per-prompt reminders
-and session bookkeeping; neither delivery method
-guarantees that the model performs every requested memory operation.
+The server's value depends on the agent using it. Guidance reaches the
+agent in layers:
+
+- **Protocol instructions.** The MCP server advertises the core loop
+  through protocol-level `instructions`; the shim adds the messageboard
+  check-in when its coordination adapter is up.
+- **The memory SessionStart hook.** The plugin's memory SessionStart hook
+  (also used by verified Codex hooks) delivers a short operating guide and
+  a bounded briefing; without the plugin, the installer's Claude Code
+  `settings.json` hook (`pseudolife-mcp briefing --hook-json`) delivers the
+  same two.
+- **A separate coordination hook** asks the agent to set its project, task
+  and status, discover peers, and read pending messages, but only where the
+  board is on for that credential (it is on by default behind bearer
+  authentication, so an open install or a disabled board adds no check-in).
+- **The standing block.** Detailed memory guidance remains in the bundled
+  standing block.
+
+Hooks add per-prompt reminders and session bookkeeping. Neither the hooks
+nor the standing block guarantee that the model performs every requested
+memory operation.
 
 By default (`memory_policy.variant: compact`) hooks serve at most that
 short guide, and the detailed block reaches an agent only as a standing copy
 (the `full_separate_hook` variant serves it in a separate hook; see
 [Startup memory policy](docs/guide/configuration.md#startup-memory-policy-memory_policy)).
-For the complete guidance, for subagent visibility (subagents read `CLAUDE.md` but not hook output), or in place of
-hooks, append it to Claude's global `~/.claude/CLAUDE.md`, Codex's
-global `~/.codex/AGENTS.md`, Gemini's global `~/.gemini/GEMINI.md`, or a
-per-project `CLAUDE.md` / `AGENTS.md`:
+For the complete guidance, for subagent visibility (subagents read
+`CLAUDE.md` but not hook output), or in place of hooks, append it to
+Claude's global `~/.claude/CLAUDE.md`, Codex's global `~/.codex/AGENTS.md`,
+Gemini's global `~/.gemini/GEMINI.md`, or a per-project `CLAUDE.md` /
+`AGENTS.md`:
 
 ```bash
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md
@@ -1104,13 +1410,15 @@ Add-Content "$env:USERPROFILE\.claude\CLAUDE.md" (Get-Content examples\CLAUDE.me
 Add-Content "$env:USERPROFILE\.codex\AGENTS.md" (Get-Content examples\CLAUDE.memory.md -Raw)
 ```
 
-For hook-less providers this standing block supplies the full memory policy,
-but it cannot provide a live briefing or run session cleanup. `AGENTS.md` is the cross-vendor standard for standing
-agent instructions (Linux Foundation-governed; read by Codex, Copilot,
-Cursor, Gemini CLI, Zed, and 30+ others), so a per-project `AGENTS.md`
-carrying the block reaches almost every agent at once. Claude Code is the
-holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose first line is
-`@AGENTS.md` imports the shared file, so one copy serves every tool.
+For hook-less providers this standing block supplies the full memory
+policy, but it cannot provide a live briefing or run session cleanup.
+
+`AGENTS.md` is the cross-vendor standard for standing agent instructions
+(Linux Foundation-governed; read by Codex, Copilot, Cursor, Gemini CLI,
+Zed, and 30+ others), so a per-project `AGENTS.md` carrying the block
+reaches almost every agent at once. Claude Code is the holdout — it reads
+`CLAUDE.md` — but a `CLAUDE.md` whose first line is `@AGENTS.md` imports
+the shared file, so one copy serves every tool.
 
 The block ([`examples/CLAUDE.memory.md`](examples/CLAUDE.memory.md)) teaches
 the loop: **RECALL at the start** (`memory_search` / `memory_lesson_search` /
@@ -1123,14 +1431,16 @@ dream distils these signals into the lessons surfaced at your next session
 start).
 
 For an existing Codex installation, rerun the installer with
-`--codex-hook-trust yes` (`-CodexHookTrust yes`): a rerun of a Docker install
-does not ask, so it approves only with that flag. Add `--client` only to add
-Codex, naming every client you use. Or approve the handlers yourself in
-Codex's `/hooks`. The installer's step detects the hook source, backs up changed configuration,
-persists scoped trust through Codex, and verifies startup briefing, prompt
-reminder, and session cleanup, plus the agent-board check-in where the board
-is on. A first install runs this step for you.
-See [Codex setup options and fallback](docs/guide/providers.md#codex-specifics).
+`--codex-hook-trust yes` (`-CodexHookTrust yes`): a rerun of a Docker
+install does not ask, so it approves only with that flag. Add `--client`
+only to add Codex, naming every client you use. Or approve the handlers
+yourself in Codex's `/hooks`.
+
+The installer's step detects the hook source, backs up changed
+configuration, persists scoped trust through Codex, and verifies startup
+briefing, prompt reminder, and session cleanup, plus the agent-board
+check-in where the board is on. A first install runs this step for you. See
+[Codex setup options and fallback](docs/guide/providers.md#codex-specifics).
 
 For Claude Code, use the [plugin](plugin/README.md), or the legacy
 `ops/install-hook.ps1 -Client claude` / `ops/install-hook.sh --client claude`
@@ -1148,68 +1458,89 @@ Bash, so it needs Git for Windows installed (see
 [plugin/README.md](plugin/README.md#windows)).
 See the [official hook protocol](https://learn.chatgpt.com/docs/hooks).
 
-**Codex hook trust:** setup approval is limited to PseudoLife's current hook
-definitions: the memory and coordination SessionStart and UserPromptSubmit
-handlers and SessionEnd, plus, with the plugin, its `Stop` entry (Claude
-Code's wake hook, on by default; in Codex it runs only the park gate), its
-`SubagentStart` and two `SubagentStop` handlers (Claude Code's subagent
-board hooks, a no-op in Codex, plus the park gate) and its `PreToolUse`
-guard. It does not approve other plugins or bypass
-future trust checks. The same consent sets `approval_mode = "approve"` for
-the `memory_message` tool on the `pseudolife-memory` server, unless you set
-another value yourself, so a Codex thread can then read and send board
-mail without asking. Codex approves the definitions, not the scripts they
-run, so the approval also covers the scripts later PseudoLife updates
-install (for manual copies the update installs them itself, verified by
-content). Changed definitions need approval again, and so does a
-handler a plugin update adds; Codex skips an unapproved one silently in the
-desktop app, which `pseudolife-mcp update` (from a checkout, `ops/update.ps1
--All` / `ops/update.sh --all`) reports as `needs-approval`. If automatic setup cannot
-use the installed runtime's trust interface, it reports the problem and
-asks you to open `/hooks` to review and trust the definitions. Approved standing
-instructions remain available as fallback. Installed files alone do not
-establish that hooks are working.
+**Codex hook trust:** setup approval is limited to PseudoLife's current
+hook definitions:
+
+- the memory and coordination SessionStart and UserPromptSubmit handlers
+  and SessionEnd;
+- with the plugin, its `Stop` entry (Claude Code's wake hook, on by
+  default; in Codex it runs only the park gate);
+- with the plugin, its `SubagentStart` and two `SubagentStop` handlers
+  (Claude Code's subagent board hooks, a no-op in Codex, plus the park
+  gate);
+- with the plugin, its `PreToolUse` guard.
+
+It does not approve other plugins or bypass future trust checks.
+
+What else the approval covers, and when Codex asks again:
+
+- The same consent sets `approval_mode = "approve"` for the
+  `memory_message` tool on the `pseudolife-memory` server, unless you set
+  another value yourself, so a Codex thread can then read and send board
+  mail without asking.
+- Codex approves the definitions, not the scripts they run, so the approval
+  also covers the scripts later PseudoLife updates install (for manual
+  copies the update installs them itself, verified by content).
+- Changed definitions need approval again, and so does a handler a plugin
+  update adds. Codex skips an unapproved one silently in the desktop app,
+  which `pseudolife-mcp update` (from a checkout, `ops/update.ps1 -All` /
+  `ops/update.sh --all`) reports as `needs-approval`.
+
+If automatic setup cannot use the installed runtime's trust interface, it
+reports the problem and asks you to open `/hooks` to review and trust the
+definitions. Approved standing instructions remain available as fallback.
+Installed files alone do not establish that hooks are working.
 
 ## Usage patterns
 
 **At session start** — loads what you've worked on before, persistent
 across compactions:
-```
+
+```text
 memory_search("project context for X")
 ```
 
 **During work** — store real decisions; skip fleeting chatter (the shipped
 store gate is permissive, so deliberate, durable claims only):
-```
+
+```text
 memory_store("Decided to use stdio transport for the MCP because no port conflicts", source="pseudolife")
 ```
 
 **When corrected** — marks the old fact superseded *and* stores the
 correction; both surface in future retrieval, the new one ranked higher.
 Select the entry by the `id` carried on the search or recent hit:
-```
+
+```text
 memory_supersede(
   entry_id=417,
   new_text="Provider interface uses async calls — sync version was the v0.7 prototype only"
 )
 ```
-`old_text=` still selects by the full stored text when that text is exactly
-unique among live entries; it is the legacy selector. Ambiguous or missing targets change nothing.
 
-**Hygiene** — `memory` and `fact` scopes hard-delete (at least one filter
-is required for scope `memory`, preventing accidental wholesale deletion;
-several filters narrow the match, so `text="probe", source="status"` is
-the probe entry in that source, not the whole source; a match over
-`memory.delete_confirm_threshold` entries — default 20, `0` disables — is
-refused with `would_delete` until the call repeats with
-`confirm_bulk=true`; forgetting an entry also retires the
-current facts, dream edges and lessons it was the last surviving source of,
-keeping them as history, and queues affected session digests for
-regeneration); `lesson` and `world` scopes retire the slot with an
-audit row and are reversible with `memory_graph_review(action="restore_slot",
-store=..., src="entity|attribute")`; for "keep the history but mark it
-wrong" use `memory_supersede` instead:
-```
+`old_text=` still selects by the full stored text when that text is exactly
+unique among live entries; it is the legacy selector. Ambiguous or missing
+targets change nothing.
+
+**Hygiene** — `memory_forget` takes a scope:
+
+- **`memory` and `fact` scopes hard-delete.**
+  - At least one filter is required for scope `memory`, preventing
+    accidental wholesale deletion.
+  - Several filters narrow the match, so `text="probe", source="status"` is
+    the probe entry in that source, not the whole source.
+  - A match over `memory.delete_confirm_threshold` entries — default 20,
+    `0` disables — is refused with `would_delete` until the call repeats
+    with `confirm_bulk=true`.
+  - Forgetting an entry also retires the current facts, dream edges and
+    lessons it was the last surviving source of, keeping them as history,
+    and queues affected session digests for regeneration.
+- **`lesson` and `world` scopes retire the slot** with an audit row and are
+  reversible with
+  `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.
+- For "keep the history but mark it wrong" use `memory_supersede` instead.
+
+```text
 memory_forget(scope="memory", source="test-noise")              # refused past 20 matches
 memory_forget(scope="memory", source="test-noise", confirm_bulk=True)
 memory_forget(scope="fact", entity="test-entity")
@@ -1305,55 +1636,77 @@ An operator dashboard served by the daemon itself — point a browser at
 **`http://127.0.0.1:8765/ui/`** (the `/health` and `/mcp` endpoints are
 unchanged; the console is additive). It's a read-mostly instrument panel for
 seeing and steering the memory a human otherwise can't observe:
-**Observatory** (health, per-layer counts, the memory store's capacity meter, dream
-gauges, consolidation review), **Cortex** (canonical facts by entity with
-provenance, version-history ladders, Adopt/Discard for contested slots),
-**World / Lessons / Episodes**, **Stream** (live search with rerank/BM25
-toggles and a ranking-trace panel), **Recall** (multi-hop walks and paths
-between two entities), **Graph** (a 3D galaxy of entities with an entity page
-per star, and a table view), **Review** (the graph review queue: Accept/Reject
-merges or — for a source file and its own bare concept, `band.py` ↔ `band` —
-record an `implements` edge instead of forcing merge-or-dismiss; proposals a
-background dream has already judged carry a verdict chip — accept/reject/leave
-with confidence, the model's reason in the tooltip — as a lead, never a
-decision), **Insight** (hubs, communities and open questions from the graph
-digest), and **Settings** (every safe `config.yaml` scalar with
-live-vs-restart badges, diff-preview, and atomic save). Bookmarks into the
-pre-v3 console (`#/console`, `#/atlas`, `#/coordination`) land on the
-matching view.
+
+- **Observatory**: health, per-layer counts, the memory store's capacity
+  meter, dream gauges, consolidation review.
+- **Cortex**: canonical facts by entity with provenance, version-history
+  ladders, Adopt/Discard for contested slots.
+- **World / Lessons / Episodes**.
+- **Stream**: live search with rerank/BM25 toggles and a ranking-trace
+  panel.
+- **Recall**: multi-hop walks and paths between two entities.
+- **Graph**: a 3D galaxy of entities with an entity page per star, and a
+  table view.
+- **Review**: the graph review queue. Accept/Reject merges or — for a
+  source file and its own bare concept, `band.py` ↔ `band` — record an
+  `implements` edge instead of forcing merge-or-dismiss. Proposals a
+  background dream has already judged carry a verdict chip
+  (accept/reject/leave with confidence, the model's reason in the tooltip)
+  as a lead, never a decision.
+- **Insight**: hubs, communities and open questions from the graph digest.
+- **Settings**: every safe `config.yaml` scalar with live-vs-restart
+  badges, diff-preview, and atomic save.
+
+Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,
+`#/coordination`) land on the matching view.
 
 The **Board** is the coordination view: active roster/status age, reported
 children, park needs/resume, resource holders and FIFO queues. It is
 read-only, except that a maintainer signed in with a passkey can also read
-a role's thread and send or withdraw passkey-signed messages there. Pending mail
-counts are visible only for the caller's principal; the latest 100 retained
-send/read/ack/wake/expiry events omit all message bodies. This view requires
-a configured bearer on `coordination.allowed_principals`, even on an otherwise
-open loopback installation. Refresh neither receives/acknowledges mail nor
-settles expired leases. Snapshots are marked stale after a minute; use Refresh
-for current state. The API is `GET /api/agents?view=coordination&limit=50`
-(roster limit 1–50); the default `/api/agents` awareness response is unchanged.
-Incoming audit visibility uses current recipient ownership, so incoming events
-may no longer appear after the recipient address is pruned; audit retention
-also bounds the timeline. A cold durable tier reports unavailable rather than
-initializing the bank through this read.
+a role's thread and send or withdraw passkey-signed messages there.
 
-**Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open; `/api/*`
-requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set (the Console
-then shows a sign-in dialog: `pseudolife-mcp console` opens it signed in,
-and a token pasted under "Advanced" is stored in the browser). REST `POST` bodies are capped in
-wire bytes: 4 MiB for the text-bearing writes (`/api/facts/set`,
-`/api/consolidate`, `/api/supersede`), 32 KiB for `/api/coordination/*`,
-16 KiB for the session-end hook, 1 KiB for `/api/pair`, and 256 KiB for
-everything else; a larger body gets HTTP 413 `{"error":
-"request_too_large"}`. No CDN, fully offline: a Svelte
-build committed under `frontend/dist/` with vendored OFL fonts
-and a vendored 3D engine, served straight from the daemon, so the daemon
-image does not need Node. The released daemon image ships the build. For UI
-development, `npm run dev` in `frontend/` serves the Console at
+- Pending mail counts are visible only for the caller's principal; the
+  latest 100 retained send/read/ack/wake/expiry events omit all message
+  bodies.
+- This view requires a configured bearer on
+  `coordination.allowed_principals`, even on an otherwise open loopback
+  installation.
+- Refresh neither receives/acknowledges mail nor settles expired leases.
+  Snapshots are marked stale after a minute; use Refresh for current state.
+- The API is `GET /api/agents?view=coordination&limit=50` (roster limit
+  1–50); the default `/api/agents` awareness response is unchanged.
+- Incoming audit visibility uses current recipient ownership, so incoming
+  events may no longer appear after the recipient address is pruned; audit
+  retention also bounds the timeline.
+- A cold durable tier reports unavailable rather than initializing the bank
+  through this read.
+
+**Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open;
+`/api/*` requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set.
+The Console then shows a sign-in dialog: `pseudolife-mcp console` opens it
+signed in, and a token pasted under "Advanced" is stored in the browser.
+
+**Body caps.** REST `POST` bodies are capped in wire bytes; a larger body
+gets HTTP 413 `{"error": "request_too_large"}`:
+
+| Route | Cap |
+|---|---|
+| The text-bearing writes (`/api/facts/set`, `/api/consolidate`, `/api/supersede`) | 4 MiB |
+| `/api/coordination/*` | 32 KiB |
+| The session-end hook | 16 KiB |
+| `/api/pair` | 1 KiB |
+| Everything else | 256 KiB |
+
+**Offline build.** No CDN, fully offline: a Svelte build committed under
+`frontend/dist/` with vendored OFL fonts and a vendored 3D engine, served
+straight from the daemon, so the daemon image does not need Node. The
+released daemon image ships the build. CI rebuilds the frontend and checks
+it against the committed build.
+
+**UI development.** `npm run dev` in `frontend/` serves the Console at
 `http://localhost:5173/ui/` and proxies `/api` and `/health` to a disposable
-local daemon on port 8770 ([frontend/README.md](frontend/README.md#develop)).
-CI rebuilds the frontend and checks it against the committed build.
+local daemon on port 8770
+([frontend/README.md](frontend/README.md#develop)).
 
 ## Capabilities at a glance
 
@@ -1382,9 +1735,8 @@ CI rebuilds the frontend and checks it against the committed build.
 
 Start with `curl http://127.0.0.1:8765/health` — it reports the daemon's
 `version`, the schema version, storage backend, auth state, and
-`persist_errors` (non-zero means
-writes are failing to reach Postgres; check `docker logs
-pseudolife-mcp-daemon`).
+`persist_errors` (non-zero means writes are failing to reach Postgres;
+check `docker logs pseudolife-mcp-daemon`).
 
 - **The cortex stays empty** (canonical facts never appear on their own).
   `/health` reporting `"extractor": "none"` means no extractor is
@@ -1460,15 +1812,19 @@ pseudolife-mcp-daemon`).
 
 ## Uninstall
 
-**A retired lite install:** remove the MCP registration (`claude mcp remove
-pseudolife-memory` / `codex mcp remove pseudolife-memory`), then
-`pip uninstall pseudolife-mcp`. If you also want the bank gone, delete
-the per-user data directory (`%LOCALAPPDATA%\pseudolife-mcp` on Windows,
-`~/.local/share/pseudolife-mcp` on Linux, `~/Library/Application
-Support/pseudolife-mcp` on macOS — or wherever `PSEUDOLIFE_MCP_DATA_DIR`
-points). Back it up first with the pip release that
-[Move a lite bank to
-Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker) names; the native client does not open a lite bank.
+**A retired lite install:**
+
+1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
+   `codex mcp remove pseudolife-memory`).
+2. Run `pip uninstall pseudolife-mcp`.
+3. If you also want the bank gone, delete the per-user data directory:
+   `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
+   `~/.local/share/pseudolife-mcp` on Linux,
+   `~/Library/Application Support/pseudolife-mcp` on macOS, or wherever
+   `PSEUDOLIFE_MCP_DATA_DIR` points. Back it up first with the pip release
+   that
+   [Move a lite bank to Docker](docs/guide/configuration.md#move-a-lite-bank-to-docker)
+   names; the native client does not open a lite bank.
 
 **Docker tier** — deletion is deliberate at every step:
 
@@ -1487,11 +1843,14 @@ docker volume rm pseudolife-mcp_pseudolife_rust_models
 ```
 
 A machine that ran the retired host-process daemon also has its logon
-task: remove it with `Unregister-ScheduledTask -TaskName "Pseudolife-MCP
-Daemon"`. Where an install wrote hooks into its clients' settings, also
-remove the SessionStart briefing hook — plus the UserPromptSubmit memory-change
-hook (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from `~/.claude/settings.json` and/or
-`~/.codex/hooks.json` (a timestamped `.bak-*` sits next to each edited file).
+task: remove it with
+`Unregister-ScheduledTask -TaskName "Pseudolife-MCP Daemon"`.
+
+Where an install wrote hooks into its clients' settings, also remove the
+SessionStart briefing hook — plus the UserPromptSubmit memory-change hook
+(`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — from
+`~/.claude/settings.json` and/or `~/.codex/hooks.json` (a timestamped
+`.bak-*` sits next to each edited file).
 
 ## Testing
 
@@ -1499,17 +1858,23 @@ hook (`pseudolife-mcp prompt-hook`; older installs: the discipline echo) — fro
 ([CONTRIBUTING.md](CONTRIBUTING.md) has the setup). The Python suite covers
 the installers, plugin hooks, ops scripts and doc guards; the daemon and
 native client are tested in Rust (`cargo nextest run`, see
-[rust/DEV.md](rust/DEV.md)). The PG-backed
-suites each target a throwaway per-run `pseudolife_memory_test_<pid>`
-database on the bundled dev container (never your real bank; concurrent
-runs can't collide), dropped on exit, and skip cleanly without Postgres.
-The suite logs in with its own test login, which cannot open the bank
-(`pseudolife-mcp test-login create` writes `~/.pseudolife-mcp/test-pg.env`;
-see [agent isolation](docs/guide/agent-isolation.md)), else the password in
-`ops/.env` (override with `PSEUDOLIFE_TEST_DATABASE_URL` or
-`PSEUDOLIFE_TEST_PG_PASSWORD`); a server that is reachable but rejects the
-credentials *errors* the PG-backed tests rather than skipping them, so a
-rotated password can never produce a green run by accident. Full dev setup: [CONTRIBUTING](CONTRIBUTING.md).
+[rust/DEV.md](rust/DEV.md)).
+
+- **Database.** The PG-backed suites each target a throwaway per-run
+  `pseudolife_memory_test_<pid>` database on the bundled dev container
+  (never your real bank; concurrent runs can't collide), dropped on exit,
+  and skip cleanly without Postgres.
+- **Login.** The suite logs in with its own test login, which cannot open
+  the bank (`pseudolife-mcp test-login create` writes
+  `~/.pseudolife-mcp/test-pg.env`; see
+  [agent isolation](docs/guide/agent-isolation.md)), else the password in
+  `ops/.env` (override with `PSEUDOLIFE_TEST_DATABASE_URL` or
+  `PSEUDOLIFE_TEST_PG_PASSWORD`).
+- **Rejected credentials.** A server that is reachable but rejects the
+  credentials *errors* the PG-backed tests rather than skipping them, so a
+  rotated password can never produce a green run by accident.
+
+Full dev setup: [CONTRIBUTING](CONTRIBUTING.md).
 
 ## What's not built yet
 
