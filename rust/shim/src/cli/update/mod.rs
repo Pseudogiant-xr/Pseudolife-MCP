@@ -7,6 +7,7 @@ pub(crate) mod engine;
 mod full_handoff;
 mod options;
 mod ownership;
+pub(crate) mod postgres;
 pub(crate) mod release;
 pub(crate) mod seams;
 #[cfg(unix)]
@@ -285,6 +286,10 @@ pub(crate) struct Report {
     pub rollback: Value,
     pub clients: Option<Value>,
     pub codex_reapproval: String,
+    /// What the PostgreSQL step did (`postgres::Update::postgres_plan`),
+    /// absent when the run never reached it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postgres: Option<Value>,
     pub ok: bool,
     pub exit_code: u8,
 }
@@ -292,6 +297,10 @@ pub(crate) struct Report {
 type ReleaseLookup = Box<dyn Fn() -> Result<Option<String>> + Send + Sync>;
 #[cfg(test)]
 type CommandProbe = fn(&[String]) -> (i32, String);
+/// A stateful stand-in for Docker: a scripted host whose answers change as
+/// the update acts on it.
+#[cfg(test)]
+pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
 pub(crate) struct Update {
     pub o: Options,
@@ -343,6 +352,31 @@ pub(crate) struct Update {
     health_probe: Option<fn() -> Option<Value>>,
     #[cfg(test)]
     command_probe: Option<CommandProbe>,
+    #[cfg(test)]
+    pub(crate) command_script: Option<CommandScript>,
+    /// Stands in for a pending interrupt in the PostgreSQL step's waits.
+    #[cfg(test)]
+    pub(crate) interrupt_probe: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Stands in for an interrupt that arrives during a cleanup scope, where
+    /// a pending one is set aside (`interrupt_probe` does not apply there).
+    /// It is given the outermost scope's number (1 for the first), so one
+    /// that arrived stays pending for the rest of that scope only.
+    #[cfg(test)]
+    pub(crate) cleanup_interrupt_probe: Option<Box<dyn Fn(u32) -> bool + Send + Sync>>,
+    /// How many cleanup scopes are open.
+    #[cfg(test)]
+    pub(crate) cleanup_depth: u32,
+    /// How many outermost cleanup scopes have opened.
+    #[cfg(test)]
+    pub(crate) cleanup_scopes: u32,
+    /// Stands in for the signal the PostgreSQL step takes once its recreate
+    /// returns (a real one leaks between in-process tests, #1608).
+    #[cfg(test)]
+    pub(crate) signal_probe: Option<i32>,
+    /// The data directory the PostgreSQL step writes its rollback overlay
+    /// under, in place of the user's.
+    #[cfg(test)]
+    pub(crate) data_override: Option<PathBuf>,
     /// The documents folder's owner, in place of the filesystem's.
     #[cfg(test)]
     owner_probe: Option<fn(&Path) -> Option<u32>>,
@@ -572,6 +606,20 @@ impl Update {
             #[cfg(test)]
             command_probe: None,
             #[cfg(test)]
+            command_script: None,
+            #[cfg(test)]
+            interrupt_probe: None,
+            #[cfg(test)]
+            cleanup_interrupt_probe: None,
+            #[cfg(test)]
+            cleanup_depth: 0,
+            #[cfg(test)]
+            cleanup_scopes: 0,
+            #[cfg(test)]
+            signal_probe: None,
+            #[cfg(test)]
+            data_override: None,
+            #[cfg(test)]
             owner_probe: None,
             #[cfg(test)]
             platform_probe: None,
@@ -669,6 +717,10 @@ impl Update {
         timeout: u64,
         stream: bool,
     ) -> (i32, String) {
+        #[cfg(test)]
+        if let Some(script) = &self.command_script {
+            return script(args);
+        }
         #[cfg(test)]
         if let Some(probe) = self.command_probe {
             return probe(args);

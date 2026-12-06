@@ -80,7 +80,11 @@ fn active_sessions_hold_and_idle_sessions_keep_their_runtime() {
     assert_eq!(board.idle, 3);
     let error = recheck(Ok(board), "99.0.0").unwrap_err();
     assert_eq!(error.exit_code, 4);
-    assert!(error.message.contains("became active during the backup"));
+    assert!(
+        error
+            .message
+            .contains("became active since this update first read the board")
+    );
     let board = decode_activity(
         json!({"agents":[{"agent_id":"self","label":BOARD_LABEL}],"idle_omitted":7}),
     )
