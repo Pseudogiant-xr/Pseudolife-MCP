@@ -1359,14 +1359,16 @@ impl Update {
         // so it runs once more with that interrupt set aside; a second one
         // stops it. After an `up` that exited 0, the retry only waits.
         let mut back = self.postgres_cleanup(|u| u.postgres_put_back(plan, None));
-        if let Err(refused) = &back {
-            if !interrupted && !cut && self.postgres_interrupted() {
-                self.step(
-                    "the put-back was interrupted; running it once more (interrupt again to stop it)",
-                );
-                let upped_from = refused.upped_from.clone();
-                back = self.postgres_cleanup(|u| u.postgres_put_back(plan, upped_from));
-            }
+        if let Err(refused) = &back
+            && !interrupted
+            && !cut
+            && self.postgres_interrupted()
+        {
+            self.step(
+                "the put-back was interrupted; running it once more (interrupt again to stop it)",
+            );
+            let upped_from = refused.upped_from.clone();
+            back = self.postgres_cleanup(|u| u.postgres_put_back(plan, upped_from));
         }
         if let Err(refused) = back {
             let why = refused.why;
