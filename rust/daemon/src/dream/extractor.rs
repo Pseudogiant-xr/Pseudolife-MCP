@@ -794,6 +794,23 @@ pub struct ExtractorError {
     /// `message` redacts.
     pub redacted_auth_words: bool,
     pub cause: Cause,
+    /// The refused answer's own error line, scrubbed with the daemon's keys
+    /// redacted (`stall_text::safe_detail_with`).
+    pub detail: Option<String>,
+    /// The model the call asked for, when the refused answer named it as
+    /// one the endpoint does not serve.
+    pub model_unserved: Option<String>,
+    /// Which part of an answer that arrived could not be read.
+    pub read: Option<ReadPart>,
+}
+
+/// Where reading an answer that arrived failed: its chat-completion
+/// envelope (the endpoint is not OpenAI-compatible), or the model's content
+/// (not the JSON the stage asked for).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPart {
+    Envelope,
+    Content,
 }
 
 impl std::fmt::Display for ExtractorError {
@@ -813,11 +830,33 @@ fn auth_words() -> &'static regex::Regex {
 }
 
 impl ExtractorError {
+    fn auth(&self) -> bool {
+        self.auth_failure || self.redacted_auth_words || auth_words().is_match(&self.message)
+    }
+
+    /// The dream-stall record's `cause` (`stall_text::cause`).
+    pub fn stall_cause(&self) -> &'static str {
+        use super::stall_text::cause;
+        if self.auth() {
+            return cause::AUTH_REFUSED;
+        }
+        match &self.cause {
+            Cause::Http(_) if self.model_unserved.is_some() => cause::MODEL_NOT_SERVED,
+            Cause::Http(_) => cause::HTTP_ERROR,
+            Cause::Other(name) if READ_FAILURES.contains(&name.as_str()) => match self.read {
+                Some(ReadPart::Envelope) => cause::BAD_REPLY,
+                Some(ReadPart::Content) => cause::BAD_OUTPUT,
+                // A read failure the daemon cannot place.
+                None => cause::UNKNOWN,
+            },
+            other => transport_stall_cause(other),
+        }
+    }
+
     /// `classify_extractor_error` (`memory/dream.py:2278-2308`):
     /// `(reason, error)` for the dream-stall record.
     pub fn classify(&self) -> (&'static str, String) {
-        let auth =
-            self.auth_failure || self.redacted_auth_words || auth_words().is_match(&self.message);
+        let auth = self.auth();
         let failed = if auth {
             "login_expired"
         } else {
@@ -830,6 +869,53 @@ impl ExtractorError {
             Cause::Unreachable(name) => ("extractor_unreachable", format!("unreachable ({name})")),
             Cause::Other(name) => (failed, name.clone()),
         }
+    }
+}
+
+/// The stall cause of a failure that is not an HTTP answer.
+fn transport_stall_cause(c: &Cause) -> &'static str {
+    use super::stall_text::cause;
+    match c {
+        Cause::Http(_) => cause::HTTP_ERROR,
+        Cause::Timeout => cause::TIMEOUT,
+        Cause::Refused => cause::CONNECTION_REFUSED,
+        Cause::Unreachable(name) if name == "gaierror" => cause::UNRESOLVED,
+        Cause::Unreachable(_) => cause::UNREACHABLE,
+        Cause::Other(_) => cause::UNKNOWN,
+    }
+}
+
+/// The exception types reading an answer raises: it arrived, and it was
+/// not a reply.
+const READ_FAILURES: [&str; 11] = [
+    "JSONDecodeError",
+    "StopIteration",
+    "RecursionError",
+    "UnicodeDecodeError",
+    "KeyError",
+    "TypeError",
+    "IndexError",
+    "BadStatusLine",
+    "IncompleteRead",
+    "OverflowError",
+    "ExtractorError",
+];
+
+/// What the stall record says of a failure beyond its reason: the cause,
+/// the upstream error's scrubbed first line, and the model an endpoint said
+/// it does not serve.
+pub fn failure_cause(e: &ExtractFailure) -> (&'static str, Option<String>, Option<String>) {
+    use super::stall_text::cause;
+    match e {
+        ExtractFailure::Extractor(x) => {
+            (x.stall_cause(), x.detail.clone(), x.model_unserved.clone())
+        }
+        ExtractFailure::Uncaught(u) if auth_words().is_match(&u.message) => {
+            (cause::AUTH_REFUSED, None, None)
+        }
+        // Raised outside the extractor's reads: the daemon cannot say which
+        // part of the answer it came from.
+        ExtractFailure::Uncaught(_) => (cause::UNKNOWN, None, None),
     }
 }
 
@@ -879,6 +965,9 @@ pub(super) struct Raised {
     /// Auth words in text Python's message has and `text` redacts.
     redacted_auth_words: bool,
     pub(super) cause: Cause,
+    detail: Option<String>,
+    model_unserved: Option<String>,
+    read: Option<ReadPart>,
 }
 
 impl Raised {
@@ -888,7 +977,18 @@ impl Raised {
             auth: false,
             redacted_auth_words: false,
             cause,
+            detail: None,
+            model_unserved: None,
+            read: None,
         }
+    }
+
+    /// The same failure, placed: a read failure of `part` of the answer.
+    pub(super) fn reading(mut self, part: ReadPart) -> Self {
+        if matches!(self.cause, Cause::Other(_)) {
+            self.read = Some(part);
+        }
+        self
     }
 
     pub(super) fn other(type_name: &str, text: impl Into<String>) -> Self {
@@ -902,6 +1002,9 @@ impl Raised {
             auth_failure: keep_auth && self.auth,
             redacted_auth_words: self.redacted_auth_words,
             cause: self.cause,
+            detail: self.detail,
+            model_unserved: self.model_unserved,
+            read: self.read,
         }
     }
 }
@@ -1371,6 +1474,77 @@ async fn peek_body(mut resp: reqwest::Response) -> Vec<u8> {
     out
 }
 
+/// A refused answer's own error line, scrubbed with the daemon's extractor
+/// keys redacted (`stall_text::safe_detail_with`): the JSON body's `detail`,
+/// `error` (a string, or an object's `message`) or `message`.
+fn answer_detail(body: &[u8], keys: &[String]) -> Option<String> {
+    let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body))?;
+    let obj = answer.as_object()?;
+    let line = obj
+        .get("detail")
+        .and_then(Value::as_str)
+        .or_else(|| match obj.get("error")? {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(e) => e.get("message").and_then(Value::as_str),
+            _ => None,
+        })
+        .or_else(|| obj.get("message").and_then(Value::as_str))?;
+    super::stall_text::safe_detail_with(line, keys)
+}
+
+/// The extractor keys the daemon may send, primary and fallback, from the
+/// environment and the config file alike, so an answer quoted in a stall
+/// record (`upstream_said`) never carries one.
+pub(crate) fn extractor_keys_with(
+    cfg: &DreamConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in [
+        env("PSEUDOLIFE_DREAM_API_KEY"),
+        cfg.extractor_api_key.clone(),
+        env("PSEUDOLIFE_DREAM_FALLBACK_API_KEY"),
+        cfg.fallback_api_key.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The requested model, when a 400 or 404 answer says that model is not
+/// served: the body carries `model_not_found`, or names the model right
+/// before "not found" / "does not exist" or right after "unknown model" /
+/// "no such model". A refusal that only mentions the model (an unsupported
+/// option "for model x", a proxy's "Model Group=x") is not one.
+fn model_unserved(code: u16, body: &str, model: &str) -> Option<String> {
+    if !matches!(code, 400 | 404) || model.is_empty() {
+        return None;
+    }
+    let lower = body.to_lowercase();
+    let m = model.to_lowercase();
+    // The body is JSON text, so a quoted name inside a string is `\"x\"`.
+    let quote = |c: char| matches!(c, '"' | '\'' | '`' | ':' | '\\') || c.is_whitespace();
+    let says = lower.contains("model_not_found")
+        || lower.match_indices(&m).any(|(at, _)| {
+            let after = lower[at + m.len()..].trim_start_matches(quote);
+            let after = after.strip_prefix("was ").unwrap_or(after);
+            let after = after.strip_prefix("is ").unwrap_or(after);
+            let before = lower[..at].trim_end_matches(quote);
+            ["not found", "does not exist"]
+                .iter()
+                .any(|w| after.starts_with(w))
+                || ["unknown model", "no such model"]
+                    .iter()
+                    .any(|w| before.ends_with(w))
+        });
+    says.then(|| model.to_string())
+}
+
 /// A whole answer body, refused once it passes `limit` bytes.
 async fn capped_body(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>, Raised> {
     let mut out = Vec::new();
@@ -1407,6 +1581,9 @@ pub struct Compat {
     pub extra_body: Map<String, Value>,
     pub system_prompt: String,
     pub events_prompt: String,
+    /// The daemon's other extractor keys, redacted from a quoted answer
+    /// beside this endpoint's own (`knowing_keys`).
+    known_keys: Vec<String>,
 }
 
 impl std::fmt::Debug for Compat {
@@ -1440,7 +1617,15 @@ impl Compat {
             extra_body: extra_body.unwrap_or_default(),
             system_prompt: prompts::SYSTEM_PROMPT.to_string(),
             events_prompt: prompts::EVENTS_SYSTEM_PROMPT.to_string(),
+            known_keys: Vec::new(),
         }
+    }
+
+    /// The daemon's extractor keys (`extractor_keys_with`), which a quoted
+    /// answer never carries; this endpoint's own key always counts.
+    pub fn knowing_keys(mut self, keys: Vec<String>) -> Self {
+        self.known_keys = keys;
+        self
     }
 
     /// The request body every call sends: `{**extra_body, "model", "messages",
@@ -1524,13 +1709,16 @@ impl Compat {
             (Some(s), Some(e)) if e > s => &content[s..=e],
             _ => content.as_str(),
         };
-        loads(content)
+        loads(content).map_err(|r| r.reading(ReadPart::Content))
     }
 
     /// The reply's message content, as `completion` reads it.
     pub(super) async fn content(&self, body: String) -> Result<String, Raised> {
-        let data = self.post_json(body).await?;
-        content_of(&data)
+        let data = self
+            .post_json(body)
+            .await
+            .map_err(|r| r.reading(ReadPart::Envelope))?;
+        content_of(&data).map_err(|r| r.reading(ReadPart::Envelope))
     }
 
     /// POST the body and `json.loads` the reply (`data`).
@@ -1574,12 +1762,21 @@ impl Compat {
         if !status.is_success() {
             let code = status.as_u16();
             let text = http_error_text(code, &reason_phrase(&resp), &url, resp.headers());
-            // Only the first bytes are read, and only for the auth hint.
+            // Only the first bytes are read: for the auth hint, the stall
+            // notice's quoted error line, and whether the answer names the
+            // requested model as one the endpoint does not serve.
             let peek = peek_body(resp).await;
+            let peeked = String::from_utf8_lossy(&peek);
             let mut raised = Raised::new(Cause::Http(code), text);
-            raised.auth = code == 401
-                || code == 403
-                || auth_words().is_match(&String::from_utf8_lossy(&peek));
+            raised.auth = code == 401 || code == 403 || auth_words().is_match(&peeked);
+            let keys: Vec<String> = self
+                .api_key
+                .iter()
+                .chain(&self.known_keys)
+                .cloned()
+                .collect();
+            raised.detail = answer_detail(&peek, &keys);
+            raised.model_unserved = model_unserved(code, &peeked, &self.model);
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
@@ -1959,14 +2156,17 @@ pub fn build_extractor_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<Stri
         .filter(|v| !v.is_empty())
         .or_else(|| cfg.extractor_api_key.clone());
     if r.has_primary() {
-        return Extractor::Compat(Box::new(Compat::new(
-            r.primary_url.as_deref().unwrap_or(""),
-            r.primary_model.as_deref().unwrap_or(""),
-            api_key,
-            r.max_tokens,
-            r.timeout,
-            primary_extra_body(cfg),
-        )));
+        return Extractor::Compat(Box::new(
+            Compat::new(
+                r.primary_url.as_deref().unwrap_or(""),
+                r.primary_model.as_deref().unwrap_or(""),
+                api_key,
+                r.max_tokens,
+                r.timeout,
+                primary_extra_body(cfg),
+            )
+            .knowing_keys(extractor_keys_with(cfg, env)),
+        ));
     }
     Extractor::NoOp
 }
@@ -1975,15 +2175,23 @@ pub fn build_extractor(cfg: &DreamConfig) -> Extractor {
     build_extractor_with(cfg, &process_env)
 }
 
-fn fallback_extractor(cfg: &DreamConfig, r: &Endpoints, key: Option<String>) -> Extractor {
-    Extractor::Compat(Box::new(Compat::new(
-        r.fallback_url.as_deref().unwrap_or(""),
-        r.fallback_model.as_deref().unwrap_or(""),
-        key,
-        r.max_tokens,
-        r.timeout,
-        cache_extra_body(cfg),
-    )))
+fn fallback_extractor(
+    cfg: &DreamConfig,
+    r: &Endpoints,
+    key: Option<String>,
+    keys: Vec<String>,
+) -> Extractor {
+    Extractor::Compat(Box::new(
+        Compat::new(
+            r.fallback_url.as_deref().unwrap_or(""),
+            r.fallback_model.as_deref().unwrap_or(""),
+            key,
+            r.max_tokens,
+            r.timeout,
+            cache_extra_body(cfg),
+        )
+        .knowing_keys(keys),
+    ))
 }
 
 /// `build_extractor_with_fallback` (`memory/dream.py`): the extractor,
@@ -1997,6 +2205,7 @@ pub async fn build_extractor_with_fallback_using(
     retry_delay: f64,
 ) -> Result<Built, String> {
     let r = resolve_endpoints_with(cfg, env);
+    let keys = extractor_keys_with(cfg, env);
     let fallback_key = if crate::mutants::active("mcp-dream-extractor-shared-key") {
         env("PSEUDOLIFE_DREAM_API_KEY")
             .filter(|v| !v.is_empty())
@@ -2014,15 +2223,20 @@ pub async fn build_extractor_with_fallback_using(
                     .into(),
             );
         }
-        return Ok((fallback_extractor(cfg, &r, fallback_key), "fallback", None));
+        return Ok((
+            fallback_extractor(cfg, &r, fallback_key, keys),
+            "fallback",
+            None,
+        ));
     }
     if !r.has_fallback() || r.mode == "primary" {
         return Ok((build_extractor_with(cfg, env), "primary", None));
     }
     let cause = match r.primary_url.as_deref().filter(|u| !u.is_empty()) {
-        Some(url) => probe_primary(url, retry_delay).await,
+        Some(url) => probe_primary(url, retry_delay, &keys).await,
         None => Some(ProbeCause::plain(
             "extractor_error",
+            super::stall_text::cause::UNKNOWN,
             "no primary endpoint".to_string(),
         )),
     };
@@ -2032,7 +2246,13 @@ pub async fn build_extractor_with_fallback_using(
     let fallback_url = r.fallback_url.as_deref().unwrap_or("");
     let probe = PrimaryProbe {
         reason: cause.reason.to_string(),
+        cause: cause.cause.to_string(),
         error: cause.error,
+        detail: cause.detail,
+        url: r
+            .primary_url
+            .as_deref()
+            .and_then(super::stall_text::safe_url),
         fallback_resolves: url_resolves(fallback_url).await,
         shim_host: cause
             .provider
@@ -2073,7 +2293,7 @@ pub async fn build_extractor_with_fallback_using(
         redact_url(r.fallback_url.as_deref().unwrap_or("None"))
     );
     Ok((
-        fallback_extractor(cfg, &r, fallback_key),
+        fallback_extractor(cfg, &r, fallback_key, keys),
         "fallback",
         Some(probe),
     ))
@@ -2085,7 +2305,13 @@ pub async fn build_extractor_with_fallback_using(
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrimaryProbe {
     pub reason: String,
+    /// The stall record's `cause` (`stall_text::cause`).
+    pub cause: String,
     pub error: String,
+    /// The answer's own error line, scrubbed.
+    pub detail: Option<String>,
+    /// The primary's URL as the stall line may show it.
+    pub url: Option<String>,
     pub fallback_resolves: bool,
     /// A signed-out shim's provider and OS user (its `login_required`
     /// answer), for the signed-out notice.
@@ -2126,6 +2352,15 @@ pub async fn signed_out_probe(
     cfg: &DreamConfig,
     result: &Map<String, Value>,
 ) -> Option<PrimaryProbe> {
+    signed_out_probe_with(cfg, result, &process_env).await
+}
+
+/// [`signed_out_probe`] over a given environment.
+async fn signed_out_probe_with(
+    cfg: &DreamConfig,
+    result: &Map<String, Value>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Option<PrimaryProbe> {
     // The tracker's failure rule: a held extraction (not a write hold), or
     // a run whose per-memory retry set aside every memory it pulled.
     let held = result
@@ -2149,13 +2384,17 @@ pub async fn signed_out_probe(
     if !failed || reason != Some("login_expired") {
         return None;
     }
-    let r = resolve_endpoints(cfg);
+    let r = resolve_endpoints_with(cfg, env);
     let url = r.primary_url.as_deref().filter(|u| !u.is_empty())?;
-    let cause = probe_endpoint_cause(url, 3.0).await?;
+    let keys = extractor_keys_with(cfg, env);
+    let cause = probe_endpoint_cause(url, 3.0, &keys).await?;
     let provider = cause.provider?;
     Some(PrimaryProbe {
         reason: cause.reason.to_string(),
+        cause: cause.cause.to_string(),
         error: cause.error,
+        detail: cause.detail,
+        url: super::stall_text::safe_url(url),
         fallback_resolves: true,
         provider: Some(provider),
         shim_user: cause.shim_user,
@@ -2196,7 +2435,8 @@ async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
 /// `probe_endpoint` (`memory/dream.py`): [`probe_endpoint_cause`] is
 /// `None`. Only HTTP 200 counts.
 pub async fn probe_endpoint(base_url: &str, timeout: f64) -> bool {
-    probe_endpoint_cause(base_url, timeout).await.is_none()
+    // Only whether it answers: no line is quoted, so no keys are needed.
+    probe_endpoint_cause(base_url, timeout, &[]).await.is_none()
 }
 
 /// `_HEALTH_STATUS_RE` (`memory/dream.py`): the `/health` status token a
@@ -2211,8 +2451,9 @@ fn health_status_token(token: &str) -> bool {
 /// `_probe_answer_cause` (`memory/dream.py`): `login_expired` for 401/403
 /// or a shim's `"status": "login_required"`, else `extractor_error`; the
 /// error names the path, the HTTP status and a status token of the fixed
-/// shape, read from the first `_AUTH_BODY_PEEK` bytes of the answer.
-fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
+/// shape, read from the first `_AUTH_BODY_PEEK` bytes of the answer; its
+/// quoted line has the daemon's extractor `keys` redacted.
+fn probe_answer_cause(path: &str, code: u16, body: &[u8], keys: &[String]) -> ProbeCause {
     let peek = &body[..body.len().min(4096)];
     let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(peek));
     let obj = answer.as_ref().and_then(Value::as_object);
@@ -2235,13 +2476,30 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
         .filter(|u| shim_user_shape(u))
         .map(String::from);
     let login = matches!(code, 401 | 403) || login_required;
+    use super::stall_text::cause as c;
+    let cause = if login && provider.is_some() {
+        c::SIGNED_OUT
+    } else if login_required {
+        // A shim's sign-in failure that named no CLI: the probe sent no
+        // credentials, so nothing of the daemon's was refused.
+        c::SIGNED_OUT
+    } else if login {
+        // A bare 401/403 to the probe's GET, which sends no key.
+        c::PROBE_REFUSED
+    } else if status.as_deref() == Some("cli_error") {
+        c::CLI_ERROR
+    } else {
+        c::HTTP_ERROR
+    };
     ProbeCause {
         reason: if login {
             "login_expired"
         } else {
             "extractor_error"
         },
+        cause,
         error,
+        detail: answer_detail(peek, keys),
         provider,
         shim_user,
     }
@@ -2250,7 +2508,8 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
 /// `_SHIM_USER_RE` (`memory/dream.py`): an OS user name's shape, a Windows
 /// `DOMAIN\user` included.
 fn shim_user_shape(user: &str) -> bool {
-    (1..=64).contains(&user.len())
+    // POSIX caps a user name at 32 characters.
+    (1..=32).contains(&user.len())
         && user
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '\\' | '-'))
@@ -2262,16 +2521,22 @@ fn shim_user_shape(user: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbeCause {
     pub reason: &'static str,
+    /// The stall record's `cause` (`stall_text::cause`).
+    pub cause: &'static str,
     pub error: String,
+    /// The answer's own error line (a shim's CLI output), scrubbed.
+    pub detail: Option<String>,
     pub provider: Option<String>,
     pub shim_user: Option<String>,
 }
 
 impl ProbeCause {
-    fn plain(reason: &'static str, error: String) -> Self {
+    fn plain(reason: &'static str, cause: &'static str, error: String) -> Self {
         ProbeCause {
             reason,
+            cause,
             error,
+            detail: None,
             provider: None,
             shim_user: None,
         }
@@ -2282,7 +2547,11 @@ impl ProbeCause {
 /// alive, else the cause in the dream-stall vocabulary.
 /// `GET {root}/health` (any trailing `/v1` stripped); a 404 there retries
 /// `GET {base}/models`. Only HTTP 200 counts.
-pub async fn probe_endpoint_cause(base_url: &str, timeout: f64) -> Option<ProbeCause> {
+pub async fn probe_endpoint_cause(
+    base_url: &str,
+    timeout: f64,
+    keys: &[String],
+) -> Option<ProbeCause> {
     let base = base_url.trim_end_matches('/');
     let root = base.strip_suffix("/v1").unwrap_or(base);
     for (path, url) in [
@@ -2294,28 +2563,35 @@ pub async fn probe_endpoint_cause(base_url: &str, timeout: f64) -> Option<ProbeC
             Ok((status, _)) if (200..300).contains(&status) => {
                 return Some(ProbeCause::plain(
                     "extractor_error",
+                    super::stall_text::cause::HTTP_ERROR,
                     format!("{path} HTTP {status}"),
                 ));
             }
             Ok((404, _)) if path == "/health" => continue,
-            Ok((status, body)) => return Some(probe_answer_cause(path, status, &body)),
+            Ok((status, body)) => return Some(probe_answer_cause(path, status, &body, keys)),
             Err(raised) => {
-                let (reason, error) = raised.label("probe", false).classify();
-                return Some(ProbeCause::plain(reason, error));
+                let labelled = raised.label("probe", false);
+                let (reason, error) = labelled.classify();
+                return Some(ProbeCause::plain(reason, labelled.stall_cause(), error));
             }
         }
     }
-    Some(ProbeCause::plain("extractor_error", "no answer".into()))
+    Some(ProbeCause::plain(
+        "extractor_error",
+        super::stall_text::cause::UNKNOWN,
+        "no answer".into(),
+    ))
 }
 
 /// `_probe_primary` (`memory/dream.py`): the primary's probe cause
-/// (`None`: healthy), with one retry after the delay.
-pub async fn probe_primary(url: &str, delay: f64) -> Option<ProbeCause> {
-    probe_endpoint_cause(url, 3.0).await?;
+/// (`None`: healthy), with one retry after the delay; a quoted answer has
+/// the daemon's extractor `keys` redacted.
+pub async fn probe_primary(url: &str, delay: f64, keys: &[String]) -> Option<ProbeCause> {
+    probe_endpoint_cause(url, 3.0, keys).await?;
     if let Ok(d) = Duration::try_from_secs_f64(delay) {
         tokio::time::sleep(d).await;
     }
-    probe_endpoint_cause(url, 3.0).await
+    probe_endpoint_cause(url, 3.0, keys).await
 }
 
 /// `FALLBACK_UNRESOLVED` (`memory/dream.py`).
@@ -3157,7 +3433,7 @@ mod tests {
     #[test]
     fn probe_answer_cause_matches_python() {
         let pair = |path: &str, code: u16, body: &[u8]| {
-            let c = probe_answer_cause(path, code, body);
+            let c = probe_answer_cause(path, code, body, &[]);
             (c.reason, c.error)
         };
         let signed_out = br#"{"status": "login_required", "detail": "OAuth session expired"}"#;
@@ -3197,7 +3473,7 @@ mod tests {
     #[test]
     fn probe_answer_identity_matches_python() {
         let id = |body: &str| {
-            let c = probe_answer_cause("/health", 503, body.as_bytes());
+            let c = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
             (c.provider, c.shim_user)
         };
         let some = |s: &str| Some(s.to_string());
@@ -3217,7 +3493,8 @@ mod tests {
             // JSON `DOMAIN\\alice` is the user DOMAIN\alice.
             (r"DOMAIN\\alice", some(r"DOMAIN\alice")),
             ("a b", None),
-            (&*"x".repeat(65), None),
+            (&*"x".repeat(33), None),
+            (&*"x".repeat(32), some(&"x".repeat(32))),
             ("", None),
         ] {
             let body =
@@ -3423,6 +3700,9 @@ mod tests {
             auth_failure: false,
             redacted_auth_words: false,
             cause: Cause::Other("KeyError".into()),
+            detail: None,
+            model_unserved: None,
+            read: None,
         };
         assert_eq!(
             e("extract failed: not logged in").classify().0,
@@ -3432,5 +3712,248 @@ mod tests {
             e("extract failed: author catalog index").classify().0,
             "extractor_error"
         );
+    }
+
+    /// The stall cause, scrubbed upstream line and unserved model an extract
+    /// failure carries, from the answer the endpoint gave.
+    #[tokio::test]
+    async fn extract_failures_carry_their_stall_cause() {
+        use super::super::stall_text::cause as c;
+        let cause_at = |base: String| async move {
+            let notes: Vec<String> = ["n1"].map(String::from).to_vec();
+            let e = ctor("primary", &base)
+                .extract(&notes, &[], None)
+                .await
+                .expect_err("the call fails");
+            failure_cause(&e)
+        };
+        let unserved = br#"{"error": {"message": "The model `qwen-27b` does not exist.", "type": "invalid_request_error", "code": "model_not_found"}}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "404 Not Found",
+                unserved,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::MODEL_NOT_SERVED,
+                Some("The model `qwen-27b` does not exist.".to_string()),
+                Some("qwen-27b".to_string())
+            )
+        );
+        // vLLM's and Ollama's wording names the model without the code.
+        let named = br#"{"error": "model \"qwen-27b\" not found, try pulling it first"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response("404 Not Found", named, &[], None)))
+                .await
+                .0,
+            c::MODEL_NOT_SERVED
+        );
+        // Near misses: a 404 that does not name the model is a wrong path,
+        // and a 500 naming it is no claim that it is not served.
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "404 Not Found",
+                b"404 page not found",
+                &[],
+                None
+            )))
+            .await,
+            (c::HTTP_ERROR, None, None)
+        );
+        // A 400 that names the model while refusing an option the client
+        // sent is not "model not served" (a proxy's error appends the model).
+        for refused in [
+            &br#"{"error": {"message": "response_format is not supported for model qwen-27b"}}"#[..],
+            &br#"{"error": {"message": "litellm.BadRequestError: reasoning_effort is not supported. Received Model Group=qwen-27b"}}"#[..],
+        ] {
+            assert_eq!(
+                cause_at(serve_raw(raw_response("400 Bad Request", refused, &[], None)))
+                    .await
+                    .0,
+                c::HTTP_ERROR
+            );
+        }
+        let busy = br#"{"error": "qwen-27b not found in cache, retry"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "500 Internal Server Error",
+                busy,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::HTTP_ERROR,
+                Some("qwen-27b not found in cache, retry".to_string()),
+                None
+            )
+        );
+        // A shim's CLI failure: its first line, scrubbed.
+        let cli = br#"{"error": "claude -p rc=1: stderr: Credit balance is too low\n  at /home/alice/x.js"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "500 Internal Server Error",
+                cli,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::HTTP_ERROR,
+                Some("claude -p rc=1: stderr: Credit balance is too low".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "401 Unauthorized",
+                b"{}",
+                &[],
+                None
+            )))
+            .await
+            .0,
+            c::AUTH_REFUSED
+        );
+        assert_eq!(cause_at(serve_raw(Vec::new())).await.0, c::UNREACHABLE);
+        let truncated = raw_response("200 OK", b"{\"choices\": [", &[], Some(200));
+        assert_eq!(cause_at(serve_raw(truncated)).await.0, c::BAD_REPLY);
+        // A chat reply whose content is prose, not JSON: the model, not the
+        // endpoint.
+        let prose = br#"{"choices": [{"message": {"content": "I cannot help with that."}}]}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response("200 OK", prose, &[], None)))
+                .await
+                .0,
+            "bad_output"
+        );
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            drop(l);
+            format!("http://127.0.0.1:{port}/v1")
+        };
+        assert_eq!(cause_at(closed).await.0, c::CONNECTION_REFUSED);
+    }
+
+    /// A probe's answer names the stall cause and quotes a shim's CLI line.
+    #[test]
+    fn probe_answers_carry_their_stall_cause() {
+        use super::super::stall_text::cause as c;
+        let of = |code: u16, body: &[u8]| {
+            let p = probe_answer_cause("/health", code, body, &[]);
+            (p.cause, p.detail)
+        };
+        assert_eq!(
+            of(503, br#"{"status": "login_required", "provider": "claude", "user": "root", "detail": "Not logged in"}"#),
+            (c::SIGNED_OUT, Some("Not logged in".to_string()))
+        );
+        assert_eq!(
+            of(
+                503,
+                br#"{"status": "login_required", "detail": "Not logged in"}"#
+            )
+            .0,
+            c::SIGNED_OUT
+        );
+        assert_eq!(
+            of(503, br#"{"status": "cli_error", "detail": "claude -p rc=1: stderr: API Error: 529 Overloaded\nmore"}"#),
+            (
+                c::CLI_ERROR,
+                Some("claude -p rc=1: stderr: API Error: 529 Overloaded".to_string())
+            )
+        );
+        assert_eq!(of(503, b"<html>bad gateway</html>"), (c::HTTP_ERROR, None));
+        // The probe sends no key, so its 401 says nothing of the key.
+        assert_eq!(of(401, b"{}").0, "probe_refused");
+    }
+
+    /// A quoted answer (`upstream_said`) never carries the daemon's
+    /// extractor keys, the called endpoint's own or the other one's, set in
+    /// the environment or only in the config file: each builder hands its
+    /// extractor both (the fallback chosen in auto mode too), and the
+    /// auto-mode probe and the signed-out probe after a primary dream redact
+    /// them too. Each key is short of the token shapes, so only the exact
+    /// match can catch it.
+    #[tokio::test]
+    async fn a_quoted_answer_never_carries_the_daemons_keys() {
+        // Built at run time, so the tracked tree holds no key-shaped text.
+        let primary = format!("plum{}", "tree7walrus");
+        let fallback = format!("fig{}", "leaf3heron");
+        let said =
+            format!(r#""error": {{"message": "client {primary} not allowed; try {fallback}"}}"#);
+        let base = serve(401, format!("{{{said}}}").into_bytes(), Vec::new());
+        // A signed-out shim's `/health`, which the signed-out probe reads.
+        let signed_out = serve(
+            503,
+            format!(r#"{{"status": "login_required", "provider": "claude", {said}}}"#).into_bytes(),
+            Vec::new(),
+        );
+        let want = "client <redacted> not allowed; try <redacted>";
+        for from_env in [true, false] {
+            let source = if from_env { "env" } else { "config file" };
+            let env_for = |base: &String, mode: &'static str| {
+                let (base, p, f) = (base.clone(), primary.clone(), fallback.clone());
+                move |k: &str| match k {
+                    "PSEUDOLIFE_DREAM_BASE_URL" | "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL" => {
+                        Some(base.clone())
+                    }
+                    "PSEUDOLIFE_DREAM_MODEL" | "PSEUDOLIFE_DREAM_FALLBACK_MODEL" => {
+                        Some("m".into())
+                    }
+                    "PSEUDOLIFE_DREAM_API_KEY" if from_env => Some(p.clone()),
+                    "PSEUDOLIFE_DREAM_FALLBACK_API_KEY" if from_env => Some(f.clone()),
+                    "PSEUDOLIFE_DREAM_EXTRACTOR_MODE" => Some(mode.into()),
+                    _ => None,
+                }
+            };
+            let mut cfg = DreamConfig::default();
+            if !from_env {
+                cfg.extractor_api_key = Some(primary.clone());
+                cfg.fallback_api_key = Some(fallback.clone());
+            }
+            // The extract call, to the primary and (mode `fallback`) to the
+            // fallback.
+            for mode in ["primary", "fallback"] {
+                let built =
+                    build_extractor_with_fallback_using(&cfg, &env_for(&base, mode), 0.0).await;
+                let Ok((Extractor::Compat(c), which, _)) = built else {
+                    panic!("{source} {mode}: no extractor");
+                };
+                assert_eq!(which, mode);
+                let Err(raised) = c.post(String::new()).await else {
+                    panic!("{source} {mode}: the 401 was not refused");
+                };
+                assert_eq!(raised.detail.as_deref(), Some(want), "{source} {mode}");
+            }
+            // Auto mode: the probe of the primary quotes its answer, and so
+            // does the fallback it chose when its own extract call fails.
+            let built =
+                build_extractor_with_fallback_using(&cfg, &env_for(&base, "auto"), 0.0).await;
+            let Ok((Extractor::Compat(c), "fallback", Some(probe))) = built else {
+                panic!("{source} auto: the probe did not choose the fallback");
+            };
+            assert_eq!(probe.detail.as_deref(), Some(want), "{source} auto probe");
+            let Err(raised) = c.post(String::new()).await else {
+                panic!("{source} auto: the fallback's 401 was not refused");
+            };
+            assert_eq!(
+                raised.detail.as_deref(),
+                Some(want),
+                "{source} auto fallback"
+            );
+            // A primary-mode dream that failed signed out: the probe of the
+            // primary's `/health` that names who to sign in.
+            let mut result = Map::new();
+            result.insert("extractor_failed".into(), Value::Bool(true));
+            result.insert("pulled".into(), json!(1));
+            result.insert("extractor_error".into(), json!({"reason": "login_expired"}));
+            let probe = signed_out_probe_with(&cfg, &result, &env_for(&signed_out, "primary"))
+                .await
+                .unwrap_or_else(|| panic!("{source}: no signed-out probe"));
+            assert_eq!(probe.detail.as_deref(), Some(want), "{source} signed out");
+        }
     }
 }

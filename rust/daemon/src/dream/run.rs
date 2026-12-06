@@ -145,40 +145,26 @@ pub struct StallTracker {
     shim_user: Option<String>,
     /// The shim's host when it runs on another machine than the daemon.
     shim_host: Option<String>,
+    /// What the failure was (`stall_text::cause`), the endpoint it
+    /// concerns as the daemon dialled it, the upstream error's scrubbed
+    /// first line and the model an endpoint said it does not serve: set by
+    /// each failure, so an old cause never outlives the failure it named.
+    cause: Option<String>,
+    endpoint: Option<String>,
+    detail: Option<String>,
+    model: Option<String>,
+    /// The extract call's failure is the fallback's: `extractor_mode` is
+    /// `fallback`, so only the fallback was dialled, and its settings are
+    /// the ones to fix.
+    fallback_endpoint: bool,
 }
 
 /// `DreamStallTracker.OVERDUE_SWEEPS`.
 const OVERDUE_SWEEPS: f64 = 3.0;
 
-/// `_STALL_REMEDIES` (`memory/dream.py:2313-2320`).
-pub(crate) fn stall_remedy(reason: &str) -> &'static str {
-    match reason {
-        "login_expired" => {
-            "the extractor CLI is signed out on the machine running the CLI shim; sign it in there: run `claude`, then `/login` (or `codex login`)"
-        }
-        "extractor_unreachable" => {
-            "check the extractor endpoint is up and reachable from the daemon"
-        }
-        "served_by_fallback" => {
-            "the primary is down and the fallback is serving; check the primary extractor"
-        }
-        _ => "the extractor answers with errors; check its log",
-    }
-}
-
-/// `_stall_reason`: a known reason, else `extractor_error`.
-pub(crate) fn stall_reason(record: &Map<String, Value>) -> String {
-    let reason = match record.get("reason") {
-        Some(Value::String(s)) => s.clone(),
-        _ => String::new(),
-    };
-    match reason.as_str() {
-        "login_expired" | "extractor_unreachable" | "extractor_error" | "served_by_fallback" => {
-            reason
-        }
-        _ => "extractor_error".into(),
-    }
-}
+pub(crate) use super::stall_text::{stall_line, stall_notice_text};
+#[cfg(test)]
+pub(crate) use super::stall_text::{stall_line_with, stall_notice_text_with};
 
 /// `_local_minute(ts)`: `datetime.fromtimestamp(ts).astimezone().isoformat(
 /// sep=" ", timespec="minutes")` (microseconds rounded half to even, then
@@ -207,7 +193,7 @@ fn py_timestamp_parts(ts: f64) -> (i64, u32) {
 }
 
 /// `isoformat(sep=" ", timespec="minutes")` of `ts` at a fixed UTC offset.
-fn minute_at_offset(ts: f64, offset_seconds: i32) -> String {
+pub(crate) fn minute_at_offset(ts: f64, offset_seconds: i32) -> String {
     use chrono::TimeZone;
     let (secs, micros) = py_timestamp_parts(ts);
     let Some(zone) = chrono::FixedOffset::east_opt(offset_seconds) else {
@@ -219,121 +205,6 @@ fn minute_at_offset(ts: f64, offset_seconds: i32) -> String {
         }
         chrono::LocalResult::None => String::new(),
     }
-}
-
-/// `DAEMON_MACHINE` (`memory/dream.py`).
-pub(crate) const DAEMON_MACHINE: &str = "the machine running the Pseudolife daemon";
-
-/// `_signed_out_remedy` (`memory/dream.py`): which CLI is signed out, on
-/// which machine, as which OS user, and the one command; only for a record
-/// the probe filled from a shim's `login_required` answer.
-fn signed_out_remedy(
-    record: &Map<String, Value>,
-    reason: &str,
-    where_: Option<&str>,
-) -> Option<String> {
-    let (name, sign_in) = match record.get("provider").and_then(Value::as_str)? {
-        "claude" => ("Claude Code", "run `claude`, then `/login`"),
-        "codex" => ("Codex", "run `codex login`"),
-        _ => return None,
-    };
-    if reason != "login_expired" && reason != "served_by_fallback" {
-        return None;
-    }
-    let as_user = match record.get("shim_user").and_then(Value::as_str) {
-        Some(u) if !u.is_empty() => format!(" as {u}"),
-        _ => String::new(),
-    };
-    let serving = if reason == "served_by_fallback" {
-        ", so the fallback is serving"
-    } else {
-        ""
-    };
-    // The sign-in lives where the shim runs: a shim on another machine is
-    // named by its own host, whatever `where_` says of the daemon.
-    let place = match record.get("shim_host").and_then(Value::as_str) {
-        Some(host) if !host.is_empty() => format!("the machine running the CLI shim ({host})"),
-        // `/health` carries only `shim_remote` (no host) for doctor.
-        _ if record.get("shim_remote") == Some(&Value::Bool(true)) => {
-            "the machine running the CLI shim, not the daemon's".to_string()
-        }
-        _ => where_
-            .filter(|w| !w.is_empty())
-            .unwrap_or(DAEMON_MACHINE)
-            .to_string(),
-    };
-    Some(format!(
-        "the {name} CLI is signed out on {place}{serving}; sign it in there{as_user}: {sign_in}"
-    ))
-}
-
-/// `dream_stall_line(stall, where)` (`memory/dream.py`): the one line a
-/// session start, the briefing and `dream_status`' `stall_notice` show
-/// while dreams are stalled (or the fallback is serving), else `""`.
-pub(crate) fn stall_line(stall: Option<&Map<String, Value>>, where_: Option<&str>) -> String {
-    stall_line_with(stall, where_, local_minute)
-}
-
-fn stall_line_with(
-    stall: Option<&Map<String, Value>>,
-    where_: Option<&str>,
-    minute: impl Fn(f64) -> String,
-) -> String {
-    let Some(stall) = stall.filter(|s| !s.is_empty()) else {
-        return String::new();
-    };
-    let Some(since) = stall.get("since").and_then(Value::as_f64) else {
-        return String::new();
-    };
-    let reason = stall_reason(stall);
-    let head = if reason == "served_by_fallback" {
-        "dream primary extractor down"
-    } else {
-        "dreams stalled"
-    };
-    let remedy = signed_out_remedy(stall, &reason, where_)
-        .unwrap_or_else(|| stall_remedy(&reason).to_string());
-    format!(
-        "Pseudolife-MCP: {head} since {} ({reason}): {remedy}.",
-        minute(since)
-    )
-}
-
-/// `dream_stall_notice_text(kind, record)` (`memory/dream.py`).
-pub(crate) fn stall_notice_text(kind: &str, record: &Map<String, Value>) -> String {
-    stall_notice_text_with(kind, record, local_minute)
-}
-
-fn stall_notice_text_with(
-    kind: &str,
-    record: &Map<String, Value>,
-    minute: impl Fn(f64) -> String,
-) -> String {
-    let reason = stall_reason(record);
-    let ts = |k: &str| record.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    let since = minute(ts("since"));
-    if kind == "clear" {
-        return format!(
-            "Dream extraction recovered at {} (was {reason} since {since}).",
-            minute(ts("recovered_at"))
-        );
-    }
-    let head = if reason == "served_by_fallback" {
-        "degraded"
-    } else {
-        "stalled"
-    };
-    let remedy = signed_out_remedy(record, &reason, None)
-        .unwrap_or_else(|| stall_remedy(&reason).to_string());
-    let mut chars = remedy.chars();
-    let first = chars
-        .next()
-        .map(|c| c.to_uppercase().collect::<String>())
-        .unwrap_or_default();
-    format!(
-        "Dream extraction {head} since {since}: {reason}. {first}{}.",
-        chars.as_str()
-    )
 }
 
 fn truthy(v: Option<&Value>) -> bool {
@@ -372,17 +243,39 @@ impl StallTracker {
             m.insert("shim_user".into(), json!(self.shim_user));
             m.insert("shim_host".into(), json!(self.shim_host));
         }
+        if self.fallback_endpoint {
+            m.insert(super::stall_text::ENDPOINT_ROLE.into(), json!("fallback"));
+        }
+        for (key, value) in [
+            ("cause", &self.cause),
+            ("endpoint", &self.endpoint),
+            (super::stall_text::UPSTREAM_SAID, &self.detail),
+            ("model", &self.model),
+        ] {
+            if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+                m.insert(key.into(), json!(v));
+            }
+        }
         self.stall = Some(m);
     }
 
     /// `record(result, served_by_fallback=..., primary_probe=...)`.
+    /// `endpoint` is the URL the pass's extractor dialled, which a failure
+    /// of the extract call names.
     pub fn record(
         &mut self,
         result: &Map<String, Value>,
         served_by_fallback: bool,
         primary_probe: Option<&PrimaryProbe>,
+        endpoint: Option<&str>,
     ) {
-        self.record_at(result, served_by_fallback, primary_probe, now());
+        self.record_at(result, served_by_fallback, primary_probe, endpoint, now());
+    }
+
+    /// [`Self::record`] for a pass whose extractor is the fallback alone
+    /// (`extractor_mode` `fallback`): an extract failure is the fallback's.
+    pub fn record_fallback_only(&mut self, result: &Map<String, Value>, endpoint: Option<&str>) {
+        self.record_role_at(result, false, None, endpoint, true, now());
     }
 
     fn record_at(
@@ -390,6 +283,26 @@ impl StallTracker {
         result: &Map<String, Value>,
         served_by_fallback: bool,
         primary_probe: Option<&PrimaryProbe>,
+        endpoint: Option<&str>,
+        now: f64,
+    ) {
+        self.record_role_at(
+            result,
+            served_by_fallback,
+            primary_probe,
+            endpoint,
+            false,
+            now,
+        );
+    }
+
+    fn record_role_at(
+        &mut self,
+        result: &Map<String, Value>,
+        served_by_fallback: bool,
+        primary_probe: Option<&PrimaryProbe>,
+        endpoint: Option<&str>,
+        fallback_only: bool,
         now: f64,
     ) {
         if truthy(result.get("skipped")) || truthy(result.get("error")) {
@@ -448,12 +361,46 @@ impl StallTracker {
         }
         self.reason = Some(reason);
         self.last_error = Some(error);
+        // The cause comes from where the failure was classified: the
+        // primary's probe whenever the fallback served (its own failure
+        // included), else the extract call's error.
+        let owned = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+        match primary_probe.filter(|_| served_by_fallback) {
+            Some(p) => {
+                self.cause = Some(p.cause.to_string()).filter(|c| !c.is_empty());
+                self.endpoint = p.url.clone();
+                self.detail = p.detail.clone();
+                self.model = None;
+                self.fallback_endpoint = false;
+            }
+            None if served_by_fallback => {
+                // No probe named the primary's cause.
+                self.cause = Some(super::stall_text::cause::UNKNOWN.into());
+                self.endpoint = None;
+                self.detail = None;
+                self.model = None;
+                self.fallback_endpoint = false;
+            }
+            None => {
+                self.cause = owned(field("cause"));
+                self.endpoint = endpoint.and_then(super::stall_text::safe_url);
+                self.detail = owned(field("detail"));
+                self.model = owned(field("model"));
+                self.fallback_endpoint = fallback_only;
+            }
+        }
         let signed_out = primary_probe.filter(|p| {
             p.provider.as_deref().is_some_and(|s| !s.is_empty()) && p.reason == "login_expired"
         });
         self.provider = signed_out.and_then(|p| p.provider.clone());
         self.shim_user = signed_out.and_then(|p| p.shim_user.clone());
         self.shim_host = signed_out.and_then(|p| p.shim_host.clone());
+        if let Some(p) = signed_out {
+            // A shim named the signed-out CLI: that is the cause, whichever
+            // call first met the refusal.
+            self.cause = Some(super::stall_text::cause::SIGNED_OUT.into());
+            self.endpoint = p.url.clone().or(self.endpoint.take());
+        }
         if self.stall.is_some() || self.failures >= 2 {
             let since = self
                 .stall
@@ -475,6 +422,11 @@ impl StallTracker {
         self.provider = None;
         self.shim_user = None;
         self.shim_host = None;
+        self.cause = None;
+        self.endpoint = None;
+        self.detail = None;
+        self.model = None;
+        self.fallback_endpoint = false;
         self.due_since = None;
         if let Some(mut stall) = self.stall.take() {
             stall.insert("recovered_at".into(), json!(now));
@@ -518,6 +470,8 @@ impl StallTracker {
         if self.stall.is_none() && now - due > OVERDUE_SWEEPS * interval {
             if self.reason.is_none() {
                 self.reason = Some("extractor_unreachable".into());
+                // No pass recorded a failure: the cause is not known.
+                self.cause = Some(super::stall_text::cause::OVERDUE.into());
             }
             if self.last_error.is_none() {
                 self.last_error = Some("no dream succeeded while the backlog was due".into());
@@ -1250,10 +1204,44 @@ impl Counts {
     }
 }
 
-/// `classify_extractor_error` for a failure.
-fn classify(e: &ExtractFailure) -> (String, String) {
+/// A failed extraction as the result's `extractor_error` carries it:
+/// `classify_extractor_error`'s reason and error, plus the stall record's
+/// cause, the upstream error's scrubbed line and an unserved model.
+struct Failure {
+    why: String,
+    error: String,
+    cause: &'static str,
+    detail: Option<String>,
+    model: Option<String>,
+}
+
+impl Failure {
+    fn json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("reason".into(), json!(self.why));
+        m.insert("error".into(), json!(self.error));
+        m.insert("cause".into(), json!(self.cause));
+        if let Some(d) = &self.detail {
+            m.insert("detail".into(), json!(d));
+        }
+        if let Some(model) = &self.model {
+            m.insert("model".into(), json!(model));
+        }
+        Value::Object(m)
+    }
+}
+
+/// `classify_extractor_error` for a failure, with its stall cause.
+fn classify(e: &ExtractFailure) -> Failure {
     let (why, error) = super::extractor::classify_failure(e);
-    (why.to_string(), error)
+    let (cause, detail, model) = super::extractor::failure_cause(e);
+    Failure {
+        why: why.to_string(),
+        error,
+        cause,
+        detail,
+        model,
+    }
 }
 
 struct Pass<'a> {
@@ -1272,7 +1260,7 @@ struct Pass<'a> {
 
 impl Pass<'_> {
     /// `_held(reason, exc, phase=...)`.
-    fn held(&self, phase: &str, error: Option<(String, String)>) -> Map<String, Value> {
+    fn held(&self, phase: &str, error: Option<Failure>) -> Map<String, Value> {
         let c = &self.c;
         let mut m = Map::new();
         m.insert("pulled".into(), json!(self.entries.len()));
@@ -1293,12 +1281,9 @@ impl Pass<'_> {
         m.insert("extractor_failed".into(), json!(true));
         m.insert("hold_phase".into(), json!(phase));
         if phase == "extract"
-            && let Some((why, error)) = error
+            && let Some(failure) = error
         {
-            m.insert(
-                "extractor_error".into(),
-                json!({"reason": why, "error": error}),
-            );
+            m.insert("extractor_error".into(), failure.json());
         }
         m.insert("literal_flagged".into(), json!(c.literal_flagged));
         m.insert("literal_dropped".into(), json!(c.literal_dropped));
@@ -1962,14 +1947,35 @@ pub async fn run_auto(
         None if which == "primary" => super::extractor::signed_out_probe(cfg, &result).await,
         other => other,
     };
-    let forced = super::extractor::resolve_endpoints(cfg).mode == "fallback";
-    ready.dream_run.stall.lock().expect("stall tracker").record(
+    let mode = super::extractor::resolve_endpoints(cfg).mode;
+    record_auto_pass(
+        &mut ready.dream_run.stall.lock().expect("stall tracker"),
+        &mode,
         &result,
-        which == "fallback" && !forced,
+        which,
         probe.as_ref(),
+        base_url.as_deref(),
     );
     super::ticks::stall_notify(svc, &ready).await;
     Ok(Value::Object(result))
+}
+
+/// Records one `run_auto` pass in the tracker: with `extractor_mode`
+/// `fallback` only the fallback is dialled, so the record is about it
+/// alone and names its settings.
+fn record_auto_pass(
+    tracker: &mut StallTracker,
+    mode: &str,
+    result: &Map<String, Value>,
+    which: &str,
+    probe: Option<&PrimaryProbe>,
+    base_url: Option<&str>,
+) {
+    if mode == "fallback" {
+        tracker.record_fallback_only(result, base_url);
+    } else {
+        tracker.record(result, which == "fallback", probe, base_url);
+    }
 }
 
 /// `dream_run` (`service_dream.py:1491-1508`): single-flight.
@@ -2089,7 +2095,7 @@ async fn run_locked(
         constraint_idx: Vec::new(),
     };
     let (vocab, known_facts) = hints(ready, &texts, kf_n).await;
-    let mut isolation_error: Option<(String, String)> = None;
+    let mut isolation_error: Option<Failure> = None;
     let mut pairs: Vec<Pair> = Vec::new();
     let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
     match extractor
@@ -2368,11 +2374,8 @@ async fn run_locked(
     m.insert("sources_attributed".into(), json!(sources_attributed));
     m.insert("quarantined".into(), json!(c.quarantined));
     m.insert("retyped".into(), retyped);
-    if let Some((why, error)) = isolation_error {
-        m.insert(
-            "extractor_error".into(),
-            json!({"reason": why, "error": error}),
-        );
+    if let Some(failure) = isolation_error {
+        m.insert("extractor_error".into(), failure.json());
     }
     Ok(m)
 }
@@ -2427,9 +2430,9 @@ mod tests {
         let mut t = StallTracker::default();
         let held = json!({"pulled": 2, "extractor_failed": true, "hold_phase": "extract",
                           "extractor_error": {"reason": "extractor_error", "error": "HTTP 500"}});
-        t.record(held.as_object().unwrap(), false, None);
+        t.record(held.as_object().unwrap(), false, None, None);
         assert_eq!(t.snapshot(), (Value::Null, Value::Null));
-        t.record(held.as_object().unwrap(), false, None);
+        t.record(held.as_object().unwrap(), false, None, None);
         let (stall, _) = t.snapshot();
         let keys: Vec<&String> = stall.as_object().unwrap().keys().collect();
         assert_eq!(
@@ -2445,22 +2448,125 @@ mod tests {
         assert_eq!(stall["consecutive_failures"], json!(2));
         assert_eq!(stall["last_error"], json!("HTTP 500"));
         let write = json!({"pulled": 2, "extractor_failed": true, "hold_phase": "write"});
-        t.record(write.as_object().unwrap(), false, None);
+        t.record(write.as_object().unwrap(), false, None, None);
         assert_eq!(t.snapshot().0["consecutive_failures"], json!(2));
         let ok = json!({"pulled": 2, "quarantined": 1});
-        t.record(ok.as_object().unwrap(), false, None);
+        t.record(ok.as_object().unwrap(), false, None, None);
         let (stall, last) = t.snapshot();
         assert!(stall.is_null());
         assert!(last["recovered_at"].is_number());
         let skipped = json!({"skipped": "dream_in_progress", "pulled": 0});
-        t.record(skipped.as_object().unwrap(), false, None);
+        t.record(skipped.as_object().unwrap(), false, None, None);
         let all_quarantined = json!({"pulled": 1, "quarantined": 1});
-        t.record(all_quarantined.as_object().unwrap(), false, None);
+        t.record(all_quarantined.as_object().unwrap(), false, None, None);
         assert_eq!(t.failures, 1);
         assert_eq!(
             t.last_error.as_deref(),
             Some("every pulled memory failed extraction")
         );
+    }
+    fn probe(cause: &str, provider: Option<&str>) -> PrimaryProbe {
+        PrimaryProbe {
+            reason: if provider.is_some() {
+                "login_expired"
+            } else {
+                "extractor_error"
+            }
+            .into(),
+            cause: cause.into(),
+            error: "/health HTTP 503 (cli_error)".into(),
+            detail: Some("claude -p rc=1: boom".into()),
+            url: Some("http://host.docker.internal:8082/v1".into()),
+            fallback_resolves: true,
+            provider: provider.map(String::from),
+            shim_user: provider.map(|_| "root".to_string()),
+            shim_host: None,
+        }
+    }
+
+    /// The record names the cause where the failure was classified, the
+    /// endpoint as the daemon dialled it (no userinfo or query), and drops
+    /// all of it once a dream succeeds or another failure names another.
+    #[test]
+    fn the_stall_record_carries_the_cause_it_was_given() {
+        let mut t = StallTracker::default();
+        let served = json!({"pulled": 1});
+        let p = probe("cli_error", None);
+        t.record(served.as_object().unwrap(), true, Some(&p), None);
+        t.record(served.as_object().unwrap(), true, Some(&p), None);
+        let stall = t.snapshot().0;
+        assert_eq!(stall["cause"], json!("cli_error"));
+        assert_eq!(
+            stall["endpoint"],
+            json!("http://host.docker.internal:8082/v1")
+        );
+        assert_eq!(stall["upstream_said"], json!("claude -p rc=1: boom"));
+        // A hard failure of the extract call replaces all three.
+        let held = json!({"pulled": 1, "extractor_failed": true, "hold_phase": "extract",
+            "extractor_error": {"reason": "extractor_error", "error": "HTTP 404",
+                "cause": "model_not_served", "model": "qwen-27b"}});
+        t.record(
+            held.as_object().unwrap(),
+            false,
+            None,
+            Some("http://user:pw@10.0.0.5:8082/v1?key=sk-x"),
+        );
+        let stall = t.snapshot().0;
+        assert_eq!(stall["cause"], json!("model_not_served"));
+        assert_eq!(stall["model"], json!("qwen-27b"));
+        assert_eq!(stall["endpoint"], json!("http://10.0.0.5:8082/v1"));
+        assert!(stall.get("upstream_said").is_none(), "{stall}");
+        // A shim that named the signed-out CLI makes that the cause.
+        let refused = json!({"pulled": 1, "extractor_failed": true, "hold_phase": "extract",
+            "extractor_error": {"reason": "login_expired", "error": "HTTP 500",
+                "cause": "auth_refused"}});
+        let signed_out = probe("signed_out", Some("claude"));
+        t.record(
+            refused.as_object().unwrap(),
+            false,
+            Some(&signed_out),
+            Some("http://x/v1"),
+        );
+        let stall = t.snapshot().0;
+        assert_eq!(stall["cause"], json!("signed_out"));
+        assert_eq!(stall["provider"], json!("claude"));
+        assert_eq!(
+            stall["endpoint"],
+            json!("http://host.docker.internal:8082/v1")
+        );
+        let ok = json!({"pulled": 1});
+        t.record(ok.as_object().unwrap(), false, None, Some("http://x/v1"));
+        let last = t.snapshot().1;
+        assert_eq!(
+            last["cause"],
+            json!("signed_out"),
+            "the closed record keeps its cause"
+        );
+        assert!(t.cause.is_none() && t.endpoint.is_none() && t.detail.is_none());
+    }
+
+    /// The overdue rule names no cause it did not see: `overdue` only when
+    /// no failure recorded one.
+    #[test]
+    fn the_overdue_rule_says_it_does_not_know_the_cause() {
+        let mut t = StallTracker::default();
+        t.check_overdue_at(10, 1, true, 60.0, 0.0);
+        t.check_overdue_at(10, 1, true, 60.0, 200.0);
+        let stall = t.snapshot().0;
+        assert_eq!(stall["cause"], json!("overdue"));
+        assert!(
+            crate::dream::stall_text::stall_line(stall.as_object(), None)
+                .contains("(overdue): no dream has succeeded"),
+            "{stall}"
+        );
+        let mut t = StallTracker::default();
+        let held = json!({"pulled": 1, "extractor_failed": true, "hold_phase": "extract",
+            "extractor_error": {"reason": "extractor_unreachable", "error": "timed out",
+                "cause": "timeout"}});
+        t.record_at(held.as_object().unwrap(), false, None, None, 0.0);
+        t.check_overdue_at(10, 1, true, 60.0, 0.0);
+        t.check_overdue_at(10, 1, true, 60.0, 200.0);
+        assert_eq!(t.snapshot().0["cause"], json!("timeout"));
     }
 }
 
