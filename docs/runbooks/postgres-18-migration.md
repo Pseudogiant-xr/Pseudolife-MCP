@@ -1,8 +1,8 @@
 # Runbook — Docker-tier PostgreSQL 16 → 18 migration
 
 Applies to Docker-tier installs created before 2026-08-14 (image
-`pseudolife-pg:16`). New installs already run
-PostgreSQL 18 and need nothing from this page.
+`pseudolife-pg:16`). New installs already run PostgreSQL 18 and need nothing
+from this page.
 
 ## Why this is a manual step
 
@@ -58,10 +58,14 @@ docker exec pseudolife-mcp-postgres psql -U pseudolife -d pseudolife_memory -t -
 
 ## Rollback
 
-At any point after the swap step: stop the stack, restore the previous
-`PSEUDOLIFE_BANK_VOLUME` in `ops/.env`, check out the pre-PG18
-compose/Dockerfile, `docker compose up -d`. The PG 16 volume is never
-modified or deleted by the migration.
+At any point after the swap step:
+
+1. Stop the stack.
+2. Restore the previous `PSEUDOLIFE_BANK_VOLUME` in `ops/.env`.
+3. Check out the pre-PG18 compose/Dockerfile.
+4. Run `docker compose up -d`.
+
+The PG 16 volume is never modified or deleted by the migration.
 
 ## Known launch gotchas
 

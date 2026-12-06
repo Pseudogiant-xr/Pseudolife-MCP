@@ -8,7 +8,7 @@ the [user guide](../../README.md#documentation).
 ## Canonical facts — the cortex (schema v8)
 
 Alongside the associative store (a flat similarity-ranked pool since
-2026-08-15; an 8-band layout remains an opt-in preset) sits the
+2026-08-15; the 8-band layout was retired on 2026-11-02) sits the
 **cortex**: a slot-keyed canonical-fact store. Where the associative
 store is similarity-ranked, the cortex is **identity-not-similarity,
 supersession-not-decay, currency-not-frequency** — one *current* value per
@@ -443,21 +443,28 @@ Every cortex fact carries a provenance tier: **`user` > `action` >
 dream-consolidated fact takes the tier of its backing note's `source` tag
 (`user` / `conversation` → `user`; an unmapped tag or no backing note →
 `agent`); the claim's own `origin` field is model output and is never read.
+
 The extractor chooses which note a claim cites, in a one-note batch as in a
 larger one, so a tier above `agent` also needs the cited note to pass a
-citation check: the claim's whole value appears in it as one phrase
-(case-insensitive, on Unicode word boundaries, every word kept, so
-"retired" does not back `not retired`, nor "UK" back `US`), at least once
-without a negator (`not`, `no`, `never`, `without`, `neither`, `nor`,
-`cannot` or an `n't` form) among the three words before it in the same
-clause, so "editor: never emacs" does not back `emacs`; and the note
-contains at least one word of the claim's entity or attribute name (split
-on `-`, `_`, `.` and spaces; stop words and single letters skipped; a
-plural or paraphrase does not match). A retraction (`op: "remove"`) skips
-the negation rule, since "no longer serves X" is what backs removing X.
-Otherwise the claim counts as unbacked: `agent` tier, and low-trust to the
-consolidation quarantine (which then parks it rather than writing it). A
-`source` index that is a boolean is not read as a note number.
+citation check:
+
+- The claim's whole value appears in it as one phrase (case-insensitive, on
+  Unicode word boundaries, every word kept, so "retired" does not back
+  `not retired`, nor "UK" back `US`).
+- At least one of those appearances has no negator (`not`, `no`, `never`,
+  `without`, `neither`, `nor`, `cannot` or an `n't` form) among the three
+  words before it in the same clause, so "editor: never emacs" does not
+  back `emacs`.
+- The note contains at least one word of the claim's entity or attribute
+  name (split on `-`, `_`, `.` and spaces; stop words and single letters
+  skipped; a plural or paraphrase does not match).
+
+A retraction (`op: "remove"`) skips the negation rule, since "no longer
+serves X" is what backs removing X. A claim that fails the check counts as
+unbacked:
+`agent` tier, and low-trust to the consolidation quarantine (which then
+parks it rather than writing it). A `source` index that is a boolean is not
+read as a note number.
 
 The check bounds the tier a claim may borrow; it is not a fact check, and
 its limits are deliberate trade-offs, not guarantees:
@@ -479,8 +486,9 @@ its limits are deliberate trade-offs, not guarantees:
   direct write is not affected (see below).
 - Only a string value is checked: a `None`, number, boolean, list or dict
   value stays at `agent` tier, and so does a number or other non-string
-  value the shipped extractor's parser turned into text. The shipped extractor's parser drops a claim
-  whose value is JSON `null` rather than storing the text `None`.
+  value the shipped extractor's parser turned into text. The shipped
+  extractor's parser drops a claim whose value is JSON `null` rather than
+  storing the text `None`.
 - `memory_dream(rollback)` restores the previous value as a direct write,
   so a restored value the dream had consolidated is protected from later
   dream claims until it is changed directly.
@@ -489,39 +497,51 @@ its limits are deliberate trade-offs, not guarantees:
 current value's `user` or `action` tier comes from a direct write
 (`memory_fact_set`, a resolve, a store's auto-promote, anything but the
 dream), a dream claim for a different value parks as a contender, whatever
-its own tier and whether or not the quarantine is on. The same holds on the
-set paths: a dream add parks rather than convert such a scalar into a set
-(`member_add_blocked_direct`), and a dream retraction of a member a direct
-user- or action-tier write added is dropped (`member_remove_refused`); a
-retraction aimed at a scalar slot finds no member and changes nothing.
-Members added by `memory_set_add`, which passes no origin, carry no tier
-(empty support, empty origin) and are not guarded against a dream
-retraction; an assistant-origin retraction of one is still refused. A
-quarantine promotion checks again when it promotes,
-so a direct write that lands in between is not replaced. A value the dream
-itself consolidated from a user note still updates from a later backed
-user note, so changed preferences keep flowing. The record tells the two
-apart by a `dream:<tier>` provenance mark the dream adds when it is the
-write that first gives a fact that tier; a direct write at the tier clears
-it, so a direct confirmation (of a member too, by exact or near-duplicate
-value) protects the value from then on. A scalar converted into a set keeps
-every support tier and its marks. Only the dream writes a mark: a `dream:`
-token in a caller's provenance or `source` tag is dropped. Facts written
-before this release carry no mark and count as direct, with one exception:
-before this release a store with `source="dream:user"` and auto-promote on
-could leave a literal `dream:user` token in a fact's provenance, and such a
-stored token is indistinguishable from a mark, so it is honoured as one
-after a reload. A dream restatement
-that is a shorter form of the current value (a compression echo) confirms
-it without raising its tier; only an exact restatement can. With
-`protect_provenance` off, these rules are off as well.
+its own tier and whether or not the quarantine is on.
+
+The same holds on the set paths:
+
+- A dream add parks rather than convert such a scalar into a set
+  (`member_add_blocked_direct`).
+- A dream retraction of a member a direct user- or action-tier write added
+  is dropped (`member_remove_refused`); a retraction aimed at a scalar slot
+  finds no member and changes nothing.
+
+One exception: members added by `memory_set_add`, which passes no origin,
+carry no tier (empty support, empty origin) and are not guarded against a
+dream retraction; an assistant-origin retraction of one is still refused.
+
+A quarantine promotion checks again when it promotes, so a direct write
+that lands in between is not replaced. A value the dream itself
+consolidated from a user note still updates from a later backed user note,
+so changed preferences keep flowing.
+
+The record tells a value the dream consolidated apart from one written
+directly by a `dream:<tier>` provenance mark. The dream adds the mark when
+it is the write that first gives a fact that tier; a direct
+write at the tier clears it, so a direct confirmation (of a member too, by
+exact or near-duplicate value) protects the value from then on. A scalar
+converted into a set keeps every support tier and its marks. Only the dream
+writes a mark: a `dream:` token in a caller's provenance or `source` tag is
+dropped.
+
+Facts written before this release carry no mark and count as direct, with
+one exception: before this release a store with `source="dream:user"` and
+auto-promote on could leave a literal `dream:user` token in a fact's
+provenance, and such a stored token is indistinguishable from a mark, so it
+is honoured as one after a reload.
+
+A dream restatement that is a shorter form of the current value (a
+compression echo) confirms it without raising its tier; only an exact
+restatement can. With `protect_provenance` off, these rules are off as
+well.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as
 `agent`) parks against a fact the dream consolidated at `user` tier. A
-**weaker-tier** write (e.g. an `agent` value
-conflicting with a `user`-stated fact), or one below the confidence margin,
-is **not applied** — it's parked as a *contender*:
+**weaker-tier** write (e.g. an `agent` value conflicting with a
+`user`-stated fact), or one below the confidence margin, is **not
+applied** — it's parked as a *contender*:
 
 ```python
 memory_fact_set("db", "host", "10.0.0.5", origin="user")   # current
@@ -546,14 +566,21 @@ The shipped extraction prompt asks for a `speaker` label since 2026-09-05
 (`memory.dream.assistant_claims`, default `contender`). It may fill an empty
 slot, but against a current value of any other origin it always parks as a
 contender — that rule is not gated on `protect_provenance` below — and it
-ranks after user-origin facts at equal similarity. The same rule covers
-**scalar and set-valued slots**: an assistant claim cannot trigger the
-one-way scalar→set conversion, cannot join a member set that carries any
-non-assistant member (it parks as a contender), and cannot retract a
-member another tier added (the retraction is dropped, `action:
-"member_remove_refused"`). It may fill an empty slot, extend a set it
-alone built, and retract its own members. Nothing supersedes *it*
-in return: an assistant-origin value is replaced by any later write.
+ranks after user-origin facts at equal similarity.
+
+The same rule covers **scalar and set-valued slots**. An assistant claim:
+
+- cannot trigger the one-way scalar→set conversion;
+- cannot join a member set that carries any non-assistant member (it parks
+  as a contender);
+- cannot retract a member another tier added (the retraction is dropped,
+  `action: "member_remove_refused"`);
+- may fill an empty slot, extend a set it alone built, and retract its own
+  members.
+
+Nothing supersedes *it* in return: an assistant-origin value is replaced by
+any later write.
+
 With `protect_provenance` on, every other tier gets the same two set-slot
 guards against a stronger tier: a weaker-tier add cannot convert a
 stronger tier's scalar into a set (it parks, `member_add_blocked_tier`),
@@ -599,7 +626,7 @@ research finding. It's a separate slot-keyed store (its own `world_facts`
 table, `origin=source`), so external claims never mingle with the
 user/project facts.
 
-```
+```python
 memory_world_set("anthropic", "latest-model", "opus-4.8",
                  source_url="https://...", source_quote="Opus 4.8 is the latest...",
                  freshness_class="volatile")   # weeks | "slow" months | "evergreen" never
@@ -647,7 +674,7 @@ a **task-type** and an **aspect** (`approach` / `pitfall` / `tool-choice` /
 
 Capture is cheap and in-session; synthesis is single-writer (the dream):
 
-```
+```python
 # during a task, log what happened — this writes a SIGNAL, not a lesson:
 memory_outcome("deploy engine to host", "failure",
                about="tar --same-owner", detail="chown errors aborted the extract")
@@ -852,12 +879,15 @@ its unmatched outputs.
 ## Background documents — the reference bank
 
 A fifth layer holds *source material* rather than memories: the **reference
-bank**, a chunk store for background documents (papers, manuals,
-specs, codebases), kept in the Postgres bank's `reference_chunks` table
-since schema v57 (a pre-v57 ChromaDB store is imported once at start). `document_ingest(path)` extracts the text of a `.txt` /
-`.md` / `.pdf` / `.html` file, chunks it, and indexes it;
-`document_search(query)` retrieves chunks by exact cosine similarity
-(ties broken by chunk id, so the order is deterministic).
+bank**, a chunk store for background documents (papers, manuals, specs,
+codebases), kept in the Postgres bank's `reference_chunks` table since
+schema v57 (a pre-v57 ChromaDB store is imported once at start).
+
+- `document_ingest(path)` extracts the text of a `.txt` / `.md` / `.pdf` /
+  `.html` file, chunks it, and indexes it.
+- `document_search(query)` retrieves chunks by exact cosine similarity
+  (ties broken by chunk id, so the order is deterministic).
+
 It is deliberately kept apart from conversational memory — nothing ingested
 here feeds the cortex, the graph, or the dream pass, and `memory_search`
 surfaces document chunks alongside memories without mixing the stores.
@@ -885,29 +915,36 @@ For an important document, do both: distil the key facts into memory *and*
 
 > **Scope of the server-side parser.** Extraction is intentionally minimal:
 > the embedded text layer only, via Chromium's PDFium, which the daemon
-> provisions (the Docker image ships it). There is no fallback parser: if PDFium cannot load, a PDF ingest
-> is refused as `pdf_engine_unavailable`. There is **no OCR** — a scanned, image-only PDF ingests
-> as empty text; have the agent read it and store the distillate instead.
-> Paths resolve on the **server's** filesystem, and `document_ingest` reads
-> only from its **documents directories**: with the Docker install, copy the
-> file into `~/.pseudolife-mcp/documents` on the daemon's host (mounted
-> read-only at `/documents`) and pass `/documents/<name>`; to read from
-> another directory, add it to `memory.reference.ingest_roots`
-> ([Documents directory](configuration.md#documents-directory)). Any other
-> path, a relative one, or a link leading out of a documents directory is
-> refused as `document_outside_roots` (or `document_path_not_absolute`; a
-> path with `..` as `document_path_dotdot`), and
-> with no documents directory configured every ingest is refused as
-> `no_document_roots`. It reads only a regular file (a symlink to one inside
-> a documents directory is fine) of at most 64 MiB, enough for a 1,000-page manual as a PDF with
-> figures. A directory, FIFO, socket or device is refused as
-> `not_a_regular_file`, naming what the path is, and a larger file as
-> `document_too_large`, with its size and the cap, before anything is read;
-> split such a document or ingest the part you need. A file that grows past
-> the cap while it is read is refused the same way. A PDF with more than
-> 10,000 pages, or whose extracted text passes 64 MiB, is refused
-> (`Failed to read PDF: …; split it into smaller files`) rather than
-> truncated, even when the file itself is under the cap.
+> provisions (the Docker image ships it). There is no fallback parser: if
+> PDFium cannot load, a PDF ingest is refused as `pdf_engine_unavailable`.
+> There is **no OCR** — a scanned, image-only PDF ingests as empty text;
+> have the agent read it and store the distillate instead.
+>
+> **Where it reads from.** Paths resolve on the **server's** filesystem, and
+> `document_ingest` reads only from its **documents directories**: with the
+> Docker install, copy the file into `~/.pseudolife-mcp/documents` on the
+> daemon's host (mounted read-only at `/documents`) and pass
+> `/documents/<name>`; to read from another directory, add it to
+> `memory.reference.ingest_roots`
+> ([Documents directory](configuration.md#documents-directory)).
+>
+> **What it refuses.**
+>
+> - Any other path, a relative one, or a link leading out of a documents
+>   directory: `document_outside_roots` (or `document_path_not_absolute`; a
+>   path with `..` as `document_path_dotdot`).
+> - Every ingest when no documents directory is configured:
+>   `no_document_roots`.
+> - A directory, FIFO, socket or device: `not_a_regular_file`, naming what
+>   the path is. It reads only a regular file (a symlink to one inside a
+>   documents directory is fine).
+> - A file over 64 MiB (enough for a 1,000-page manual as a PDF with
+>   figures): `document_too_large`, with its size and the cap, before
+>   anything is read; split such a document or ingest the part you need. A
+>   file that grows past the cap while it is read is refused the same way.
+> - A PDF with more than 10,000 pages, or whose extracted text passes
+>   64 MiB: refused (`Failed to read PDF: …; split it into smaller files`)
+>   rather than truncated, even when the file itself is under the cap.
 
 ## Sense of time + multi-writer attribution (schema v11)
 
@@ -981,8 +1018,9 @@ fix. `param`, `accepted` and `action` appear where the refusal knows them.
 The general codes are `invalid_argument`, `unknown_parameter`,
 `file_not_found`, `not_a_regular_file`, `document_too_large`,
 `document_outside_roots`, `document_path_not_absolute`,
-`document_path_dotdot`, `document_unreadable` and `no_document_roots` (`document_ingest`; paths
-resolve on the server's filesystem, inside its documents directories),
+`document_path_dotdot`, `document_unreadable` and `no_document_roots`
+(`document_ingest`; paths resolve on the server's filesystem, inside its
+documents directories),
 `internal_error` (the cause stays in the daemon log) and
 `coordination_unavailable` (the board failed inside the call). A tool's own
 coded refusal keeps its code (`missing_parameter`, `invalid_park`, ...).
@@ -1016,7 +1054,8 @@ fields plus one sentence saying what happened and what to do:
   `stale_review`, `nothing_retired`, `slot_live` (also per result in a
   batch).
 - `memory_forget` matching nothing (`deleted_count: 0` / `removed: 0`).
-- `memory_world_set`: `unsafe_source_url` (the fact is not stored; `source_url` must be http(s) or empty).
+- `memory_world_set`: `unsafe_source_url` (the fact is not stored;
+  `source_url` must be http(s) or empty).
 - `memory_outcome` without Postgres or with lessons disabled (not kept; do
   not retry).
 - `memory_supersede` / `memory_consolidate`: the refusal sentence is in
