@@ -546,6 +546,9 @@ def _postgres_differs(state, comes="healthy"):
     "starting" one whose health wait never ends)."""
     state["pg_release_hash"] = "b" * 16
     state["pg_comes"] = comes
+    # The files the running container came from hash as its label does, also
+    # after a recreate changes the label (Compose hashes files, not containers).
+    state.setdefault("pg_files_hash", state["postgres"]["Config"]["Labels"]["com.docker.compose.config-hash"])
     state["config"]["services"]["pseudolife-pg"].update(
         image="ghcr.io/pseudogiant-xr/pseudolife-pg:18", user="999:999",
         volumes=[{"type": "volume", "source": "pgdata", "target": "/var/lib/postgresql"}])
