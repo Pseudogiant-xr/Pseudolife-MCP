@@ -766,12 +766,14 @@ stall record and reports it:
     and so does a stall about the fallback alone (`extractor_mode`
     `fallback`, `endpoint_role: "fallback"`), whatever its URL.
   - A stall the overdue rule opened waits for a dream too, the fallback's
-    included, whatever cause it carries from an earlier failure.
+    included, whatever cause it carries from an earlier failure, until a
+    later pass records its own cause; from then on the rules above apply.
   - A failed check neither opens nor closes anything, and the answer to a
     check that began before the latest failure is ignored. No check closes
-    anything while a dream pass runs, the fallback's stall included, so for
-    up to one pass (240 s by default) `memory_dream(action="status")` can
-    show `primary_healthy: true` beside the open stall. A memory stored, or
+    anything while a dream pass runs, the fallback's stall included, so
+    while a pass runs (each model call up to 240 s by default)
+    `memory_dream(action="status")` can show `primary_healthy: true` beside
+    the open stall. A memory stored, or
     one reinstated with `memory_reinstate`, after the status began reading
     whether a pass is due counts as a pass due.
   - The check is the one `memory_dream(action="status")` already makes

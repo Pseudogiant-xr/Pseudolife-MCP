@@ -890,22 +890,17 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     let extractor =
         super::extractor::status_extractor_fields(cfg, last_dream_extractor.as_ref()).await;
     // A store or reinstatement since the mark may have made a pass due
-    // after `would_fire` was read; the probe's answer is then applied as if
-    // one were.
-    let due = would_fire || due_mark.passed(ready, cfg);
-    // The stall tracker is process-local; the overdue rule applies once a
-    // sweep runs (its tick sets the interval).
-    let (stall, last_stall) = ready
-        .dream_run
-        .stall
-        .lock()
-        .expect("stall tracker")
-        .status_view(
-            extractor.get("primary_healthy"),
-            endpoints.primary_url.as_deref(),
-            (probe_started, due),
-            (backlog as i64, cfg.min_batch, would_fire),
-        );
+    // after `would_fire` was read; a healthy answer is then applied as if
+    // one were. The stall tracker is process-local; the overdue rule
+    // applies once a sweep runs (its tick sets the interval).
+    let (stall, last_stall) = super::run::StallTracker::status_view(
+        &ready.dream_run.stall,
+        extractor.get("primary_healthy"),
+        endpoints.primary_url.as_deref(),
+        probe_started,
+        || due_mark.passed(ready, cfg),
+        (backlog as i64, cfg.min_batch, would_fire),
+    );
     let notice = super::run::stall_line(stall.as_object(), None);
     out.insert("stall".into(), stall);
     out.insert("last_stall".into(), last_stall);

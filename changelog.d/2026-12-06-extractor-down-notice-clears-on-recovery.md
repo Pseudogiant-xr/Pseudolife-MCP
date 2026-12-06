@@ -12,8 +12,8 @@
   timeout or unreachable endpoint while connecting). A timeout or reset
   after connecting (a whole-request timeout counts as one), what the
   endpoint answered (a model it does not serve, an error, a reply that is
-  not one, a refused key) and any stall the overdue rule opened wait for
-  the next dream. A close by the check shows only that the primary answers
+  not one, a refused key) and any stall the overdue rule opened, until a
+  later pass records its own cause, wait for the next dream. A close by the check shows only that the primary answers
   its health check, not that an extraction works. The dream result's
   `extractor_error` gains `connected: true` for a transport failure after
   connecting.
@@ -23,8 +23,8 @@
   pass is due. Session start never checks. A failed check neither opens
   nor closes a stall, an answer to a check that began before the latest
   failure is ignored, no check closes a stall while a dream pass runs (so
-  for up to one pass the status can show `primary_healthy: true` beside
-  the open stall), and a memory stored or reinstated after the status began
+  while one runs the status can show `primary_healthy: true` beside the
+  open stall), and a memory stored or reinstated after the status began
   reading whether a pass is due counts as a pass due. An incident that closes while its first notice is
   on the way still gets its recovery notice. The check sends
   no API key, so a primary that needs one even for `/health` is closed only

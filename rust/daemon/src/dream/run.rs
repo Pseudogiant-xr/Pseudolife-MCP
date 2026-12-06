@@ -116,6 +116,18 @@ impl<'a> InFlight<'a> {
         stall.lock().expect("stall tracker").pass_started();
         InFlight(stall)
     }
+
+    /// Records the pass and ends its count under one tracker lock. The
+    /// record goes through the guard, so a pass cannot be recorded after
+    /// its guard was dropped or never taken.
+    fn record(self, record: impl FnOnce(&mut StallTracker)) {
+        let stall = self.0;
+        // The count ends below, under the same lock as the record.
+        std::mem::forget(self);
+        let mut tracker = stall.lock().expect("stall tracker");
+        record(&mut tracker);
+        tracker.pass_ended();
+    }
 }
 
 impl Drop for InFlight<'_> {
@@ -419,6 +431,9 @@ impl StallTracker {
         }
         self.reason = Some(reason);
         self.last_error = Some(error);
+        // A pass recorded this stall's cause, so the overdue rule no longer
+        // owns it.
+        self.overdue_opened = false;
         // The cause comes from where the failure was classified: the
         // primary's probe whenever the fallback served (its own failure
         // included), else the extract call's error.
@@ -709,35 +724,54 @@ impl StallTracker {
     }
 
     /// `dream_status`' `(stall, last_stall)`: the answer of the probe its
-    /// extractor fields made (`primary_healthy`) is applied first, and only
-    /// when healthy (`true`; a failed or absent probe changes nothing), so
-    /// `primary_healthy` and the stall are one view; then the overdue rule
-    /// once a sweep set its interval; then the snapshot.
+    /// extractor fields made (`primary_healthy`, begun at `probe_started`)
+    /// is applied first, and only when healthy (`true`; a failed or absent
+    /// probe changes nothing), so `primary_healthy` and the stall are one
+    /// view; then the overdue rule once a sweep set its interval; then the
+    /// snapshot. A pass is due for the answer when `would_fire` says so or
+    /// `newly_due` says one may have become due since the status read it;
+    /// `newly_due` reads the bank, so it runs only for a healthy answer and
+    /// before the tracker is locked.
     pub fn status_view(
-        &mut self,
+        stall: &Mutex<Self>,
         primary_healthy: Option<&Value>,
         primary_url: Option<&str>,
-        probe: (f64, bool),
+        probe_started: f64,
+        newly_due: impl FnOnce() -> bool,
         overdue: (i64, i64, bool),
     ) -> (Value, Value) {
-        self.status_view_at(primary_healthy, primary_url, probe, overdue, now())
+        Self::status_view_at(
+            stall,
+            primary_healthy,
+            primary_url,
+            probe_started,
+            newly_due,
+            overdue,
+            now(),
+        )
     }
 
     fn status_view_at(
-        &mut self,
+        stall: &Mutex<Self>,
         primary_healthy: Option<&Value>,
         primary_url: Option<&str>,
-        (probe_started, pass_due): (f64, bool),
+        probe_started: f64,
+        newly_due: impl FnOnce() -> bool,
         (backlog, min_batch, would_fire): (i64, i64, bool),
         now: f64,
     ) -> (Value, Value) {
-        if let (Some(Value::Bool(true)), Some(url)) = (primary_healthy, primary_url) {
-            self.primary_answers_at(probe_started, pass_due, url, now);
+        let healthy = match (primary_healthy, primary_url) {
+            (Some(Value::Bool(true)), Some(url)) => Some((url, would_fire || newly_due())),
+            _ => None,
+        };
+        let mut tracker = stall.lock().expect("stall tracker");
+        if let Some((url, pass_due)) = healthy {
+            tracker.primary_answers_at(probe_started, pass_due, url, now);
         }
-        if let Some(interval) = self.sweep_interval() {
-            self.check_overdue_at(backlog, min_batch, would_fire, interval, now);
+        if let Some(interval) = tracker.sweep_interval() {
+            tracker.check_overdue_at(backlog, min_batch, would_fire, interval, now);
         }
-        self.snapshot()
+        tracker.snapshot()
     }
 }
 
@@ -2136,7 +2170,7 @@ pub async fn run_auto(
     let cfg = &svc.config.dream;
     // Counted until the pass is recorded, so no probe closes the stall
     // under a pass whose record may be a failure.
-    let _in_flight = InFlight::begin(&ready.dream_run.stall);
+    let in_flight = InFlight::begin(&ready.dream_run.stall);
     let (extractor, which, probe) = match super::extractor::build_extractor_with_fallback(cfg).await
     {
         Ok(x) => x,
@@ -2158,14 +2192,16 @@ pub async fn run_auto(
         other => other,
     };
     let mode = super::extractor::resolve_endpoints(cfg).mode;
-    record_auto_pass(
-        &mut ready.dream_run.stall.lock().expect("stall tracker"),
-        &mode,
-        &result,
-        which,
-        probe.as_ref(),
-        base_url.as_deref(),
-    );
+    in_flight.record(|tracker| {
+        record_auto_pass(
+            tracker,
+            &mode,
+            &result,
+            which,
+            probe.as_ref(),
+            base_url.as_deref(),
+        )
+    });
     super::ticks::stall_notify(svc, &ready).await;
     Ok(Value::Object(result))
 }

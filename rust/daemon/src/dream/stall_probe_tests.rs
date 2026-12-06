@@ -445,10 +445,11 @@ fn a_failure_after_connecting_is_carried_to_the_stall() {
 }
 
 /// A request timeout after the connection was made, on a real socket (a
-/// listener that accepts and never answers): the extract call records
-/// `timeout` with `connected: true`, so a healthy probe of the same
-/// endpoint does not close the stall. The connect-phase side (a timeout
-/// before connecting) cannot be produced reliably on a loopback socket.
+/// listener that accepts and never answers, and says it accepted): the
+/// extract call records `timeout` with `connected: true`, so a healthy
+/// probe of the same endpoint does not close the stall. The connect-phase
+/// side (a timeout before connecting) cannot be produced reliably on a
+/// loopback socket.
 #[tokio::test]
 async fn a_timeout_after_connecting_on_a_real_socket_never_closes_on_a_probe() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -456,10 +457,12 @@ async fn a_timeout_after_connecting_on_a_real_socket_never_closes_on_a_probe() {
         "http://127.0.0.1:{}/v1",
         listener.local_addr().unwrap().port()
     );
+    let (accepted, accepts) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         // Accepted and held open, never answered.
         let mut held = Vec::new();
-        for stream in listener.incoming() {
+        for stream in listener.incoming().flatten() {
+            let _ = accepted.send(());
             held.push(stream);
         }
     });
@@ -467,6 +470,12 @@ async fn a_timeout_after_connecting_on_a_real_socket_never_closes_on_a_probe() {
     let Err(e) = compat.extract(&["n".to_string()], &[], None).await else {
         panic!("a listener that never answers gave a reply");
     };
+    assert!(
+        accepts
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_ok(),
+        "the listener never accepted the connection"
+    );
     let err = super::classify(&e).json();
     assert_eq!(err["cause"], json!("timeout"), "{err}");
     assert_eq!(err["connected"], json!(true), "{err}");
@@ -525,48 +534,104 @@ fn a_stall_the_overdue_rule_opened_waits_for_a_dream() {
     }
 }
 
+/// The overdue mark is the overdue rule's only while no pass has recorded
+/// the stall's cause: both endpoints down (the passes error before they
+/// record), the overdue rule opens the stall; the fallback returns and its
+/// passes record `served_by_fallback`; the backlog drains; then the
+/// primary answers and the probe closes it.
+#[test]
+fn an_overdue_stall_a_later_pass_recorded_closes_on_a_probe() {
+    let mut t = StallTracker::default();
+    let down = obj(json!({"pulled": 0, "error": "both extractors down"}));
+    t.record_at(&down, false, None, Some(PRIMARY), 10.0);
+    t.check_overdue_at(5, 1, true, 60.0, 100.0);
+    t.check_overdue_at(5, 1, true, 60.0, 100.0 + 3.0 * 60.0 + 1.0);
+    assert_eq!(t.snapshot().0["cause"], json!("overdue"));
+    assert!(!t.probe_could_close(false, PRIMARY), "the overdue rule's");
+    let served = obj(json!({"pulled": 1}));
+    let p = primary_probe("connection_refused");
+    t.record_at(&served, true, Some(&p), Some(FALLBACK), 300.0);
+    let stall = t.snapshot().0;
+    assert_eq!(stall["reason"], json!("served_by_fallback"), "{stall}");
+    t.check_overdue_at(0, 1, false, 60.0, 310.0);
+    assert!(t.primary_answers_at(320.0, false, PRIMARY, 321.0));
+    assert_eq!(t.snapshot().1["recovered_by"], json!(RECOVERED_BY_PROBE));
+}
+
 /// `dream_status` applies its own probe's answer only when it is healthy,
 /// before its snapshot, so `primary_healthy` and the stall it returns are
-/// one view; a failed or absent probe changes nothing, and a pass due still
-/// keeps a hard stall open.
+/// one view; a failed or absent probe changes nothing and reads the bank
+/// for nothing, and a pass due (`would_fire`, or one that became due since
+/// the status read it) still keeps a hard stall open.
 #[test]
 fn dream_status_applies_only_a_healthy_answer_before_its_snapshot() {
+    use std::cell::Cell;
+    use std::sync::Mutex;
+    let view = StallTracker::status_view_at;
+    let read = Cell::new(0);
+    let newly_due = |due: bool| {
+        let read = &read;
+        move || {
+            read.set(read.get() + 1);
+            due
+        }
+    };
     let nothing = (0, 1, false);
     for healthy in [None, Some(json!(null)), Some(json!(false))] {
-        let mut t = fallback_serving();
-        let (stall, _) = t.status_view_at(
+        let m = Mutex::new(fallback_serving());
+        let (stall, _) = view(
+            &m,
             healthy.as_ref(),
             Some(PRIMARY),
-            (30.0, false),
+            30.0,
+            newly_due(false),
             nothing,
             31.0,
         );
         assert!(stall.is_object(), "{healthy:?}");
     }
-    let mut t = fallback_serving();
-    let (stall, last) = t.status_view_at(Some(&json!(true)), None, (30.0, false), nothing, 31.0);
+    let m = Mutex::new(fallback_serving());
+    let (stall, last) = view(
+        &m,
+        Some(&json!(true)),
+        None,
+        30.0,
+        newly_due(false),
+        nothing,
+        31.0,
+    );
     assert!(
         stall.is_object(),
         "no primary URL, nothing to close: {last}"
     );
-    let (stall, last) = t.status_view_at(
+    assert_eq!(read.get(), 0, "only a healthy answer reads the bank");
+    let (stall, last) = view(
+        &m,
         Some(&json!(true)),
         Some(PRIMARY),
-        (30.0, false),
+        30.0,
+        newly_due(false),
         nothing,
         31.0,
     );
     assert!(stall.is_null(), "{stall}");
     assert_eq!(last["recovered_by"], json!(RECOVERED_BY_PROBE));
-    let mut h = hard("connection_refused", PRIMARY);
-    let (stall, _) = h.status_view_at(
-        Some(&json!(true)),
-        Some(PRIMARY),
-        (30.0, true),
-        nothing,
-        31.0,
-    );
-    assert!(stall.is_object(), "a pass due keeps a hard stall open");
+    for (case, newly, would_fire) in [("would_fire", false, true), ("newly due", true, false)] {
+        let h = Mutex::new(hard("connection_refused", PRIMARY));
+        let (stall, _) = view(
+            &h,
+            Some(&json!(true)),
+            Some(PRIMARY),
+            30.0,
+            newly_due(newly),
+            (0, 1, would_fire),
+            31.0,
+        );
+        assert!(
+            stall.is_object(),
+            "{case}: a pass due keeps a hard stall open"
+        );
+    }
 }
 
 /// The sweep's probe: sent only when its answer could close the stall,
@@ -598,8 +663,15 @@ async fn the_ticks_probe_applies_only_a_healthy_answer_it_could_use() {
     let m = Mutex::new(hard("connection_refused", PRIMARY));
     assert!(!probe_for_stall(&m, PRIMARY, answer(false), || false).await);
     assert!(is_open(&m.lock().unwrap()));
-    // A pass that became due during the probe keeps it open.
-    assert!(!probe_for_stall(&m, PRIMARY, answer(true), || true).await);
+    // A pass that became due during the probe keeps it open: `due` is read
+    // after the answer, so it sees what the probe's wait let happen.
+    let became_due = Cell::new(false);
+    let due_meanwhile = || {
+        sent.set(sent.get() + 1);
+        became_due.set(true);
+        async { true }
+    };
+    assert!(!probe_for_stall(&m, PRIMARY, due_meanwhile, || became_due.get()).await);
     assert!(is_open(&m.lock().unwrap()));
     // A failure recorded while the probe ran: its answer is too old.
     let failed = obj(json!({"pulled": 1, "extractor_failed": true,
@@ -615,13 +687,15 @@ async fn the_ticks_probe_applies_only_a_healthy_answer_it_could_use() {
     assert!(!probe_for_stall(&m, PRIMARY, fails_meanwhile, || false).await);
     assert!(is_open(&m.lock().unwrap()));
     // A healthy answer with nothing due closes it.
-    assert!(probe_for_stall(&m, PRIMARY, answer(true), || false).await);
-    assert!(!is_open(&m.lock().unwrap()));
+    let fresh = Mutex::new(hard("connection_refused", PRIMARY));
+    assert!(probe_for_stall(&fresh, PRIMARY, answer(true), || false).await);
+    assert!(!is_open(&fresh.lock().unwrap()));
     assert_eq!(sent.get(), 3);
 }
 
-/// A dream pass is counted from its start until it ends, or until the
-/// sweep drops it mid-flight at shutdown.
+/// A dream pass is counted from its start until it is recorded (under the
+/// same lock), until it ends, or until the sweep drops it mid-flight at
+/// shutdown.
 #[tokio::test]
 async fn a_pass_is_counted_until_it_ends_or_is_dropped() {
     use std::sync::Mutex;
@@ -632,6 +706,23 @@ async fn a_pass_is_counted_until_it_ends_or_is_dropped() {
         assert!(!closable());
     }
     assert!(closable());
+    let pass = super::InFlight::begin(&m);
+    pass.record(|t| {
+        assert!(
+            !t.probe_could_close(false, PRIMARY),
+            "counted at its record"
+        );
+        let served = obj(json!({"pulled": 1}));
+        t.record_at(
+            &served,
+            true,
+            Some(&primary_probe("connection_refused")),
+            Some(FALLBACK),
+            30.0,
+        );
+    });
+    assert_eq!(m.lock().unwrap().failures, 3, "the record was applied");
+    assert!(closable(), "a recorded pass is no longer counted");
     {
         let pass = async {
             let _pass = super::InFlight::begin(&m);
