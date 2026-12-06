@@ -819,6 +819,12 @@ fn upstream_said_never_carries_the_daemons_keys() {
     // Without the keys the same lines pass: no other rule catches them.
     let unkeyed = safe_detail(&format!("unknown client {primary}")).unwrap();
     assert!(unkeyed.contains(&primary), "{unkeyed}");
+    // A key read with whitespace around it is matched as it is sent.
+    let padded = vec![format!(" {primary}\n")];
+    assert_eq!(
+        safe_detail_with(&format!("unknown client {primary}"), &padded).as_deref(),
+        Some("unknown client <redacted>")
+    );
     // A placeholder key shorter than the minimum blanks nothing.
     assert!("EMPTY".len() < MIN_KEY_CHARS);
     assert_eq!(
@@ -855,8 +861,26 @@ fn upstream_said_redacts_every_credential_pair() {
             "PSEUDOLIFE_DREAM_API_KEY=vvvv rejected",
             "PSEUDOLIFE_DREAM_API_KEY=<redacted>",
         ),
+        // An acronym before the credential word, or capitals only.
+        ("APIToken: abc", "APIToken: <redacted>"),
+        (r#"{"IDToken":"abc"}"#, r#"{"IDToken":<redacted>"#),
+        ("DBPassword=hunter2", "DBPassword=<redacted>"),
+        ("PGPASSWORD=hunter2", "PGPASSWORD=<redacted>"),
+        // A bracketed name, as a form or query nests it.
+        ("user[password]=hunter2", "user[password]=<redacted>"),
+        ("x?params[api_key]=v&b=2", "x?params[api_key]=<redacted>"),
     ] {
         assert_eq!(safe(raw), want, "{raw}");
+    }
+    // Their near misses: names that only end like a credential word.
+    for line in [
+        "OAuth: session expired",
+        "NOAUTH: Authentication required.",
+        "monkey: 3",
+        "MONKEY: 3",
+        "items[monkey]=3",
+    ] {
+        assert_eq!(safe(line), line);
     }
     assert_eq!(
         safe("POST http://auth:8080/v1 failed"),
@@ -888,6 +912,16 @@ fn upstream_said_redacts_auth_schemes_userinfo_and_token_shapes() {
             "Bearer:vvvv refused".to_string(),
             "Bearer:<redacted> refused",
         ),
+        // A capitalised scheme's next word is its value, prose or not, and
+        // so is a lowercase scheme's when it is not plain prose.
+        (
+            "sent Bearer abc to it".to_string(),
+            "sent Bearer <redacted> to it",
+        ),
+        (
+            "sent bearer abc123 to it".to_string(),
+            "sent bearer <redacted> to it",
+        ),
         (
             "GET https://alice:pa55word@api.example.com/v1 failed".to_string(),
             "GET https://api.example.com failed",
@@ -916,6 +950,11 @@ fn upstream_said_keeps_the_must_keep_corpus() {
         "max_tokens is too large: 32000",
         "max_tokens: 32000",
         "maxTokens: 32000",
+        // A keyless probe's real answer, a CLI's sign-in message and a
+        // Redis refusal.
+        "Missing bearer or basic authentication in header",
+        "Invalid API key · Please run /login",
+        "NOAUTH Authentication required.",
         // Near misses of a pair: not a credential name, or no value.
         "OAuth: session expired",
         "monkey: 3",
@@ -924,6 +963,7 @@ fn upstream_said_keeps_the_must_keep_corpus() {
         "password is hunter2",
         "password correct horse",
         "bad api_key abc123 rejected",
+        "bad api_key abc123 now",
     ] {
         assert_eq!(safe(line), line);
     }

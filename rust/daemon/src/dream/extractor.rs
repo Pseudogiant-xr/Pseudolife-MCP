@@ -2352,6 +2352,15 @@ pub async fn signed_out_probe(
     cfg: &DreamConfig,
     result: &Map<String, Value>,
 ) -> Option<PrimaryProbe> {
+    signed_out_probe_with(cfg, result, &process_env).await
+}
+
+/// [`signed_out_probe`] over a given environment.
+async fn signed_out_probe_with(
+    cfg: &DreamConfig,
+    result: &Map<String, Value>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Option<PrimaryProbe> {
     // The tracker's failure rule: a held extraction (not a write hold), or
     // a run whose per-memory retry set aside every memory it pulled.
     let held = result
@@ -2375,9 +2384,9 @@ pub async fn signed_out_probe(
     if !failed || reason != Some("login_expired") {
         return None;
     }
-    let r = resolve_endpoints(cfg);
+    let r = resolve_endpoints_with(cfg, env);
     let url = r.primary_url.as_deref().filter(|u| !u.is_empty())?;
-    let keys = extractor_keys_with(cfg, &process_env);
+    let keys = extractor_keys_with(cfg, env);
     let cause = probe_endpoint_cause(url, 3.0, &keys).await?;
     let provider = cause.provider?;
     Some(PrimaryProbe {
@@ -3862,8 +3871,10 @@ mod tests {
     }
 
     /// A quoted answer (`upstream_said`) never carries the daemon's
-    /// extractor keys, the called endpoint's own or the other one's: each
-    /// builder hands its extractor both, and the auto-mode probe redacts
+    /// extractor keys, the called endpoint's own or the other one's, set in
+    /// the environment or only in the config file: each builder hands its
+    /// extractor both (the fallback chosen in auto mode too), and the
+    /// auto-mode probe and the signed-out probe after a primary dream redact
     /// them too. Each key is short of the token shapes, so only the exact
     /// match can catch it.
     #[tokio::test]
@@ -3871,43 +3882,78 @@ mod tests {
         // Built at run time, so the tracked tree holds no key-shaped text.
         let primary = format!("plum{}", "tree7walrus");
         let fallback = format!("fig{}", "leaf3heron");
-        let body = format!(
-            r#"{{"error": {{"message": "client {primary} not allowed; try {fallback}"}}}}"#
+        let said =
+            format!(r#""error": {{"message": "client {primary} not allowed; try {fallback}"}}"#);
+        let base = serve(401, format!("{{{said}}}").into_bytes(), Vec::new());
+        // A signed-out shim's `/health`, which the signed-out probe reads.
+        let signed_out = serve(
+            503,
+            format!(r#"{{"status": "login_required", "provider": "claude", {said}}}"#).into_bytes(),
+            Vec::new(),
         );
-        let base = serve(401, body.into_bytes(), Vec::new());
         let want = "client <redacted> not allowed; try <redacted>";
-        let env_for = |mode: &'static str| {
-            let (base, p, f) = (base.clone(), primary.clone(), fallback.clone());
-            move |k: &str| match k {
-                "PSEUDOLIFE_DREAM_BASE_URL" | "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL" => {
-                    Some(base.clone())
+        for from_env in [true, false] {
+            let source = if from_env { "env" } else { "config file" };
+            let env_for = |base: &String, mode: &'static str| {
+                let (base, p, f) = (base.clone(), primary.clone(), fallback.clone());
+                move |k: &str| match k {
+                    "PSEUDOLIFE_DREAM_BASE_URL" | "PSEUDOLIFE_DREAM_FALLBACK_BASE_URL" => {
+                        Some(base.clone())
+                    }
+                    "PSEUDOLIFE_DREAM_MODEL" | "PSEUDOLIFE_DREAM_FALLBACK_MODEL" => {
+                        Some("m".into())
+                    }
+                    "PSEUDOLIFE_DREAM_API_KEY" if from_env => Some(p.clone()),
+                    "PSEUDOLIFE_DREAM_FALLBACK_API_KEY" if from_env => Some(f.clone()),
+                    "PSEUDOLIFE_DREAM_EXTRACTOR_MODE" => Some(mode.into()),
+                    _ => None,
                 }
-                "PSEUDOLIFE_DREAM_MODEL" | "PSEUDOLIFE_DREAM_FALLBACK_MODEL" => Some("m".into()),
-                "PSEUDOLIFE_DREAM_API_KEY" => Some(p.clone()),
-                "PSEUDOLIFE_DREAM_FALLBACK_API_KEY" => Some(f.clone()),
-                "PSEUDOLIFE_DREAM_EXTRACTOR_MODE" => Some(mode.into()),
-                _ => None,
+            };
+            let mut cfg = DreamConfig::default();
+            if !from_env {
+                cfg.extractor_api_key = Some(primary.clone());
+                cfg.fallback_api_key = Some(fallback.clone());
             }
-        };
-        let cfg = DreamConfig::default();
-        // The extract call, to the primary and (mode `fallback`) to the
-        // fallback.
-        for mode in ["primary", "fallback"] {
-            let built = build_extractor_with_fallback_using(&cfg, &env_for(mode), 0.0).await;
-            let Ok((Extractor::Compat(c), which, _)) = built else {
-                panic!("{mode}: no extractor");
+            // The extract call, to the primary and (mode `fallback`) to the
+            // fallback.
+            for mode in ["primary", "fallback"] {
+                let built =
+                    build_extractor_with_fallback_using(&cfg, &env_for(&base, mode), 0.0).await;
+                let Ok((Extractor::Compat(c), which, _)) = built else {
+                    panic!("{source} {mode}: no extractor");
+                };
+                assert_eq!(which, mode);
+                let Err(raised) = c.post(String::new()).await else {
+                    panic!("{source} {mode}: the 401 was not refused");
+                };
+                assert_eq!(raised.detail.as_deref(), Some(want), "{source} {mode}");
+            }
+            // Auto mode: the probe of the primary quotes its answer, and so
+            // does the fallback it chose when its own extract call fails.
+            let built =
+                build_extractor_with_fallback_using(&cfg, &env_for(&base, "auto"), 0.0).await;
+            let Ok((Extractor::Compat(c), "fallback", Some(probe))) = built else {
+                panic!("{source} auto: the probe did not choose the fallback");
             };
-            assert_eq!(which, mode);
+            assert_eq!(probe.detail.as_deref(), Some(want), "{source} auto probe");
             let Err(raised) = c.post(String::new()).await else {
-                panic!("{mode}: the 401 was not refused");
+                panic!("{source} auto: the fallback's 401 was not refused");
             };
-            assert_eq!(raised.detail.as_deref(), Some(want), "{mode}");
+            assert_eq!(
+                raised.detail.as_deref(),
+                Some(want),
+                "{source} auto fallback"
+            );
+            // A primary-mode dream that failed signed out: the probe of the
+            // primary's `/health` that names who to sign in.
+            let mut result = Map::new();
+            result.insert("extractor_failed".into(), Value::Bool(true));
+            result.insert("pulled".into(), json!(1));
+            result.insert("extractor_error".into(), json!({"reason": "login_expired"}));
+            let probe = signed_out_probe_with(&cfg, &result, &env_for(&signed_out, "primary"))
+                .await
+                .unwrap_or_else(|| panic!("{source}: no signed-out probe"));
+            assert_eq!(probe.detail.as_deref(), Some(want), "{source} signed out");
         }
-        // The auto-mode probe of the primary, which quotes its answer too.
-        let built = build_extractor_with_fallback_using(&cfg, &env_for("auto"), 0.0).await;
-        let Ok((_, "fallback", Some(probe))) = built else {
-            panic!("auto: the probe did not choose the fallback");
-        };
-        assert_eq!(probe.detail.as_deref(), Some(want));
     }
 }

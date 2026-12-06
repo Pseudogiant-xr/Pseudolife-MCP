@@ -36,13 +36,16 @@
   upstream's first line as `upstream_said`, cut to 120 characters plus an
   ellipsis. Its scrub guarantees four things: the daemon's own primary and
   fallback extractor keys are redacted wherever they appear, inside a
-  longer word too, before the cut (keys of 8 characters or more); every
-  attached or spaced `name:value` / `name=value` pair whose name is a
-  credential name, anywhere in JSON or a query string, is redacted with the
-  rest of the line; the value after `Bearer` or `Basic` (the next word, or
-  the rest of its word), URL userinfo and token-shaped words are redacted;
-  and ordinary lines such as `OAuth token has expired`, `Invalid API key`,
-  `x-api-key header is required` and `max_tokens: 32000` come through whole.
+  longer word too, before the cut (keys of 8 characters or more, trimmed of
+  surrounding whitespace); every attached or spaced `name:value` /
+  `name=value` pair whose name is a credential name (`apiKey`, `APIToken`,
+  `PGPASSWORD`, `user[password]` among them), anywhere in JSON or a query
+  string, is redacted with the rest of the line; the value after `Bearer`
+  or `Basic` (the next word, or the rest of its word), URL userinfo and
+  token-shaped words are redacted; and ordinary lines such as `OAuth token
+  has expired`, `Invalid API key · Please run /login`, `Missing bearer or
+  basic authentication in header`, `x-api-key header is required` and
+  `max_tokens: 32000` come through whole.
   Everything else (paths, e-mail addresses) is best effort, and a value with
   no separator before it (`password is hunter2`) is kept, since it can only
   echo memory text every caller of the status can already read. Bidi,

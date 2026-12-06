@@ -4872,23 +4872,29 @@ stall record and reports it:
   120 characters plus an ellipsis (121 in all). The scrub guarantees four
   things:
   1. The daemon's own extractor keys (primary and fallback, from the
-     environment or the config file) are redacted wherever they appear,
-     inside a longer word too, before the cut; a key shorter than 8
-     characters (a placeholder such as `EMPTY`) is not searched for.
+     environment or the config file, trimmed of surrounding whitespace)
+     are redacted wherever they appear, inside a longer word too, before
+     the cut; a key shorter than 8 characters (a placeholder such as
+     `EMPTY`) is not searched for.
   2. Every `name:value` or `name=value` pair whose name is a credential
      name (`token`, `api_key`, `x-api-key`, `password`, `"apiKey"`,
-     `refreshToken`), attached or spaced, anywhere in JSON or a query
+     `refreshToken`, `APIToken`, `DBPassword`, `PGPASSWORD`,
+     `user[password]`), attached or spaced, anywhere in JSON or a query
      string, is redacted with the rest of the line after it.
   3. The value after `Bearer` or `Basic` (the rest of its word, or the
      next word, quoted too), URL userinfo, and token-shaped words, also
-     inside JSON, are redacted.
+     inside JSON, are redacted. After a scheme written in lowercase, a
+     plain lowercase next word is prose, not a value (`Missing bearer or
+     basic authentication in header`).
   4. Ordinary error lines come through whole: `OAuth token has expired`,
      `OAuth session expired`, `Invalid OAuth token`, `Invalid API key`,
-     `api_key is missing`, `x-api-key header is required` and
-     `max_tokens: 32000` are kept as written.
+     `Invalid API key · Please run /login`, `Missing bearer or basic
+     authentication in header`, `api_key is missing`, `x-api-key header
+     is required` and `max_tokens: 32000` are kept as written.
 
-  Paths, URLs' paths and e-mail addresses are replaced as well; beyond the
-  four guarantees the scrub is best effort. A value with no separator
+  Paths (not one name after a slash, such as `/login`), URLs' paths and
+  e-mail addresses are replaced as well; beyond the four guarantees the
+  scrub is best effort. A value with no separator
   before it (`password is hunter2`) is kept: it can only echo text the
   extractor was given, and every caller that can read the status can read
   that memory text already (the daemon serves one bank, and each
