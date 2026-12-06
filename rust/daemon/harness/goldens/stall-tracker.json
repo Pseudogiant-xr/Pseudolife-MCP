@@ -2223,7 +2223,7 @@
     "reason": "login_expired"
    },
    "offset": 0,
-   "text": "Dream extraction stalled since 2026-10-25 01:21+00:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2026-10-25 01:21+00:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "repeat",
@@ -2232,7 +2232,7 @@
     "reason": "login_expired"
    },
    "offset": 39600,
-   "text": "Dream extraction stalled since 2026-10-25 12:21+11:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2026-10-25 12:21+11:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "repeat",
@@ -2241,7 +2241,7 @@
     "reason": "login_expired"
    },
    "offset": -19800,
-   "text": "Dream extraction stalled since 2026-10-24 19:51-05:30: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2026-10-24 19:51-05:30: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "escalate",
@@ -2462,7 +2462,7 @@
     "shim_user": "svc"
    },
    "offset": 0,
-   "text": "Dream extraction stalled since 2023-11-14 22:13+00:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2023-11-14 22:13+00:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "begin",
@@ -2473,7 +2473,7 @@
     "shim_user": "svc"
    },
    "offset": 39600,
-   "text": "Dream extraction stalled since 2023-11-15 09:13+11:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2023-11-15 09:13+11:00: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "begin",
@@ -2484,7 +2484,7 @@
     "shim_user": "svc"
    },
    "offset": -19800,
-   "text": "Dream extraction stalled since 2023-11-14 16:43-05:30: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+   "text": "Dream extraction stalled since 2023-11-14 16:43-05:30: login_expired. The extractor refused the daemon's credentials; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file) and recreate the daemon."
   },
   {
    "kind": "begin",

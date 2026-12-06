@@ -300,7 +300,9 @@ Console's Settings view edits the endpoint, model, timeout, and token budget
 live — flip its "Settings source" switch to `config` first (while it is
 `env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
 settings and the panel's values are ignored). The API keys (primary and
-fallback) stay env-only either way. The *model alone* needs no source
+fallback) are not on the panel either way: each comes from its env
+variable, else from `memory.dream.extractor_api_key` /
+`memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
 flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
 owners while the endpoint wiring keeps its owner.
@@ -759,8 +761,9 @@ stall record and reports it:
   resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`
-  names it; the lines name it only when it is not a file path, and
-  `/health` never), `http_error` (any other error
+  names it; the lines name it only when it is not a file path (one that
+  starts with a slash, a tilde, a backslash, `./`, `../` or a drive
+  letter; an `org/model` id is named), and `/health` never), `http_error` (any other error
   answer), `bad_reply` (an answer that is not a chat-completion reply),
   `bad_output` (a reply whose content is not the JSON the dream asked for:
   the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
@@ -773,9 +776,12 @@ stall record and reports it:
   `cli_error`); any other token stays in the record. `upstream_said` is the
   endpoint's own error line (a shim's CLI output, an API's error message),
   in its words, not the daemon's: its first line, at most 120 characters,
-  with bidi and zero-width characters dropped, paths, URLs' paths, e-mail
-  addresses and anything shaped like a key replaced, and everything after a
-  credential word (`token:`, `password=`, `api_key`, `Bearer`) redacted.
+  with bidi, zero-width and Unicode tag characters and line separators
+  dropped, paths, URLs' paths, e-mail addresses and anything shaped like a
+  key replaced, and everything after a credential word (`token:`,
+  `password=`, `api_key`, `Bearer`) redacted when a value follows it; a
+  word that only contains one (`max_tokens`) is not one, and
+  `x-api-key header is required` stays whole.
   The scrub is by shape, so an unusual secret in an upstream message can
   still pass. Only
   `memory_dream(action="status")` shows it, in `stall` and `last_stall`:
@@ -809,7 +815,7 @@ stall record and reports it:
   `memory_dream(action="status")`'s `stall_line`, for example:
 
   ```text
-  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point the dream extractor URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
+  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point its URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
   ```
 
   A cause the daemon cannot tell is said to be unknown, with where to look

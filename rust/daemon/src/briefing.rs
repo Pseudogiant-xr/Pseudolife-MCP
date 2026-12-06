@@ -852,7 +852,8 @@ mod tests {
             concat!(
                 "Pseudolife-MCP: dreams stalled since <minute 100> (login_expired): the extractor ",
                 "refused the daemon's credentials; sign in the CLI it runs, or set the API key it ",
-                "expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)."
+                "expects in `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the ",
+                "daemon's config file) and recreate the daemon."
             )
         );
         assert_eq!(

@@ -53,12 +53,32 @@ pub(crate) mod cause {
     pub const OVERDUE: &str = "overdue";
     /// A failure the daemon does not classify.
     pub const UNKNOWN: &str = "unknown";
+
+    /// Every cause above, for the tests that must cover each one.
+    #[cfg(test)]
+    pub const ALL: [&str; 14] = [
+        SIGNED_OUT,
+        AUTH_REFUSED,
+        CONNECTION_REFUSED,
+        TIMEOUT,
+        UNRESOLVED,
+        UNREACHABLE,
+        MODEL_NOT_SERVED,
+        CLI_ERROR,
+        HTTP_ERROR,
+        BAD_REPLY,
+        BAD_OUTPUT,
+        PROBE_REFUSED,
+        OVERDUE,
+        UNKNOWN,
+    ];
 }
 
 /// The settings of the endpoint a record is about: the primary's, or the
 /// fallback's when `extractor_mode` is `fallback` and only it is dialled.
 /// The env owns the URL and model unless the Console's Extractor panel was
-/// switched to `config`; keys are env-only.
+/// switched to `config`; a key is read from the env, else from the
+/// daemon's config file (`build_extractor_with`), and the panel has none.
 struct Settings {
     subject: &'static str,
     url: &'static str,
@@ -69,14 +89,14 @@ struct Settings {
 const PRIMARY_SETTINGS: Settings = Settings {
     subject: "the extractor",
     url: "`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`",
-    key: "`PSEUDOLIFE_DREAM_API_KEY`",
+    key: "`PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's config file)",
     model: "the Console's Dreamer card",
 };
 
 const FALLBACK_SETTINGS: Settings = Settings {
     subject: "the fallback extractor",
     url: "`PSEUDOLIFE_DREAM_FALLBACK_BASE_URL`, or the Console's Extractor panel when its settings source is `config`",
-    key: "`PSEUDOLIFE_DREAM_FALLBACK_API_KEY`",
+    key: "`PSEUDOLIFE_DREAM_FALLBACK_API_KEY` (or `memory.dream.fallback_api_key` in the daemon's config file)",
     model: "`PSEUDOLIFE_DREAM_FALLBACK_MODEL`, or the Console's Extractor panel when its settings source is `config`",
 };
 
@@ -212,10 +232,18 @@ fn pushed_error(error: &str) -> String {
         .into_owned()
 }
 
-/// A model id a pushed line may name: not a path (a llama.cpp server is
-/// asked for a model by its file path).
+/// A model id a pushed line may name: not a file path (a llama.cpp server
+/// is asked for a model by its file path), which starts with a slash, a
+/// tilde, a backslash, `./`, `../` or a drive letter; an `org/model` id
+/// prints.
 fn nameable_model(model: &str) -> bool {
-    !model.contains(['/', '\\'])
+    let b = model.as_bytes();
+    let drive =
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    !(model.starts_with(['/', '~', '\\'])
+        || model.starts_with("./")
+        || model.starts_with("../")
+        || drive)
 }
 
 /// Where the upstream's own words are, when the record kept them: the
@@ -276,7 +304,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             ),
         },
         cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon (keys are env-only){said}"
+            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{said}"
         ),
         cause::PROBE_REFUSED => format!(
             "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, let those two answer without one, or set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it and their own answer shows whether the key works"
@@ -452,19 +480,29 @@ fn secret_word(word: &str) -> bool {
         && w.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// A word naming a credential (`token`, `x-api-key`, `password`).
+/// The words a credential's name ends in.
+const CREDENTIAL_WORDS: [&str; 9] = [
+    "key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "auth",
+    "authorization",
+    "credential",
+    "credentials",
+];
+
+/// A word naming a credential (`token`, `x-api-key`, `password`): it is a
+/// credential word, or ends in one after `_`, `-` or `.` (`access_token`),
+/// or is a run-together `apikey` / `accesstoken`. `max_tokens` is not one.
 fn credential_key(lower: &str) -> bool {
-    [
-        "key",
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "auth",
-        "credential",
-    ]
-    .iter()
-    .any(|s| lower.contains(s))
+    matches!(lower, "apikey" | "accesstoken" | "authtoken" | "secretkey")
+        || CREDENTIAL_WORDS.iter().any(|w| {
+            lower
+                .strip_suffix(w)
+                .is_some_and(|head| head.is_empty() || head.ends_with(['_', '-', '.']))
+        })
 }
 
 /// A word that names a credential with no separator after it
@@ -473,16 +511,30 @@ fn credential_key(lower: &str) -> bool {
 /// `token` or `key` is left, since prose uses them ("invalid token").
 fn credential_name(lower: &str) -> bool {
     let w = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
-    credential_key(w) && (w.contains(['_', '-']) || matches!(w, "password" | "passwd" | "apikey"))
+    credential_key(w)
+        && (w.contains(['_', '-', '.'])
+            || matches!(
+                w,
+                "password" | "passwd" | "apikey" | "accesstoken" | "authtoken" | "secretkey"
+            ))
 }
 
-/// Format characters that reorder or hide text (bidi controls, zero-width
-/// characters, the soft hyphen), dropped from a quoted line.
+/// A word that reads as a value, not prose: it holds something other than
+/// letters (`abc123`, `sk-...`), so `x-api-key header is required` stays
+/// whole while `api_key abc123` loses its value.
+fn value_word(word: &str) -> bool {
+    word.chars().any(|c| !c.is_alphabetic()) || secret_word(word)
+}
+
+/// Format characters that reorder, hide or split text (bidi controls,
+/// zero-width characters, the soft hyphen, the Unicode tag block, the line
+/// and paragraph separators), dropped from a quoted line.
 fn format_char(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+        | '\u{2028}' | '\u{2029}'
         | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}'
-        | '\u{FEFF}')
+        | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
 }
 
 /// `user@host`, with or without a dot in the host.
@@ -532,7 +584,9 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
     let mut redact_next = false;
     // A path can hold a space: the next slashed word continues it.
     let mut in_path = false;
-    for word in clean.split_whitespace() {
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    for (i, &word) in words.iter().enumerate() {
+        let next = words.get(i + 1).copied();
         let lower = word.to_ascii_lowercase();
         let was_path = std::mem::take(&mut in_path);
         if lower == "bearer" || lower == "basic" {
@@ -566,9 +620,12 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
         // After a credential word the rest of the line is its value
         // (`password: correct horse`), so nothing after it is kept.
         if let Some(key) = lower.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
-            // `token: <x>`, `x-api-key: <x>`, `password= <x>`.
+            // `token: <x>`, `x-api-key: <x>`, `password= <x>`; the
+            // placeholder only when a value follows.
             out.push(word[..key.len() + 1].to_string());
-            out.push("<redacted>".into());
+            if next.is_some() {
+                out.push("<redacted>".into());
+            }
             break;
         }
         if let Some((key, _)) = word
@@ -579,7 +636,7 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
             out.push(format!("{key}{sep}<redacted>"));
             break;
         }
-        if credential_name(&lower) {
+        if credential_name(&lower) && next.is_some_and(value_word) {
             // `api_key abc123`: the name, then its value.
             out.push(word.to_string());
             out.push("<redacted>".into());

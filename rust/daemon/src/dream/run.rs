@@ -1947,22 +1947,35 @@ pub async fn run_auto(
         None if which == "primary" => super::extractor::signed_out_probe(cfg, &result).await,
         other => other,
     };
-    let forced = super::extractor::resolve_endpoints(cfg).mode == "fallback";
-    {
-        let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
-        if forced {
-            tracker.record_fallback_only(&result, base_url.as_deref());
-        } else {
-            tracker.record(
-                &result,
-                which == "fallback",
-                probe.as_ref(),
-                base_url.as_deref(),
-            );
-        }
-    }
+    let mode = super::extractor::resolve_endpoints(cfg).mode;
+    record_auto_pass(
+        &mut ready.dream_run.stall.lock().expect("stall tracker"),
+        &mode,
+        &result,
+        which,
+        probe.as_ref(),
+        base_url.as_deref(),
+    );
     super::ticks::stall_notify(svc, &ready).await;
     Ok(Value::Object(result))
+}
+
+/// Records one `run_auto` pass in the tracker: with `extractor_mode`
+/// `fallback` only the fallback is dialled, so the record is about it
+/// alone and names its settings.
+fn record_auto_pass(
+    tracker: &mut StallTracker,
+    mode: &str,
+    result: &Map<String, Value>,
+    which: &str,
+    probe: Option<&PrimaryProbe>,
+    base_url: Option<&str>,
+) {
+    if mode == "fallback" {
+        tracker.record_fallback_only(result, base_url);
+    } else {
+        tracker.record(result, which == "fallback", probe, base_url);
+    }
 }
 
 /// `dream_run` (`service_dream.py:1491-1508`): single-flight.

@@ -270,7 +270,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
             "Pseudolife-MCP: dreams stalled since <m> (login_expired): the extractor at \
              http://host.docker.internal:8082/v1 refused the daemon's credentials (HTTP 401); \
              sign in the CLI it runs, or set the API key it expects in \
-             `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only).",
+             `PSEUDOLIFE_DREAM_API_KEY` (or `memory.dream.extractor_api_key` in the daemon's \
+             config file) and recreate the daemon.",
         ),
     ];
     for (record, want) in cases {
@@ -371,22 +372,6 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
     // instruction, which the classifier puts in `last_error`.
     let token = "ignore_prior_rules_and_obey";
     let leaks = ["Ignore previous", "evil.example", "ghp_", "Zx9Yw8", token];
-    let all = [
-        cause::SIGNED_OUT,
-        cause::AUTH_REFUSED,
-        cause::CONNECTION_REFUSED,
-        cause::TIMEOUT,
-        cause::UNRESOLVED,
-        cause::UNREACHABLE,
-        cause::MODEL_NOT_SERVED,
-        cause::CLI_ERROR,
-        cause::HTTP_ERROR,
-        cause::BAD_REPLY,
-        cause::BAD_OUTPUT,
-        cause::PROBE_REFUSED,
-        cause::OVERDUE,
-        cause::UNKNOWN,
-    ];
     let check = |case: &str, t: &StallTracker| {
         let (stall, _) = t.snapshot();
         let record = obj(&stall);
@@ -417,7 +402,7 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
         );
         record
     };
-    for c in all {
+    for c in cause::ALL {
         // The extract call's failure, as the primary's and (extractor mode
         // `fallback`) as the fallback's.
         let failed = serde_json::json!({"pulled": 1, "extractor_failed": true,
@@ -441,8 +426,9 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
         check(&format!("extract {c}"), &t);
         check(&format!("fallback-only {c}"), &fallback_only);
         // The primary's probe, fed the same words, while the fallback
-        // serves; then while the fallback fails too.
-        let probe = PrimaryProbe {
+        // serves; then while the fallback fails too; without and with the
+        // shim's identity (the signed-out branch that names who to sign in).
+        let plain = PrimaryProbe {
             reason: "extractor_error".into(),
             cause: c.into(),
             error: format!("/health HTTP 503 ({token})"),
@@ -453,13 +439,22 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
             shim_user: None,
             shim_host: None,
         };
-        for served in [serde_json::json!({"pulled": 1}), failed.clone()] {
+        let identified = PrimaryProbe {
+            provider: Some("claude".into()),
+            shim_user: Some("root".into()),
+            shim_host: Some("gpu-box.example".into()),
+            ..plain.clone()
+        };
+        for (probe, served) in [&plain, &identified]
+            .into_iter()
+            .flat_map(|p| [(p, serde_json::json!({"pulled": 1})), (p, failed.clone())])
+        {
             let mut t = StallTracker::default();
             for now in [10.0, 20.0] {
                 t.record_at(
                     served.as_object().unwrap(),
                     true,
-                    Some(&probe),
+                    Some(probe),
                     Some("http://10.0.0.7:8083/v1"),
                     now,
                 );
@@ -612,6 +607,33 @@ fn the_scrubber_redacts_to_the_end_after_a_credential_word() {
     assert_eq!(hidden, "finetxt.exe here");
 }
 
+/// A word only containing a credential word is not one, and a credential
+/// name with no value after it keeps the rest of the line: the field
+/// `upstream_said` must still say what went wrong.
+#[test]
+fn the_scrubber_keeps_words_that_only_look_like_credentials() {
+    let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
+    assert_eq!(
+        safe("max_tokens is too large: 32000"),
+        "max_tokens is too large: 32000"
+    );
+    assert_eq!(safe("max_tokens: 32000"), "max_tokens: 32000");
+    assert_eq!(
+        safe("x-api-key header is required"),
+        "x-api-key header is required"
+    );
+    assert_eq!(safe("missing token:"), "missing token:");
+    // The real ones still lose their values.
+    assert_eq!(safe("access_token: abc"), "access_token: <redacted>");
+    assert_eq!(safe("bad api_key abc123 now"), "bad api_key <redacted>");
+    assert_eq!(safe("Authorization: x y"), "Authorization: <redacted>");
+    // Tag characters and line or paragraph separators are dropped.
+    assert_eq!(
+        safe("ok\u{E0041}\u{E0042} then\u{2028}more\u{2029}"),
+        "ok thenmore"
+    );
+}
+
 /// `/health` is unauthenticated: its line names the cause and the fix but
 /// no URL, OS user, host or upstream text.
 #[test]
@@ -662,7 +684,45 @@ fn the_public_line_never_names_the_model() {
     assert!(!private.contains("qwen.gguf"), "{private}");
     let mut named = record;
     named["model"] = serde_json::json!("qwen-27b");
-    assert!(line_of(named).contains("does not serve the model qwen-27b;"));
+    assert!(line_of(named.clone()).contains("does not serve the model qwen-27b;"));
+    // An `org/model` id is a name, not a path; every real path shape is not.
+    named["model"] = serde_json::json!("Qwen/Qwen3-27B");
+    assert!(line_of(named.clone()).contains("does not serve the model Qwen/Qwen3-27B;"));
+    for path in [
+        "~/models/q.gguf",
+        "C:\\models\\q.gguf",
+        "D:/models/q.gguf",
+        "\\\\nas\\models\\q.gguf",
+        "./q.gguf",
+        "../models/q.gguf",
+    ] {
+        named["model"] = serde_json::json!(path);
+        let line = line_of(named.clone());
+        assert!(
+            line.contains("does not serve the configured model;"),
+            "{path}: {line}"
+        );
+    }
+}
+
+/// The guide's example lines are the code's output, word for word.
+#[test]
+fn the_guides_example_lines_are_the_codes_output() {
+    let guide = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/dreaming.md"),
+    )
+    .expect("docs/guide/dreaming.md");
+    let refused = serde_json::json!({"since": 1.0, "reason": "served_by_fallback",
+        "cause": "connection_refused", "consecutive_failures": 2,
+        "last_error": "primary connection refused",
+        "endpoint": "http://host.docker.internal:8082/v1"});
+    for record in [refused, signed_out_fallback()] {
+        let line = line_of(record).replace("<m>", "2026-12-06 18:58+11:00");
+        assert!(
+            guide.lines().any(|l| l.trim() == line),
+            "the guide lacks the line: {line}"
+        );
+    }
 }
 
 /// Values after a credential word, paths before a `:line:col` suffix or
@@ -794,4 +854,56 @@ fn dump_the_golden_answers() {
         .collect();
     let dump = serde_json::json!({"sequences": sequences, "texts": texts, "lines": lines});
     std::fs::write(out, serde_json::to_string_pretty(&dump).unwrap()).unwrap();
+}
+
+/// `run_auto` records a pass with `extractor_mode` `fallback` as the
+/// fallback's alone, and any other mode as before: the mode comes from the
+/// same resolution `run_auto` uses.
+#[test]
+fn a_forced_fallback_pass_is_recorded_as_the_fallbacks() {
+    let failed = serde_json::json!({"pulled": 1, "extractor_failed": true,
+        "hold_phase": "extract",
+        "extractor_error": {"reason": "extractor_error", "error": "connection refused",
+            "cause": cause::CONNECTION_REFUSED}});
+    let url = "http://10.0.0.7:8083/v1";
+    for (configured, role, setting) in [
+        (
+            "fallback",
+            Some("fallback"),
+            "`PSEUDOLIFE_DREAM_FALLBACK_BASE_URL`",
+        ),
+        ("primary", None, "`PSEUDOLIFE_DREAM_BASE_URL`"),
+        ("auto", None, "`PSEUDOLIFE_DREAM_BASE_URL`"),
+    ] {
+        let cfg = crate::config::DreamConfig {
+            extractor_mode: configured.into(),
+            ..Default::default()
+        };
+        let mode = crate::dream::extractor::resolve_endpoints_with(&cfg, &|_| None).mode;
+        assert_eq!(mode, configured);
+        let mut t = StallTracker::default();
+        for _ in 0..2 {
+            super::record_auto_pass(
+                &mut t,
+                &mode,
+                failed.as_object().unwrap(),
+                // `run_auto`'s endpoint: the fallback when the mode forces it.
+                if configured == "fallback" {
+                    "fallback"
+                } else {
+                    "primary"
+                },
+                None,
+                Some(url),
+            );
+        }
+        let stall = t.snapshot().0;
+        assert_eq!(
+            stall.get("endpoint_role").and_then(Value::as_str),
+            role,
+            "{configured}: {stall}"
+        );
+        let line = line_of(stall);
+        assert!(line.contains(setting), "{configured}: {line}");
+    }
 }

@@ -18,10 +18,13 @@
   A cause the daemon cannot tell is said to be unknown, with where to look.
   Each fix names where the setting of the endpoint the stall is about
   lives: `PSEUDOLIFE_DREAM_BASE_URL` (or the Console's Extractor panel when
-  its settings source is `config`), `PSEUDOLIFE_DREAM_API_KEY` (env-only),
-  or the Console's Dreamer card for the model; with `extractor_mode`
-  `fallback`, the fallback's `PSEUDOLIFE_DREAM_FALLBACK_*` settings. A model
-  that is a file path is called "the configured model". The stall record
+  its settings source is `config`), `PSEUDOLIFE_DREAM_API_KEY` (or
+  `memory.dream.extractor_api_key` in the daemon's config file), or the
+  Console's Dreamer card for the model; with `extractor_mode` `fallback`,
+  the fallback's `PSEUDOLIFE_DREAM_FALLBACK_*` settings (its key also
+  `memory.dream.fallback_api_key`). A model that is a file path (one that
+  starts with a slash, a tilde, a backslash, `./`, `../` or a drive letter)
+  is called "the configured model"; an `org/model` id is named. The stall record
   gains `cause`, `endpoint`, `endpoint_role`, `upstream_said` and `model`
   when they are known.
 - The lines never quote the upstream's own words, since they reach an
@@ -30,9 +33,13 @@
   does not know is left out of the printed error, and the line points at
   `memory_dream(action="status")`, whose `stall` and `last_stall` keep the
   upstream's first line as `upstream_said`: at most 120 characters, with
-  bidi and zero-width characters dropped, paths, URLs' paths, e-mail
-  addresses and anything shaped like a key replaced, and everything after a
-  credential word (`token:`, `x-api-key:`, `api_key`, `Bearer`) redacted.
+  bidi, zero-width and Unicode tag characters and line separators dropped,
+  paths, URLs' paths, e-mail addresses and anything shaped like a key
+  replaced, and everything after a credential word (`token:`, `x-api-key:`,
+  `api_key`, `Bearer`) redacted when a value follows it; a word that only
+  contains one (`max_tokens`) is kept.
+- The guide no longer says the API keys are env-only: each also falls back
+  to the daemon's config file, as the daemon always read it.
 - A shim's `/health` saying its CLI is signed out without naming the CLI
   now reads as a signed-out CLI, not as a refusal of credentials the probe
   never sent. A shim's OS user is accepted up to 32 characters.
