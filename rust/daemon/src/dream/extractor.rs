@@ -2409,7 +2409,9 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
     let cause = if login && provider.is_some() {
         c::SIGNED_OUT
     } else if login_required {
-        c::AUTH_REFUSED
+        // A shim's sign-in failure that named no CLI: the probe sent no
+        // credentials, so nothing of the daemon's was refused.
+        c::SIGNED_OUT
     } else if login {
         // A bare 401/403 to the probe's GET, which sends no key.
         c::PROBE_REFUSED
@@ -2435,7 +2437,8 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
 /// `_SHIM_USER_RE` (`memory/dream.py`): an OS user name's shape, a Windows
 /// `DOMAIN\user` included.
 fn shim_user_shape(user: &str) -> bool {
-    (1..=64).contains(&user.len())
+    // POSIX caps a user name at 32 characters.
+    (1..=32).contains(&user.len())
         && user
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '\\' | '-'))
@@ -3414,7 +3417,8 @@ mod tests {
             // JSON `DOMAIN\\alice` is the user DOMAIN\alice.
             (r"DOMAIN\\alice", some(r"DOMAIN\alice")),
             ("a b", None),
-            (&*"x".repeat(65), None),
+            (&*"x".repeat(33), None),
+            (&*"x".repeat(32), some(&"x".repeat(32))),
             ("", None),
         ] {
             let body =
@@ -3776,7 +3780,7 @@ mod tests {
                 br#"{"status": "login_required", "detail": "Not logged in"}"#
             )
             .0,
-            c::AUTH_REFUSED
+            c::SIGNED_OUT
         );
         assert_eq!(
             of(503, br#"{"status": "cli_error", "detail": "claude -p rc=1: stderr: API Error: 529 Overloaded\nmore"}"#),

@@ -153,6 +153,10 @@ pub struct StallTracker {
     endpoint: Option<String>,
     detail: Option<String>,
     model: Option<String>,
+    /// The extract call's failure is the fallback's: `extractor_mode` is
+    /// `fallback`, so only the fallback was dialled, and its settings are
+    /// the ones to fix.
+    fallback_endpoint: bool,
 }
 
 /// `DreamStallTracker.OVERDUE_SWEEPS`.
@@ -239,6 +243,9 @@ impl StallTracker {
             m.insert("shim_user".into(), json!(self.shim_user));
             m.insert("shim_host".into(), json!(self.shim_host));
         }
+        if self.fallback_endpoint {
+            m.insert(super::stall_text::ENDPOINT_ROLE.into(), json!("fallback"));
+        }
         for (key, value) in [
             ("cause", &self.cause),
             ("endpoint", &self.endpoint),
@@ -265,12 +272,37 @@ impl StallTracker {
         self.record_at(result, served_by_fallback, primary_probe, endpoint, now());
     }
 
+    /// [`Self::record`] for a pass whose extractor is the fallback alone
+    /// (`extractor_mode` `fallback`): an extract failure is the fallback's.
+    pub fn record_fallback_only(&mut self, result: &Map<String, Value>, endpoint: Option<&str>) {
+        self.record_role_at(result, false, None, endpoint, true, now());
+    }
+
     fn record_at(
         &mut self,
         result: &Map<String, Value>,
         served_by_fallback: bool,
         primary_probe: Option<&PrimaryProbe>,
         endpoint: Option<&str>,
+        now: f64,
+    ) {
+        self.record_role_at(
+            result,
+            served_by_fallback,
+            primary_probe,
+            endpoint,
+            false,
+            now,
+        );
+    }
+
+    fn record_role_at(
+        &mut self,
+        result: &Map<String, Value>,
+        served_by_fallback: bool,
+        primary_probe: Option<&PrimaryProbe>,
+        endpoint: Option<&str>,
+        fallback_only: bool,
         now: f64,
     ) {
         if truthy(result.get("skipped")) || truthy(result.get("error")) {
@@ -339,6 +371,7 @@ impl StallTracker {
                 self.endpoint = p.url.clone();
                 self.detail = p.detail.clone();
                 self.model = None;
+                self.fallback_endpoint = false;
             }
             None if served_by_fallback => {
                 // No probe named the primary's cause.
@@ -346,12 +379,14 @@ impl StallTracker {
                 self.endpoint = None;
                 self.detail = None;
                 self.model = None;
+                self.fallback_endpoint = false;
             }
             None => {
                 self.cause = owned(field("cause"));
                 self.endpoint = endpoint.and_then(super::stall_text::safe_url);
                 self.detail = owned(field("detail"));
                 self.model = owned(field("model"));
+                self.fallback_endpoint = fallback_only;
             }
         }
         let signed_out = primary_probe.filter(|p| {
@@ -391,6 +426,7 @@ impl StallTracker {
         self.endpoint = None;
         self.detail = None;
         self.model = None;
+        self.fallback_endpoint = false;
         self.due_since = None;
         if let Some(mut stall) = self.stall.take() {
             stall.insert("recovered_at".into(), json!(now));
@@ -1912,12 +1948,19 @@ pub async fn run_auto(
         other => other,
     };
     let forced = super::extractor::resolve_endpoints(cfg).mode == "fallback";
-    ready.dream_run.stall.lock().expect("stall tracker").record(
-        &result,
-        which == "fallback" && !forced,
-        probe.as_ref(),
-        base_url.as_deref(),
-    );
+    {
+        let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
+        if forced {
+            tracker.record_fallback_only(&result, base_url.as_deref());
+        } else {
+            tracker.record(
+                &result,
+                which == "fallback",
+                probe.as_ref(),
+                base_url.as_deref(),
+            );
+        }
+    }
     super::ticks::stall_notify(svc, &ready).await;
     Ok(Value::Object(result))
 }

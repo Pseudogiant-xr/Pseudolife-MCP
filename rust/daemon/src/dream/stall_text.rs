@@ -22,10 +22,11 @@ pub(crate) const DAEMON_MACHINE: &str = "the machine running the Pseudolife daem
 
 /// The causes a stall record names, set where the failure is classified.
 pub(crate) mod cause {
-    /// A CLI shim answered `login_required` and named its provider.
+    /// A CLI shim's `/health` answered `login_required` (naming its
+    /// provider, or not).
     pub const SIGNED_OUT: &str = "signed_out";
-    /// HTTP 401/403, or sign-in words in the answer, from an endpoint that
-    /// did not say which CLI.
+    /// The extract call, which sends the daemon's credentials, got HTTP
+    /// 401/403 or sign-in words in the answer.
     pub const AUTH_REFUSED: &str = "auth_refused";
     pub const CONNECTION_REFUSED: &str = "connection_refused";
     pub const TIMEOUT: &str = "timeout";
@@ -54,9 +55,40 @@ pub(crate) mod cause {
     pub const UNKNOWN: &str = "unknown";
 }
 
-/// Where the dream extractor's URL is set: the env owns it unless the
-/// Console's Extractor panel was switched to `config`.
-const URL_SETTING: &str = "`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`";
+/// The settings of the endpoint a record is about: the primary's, or the
+/// fallback's when `extractor_mode` is `fallback` and only it is dialled.
+/// The env owns the URL and model unless the Console's Extractor panel was
+/// switched to `config`; keys are env-only.
+struct Settings {
+    subject: &'static str,
+    url: &'static str,
+    key: &'static str,
+    model: &'static str,
+}
+
+const PRIMARY_SETTINGS: Settings = Settings {
+    subject: "the extractor",
+    url: "`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`",
+    key: "`PSEUDOLIFE_DREAM_API_KEY`",
+    model: "the Console's Dreamer card",
+};
+
+const FALLBACK_SETTINGS: Settings = Settings {
+    subject: "the fallback extractor",
+    url: "`PSEUDOLIFE_DREAM_FALLBACK_BASE_URL`, or the Console's Extractor panel when its settings source is `config`",
+    key: "`PSEUDOLIFE_DREAM_FALLBACK_API_KEY`",
+    model: "`PSEUDOLIFE_DREAM_FALLBACK_MODEL`, or the Console's Extractor panel when its settings source is `config`",
+};
+
+/// Where the extractor mode is set.
+const MODE_SETTING: &str = "`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's Extractor panel when its settings source is `config`";
+
+/// The `/health` status tokens the daemon knows; any other token a probe
+/// read stays in the record and off the pushed lines.
+const KNOWN_STATUS_TOKENS: [&str; 2] = ["login_required", "cli_error"];
+
+/// The record's endpoint role, set when the record is about the fallback.
+pub(crate) const ENDPOINT_ROLE: &str = "endpoint_role";
 
 /// The quoted upstream line's length cap, in characters.
 const DETAIL_CHARS: usize = 120;
@@ -162,6 +194,30 @@ fn signed_out(
     ))
 }
 
+/// `last_error` as a pushed line may print it: the classifier's fixed
+/// shapes, with a probe's status token only when the daemon knows it
+/// (`/health HTTP 503 (login_required)`), else the HTTP status alone.
+fn pushed_error(error: &str) -> String {
+    static TOKEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"HTTP (\d{3}) \(([^)]*)\)").expect("status token pattern")
+    });
+    TOKEN
+        .replace_all(error, |c: &regex::Captures| {
+            if KNOWN_STATUS_TOKENS.contains(&&c[2]) {
+                c[0].to_string()
+            } else {
+                format!("HTTP {}", &c[1])
+            }
+        })
+        .into_owned()
+}
+
+/// A model id a pushed line may name: not a path (a llama.cpp server is
+/// asked for a model by its file path).
+fn nameable_model(model: &str) -> bool {
+    !model.contains(['/', '\\'])
+}
+
 /// Where the upstream's own words are, when the record kept them: the
 /// line never quotes them, since a pushed line reaches an agent's context
 /// and an upstream message is text nobody vetted.
@@ -188,11 +244,17 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         ""
     };
     let private = audience == Audience::Private;
+    let set = if text(record, ENDPOINT_ROLE) == Some("fallback") {
+        &FALLBACK_SETTINGS
+    } else {
+        &PRIMARY_SETTINGS
+    };
     let subject = if fallback {
         "the primary extractor"
     } else {
-        "the extractor"
+        set.subject
     };
+    let (url_setting, key_setting, model_setting) = (set.url, set.key, set.model);
     let at = match text(record, "endpoint") {
         Some(url) if private => format!(" at {url}"),
         _ => String::new(),
@@ -203,7 +265,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
     let err = text(record, "last_error")
         .map(|e| e.strip_prefix("primary ").unwrap_or(e))
         .filter(|_| private)
-        .map(|e| format!(" ({e})"))
+        .map(|e| format!(" ({})", pushed_error(e)))
         .unwrap_or_default();
     let said = if private { upstream_words(record) } else { "" };
     match cause.as_str() {
@@ -214,31 +276,33 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             ),
         },
         cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only){said}"
+            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon (keys are env-only){said}"
         ),
         cause::PROBE_REFUSED => format!(
-            "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, extraction may still work, and the daemon's log shows whether the extract calls fail too"
+            "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, let those two answer without one, or set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it and their own answer shows whether the key works"
         ),
         cause::CONNECTION_REFUSED => format!(
-            "{s} refused the connection (nothing listens there){serving}; start it, or point the dream extractor URL at where it listens ({URL_SETTING})"
+            "{s} refused the connection (nothing listens there){serving}; start it, or point its URL at where it listens ({url_setting})"
         ),
         cause::TIMEOUT => format!(
             "{s} did not answer in time{serving}; check that it is running and not stuck (its log shows what it is doing)"
         ),
         cause::UNRESOLVED => format!(
-            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in the dream extractor URL ({URL_SETTING})"
+            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in its URL ({url_setting})"
         ),
         cause::UNREACHABLE => format!(
             "{s} could not be reached{err}{serving}; check that it is running and reachable from the daemon"
         ),
         cause::MODEL_NOT_SERVED => {
-            // A model id can be a file path (llama.cpp): never on `/health`.
-            let model = text(record, "model")
-                .filter(|_| private)
-                .map(|m| format!(" {m}"))
-                .unwrap_or_default();
+            // A model id can be a file path (llama.cpp): never on `/health`,
+            // and on the private lines only when it is not one.
+            let model = match text(record, "model").filter(|_| private) {
+                Some(m) if nameable_model(m) => format!("the model {m}"),
+                Some(_) => "the configured model".to_string(),
+                None => "the model".to_string(),
+            };
             format!(
-                "{s} does not serve the model{model}{serving}; set the dream extractor model to one its /models lists (the Console's Dreamer card)"
+                "{s} does not serve {model}{serving}; set its model to one its /models lists ({model_setting})"
             )
         }
         cause::CLI_ERROR => format!(
@@ -248,10 +312,10 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} answers with an error{err}{serving}; its log has the cause{said}"
         ),
         cause::BAD_REPLY => format!(
-            "{s} sent an answer that is not a chat-completion reply{err}{serving}; check that the dream extractor URL is an OpenAI-compatible /v1 endpoint ({URL_SETTING})"
+            "{s} sent an answer that is not a chat-completion reply{err}{serving}; check that its URL is an OpenAI-compatible /v1 endpoint ({url_setting})"
         ),
         cause::BAD_OUTPUT => format!(
-            "the model behind {s} answered, but not with the JSON a dream asks for{err}{serving}; use a model that follows JSON instructions (the Console's Dreamer card), and the daemon's log has the error"
+            "the model behind {s} answered, but not with the JSON a dream asks for{err}{serving}; use a model that follows JSON instructions ({model_setting}), and the daemon's log has the error"
         ),
         cause::OVERDUE => "no dream has succeeded for 3 sweep intervals while memories were waiting, and no pass recorded a cause, so the cause is unknown; `memory_dream(action=\"status\")` shows whether the extractor answers, and the daemon's log has each pass".to_string(),
         _ => format!(
@@ -403,6 +467,24 @@ fn credential_key(lower: &str) -> bool {
     .any(|s| lower.contains(s))
 }
 
+/// A word that names a credential with no separator after it
+/// (`api_key abc123`): a compound name (`api_key`, `x-api-key`,
+/// `access_token`) or a bare `password` / `passwd` / `apikey`. A bare
+/// `token` or `key` is left, since prose uses them ("invalid token").
+fn credential_name(lower: &str) -> bool {
+    let w = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+    credential_key(w) && (w.contains(['_', '-']) || matches!(w, "password" | "passwd" | "apikey"))
+}
+
+/// Format characters that reorder or hide text (bidi controls, zero-width
+/// characters, the soft hyphen), dropped from a quoted line.
+fn format_char(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}'
+        | '\u{FEFF}')
+}
+
 /// `user@host`, with or without a dot in the host.
 fn email_word(word: &str) -> bool {
     word.split_once('@').is_some_and(|(user, host)| {
@@ -429,12 +511,18 @@ fn path_word(word: &str) -> bool {
         || w.contains('\\')
 }
 
-/// The first line of an upstream error, as the line may quote it: control
-/// characters dropped; home and other paths, URLs' paths, e-mail addresses
-/// and anything shaped like a key or a credential replaced; cut to
-/// `DETAIL_CHARS` characters. `None` when nothing is left.
+/// The first line of an upstream error, as the record may keep it: control
+/// characters made spaces and format characters dropped; home and other
+/// paths, URLs' paths, e-mail addresses and anything shaped like a key
+/// replaced; everything after a credential word (`token:`, `api_key`,
+/// `password=`) redacted to the end of the line; cut to `DETAIL_CHARS`
+/// characters. `None` when nothing is left.
 pub(crate) fn safe_detail(raw: &str) -> Option<String> {
-    let first = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let first = raw
+        .lines()
+        .map(|l| l.chars().filter(|c| !format_char(*c)).collect::<String>())
+        .map(|l| l.trim().to_string())
+        .find(|l| !l.is_empty())?;
     let clean: String = first
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -475,11 +563,13 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
             in_path = true;
             continue;
         }
+        // After a credential word the rest of the line is its value
+        // (`password: correct horse`), so nothing after it is kept.
         if let Some(key) = lower.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
             // `token: <x>`, `x-api-key: <x>`, `password= <x>`.
             out.push(word[..key.len() + 1].to_string());
-            redact_next = true;
-            continue;
+            out.push("<redacted>".into());
+            break;
         }
         if let Some((key, _)) = word
             .split_once(['=', ':'])
@@ -487,7 +577,13 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
         {
             let sep = &word[key.len()..key.len() + 1];
             out.push(format!("{key}{sep}<redacted>"));
-            continue;
+            break;
+        }
+        if credential_name(&lower) {
+            // `api_key abc123`: the name, then its value.
+            out.push(word.to_string());
+            out.push("<redacted>".into());
+            break;
         }
         if email_word(word) {
             out.push("<redacted>".into());
