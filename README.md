@@ -34,7 +34,7 @@ What you get:
   corrections supersede rather than silently overwrite, and the full
   version history survives.
 - **Dreams** — a bundled local extractor, or any OpenAI-compatible endpoint
-  (a Claude model on your Max plan, a GPT-5.6 model on a ChatGPT plan, LM
+  (a Claude model on your Max plan, a GPT model on a ChatGPT plan, LM
   Studio, Ollama, vLLM), consolidates the memory stream into facts and a
   knowledge graph while you're not looking.
 - **Lessons from its own work** — successes, dead-ends, and your corrections
