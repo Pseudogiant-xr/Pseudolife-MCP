@@ -431,10 +431,22 @@ pub(crate) fn stall_notice_text_with(
     let ts = |k: &str| record.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let since = minute(ts("since"));
     if kind == "clear" {
-        return format!(
-            "Dream extraction recovered at {} (was {reason} since {since}).",
-            minute(ts("recovered_at"))
-        );
+        let at = minute(ts("recovered_at"));
+        // A healthy probe closed it: the endpoint answers, but no dream has
+        // shown that extraction works again.
+        if record.get("recovered_by").and_then(Value::as_str)
+            == Some(super::run::RECOVERED_BY_PROBE)
+        {
+            let who = if reason == "served_by_fallback" {
+                "The primary dream extractor"
+            } else {
+                "The dream extractor"
+            };
+            return format!(
+                "{who} answers its health check again at {at} (was {reason} since {since}); no dream has run on it yet."
+            );
+        }
+        return format!("Dream extraction recovered at {at} (was {reason} since {since}).");
     }
     let head = if reason == "served_by_fallback" {
         "degraded"

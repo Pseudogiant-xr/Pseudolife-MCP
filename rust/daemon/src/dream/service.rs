@@ -873,10 +873,27 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     );
     out.insert("deep_dream".into(), deep);
     out.insert("review_queue".into(), review);
+    // The extractor fields probe the primary beside a fallback, so they are
+    // read first, with no lock held; a healthy probe is then applied to the
+    // tracker before its snapshot, so `primary_healthy` and the stall are
+    // one view. The start is taken before the reads: a failure recorded
+    // after it makes the answer too old to close anything.
+    let probe_started = crate::episodes::now();
+    let extractor =
+        super::extractor::status_extractor_fields(cfg, last_dream_extractor.as_ref()).await;
+    // A store during the probe may have made a pass due since `would_fire`
+    // was read; the probe's answer is then applied as if one were.
+    let due = would_fire || super::ticks::wrote_since(ready, probe_started);
     // The stall tracker is process-local; the overdue rule applies once a
     // sweep runs (its tick sets the interval).
     let (stall, last_stall) = {
         let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
+        if let (Some(Value::Bool(true)), Some(url)) = (
+            extractor.get("primary_healthy"),
+            endpoints.primary_url.as_deref(),
+        ) {
+            tracker.primary_answers(probe_started, due, url);
+        }
         if let Some(interval) = tracker.sweep_interval() {
             tracker.check_overdue(backlog as i64, cfg.min_batch, would_fire, interval);
         }
@@ -893,7 +910,7 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
             json!(notice)
         },
     );
-    out.extend(super::extractor::status_extractor_fields(cfg, last_dream_extractor.as_ref()).await);
+    out.extend(extractor);
     if let Some((code, detail)) = error {
         out.insert("error".into(), json!(code));
         out.insert("detail".into(), json!(detail));

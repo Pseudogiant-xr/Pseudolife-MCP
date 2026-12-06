@@ -208,21 +208,79 @@ fn background_writer() -> String {
 
 /// `dream_stall_tick(status)` (`service_dream.py:2958-2971`): arm and apply
 /// the overdue rule with the sweep's interval, then post a notice that is
-/// due.
+/// due. Without a fallback, `dream_status` does not probe the primary, so
+/// the tick does: once, while a stall a healthy answer would close is open
+/// and no pass is due.
 pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value) {
     let cfg = &svc.config.dream;
+    let would_fire = status.get("would_fire").and_then(Value::as_bool) == Some(true);
+    if let Some(url) = primary_to_probe(status) {
+        probe_primary_for_stall(ready, url).await;
+    }
     {
         let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
         tracker.set_sweep_interval(cfg.sweep_interval_seconds);
         tracker.check_overdue(
             status.get("backlog").and_then(Value::as_i64).unwrap_or(0),
             cfg.min_batch,
-            status.get("would_fire").and_then(Value::as_bool) == Some(true),
+            would_fire,
             cfg.sweep_interval_seconds,
         );
     }
     stall_notify(svc, ready).await;
 }
+
+/// The primary the sweep's tick probes for the stall, from its `dream_status`:
+/// only when the status made no probe (no fallback beside the primary),
+/// nothing is due, and a primary URL is set.
+pub(super) fn primary_to_probe(status: &Value) -> Option<&str> {
+    let would_fire = status.get("would_fire").and_then(Value::as_bool) == Some(true);
+    let unprobed = status.get("primary_healthy").is_none_or(Value::is_null);
+    let primary = status
+        .get("primary_url")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty());
+    primary.filter(|_| unprobed && !would_fire)
+}
+
+/// Whether a memory was written after `t`: a store during a probe may have
+/// made a pass due, so the probe's answer is applied as if one were.
+pub(super) fn wrote_since(ready: &Ready, t: f64) -> bool {
+    ready
+        .bank
+        .read()
+        .expect("bank lock")
+        .entries
+        .iter()
+        .any(|e| e.ts > t)
+}
+
+/// The primary-only probe: no lock is held across it, and only a healthy
+/// answer is applied (a failed one neither opens nor clears a stall).
+async fn probe_primary_for_stall(ready: &Ready, url: &str) {
+    let worth = ready
+        .dream_run
+        .stall
+        .lock()
+        .expect("stall tracker")
+        .probe_could_close(false, url);
+    if !worth {
+        return;
+    }
+    let started = crate::episodes::now();
+    if super::extractor::probe_endpoint(url, PRIMARY_ONLY_PROBE_SECONDS).await {
+        let due = wrote_since(ready, started);
+        ready
+            .dream_run
+            .stall
+            .lock()
+            .expect("stall tracker")
+            .primary_answers(started, due, url);
+    }
+}
+
+/// The primary-only probe's timeout: the auto-mode routing probe's 3 s.
+const PRIMARY_ONLY_PROBE_SECONDS: f64 = 3.0;
 
 /// `dream_stall_notify` (`service_dream.py:2973-3011`): post the board
 /// notice a stall owes, one notifier at a time; a notice nobody received
@@ -250,7 +308,7 @@ pub async fn stall_notify(svc: &Service, ready: &Ready) -> Option<i64> {
             .stall
             .lock()
             .expect("stall tracker")
-            .mark_noticed(kind);
+            .mark_noticed(kind, &record);
     }
     sent
 }
