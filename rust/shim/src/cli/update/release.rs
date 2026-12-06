@@ -1574,11 +1574,41 @@ impl Update {
             format!("      {restore}"),
         ];
         if let Err(error) = self.daemon_after_postgres(&daemon) {
-            return Err(UpdateError::new(format!(
-                "PostgreSQL is in line with this release, but {}\nto roll back:\n{}",
-                error.message,
-                self.rollback_lines.join("\n")
-            )));
+            // The daemon was not changed, so the new PostgreSQL definition is
+            // what it cannot run on: the previous container goes back.
+            self.warn(format!(
+                "the daemon did not recover on this release's PostgreSQL definition: {}; restoring the previous PostgreSQL container...",
+                error.message.lines().next().unwrap_or("")
+            ));
+            let rollback = self.report.rollback["postgres"].clone();
+            let message = match self.postgres_put_back(&plan) {
+                Some(back) => {
+                    self.report.postgres = Some(
+                        json!({"state": "restore_failed", "detail": error.message, "restore": back, "rollback": rollback}),
+                    );
+                    format!(
+                        "the daemon did not recover after PostgreSQL moved to this release's definition, and restoring PostgreSQL's previous container failed too ({back}). The bank volume is unchanged and the backup above holds it. To roll back:\n{}",
+                        self.rollback_lines.join("\n")
+                    )
+                }
+                None => {
+                    self.report.postgres = Some(
+                        json!({"state": "restored", "detail": error.message, "rollback": rollback}),
+                    );
+                    let daemon = match self.daemon_after_postgres(&daemon) {
+                        Ok(()) => "the daemon reports healthy on it again".to_owned(),
+                        Err(again) => format!(
+                            "the daemon still does not report healthy ({}); see docker logs {DAEMON_CONTAINER}",
+                            again.message.lines().next().unwrap_or("")
+                        ),
+                    };
+                    format!(
+                        "the daemon did not recover after PostgreSQL moved to this release's definition, so PostgreSQL's previous container is restored (same cluster) and {daemon}. Report this at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update"
+                    )
+                }
+            };
+            self.rollback_lines.clear();
+            return Err(UpdateError::new(message));
         }
         if !self.o.as_json {
             let _ = output("    Rolled-back PostgreSQL if ever needed:\n", false);
@@ -2149,7 +2179,11 @@ impl Update {
         // new daemon starts against the PostgreSQL it will run with.
         let postgres_moved = match postgres {
             Some(plan) => {
-                let restore = self.postgres_apply(plan, daemon)?;
+                // On an error the daemon was not moved: none of its rollback
+                // lines apply (an unattended notice would print them).
+                let restore = self.postgres_apply(plan, daemon).inspect_err(|_| {
+                    self.rollback_lines.clear();
+                })?;
                 self.rollback_lines.extend([
                     "      PostgreSQL's previous container, if it is wanted back too:".into(),
                     format!("      {restore}"),
@@ -2159,10 +2193,20 @@ impl Update {
                 if let Some(callback) = before_recreate.as_mut()
                     && let Err(mut error) = callback()
                 {
+                    // PostgreSQL restarted under the daemon this run now holds
+                    // off recreating: it must answer again before the run ends.
+                    let daemon = match self.daemon_after_postgres(daemon) {
+                        Ok(()) => String::new(),
+                        Err(again) => format!(
+                            " The daemon does not report healthy on it: {}.",
+                            again.message.lines().next().unwrap_or("")
+                        ),
+                    };
                     error.message = format!(
-                        "{}\nPostgreSQL is on this release's definition already; the daemon was not moved. PostgreSQL's previous container, if it is wanted back:\n      {restore}",
+                        "{}\nPostgreSQL is on this release's definition already; the daemon was not moved.{daemon} PostgreSQL's previous container, if it is wanted back:\n      {restore}",
                         error.message
                     );
+                    self.rollback_lines.clear();
                     return Err(error);
                 }
                 true

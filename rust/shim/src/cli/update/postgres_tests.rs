@@ -15,8 +15,10 @@ enum Comes {
     Healthy,
     Unhealthy,
     OtherCluster,
-    /// `up` itself fails, leaving the old container.
+    /// `up` itself fails before replacing the old container.
     UpFails,
+    /// `up` fails after stopping the old container.
+    UpFailsAfterStop,
 }
 
 struct HostState {
@@ -227,7 +229,9 @@ impl Host {
                 Some(id) => (0, id.clone()),
                 None => (1, "Error: No such image".into()),
             },
-            ["tag", ..] | ["logs", ..] | ["restart", ..] => (0, String::new()),
+            // A log line can hold bank data: it must never reach a report.
+            ["logs", ..] => (0, "ERROR: duplicate key value (secret-row-value)".into()),
+            ["tag", ..] | ["restart", ..] => (0, String::new()),
             ["compose", .., "config", "--hash", PG_SERVICE] => {
                 let hash = if release {
                     &s.release_hash
@@ -263,6 +267,10 @@ impl Host {
                 }
                 match s.comes {
                     Comes::UpFails => return (1, "password=hunter2 in an error".into()),
+                    Comes::UpFailsAfterStop => {
+                        s.status = "exited".into();
+                        return (1, "password=hunter2 in an error".into());
+                    }
                     Comes::Healthy => s.health = "healthy".into(),
                     Comes::Unhealthy => s.health = "unhealthy".into(),
                     Comes::OtherCluster => {
@@ -401,13 +409,23 @@ fn another_service_is_left_alone() {
 
 #[test]
 fn no_container_is_an_external_database() {
-    let (layout, host) = standard();
-    let mut u = update(&host, &layout);
-    u.command_script = Some(Box::new(|_| {
-        (1, "Error: No such object: pseudolife-mcp-postgres".into())
-    }));
-    assert!(plan(&mut u, &layout).unwrap().is_none());
-    assert!(left(&u).contains("external database"), "{}", left(&u));
+    // Real Docker prints `[]` on stdout (which the command runner returns
+    // when it is not empty) and the error on stderr.
+    for out in [
+        "[]
+",
+        "Error: No such object: pseudolife-mcp-postgres",
+    ] {
+        let (layout, host) = standard();
+        let mut u = update(&host, &layout);
+        u.command_script = Some(Box::new(move |_| (1, out.into())));
+        assert!(plan(&mut u, &layout).unwrap().is_none());
+        assert!(
+            left(&u).contains("external database"),
+            "{out:?}: {}",
+            left(&u)
+        );
+    }
 }
 
 #[test]
@@ -690,7 +708,18 @@ fn a_healthy_recreate_on_the_same_cluster_keeps_the_restore_in_the_report() {
     assert_eq!(ups.len(), 1, "{ups:?}");
     let up = &ups[0];
     assert!(
-        up.ends_with(&["up", "-d", "--no-deps", "--no-build", PG_SERVICE].map(str::to_owned)),
+        up.ends_with(
+            &[
+                "up",
+                "-d",
+                "--no-deps",
+                "--no-build",
+                "--pull",
+                "never",
+                PG_SERVICE
+            ]
+            .map(str::to_owned)
+        ),
         "{up:?}"
     );
     assert!(up.iter().any(|a| Path::new(a).starts_with(&layout.archive)));
@@ -728,7 +757,7 @@ fn assert_restored(host: &Host, u: &Update, error: &UpdateError, cause: &str) {
     assert!(error.message.contains(cause), "{}", error.message);
     assert!(
         error.message.contains(
-            "its previous container is restored and healthy, and the daemon was not changed"
+            "its previous container is running again and healthy, and the daemon was not changed"
         ),
         "{}",
         error.message
@@ -758,6 +787,9 @@ fn assert_restored(host: &Host, u: &Update, error: &UpdateError, cause: &str) {
             .any(|a| a.contains("docker-compose.rollback-pg-"))
     );
     assert_eq!(u.report.postgres.as_ref().unwrap()["state"], "restored");
+    let report = serde_json::to_string(&u.report).unwrap();
+    assert!(!report.contains("secret-row-value"), "{report}");
+    assert!(!error.message.contains("secret-row-value"));
 }
 
 fn layout_old(host: &Host) -> PathBuf {
@@ -785,7 +817,7 @@ fn another_cluster_after_the_recreate_is_a_failure_and_restores() {
 #[test]
 fn a_failed_compose_up_restores_and_never_prints_its_output() {
     let (layout, host) = standard();
-    host.set(|s| s.comes = Comes::UpFails);
+    host.set(|s| s.comes = Comes::UpFailsAfterStop);
     let (u, result) = applied(&host, &layout);
     let error = result.unwrap_err();
     assert_restored(&host, &u, &error, "docker compose up exited 1");
@@ -1074,4 +1106,134 @@ fn a_real_container_moves_to_the_release_definition_and_a_failed_one_is_restored
     assert_eq!(label(), moved);
     assert_eq!(identity(), cluster);
     assert_eq!(psql("SELECT v FROM kept").1, "row");
+}
+
+#[test]
+fn a_compose_up_that_never_replaced_the_container_leaves_it_running() {
+    let (layout, host) = standard();
+    host.set(|s| s.comes = Comes::UpFails);
+    let (u, result) = applied(&host, &layout);
+    let error = result.unwrap_err();
+    // Recreating a container that still serves would only stop it.
+    assert_eq!(host.ups().len(), 1, "{:?}", host.ups());
+    assert!(
+        error.message.contains("running again and healthy"),
+        "{}",
+        error.message
+    );
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s.contains("did not replace the previous PostgreSQL container")),
+        "{:?}",
+        u.report.steps
+    );
+    assert!(!error.message.contains("hunter2"));
+}
+
+#[test]
+fn files_that_change_during_the_backup_stop_the_recreate() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    // An override edited while the backup ran.
+    host.set(|s| s.release_hash = Some("3333333333333333cccc".into()));
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert!(
+        error.message.contains("changed during the backup"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("Nothing was deployed"));
+    assert!(host.ups().is_empty());
+    assert!(!host.calls().iter().any(|c| c[0] == "tag"));
+}
+
+fn bank_running() -> Value {
+    json!({"Mounts": [{"Type": "volume", "Name": BANK, "Destination": "/var/lib/postgresql"}]})
+}
+
+#[test]
+fn a_changed_volume_subpath_refuses_compared_compose_to_compose() {
+    let previous = rendered(None, "", BANK);
+    let mut release = rendered(None, "999:999", BANK);
+    release["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
+    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    assert!(error.message.contains("subpath copy"), "{}", error.message);
+    // Near miss: the same subpath on both sides is the same bank.
+    let mut both = previous.clone();
+    both["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
+    check_mounts(&bank_running(), &release, &both).unwrap();
+}
+
+#[test]
+fn a_mount_the_release_adds_over_the_bank_refuses() {
+    let previous = rendered(None, "", BANK);
+    let mut release = rendered(None, "999:999", BANK);
+    release["services"][PG_SERVICE]["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(
+            json!({"type": "bind", "source": "/srv/elsewhere", "target": "/var/lib/postgresql/18"}),
+        );
+    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("over the persistent mount at /var/lib/postgresql"),
+        "{}",
+        error.message
+    );
+    // Near miss: a new mount elsewhere (an init script) hides nothing.
+    let mut init = rendered(None, "999:999", BANK);
+    init["services"][PG_SERVICE]["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(
+            json!({"type": "bind", "source": "/srv/init", "target": "/docker-entrypoint-initdb.d"}),
+        );
+    check_mounts(&bank_running(), &init, &previous).unwrap();
+}
+
+#[test]
+fn a_container_in_line_but_unhealthy_is_reported_not_called_current() {
+    let (layout, host) = standard();
+    host.set(|s| {
+        s.release_hash = Some(OLD_HASH.into());
+        s.health = "unhealthy".into();
+    });
+    let mut u = update(&host, &layout);
+    assert!(plan(&mut u, &layout).unwrap().is_none());
+    let steps = &u.report.steps;
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.starts_with("WARNING: ") && s.contains("not healthy (running, unhealthy)")),
+        "{steps:?}"
+    );
+    assert!(!steps.iter().any(|s| s.contains("nothing to change")));
+    assert!(host.ups().is_empty());
+}
+
+#[test]
+fn a_recreate_that_succeeded_can_be_put_back_from_its_overlay() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.postgres_apply(&plan, "daemon-id").unwrap();
+    assert_eq!(u.postgres_put_back(&plan), None);
+    let ups = host.ups();
+    assert_eq!(ups.len(), 2, "{ups:?}");
+    let back = &ups[1];
+    assert!(
+        back.ends_with(&["--pull", "never", "--force-recreate", PG_SERVICE].map(str::to_owned))
+    );
+    assert!(
+        back.iter()
+            .any(|a| a.contains("docker-compose.rollback-pg-"))
+    );
+    assert!(!back.iter().any(|a| Path::new(a).starts_with(&host.archive)));
 }

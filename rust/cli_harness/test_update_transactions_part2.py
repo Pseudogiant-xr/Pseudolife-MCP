@@ -2448,7 +2448,7 @@ def test_release_recreates_postgres_after_the_backup_and_before_the_daemon(tmp_p
         state = json.loads(state_path.read_text())
         assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "pg-tag", "pg-up", "daemon-up"], pg_stages(state)
         up = next(a for a in state["calls"] if a[:1] == ["compose"] and "up" in a and a[-1] == "pseudolife-pg")
-        assert up[-5:] == ["up", "-d", "--no-deps", "--no-build", "pseudolife-pg"], up
+        assert up[-7:] == ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "pseudolife-pg"], up
         assert report["postgres"]["state"] == "recreated", report
         assert "--pull never --force-recreate pseudolife-pg" in report["rollback"]["postgres"]["restore"]
         assert any("PostgreSQL was brought in line above" in s for s in report["steps"]), report["steps"]
@@ -2517,6 +2517,9 @@ def test_unattended_reads_the_board_again_after_postgres_and_a_rerun_finishes(tm
         assert not state["deployed"]
         assert "PostgreSQL is on this release's definition already; the daemon was not moved" in held.stdout
         assert "--pull never --force-recreate pseudolife-pg" in held.stdout
+        # PostgreSQL restarted under the held daemon: it was checked again.
+        assert "the daemon reports healthy on the PostgreSQL container" in held.stdout
+        assert "To roll back" not in held.stdout
         _edit(state_path, lambda state: state.update(no_board_peer=True, calls=[]))
         rerun = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
         assert rerun.returncode == 0, rerun.stdout + rerun.stderr
@@ -2560,3 +2563,31 @@ def test_release_without_a_backup_leaves_a_differing_postgres_alone(tmp_path):
         state = json.loads(state_path.read_text())
         assert "pg-up" not in pg_stages(state) and "pg-pull" not in pg_stages(state), pg_stages(state)
 
+
+
+def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, lambda state: _postgres_differs(state, "unhealthy"))
+        result = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        assert result.returncode == 1, result.stdout + result.stderr
+        state = json.loads(state_path.read_text())
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+        assert "its previous container is running again and healthy, and the daemon was not changed" in result.stdout
+        # The daemon never moved: its rollback commands would only mislead.
+        assert "To roll back" not in result.stdout, result.stdout
+
+
+def test_postgres_alone_is_put_back_when_the_daemon_does_not_recover_on_it(tmp_path):
+    with _pg_host(tmp_path, running_version="0.21.1", daemon_down_on_new_pg=True) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 1, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert report["postgres"]["state"] == "restored", report
+        assert "so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again" in result.stdout
+        assert not state["deployed"]

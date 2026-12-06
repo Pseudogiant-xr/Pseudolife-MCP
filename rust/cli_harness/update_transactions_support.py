@@ -61,7 +61,8 @@ def release_files(a):
  # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
  return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
 if a[:1]==["inspect"] and a[-1:]==[PG]:
- if pg is None:code=1;out="Error: No such object: "+PG
+ # Real Docker: `[]` on stdout for a plain inspect of a missing object.
+ if pg is None:code=1;out="Error: No such object: "+PG if "-f" in a else "[]"
  elif "-f" in a:
   f=a[a.index("-f")+1]
   if "State.Status" in f:out=pg["Id"]+"|"+pg.get("status","running")+"|"+pg.get("health","healthy")
@@ -407,7 +408,7 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     (home / "bridge-health-requested").touch()
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
-                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" else "ok",
+                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") == "pg-new" else "ok",
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,

@@ -36,8 +36,11 @@ pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
 /// The label Compose stamps on a container with its service's hash.
 const CONFIG_HASH: &str = "com.docker.compose.config-hash";
 /// Reads the system identifier of the cluster in the data directory `$1`
-/// (the server's own `pg_controldata`; PG_MAJOR is set by the image).
-const IDENTITY: &str = r#"exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#;
+/// (the server's own `pg_controldata`; PG_MAJOR is set by the image), and
+/// only while the running server uses that directory: its postmaster.pid
+/// names a live process. A `data_directory` setting elsewhere leaves the
+/// old control file under `$1` but no postmaster.pid, so it reads nothing.
+const IDENTITY: &str = r#"p=$(head -n 1 "$1/postmaster.pid" 2>/dev/null) && [ -n "$p" ] && [ -d "/proc/$p" ] && exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#;
 
 /// What a release update needs to recreate PostgreSQL, decided before
 /// anything changes.
@@ -52,6 +55,11 @@ pub(crate) struct Plan {
     pub identity: String,
     pub release_args: Vec<String>,
     pub previous_args: Vec<String>,
+    /// What both sets of files hashed to when they were checked: they must
+    /// still, right before the recreate (a file edited during the backup
+    /// would otherwise go unchecked, or make the restore something else).
+    pub release_hash: String,
+    pub previous_hash: String,
     pub env: Environment,
     /// The definition leaves PGDATA to the image: the pull reads the pulled
     /// image's default before anything changes.
@@ -197,9 +205,9 @@ pub(crate) fn check_pgdata(wanted: &str, pgdata: &str, source: &str) -> Result<(
     )))
 }
 
-/// `{target: (type, source)}` as Compose renders the service, a named
-/// volume by its real name.
-fn mounts(rendered: &Value, service: &Value) -> BTreeMap<String, (String, String)> {
+/// `{target: (type, source, subpath)}` as Compose renders the service, a
+/// named volume by its real name.
+fn mounts(rendered: &Value, service: &Value) -> BTreeMap<String, (String, String, String)> {
     let mut planned = BTreeMap::new();
     for volume in service["volumes"].as_array().into_iter().flatten() {
         let (Some(target), Some(kind)) = (volume["target"].as_str(), volume["type"].as_str())
@@ -214,7 +222,11 @@ fn mounts(rendered: &Value, service: &Value) -> BTreeMap<String, (String, String
         } else {
             source
         };
-        planned.insert(target.to_owned(), (kind.to_owned(), source.to_owned()));
+        let subpath = volume["volume"]["subpath"].as_str().unwrap_or("");
+        planned.insert(
+            target.to_owned(),
+            (kind.to_owned(), source.to_owned(), subpath.to_owned()),
+        );
     }
     planned
 }
@@ -230,10 +242,14 @@ fn mounts(rendered: &Value, service: &Value) -> BTreeMap<String, (String, String
 /// against the rendering of the files the container was created from, which
 /// the plan has checked still hash to its label. Inspect's `Mounts[].Source`
 /// is never compared: Docker Desktop can report it translated
-/// (`/run/desktop/mnt/host/c/...`), not as Compose spelled it.
+/// (`/run/desktop/mnt/host/c/...`), not as Compose spelled it. A volume's
+/// subpath, which inspect does not report, is compared Compose against
+/// Compose too, and a mount the release adds above or inside a persistent
+/// one would hide the bank: both are refused.
 pub(crate) fn check_mounts(running: &Value, rendered: &Value, previous: &Value) -> Result<()> {
     let planned = mounts(rendered, &rendered["services"][PG_SERVICE]);
     let before = mounts(previous, &previous["services"][PG_SERVICE]);
+    let mut persistent = Vec::new();
     for mount in running["Mounts"].as_array().into_iter().flatten() {
         let (Some(kind), Some(target)) = (mount["Type"].as_str(), mount["Destination"].as_str())
         else {
@@ -251,27 +267,36 @@ pub(crate) fn check_mounts(running: &Value, rendered: &Value, previous: &Value) 
         if kind == "volume" && anonymous && !planned.contains_key(target) {
             continue; // an image VOLUME the named mount above it covers
         }
+        persistent.push(target.to_owned());
         let want = planned.get(target);
         let had = before.get(target);
         if kind == "bind"
-            && let Some((had_kind, had_source)) = had
+            && let Some((had_kind, had_source, _)) = had
             && had_kind == "bind"
         {
             source = had_source.clone(); // the running bind as Compose spells it
         }
         let differs = match want {
             None => true,
-            Some((want_kind, want_source)) => {
+            Some((want_kind, want_source, want_subpath)) => {
                 want_kind != kind
-                    || (kind == "volume" && want_source != &source)
+                    || (kind == "volume"
+                        && (want_source != &source
+                            || had.is_some_and(|(_, _, had_subpath)| had_subpath != want_subpath)))
                     || (kind == "bind"
-                        && had.is_none_or(|(had_kind, had_source)| {
+                        && had.is_none_or(|(had_kind, had_source, _)| {
                             had_kind != "bind" || had_source != want_source
                         }))
             }
         };
         if differs {
-            let got = want.map_or("nothing".to_owned(), |(k, s)| format!("{k} {s}"));
+            let got = want.map_or("nothing".to_owned(), |(k, s, sub)| {
+                if sub.is_empty() {
+                    format!("{k} {s}")
+                } else {
+                    format!("{k} {s} (subpath {sub})")
+                }
+            });
             let fix = if kind == "volume" {
                 "Check PSEUDOLIFE_BANK_VOLUME in the stack's env file (it must name the bank volume)".to_owned()
             } else {
@@ -281,6 +306,20 @@ pub(crate) fn check_mounts(running: &Value, rendered: &Value, previous: &Value) 
             };
             return Err(UpdateError::usage(format!(
                 "this release's {PG_SERVICE} definition mounts {got} at {target}, where the running container has {kind} {source}; recreating it would start PostgreSQL on other data. Nothing was changed. {fix}, then rerun pseudolife-mcp update"
+            )));
+        }
+    }
+    let nested = |a: &str, b: &str| {
+        let (a, b) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
+        a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
+    };
+    for (target, (kind, source, _)) in &planned {
+        if before.contains_key(target) || persistent.iter().any(|p| p == target) {
+            continue;
+        }
+        if let Some(over) = persistent.iter().find(|p| nested(target, p)) {
+            return Err(UpdateError::usage(format!(
+                "this release's {PG_SERVICE} definition adds {kind} {source} at {target}, over the persistent mount at {over}; recreating it could hide the bank from PostgreSQL. Nothing was changed. Remove that mount from the stack's override files, then rerun pseudolife-mcp update"
             )));
         }
     }
@@ -351,7 +390,12 @@ impl Update {
     pub(crate) fn postgres_plan(&mut self, inputs: &Inputs<'_>) -> Result<Option<Plan>> {
         let (code, out) = self.docker_call(&["inspect", PG_CONTAINER]);
         if code != 0 {
-            if out.to_ascii_lowercase().contains("no such") {
+            // A missing container: Docker prints `[]` on stdout and the
+            // error on stderr, so only one of them may reach `out`.
+            let none = out.trim() == "[]"
+                || serde_json::from_str::<Value>(out.trim())
+                    .is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty));
+            if none || out.to_ascii_lowercase().contains("no such") {
                 self.postgres_leave(format!(
                     "there is no {PG_CONTAINER} container here (an external database is not this update's to change)"
                 ));
@@ -439,10 +483,26 @@ impl Update {
             return Ok(None);
         };
         if release_hash == current_hash {
-            self.step(
-                "PostgreSQL container already matches this release's definition; nothing to change",
-            );
-            self.report.postgres = Some(json!({"state": "current"}));
+            let (_, status, health) = self.postgres_state();
+            if status == "running" && matches!(health.as_str(), "healthy" | "") {
+                self.step(
+                    "PostgreSQL container already matches this release's definition; nothing to change",
+                );
+                self.report.postgres = Some(json!({"state": "current"}));
+            } else {
+                // An update stopped mid-recreate (Ctrl+C on Windows) can leave
+                // the new definition running but not serving.
+                let state = if health.is_empty() {
+                    status.clone()
+                } else {
+                    format!("{status}, {health}")
+                };
+                self.warn(format!(
+                    "PostgreSQL container matches this release's definition but is not healthy ({state}); see docker logs {PG_CONTAINER}. If an interrupted update recreated it, the rollback overlay it wrote ({}) with the compose files it was created from brings back the previous container",
+                    data_dir().join("update-engine").join("docker-compose.rollback-pg-*.json").display()
+                ));
+                self.report.postgres = Some(json!({"state": "current", "health": state}));
+            }
             return Ok(None);
         }
         if self.o.no_backup {
@@ -455,8 +515,8 @@ impl Update {
         if self.postgres_hash(&previous_args, inputs.env).as_deref() != Some(current_hash.as_str())
         {
             self.postgres_leave(format!(
-                "the compose files it was created from no longer render the definition it was created with (their docker compose config --hash differs from its {CONFIG_HASH} label: they or the env file changed since, or this Docker Compose hashes differently from the one that created it), so a restore could not bring back the container that is running. Recreate it once from its current files ({}), or put back the files it was created from, then rerun pseudolife-mcp update",
-                compose_line(&previous_args, &format!("up -d --no-deps --no-build {PG_SERVICE}"))
+                "the compose files it was created from no longer render the definition it was created with (their docker compose config --hash differs from its {CONFIG_HASH} label: they or the env file changed since, or this Docker Compose hashes differently from the one that created it), so a restore could not bring back the container that is running. Put back the compose files and env file it was created from ({}), then rerun pseudolife-mcp update; recreating it from the changed files instead would skip the backup and the checks this update makes",
+                labelled.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
             ));
             return Ok(None);
         }
@@ -509,7 +569,7 @@ impl Update {
         }
         let Some(identity) = self.postgres_identity(&pgdata) else {
             return Err(UpdateError::usage(format!(
-                "cannot read the PostgreSQL cluster's identity in {PG_CONTAINER} (pg_controldata), which this update compares after the recreate; start the container and rerun pseudolife-mcp update. Nothing was changed"
+                "cannot read the PostgreSQL cluster's identity in {PG_CONTAINER} (pg_controldata on {pgdata}, with the running server's postmaster.pid there), which this update compares after the recreate; start the container, keep its data_directory at PGDATA, and rerun pseudolife-mcp update. Nothing was changed"
             )));
         };
         Ok(Some(Plan {
@@ -521,6 +581,8 @@ impl Update {
             identity,
             release_args,
             previous_args,
+            release_hash,
+            previous_hash: current_hash,
             env: inputs.env.clone(),
             pgdata_from_image: wanted.is_none(),
         }))
@@ -703,8 +765,9 @@ impl Update {
         command.extend(["up", "-d", "--no-deps", "--no-build"].map(str::to_owned));
         command.extend(tail.iter().map(|s| (*s).to_owned()));
         command.push(PG_SERVICE.into());
-        // Compose errors can carry interpolated credentials: never print them.
-        let (code, _) = self.command(&command, Some(env), 1800, true);
+        // Compose errors can carry interpolated credentials: never print them
+        // (captured, not streamed to the terminal).
+        let (code, _) = self.command(&command, Some(env), 1800, false);
         (code != 0).then(|| format!("docker compose up exited {code}"))
     }
 
@@ -719,6 +782,19 @@ impl Update {
             return Err(UpdateError::new(format!(
                 "{PG_CONTAINER} changed during the backup (it is now {}); rerun pseudolife-mcp update. Nothing was deployed",
                 if status.is_empty() { "gone" } else { &status }
+            )));
+        }
+        // The files are read again by both `up`s: they must still be the ones
+        // the plan checked.
+        if self.postgres_hash(&plan.release_args, &plan.env).as_deref()
+            != Some(plan.release_hash.as_str())
+            || self
+                .postgres_hash(&plan.previous_args, &plan.env)
+                .as_deref()
+                != Some(plan.previous_hash.as_str())
+        {
+            return Err(UpdateError::new(format!(
+                "the compose files or env file {PG_SERVICE} is defined by changed during the backup; rerun pseudolife-mcp update. Nothing was deployed"
             )));
         }
         let suffix = if self.o.rollback_suffix.is_empty() {
@@ -769,13 +845,9 @@ impl Update {
         restore_args.extend(["-f".into(), overlay.to_string_lossy().into_owned()]);
         // --pull never: the rollback tag exists only on this host, and a
         // stack override's pull_policy: always would try the registry for it.
-        let restore_tail = ["--pull", "never", "--force-recreate"];
         let mut restore = compose_line(
             &restore_args,
-            &format!(
-                "up -d --no-deps --no-build {} {PG_SERVICE}",
-                restore_tail.join(" ")
-            ),
+            &format!("up -d --no-deps --no-build --pull never --force-recreate {PG_SERVICE}"),
         );
         if let Some(value) = plan.env.get("PSEUDOLIFE_IMAGE_TAG") {
             // The release's Rust overlay requires the variable to interpolate.
@@ -802,64 +874,88 @@ impl Update {
         ));
         // An interrupt from here on is recorded, not acted on at once: the
         // recreate or its wait stops, the previous container is restored, and
-        // the signal ends the process once that is done.
+        // the run then ends with the outcome and exit 128 + the signal.
         #[cfg(unix)]
         let _signals = signals::Guard::new()?;
-        let mut why = self.postgres_up(&plan.release_args, &plan.env, &[]);
-        if self.postgres_interrupted() {
-            why = Some("the update was interrupted".into());
+        let (result, signal) =
+            self.postgres_recreate(plan, daemon_id, &restore, &restore_args, &rollback);
+        // Taking the signal keeps the guard from ending the process before
+        // this outcome is reported.
+        #[cfg(unix)]
+        let signal = match signals::take().0 {
+            late if signal == 0 => late,
+            _ => signal,
+        };
+        if signal == 0 {
+            return result;
         }
-        let why = why
+        let code = u8::try_from(128 + signal).unwrap_or(130);
+        let mut error = match result {
+            Ok(restore) => UpdateError::new(format!(
+                "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster); the daemon was not changed. PostgreSQL's previous container, if it is wanted back:\n      {restore}"
+            )),
+            Err(error) => error,
+        };
+        error.exit_code = code;
+        Err(error)
+    }
+
+    /// The recreate, its checks and, when one fails, the restore: the
+    /// result, and the signal an interrupt raised and the restore took.
+    fn postgres_recreate(
+        &mut self,
+        plan: &Plan,
+        daemon_id: &str,
+        restore: &str,
+        restore_args: &[String],
+        rollback: &Value,
+    ) -> (Result<String>, i32) {
+        // --pull never: the image was pulled (and its PGDATA checked) before
+        // the backup; a stack override's pull_policy: always must not fetch a
+        // tag that moved since.
+        let why = self
+            .postgres_up(&plan.release_args, &plan.env, &["--pull", "never"])
             .or_else(|| self.postgres_wait_healthy(&plan.container_id))
             .or_else(|| self.postgres_verify_cluster(plan));
+        // A check an interrupt cut short (a pg_controldata read, a wait)
+        // reports the interrupt, not the cut-short check's cause.
+        let why = if self.postgres_interrupted() {
+            Some("the update was interrupted".to_owned())
+        } else {
+            why
+        };
         let Some(why) = why else {
             self.step("PostgreSQL is healthy on this release's definition (same cluster)");
             self.report.rollback["postgres"] = rollback.clone();
             self.report.postgres =
                 Some(json!({"state": "recreated", "image": plan.image, "rollback": rollback}));
-            return Ok(restore);
+            return (Ok(restore.to_owned()), 0);
         };
-        let (code, logs) = self.docker_call(&["logs", "--tail", "5", PG_CONTAINER]);
-        let detail = if code == 0 {
-            logs.trim().lines().last().unwrap_or("").trim().to_owned()
-        } else {
-            String::new()
-        };
+        // Its log can hold bank data (a failed statement's values): the
+        // report only points to it.
         self.warn(format!(
-            "the new PostgreSQL container did not come up: {why}{}; restoring the previous one...",
-            if detail.is_empty() {
-                String::new()
-            } else {
-                format!(" (last log line: {detail})")
-            }
+            "the new PostgreSQL container did not come up: {why}; restoring the previous one (docker logs {PG_CONTAINER} shows why)..."
         ));
         self.report.rollback["postgres"] = rollback.clone();
-        let back = {
-            // The restore runs even after an interrupt; a second one stops it.
-            #[cfg(unix)]
-            let _cleanup = signals::CleanupSignal::new();
-            #[cfg(test)]
-            let _cleared = self.interrupt_probe.take();
-            let (new_id, _, _) = self.postgres_state();
-            let back = self
-                .postgres_up(&restore_args, &plan.env, &restore_tail)
-                .or_else(|| self.postgres_wait_healthy(&new_id))
-                .or_else(|| self.postgres_verify_cluster(plan));
-            #[cfg(test)]
-            {
-                self.interrupt_probe = _cleared;
-            }
-            back
-        };
+        let back = self.postgres_restore(plan, restore_args);
+        // The daemon check below must run: an interrupt the restore carried
+        // through is taken here and reported with the outcome.
+        #[cfg(unix)]
+        let signal = signals::take().0;
+        #[cfg(not(unix))]
+        let signal = 0;
         if let Some(back) = back {
             self.report.postgres = Some(
                 json!({"state": "restore_failed", "detail": why, "restore": back, "rollback": rollback}),
             );
-            return Err(UpdateError::new(format!(
-                "PostgreSQL did not start on this release's definition ({why}), and restoring its previous container failed too ({back}). The bank volume is unchanged and the backup above holds it. Bring the previous container back with:\n      {restore}\nthen rerun pseudolife-mcp update; the daemon was not changed"
-            )));
+            return (
+                Err(UpdateError::new(format!(
+                    "PostgreSQL did not start on this release's definition ({why}), and restoring its previous container failed too ({back}). The bank volume is unchanged and the backup above holds it. Bring the previous container back with:\n      {restore}\nthen rerun pseudolife-mcp update; the daemon was not changed"
+                ))),
+                signal,
+            );
         }
-        self.step("the previous PostgreSQL container is restored and healthy (same cluster)");
+        self.step("the previous PostgreSQL container is running again and healthy (same cluster)");
         self.report.postgres =
             Some(json!({"state": "restored", "detail": why, "rollback": rollback}));
         let daemon = match self.daemon_after_postgres(daemon_id) {
@@ -869,9 +965,60 @@ impl Update {
                 error.message.lines().next().unwrap_or("")
             ),
         };
-        Err(UpdateError::new(format!(
-            "PostgreSQL did not start on this release's definition ({why}); its previous container is restored and healthy, and the daemon was not changed.{daemon} Nothing else was deployed. See docker logs {PG_CONTAINER} for the restored server, and report the cause above at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update"
-        )))
+        (
+            Err(UpdateError::new(format!(
+                "PostgreSQL did not start on this release's definition ({why}); its previous container is running again and healthy, and the daemon was not changed.{daemon} Nothing else was deployed. See docker logs {PG_CONTAINER} for the restored server, and report the cause above at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update"
+            ))),
+            signal,
+        )
+    }
+
+    /// Recreates the previous container from `restore_args` (its labelled
+    /// files and the rollback overlay), unless it never stopped; `None` once
+    /// it is healthy on the same cluster, else why not. It runs even after an
+    /// interrupt; a second one stops it.
+    fn postgres_restore(&mut self, plan: &Plan, restore_args: &[String]) -> Option<String> {
+        #[cfg(unix)]
+        let _cleanup = signals::CleanupSignal::new();
+        #[cfg(test)]
+        let cleared = self.interrupt_probe.take();
+        let (now_id, status, health) = self.postgres_state();
+        let back = if now_id == plan.container_id
+            && status == "running"
+            && matches!(health.as_str(), "healthy" | "")
+        {
+            // Compose refused before replacing it: the previous container
+            // still serves, and recreating it would only stop it.
+            self.step("Docker Compose did not replace the previous PostgreSQL container; it is still running");
+            None
+        } else {
+            self.postgres_up(
+                restore_args,
+                &plan.env,
+                &["--pull", "never", "--force-recreate"],
+            )
+            .or_else(|| self.postgres_wait_healthy(&now_id))
+            .or_else(|| self.postgres_verify_cluster(plan))
+        };
+        #[cfg(test)]
+        {
+            self.interrupt_probe = cleared;
+        }
+        back
+    }
+
+    /// After a recreate that succeeded: brings the previous container back
+    /// from the rollback overlay `postgres_apply` recorded.
+    pub(crate) fn postgres_put_back(&mut self, plan: &Plan) -> Option<String> {
+        let Some(overlay) = self.report.rollback["postgres"]["overlay"]
+            .as_str()
+            .map(str::to_owned)
+        else {
+            return Some("this run recorded no PostgreSQL rollback overlay".into());
+        };
+        let mut args = plan.previous_args.clone();
+        args.extend(["-f".into(), overlay]);
+        self.postgres_restore(plan, &args)
     }
 
     /// PostgreSQL was recreated under a daemon this run did not recreate:
