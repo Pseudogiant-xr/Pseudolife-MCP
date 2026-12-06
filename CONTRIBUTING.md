@@ -14,8 +14,9 @@ client are the Rust code under `rust/`, so fix a defect there.
 ## Dev setup
 
 Python 3.11 (what CI uses; the test tooling's numpy pin needs 3.11 or newer)
-and a Postgres with pgvector (the bundled compose stack provides one). The daemon and tests are CPU-only by contract — no CUDA needed. Work
-under `rust/` needs the toolchain in `rust/rust-toolchain.toml`; see
+and a Postgres with pgvector (the bundled compose stack provides one). The
+daemon and tests are CPU-only by contract — no CUDA needed. Work under
+`rust/` needs the toolchain in `rust/rust-toolchain.toml`; see
 [rust/DEV.md](rust/DEV.md).
 
 ```bash
@@ -30,21 +31,29 @@ itself, since the Python package it once built is deleted.
 Tests need a Postgres to talk to. Easiest is the bundled stack's instance
 (`docker compose -f ops/docker-compose.yml up -d pseudolife-pg`) — the suite
 finds it at `127.0.0.1:5433` on its own. It logs in with the first of:
-`PSEUDOLIFE_TEST_PG_PASSWORD` (as `PSEUDOLIFE_TEST_PG_USER`, else the bank
-owner); the **test login file** `~/.pseudolife-mcp/test-pg.env`
-(`PSEUDOLIFE_TEST_PG_LOGIN_FILE` moves it); `POSTGRES_PASSWORD` from
-`ops/.env`, as the bank owner; the compose default. Create the test login
-once with `pseudolife-mcp test-login create` on the daemon host (or install
-with `ops/install.ps1 -TestLogin` / `ops/install.sh --test-login`; a
-checkout deploy, `ops/update.ps1` / `ops/update.sh`, creates it when it is
-missing and the suite targets the bundled container's published port; when
-only the suite's default address matches, it asks first, default no; and
-`-NoTestLogin` / `--no-test-login` skips it): it is a
-role that creates and drops
-its own databases and cannot connect to the bank, so no checkout needs
-`ops/.env`, which holds the bank owner's password. A run that still logs in
-as the bank owner prints one line saying so. See
-[agent isolation](docs/guide/agent-isolation.md).
+
+1. `PSEUDOLIFE_TEST_PG_PASSWORD` (as `PSEUDOLIFE_TEST_PG_USER`, else the
+   bank owner);
+2. the **test login file** `~/.pseudolife-mcp/test-pg.env`
+   (`PSEUDOLIFE_TEST_PG_LOGIN_FILE` moves it);
+3. `POSTGRES_PASSWORD` from `ops/.env`, as the bank owner;
+4. the compose default.
+
+Create the test login once with `pseudolife-mcp test-login create` on the
+daemon host. Two other routes create it:
+
+- an install with `ops/install.ps1 -TestLogin` / `ops/install.sh
+  --test-login`;
+- a checkout deploy (`ops/update.ps1` / `ops/update.sh`), which creates it
+  when it is missing and the suite targets the bundled container's
+  published port. When only the suite's default address matches, it asks
+  first, default no. `-NoTestLogin` / `--no-test-login` skips it.
+
+The test login is a role that creates and drops its own databases and cannot
+connect to the bank, so no checkout needs `ops/.env`, which holds the bank
+owner's password. A run that still logs in as the bank owner prints one line
+saying so. See [agent isolation](docs/guide/agent-isolation.md).
+
 A server that answers but rejects the credentials makes the PG-backed tests
 **error**, not skip — only an absent server skips them — so a rotated
 password can never produce a green run by accident. A full run checks this
@@ -53,9 +62,8 @@ rejected password came from and the fix: create the test login (or re-run
 `test-login create`, which re-applies the file's password), or export
 `PSEUDOLIFE_TEST_PG_USER` and `PSEUDOLIFE_TEST_PG_PASSWORD` (or correct the
 latter, since it overrides the file). A targeted run prints one warning line
-and starts. The check is skipped when
-`PSEUDOLIFE_TEST_DATABASE_URL` is set, in xdist workers, and with
-`PSEUDOLIFE_SUITE_LOCK=off`.
+and starts. The check is skipped when `PSEUDOLIFE_TEST_DATABASE_URL` is set,
+in xdist workers, and with `PSEUDOLIFE_SUITE_LOCK=off`.
 
 That instance is also the server holding your real bank (`pseudolife_memory`),
 so for it **set nothing**: the suite provisions its own per-run database
@@ -112,66 +120,81 @@ Record the tested head, selection, dependency reasoning and result in the
 PR. A missing PostgreSQL service or an unexpected platform/database skip
 is not a pass for the affected behavior.
 
-A local full suite remains required for schema/DDL/migration changes;
-shared test infrastructure, conftest, fixtures, suite lock or imported test
-helpers; and dependent coverage that cannot be bounded confidently. A
-Windows- or macOS-specific daemon process change instead runs that
+A local full suite remains required for:
+
+- schema, DDL and migration changes;
+- shared test infrastructure, conftest, fixtures, the suite lock or imported
+  test helpers;
+- dependent coverage that cannot be bounded confidently.
+
+A Windows- or macOS-specific daemon process change instead runs that
 platform's affected test files natively and lists them in its CI lite lane
 (`.github/workflows/ci.yml`); on Linux, CI's full PostgreSQL job covers
-daemon processes. Finish review
-fixes and targeted validation before queueing a required full run. Keep
-the suite lock, one local slot, CPU-only execution, PostgreSQL preflight
-and fingerprint guard, and avoid overlapping saturating work. Follow
-[the project validation rules](CLAUDE.md#running-tests)
-for docs-only and test-only changes, merges from master, review fixes after
-a passing full run, and integration batches.
+daemon processes.
+
+Finish review fixes and targeted validation before queueing a required full
+run. Keep the suite lock, one local slot, CPU-only execution, PostgreSQL
+preflight and fingerprint guard, and avoid overlapping saturating work.
+Follow [the project validation rules](CLAUDE.md#running-tests) for docs-only
+and test-only changes, merges from master, review fixes after a passing full
+run, and integration batches.
 
 `tests/conftest.py` enforces the lock for full runs (all of `tests/`, half
 or more of its files, or a `-k`/`-m` that only excludes): it takes
 `~/.pseudolife-mcp/locks/full-suite.lock` and queues runs in arrival order.
-`PSEUDOLIFE_SUITE_LOCK=fail` exits instead of queueing and `=off` skips the
-lock, which is the default on GitHub Actions. `PSEUDOLIFE_SUITE_SLOTS` (a
-whole number from 1 to 8, default 1) sets how many full runs may hold it at
-once. The suite hides the GPU unless `PSEUDOLIFE_TEST_CUDA=1`. A run whose
-imported files change on disk while it waits refuses to start and asks for
-a rerun. On a Windows host, `pwsh ops/wsl-suite.ps1` runs the committed
-HEAD's suite in WSL, and `pwsh ops/remote-suite.ps1` runs it on the first
-free machine (local WSL, or a second Linux machine configured outside the
-repository); both refuse a checkout with uncommitted changes (the WSL
-launcher's `PSEUDOLIFE_WSL_SUITE_SOURCE=worktree` tests the working tree
-instead). Both run `ops/wsl-suite.sh`, which tags the run with
+These settings change it:
+
+- `PSEUDOLIFE_SUITE_LOCK=fail` exits instead of queueing, and `=off` skips
+  the lock, which is the default on GitHub Actions.
+- `PSEUDOLIFE_SUITE_SLOTS` (a whole number from 1 to 8, default 1) sets how
+  many full runs may hold it at once.
+
+Separately, the suite hides the GPU unless `PSEUDOLIFE_TEST_CUDA=1`.
+
+A run whose imported files change on disk while it waits refuses to start
+and asks for a rerun.
+
+On a Windows host, `pwsh ops/wsl-suite.ps1` runs the committed HEAD's suite
+in WSL, and `pwsh ops/remote-suite.ps1` runs it on the first free machine
+(local WSL, or a second Linux machine configured outside the repository).
+Both refuse a checkout with uncommitted changes (the WSL launcher's
+`PSEUDOLIFE_WSL_SUITE_SOURCE=worktree` tests the working tree instead).
+
+Both run `ops/wsl-suite.sh`, which tags the run with
 `PSEUDOLIFE_SUITE_RUN_ID` and, once pytest exits (also on Ctrl+C or a
 hangup), stops every process still carrying that marker and names each on
-stderr; it exits 130, 129 or 143 for an interrupt, hangup or TERM, else
-with pytest's code. Before it clones, a run removes the test copies and
-environments other runs left unused for 3 days
-(`PSEUDOLIFE_SUITE_PRUNE_DAYS`) or past the 8 most recent of each
-(`PSEUDOLIFE_SUITE_KEEP`), skipping any a run holds;
-`PSEUDOLIFE_SUITE_PRUNE=off` (or `0`, `false`, `no`) turns that off;
-`ops/remote-suite.ps1` forwards all three variables. A run dispatched to the
-second machine refuses a test server that holds a production bank, and checks again once it holds the
-suite lock, since a server that refused the first connection may be up by
-then.
+stderr. It exits 130, 129 or 143 for an interrupt, hangup or TERM, else
+with pytest's code.
+
+Before it clones, a run removes the test copies and environments other runs
+left unused for 3 days (`PSEUDOLIFE_SUITE_PRUNE_DAYS`) or past the 8 most
+recent of each (`PSEUDOLIFE_SUITE_KEEP`), skipping any a run holds.
+`PSEUDOLIFE_SUITE_PRUNE=off` (or `0`, `false`, `no`) turns that off, and
+`ops/remote-suite.ps1` forwards all three variables.
+
+A run dispatched to the second machine refuses a test server that holds a
+production bank, and checks again once it holds the suite lock, since a
+server that refused the first connection may be up by then.
 
 All tests must pass. Every PR requires fresh CI for its current head
-integrated with current master. An ordinary pull request runs only the
-fast lanes (`scope`, `guards` and `frontend`); it lands
-through an integration batch ([docs/dev/merge-batches.md](docs/dev/merge-batches.md)),
-whose own pull request runs the full PostgreSQL, Windows, macOS and
-required analysis checks on the combined head. If master moves, update the
-branch and wait for fresh CI; rerunning an old job tests its old merge
-commit. Independent review remains required; for an outside contribution
-the maintainer runs it (see
-[Contributing with a coding agent](#contributing-with-a-coding-agent)) and
-owns the merge.
+integrated with current master. An ordinary pull request runs only the fast
+lanes (`scope`, `guards` and `frontend`); it lands through an integration
+batch ([docs/dev/merge-batches.md](docs/dev/merge-batches.md)), whose own
+pull request runs the full PostgreSQL, Windows, macOS and required analysis
+checks on the combined head. If master moves, update the branch and wait for
+fresh CI; rerunning an old job tests its old merge commit. Independent
+review remains required; for an outside contribution the maintainer runs it
+(see [Contributing with a coding agent](#contributing-with-a-coding-agent))
+and owns the merge.
 
 These validation rules began as a trial on 2026-09-28 and have been
 permanent since 2026-10-19.
 
-CI's full-suite lane runs this exact invocation
+CI's full-suite lane, `test`, runs this invocation
 (`-n 2 --dist loadfile` shards whole files across two workers so
-module-scoped fixtures keep their semantics): the `test` lane, on the test
-tooling alone. A new test file adds its line to `tests/suite_classes.txt`.
+module-scoped fixtures keep their semantics) through `ops/ci_tests.sh`,
+which adds a time limit and report options, on the test tooling alone. A
+new test file adds its line to `tests/suite_classes.txt`.
 Two more lanes run narrower fixed file lists: `test-lite-windows` for the
 product paths that differ on Windows, and `test-lite-macos` for the plugin
 hooks and installers under macOS's bash 3.2 and BSD tools. The
@@ -179,9 +202,10 @@ process-spawning Windows plumbing (installers, hooks, board, suite lock)
 runs in `test-windows-nightly`, which is not a merge gate and retries a
 failure once while keeping the first attempt on record;
 `tests/test_ci_windows_lanes.py` keeps each test in one Windows lane and
-fails when a file with a Windows-only test is in neither. If you add
-behavior, add a test; if you fix a bug, add the test that would have
-caught it.
+fails when a file with a Windows-only test is in neither.
+
+If you add behavior, add a test; if you fix a bug, add the test that would
+have caught it.
 
 A pull request that touches `rust/` and changes nothing else except
 `.github/workflows/rust.yml`, `CHANGELOG.md` or `changelog.d/` fragments
@@ -189,10 +213,12 @@ changes no Python, so CI skips the three Python suite lanes (`test`,
 `test-lite-windows`, `test-lite-macos`) for it and runs a `guards` job
 instead (the tracked-tree and release-doc guards); the Rust workflow is
 that PR's gate. The master push of a Rust-only batch skips them too, and
-the next nightly run, on master's tip, runs the full suite. The Rust daemon under `rust/` is the
-only daemon: a release publishes only its image, a new install runs it, and
-release-mode `pseudolife-mcp update` moves every Docker host to it and
-refuses `--engine python`, because the Python daemon is retired (see
+the next nightly run, on master's tip, runs the full suite.
+
+The Rust daemon under `rust/` is the only daemon: a release publishes only
+its image, a new install runs it, and release-mode `pseudolife-mcp update`
+moves every Docker host to it and refuses `--engine python`, because the
+Python daemon is retired (see
 [docs/guide/install-and-move.md](docs/guide/install-and-move.md)). In
 checkout mode `pseudolife-mcp update --engine rust --checkout <repo>`
 selects it. [rust/README.md](rust/README.md) has the rest.
@@ -292,27 +318,43 @@ at boot can neither finish nor undo it.
 A change that *can't* be expressed additively doesn't get an exception. It
 ships two things instead:
 
-- a **startup refusal** that detects the mismatch before startup writes, as the dimension guard in `rust/daemon/src/storage/schema.rs` does for a bank created before the v25 embedding-dimension change
-- a **human-gated script under `ops/`** that does the real migration offline —
-  backup first, daemon stopped (the v25 change's
-  [`ops/migrate_embeddings.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/migrate_embeddings.py), kept at the
-  v0.23.1 tag, re-embeds every row before moving the columns).
+- a **startup refusal** that detects the mismatch before startup writes, as
+  the dimension guard in `rust/daemon/src/storage/schema.rs` does for a bank
+  created before the v25 embedding-dimension change;
+- a **human-gated script under `ops/`** that does the real migration offline
+  — backup first, daemon stopped (the v25 change's
+  [`ops/migrate_embeddings.py`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/v0.23.1/ops/migrate_embeddings.py),
+  kept at the v0.23.1 tag, re-embeds every row before moving the columns).
 
 Never a silent half-migration at boot.
 
-A bump updates the native inputs and the release and transfer guards in the same change.
+A bump updates the native inputs and the release and transfer guards in the
+same change:
 
-- Under `rust/daemon/src/storage/`, update `schema_plan.json` with the new `schema_version`, final version stamp and affected ordered steps. Set the matching header and apply any base DDL changes in `schema.sql`. Run `python rust/daemon/harness/gen_schema_sql.py` to derive `schema_meta.rs`, then run it with `--check`.
-- the capabilities table in `README.md`;
-- the DSN row *and* the schema version-history table in
-  `docs/guide/configuration.md` (both pinned by `tests/test_release_ux.py`);
-- Update the single `CURRENT_SCHEMA` literal in `tests/test_schema_version.py`. Keep the exact pin and the history gap checks in `tests/test_release_ux.py` and `tests/test_atlas_currency.py`. Test the changed behaviour beside its consumer, or extend the native startup checks for a DDL-only change.
-- a changelog fragment (`changelog.d/`) that names `vNN`;
-- `docs/atlas/atlas.json` `meta.schema` (pinned by
+- Under `rust/daemon/src/storage/`, update `schema_plan.json` with the new
+  `schema_version`, final version stamp and affected ordered steps. Set the
+  matching header and apply any base DDL changes in `schema.sql`. Run
+  `python rust/daemon/harness/gen_schema_sql.py` to derive `schema_meta.rs`,
+  then run it with `--check`.
+- Update the capabilities table in `README.md`.
+- Update the DSN row *and* the schema version-history table in
+  `docs/guide/configuration.md` (both pinned by `tests/test_release_ux.py`).
+- Update the single `CURRENT_SCHEMA` literal in
+  `tests/test_schema_version.py`. Keep the exact pin and the history gap
+  checks in `tests/test_release_ux.py` and `tests/test_atlas_currency.py`.
+  Test the changed behaviour beside its consumer, or extend the native
+  startup checks for a DDL-only change.
+- Add a changelog fragment (`changelog.d/`) that names `vNN`.
+- Update `docs/atlas/atlas.json` `meta.schema` (pinned by
   `tests/test_atlas_currency.py`) — re-verify the affected storage cards,
-  don't just renumber;
-- Run `python ops/gen_llms_txt.py` after editing the README or user guide pages that it harvests (`tests/test_llms_txt.py` checks the generated file).
-- Update the shim's `BUILD_SCHEMA` literal in `rust/shim/src/cli/transfer/export.rs`. Follow the `schema-bump` skill to re-record affected startup and harness goldens from the Rust candidate and replay them on both operating systems.
+  don't just renumber.
+- Run `python ops/gen_llms_txt.py` after editing the README or user guide
+  pages that it harvests (`tests/test_llms_txt.py` checks the generated
+  file).
+- Update the shim's `BUILD_SCHEMA` literal in
+  `rust/shim/src/cli/transfer/export.rs`. Follow the `schema-bump` skill to
+  re-record affected startup and harness goldens from the Rust candidate and
+  replay them on both operating systems.
 
 ## Licensing of contributions
 
