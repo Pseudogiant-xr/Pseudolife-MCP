@@ -414,8 +414,22 @@ def test_a_bad_or_missing_release_refuses_before_anything_changes(tmp_path, case
     f"[package]\nversion = '{VERSION}' # cut\n",
 ], ids=["byte-order-mark-crlf", "literal-string"])
 def test_every_one_line_string_version_is_read(tmp_path, manifest):
-    result = _run("stub", tmp_path, 'Initialize-NativeClient; Write-Host "VERSION=$($script:nativeVersion)"',
-                  manifest=manifest)
+    # The version read names the archive, so the fetch and checksum steps
+    # after it still prove it. The staged client is answered in-process: the
+    # test is about the manifest, and on Windows the packed stand-in cannot
+    # start, so a real probe would make it need a built client.
+    body = '''
+function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
+    switch ($Arguments -join ' ') {
+        'version' { @{ Code = 0; Out = 'pseudolife-mcp 9.8.7' } }
+        'installer --capability' { @{ Code = 0; Out = "pseudolife-mcp installer-protocol $NativeInstallerProtocol" } }
+        'runtime install --check' { @{ Code = 0 } }
+        default { throw "Unexpected probe $Arguments" }
+    }
+}
+Initialize-NativeClient; Write-Host "VERSION=$($script:nativeVersion)"
+'''
+    result = _run("stub", tmp_path, body, manifest=manifest)
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"VERSION={VERSION}" in result.stdout
 
