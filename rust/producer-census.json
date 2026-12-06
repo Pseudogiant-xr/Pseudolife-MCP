@@ -274,7 +274,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "6c6d5da9f63a93ef99e49f7c9c2c2660f2756c7e396df7f9012294e29c3484f1",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "0a23e53c8056ba2fd763dfae24e698551e4d085589f15c88617954e49b9e3679",
+    "ops/integrate.py": "fa8fe1101a569354daefa3649a42e5c19dd7d34a608573938c1fbccc9fc787a7",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/preflight-native.ps1": "c7623b0dddf5a1ca1c99831548b226da685d0c76049ff09df4e501c7af62c0ca",
@@ -53717,7 +53717,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:5123",
+          "location": "ops/integrate.py:5130",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -110350,7 +110350,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5123",
+      "location": "ops/integrate.py:5130",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
