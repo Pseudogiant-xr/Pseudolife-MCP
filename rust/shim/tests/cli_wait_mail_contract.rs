@@ -349,7 +349,11 @@ fn child_report(mut child: std::process::Child) -> String {
     match child.wait_with_output() {
         Ok(output) => format!(
             "wait-mail {} {}, stderr: {:?}",
-            if running { "was still running; killed:" } else { "had exited" },
+            if running {
+                "was still running; killed:"
+            } else {
+                "had exited"
+            },
             output.status,
             String::from_utf8_lossy(&output.stderr)
         ),
