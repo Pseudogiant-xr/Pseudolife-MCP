@@ -5115,9 +5115,10 @@ def _docs_scope(master: str, head: str, preview: str) -> tuple[bool, bool]:
     return pull, merged
 
 
-# Windows gives every process its architecture in these, and a guard's child
-# that asks which build this host runs (the PowerShell installer's
-# Get-NativeTarget) finds none without them. They carry no credential.
+# Windows describes the process's architecture in these (W6432 only in a
+# 32-bit process on 64-bit Windows), and a guard's child that asks which
+# build this host runs (the PowerShell installer's Get-NativeTarget) finds
+# none without them. They carry no credential.
 DOCS_GUARD_ENV = CENSUS_ENV + ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
 
 
