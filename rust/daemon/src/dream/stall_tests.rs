@@ -627,6 +627,22 @@ fn the_scrubber_keeps_words_that_only_look_like_credentials() {
     assert_eq!(safe("access_token: abc"), "access_token: <redacted>");
     assert_eq!(safe("bad api_key abc123 now"), "bad api_key <redacted>");
     assert_eq!(safe("Authorization: x y"), "Authorization: <redacted>");
+    // Quoted (JSON) and camelCase names, and a bare name before a value
+    // of letters, still lose their values.
+    for (raw, leak) in [
+        (r#"body {"password": "hunter"}"#, "hunter"),
+        (r#"{"apiKey":"zzzz"}"#, "zzzz"),
+        ("refreshToken: opensesame", "opensesame"),
+        ("clientSecret=opensesame", "opensesame"),
+        ("password correct horse", "correct"),
+    ] {
+        let got = safe(raw);
+        assert!(!got.contains(leak), "{leak} leaked from {raw:?}: {got}");
+        assert!(got.contains("<redacted>"), "{raw:?}: {got}");
+    }
+    // Their near misses keep every word.
+    assert_eq!(safe("maxTokens: 32000"), "maxTokens: 32000");
+    assert_eq!(safe("api_key is missing"), "api_key is missing");
     // Tag characters and line or paragraph separators are dropped.
     assert_eq!(
         safe("ok\u{E0041}\u{E0042} then\u{2028}more\u{2029}"),

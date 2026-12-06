@@ -493,37 +493,99 @@ const CREDENTIAL_WORDS: [&str; 9] = [
     "credentials",
 ];
 
-/// A word naming a credential (`token`, `x-api-key`, `password`): it is a
-/// credential word, or ends in one after `_`, `-` or `.` (`access_token`),
-/// or is a run-together `apikey` / `accesstoken`. `max_tokens` is not one.
-fn credential_key(lower: &str) -> bool {
-    matches!(lower, "apikey" | "accesstoken" | "authtoken" | "secretkey")
-        || CREDENTIAL_WORDS.iter().any(|w| {
-            lower
-                .strip_suffix(w)
-                .is_some_and(|head| head.is_empty() || head.ends_with(['_', '-', '.']))
+/// The single credential words prose uses on their own ("invalid token"),
+/// which name nothing without a separator after them.
+const GENERIC_CREDENTIAL_WORDS: [&str; 7] = [
+    "key",
+    "token",
+    "secret",
+    "auth",
+    "authorization",
+    "credential",
+    "credentials",
+];
+
+/// The words that may follow a credential name as prose rather than as its
+/// value (`x-api-key header is required`).
+const PROSE_AFTER_NAME: [&str; 32] = [
+    "a",
+    "an",
+    "and",
+    "are",
+    "empty",
+    "expired",
+    "field",
+    "for",
+    "from",
+    "has",
+    "have",
+    "header",
+    "headers",
+    "in",
+    "invalid",
+    "is",
+    "missing",
+    "must",
+    "not",
+    "of",
+    "or",
+    "parameter",
+    "rejected",
+    "required",
+    "should",
+    "the",
+    "to",
+    "too",
+    "value",
+    "was",
+    "were",
+    "with",
+];
+
+/// A word without the quotes, brackets and punctuation around it
+/// (`"api_key"` is `api_key`).
+fn bare(word: &str) -> &str {
+    word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+}
+
+/// A word naming a credential (`token`, `x-api-key`, `"password"`,
+/// `refreshToken`): it is a credential word, or ends in one after `_`, `-`
+/// or `.` (`access_token`) or at a camelCase boundary (`apiKey`), or is a
+/// run-together `apikey` / `accesstoken`. `max_tokens` and `maxTokens` are
+/// not one.
+fn credential_key(word: &str) -> bool {
+    let w = bare(word);
+    let lower = w.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "apikey" | "accesstoken" | "authtoken" | "secretkey"
+    ) {
+        return true;
+    }
+    CREDENTIAL_WORDS.iter().any(|cw| {
+        lower.strip_suffix(cw).is_some_and(|head| {
+            head.is_empty()
+                || head.ends_with(['_', '-', '.'])
+                || (w.as_bytes()[head.len()].is_ascii_uppercase()
+                    && head
+                        .chars()
+                        .last()
+                        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
         })
+    })
 }
 
 /// A word that names a credential with no separator after it
-/// (`api_key abc123`): a compound name (`api_key`, `x-api-key`,
-/// `access_token`) or a bare `password` / `passwd` / `apikey`. A bare
-/// `token` or `key` is left, since prose uses them ("invalid token").
-fn credential_name(lower: &str) -> bool {
-    let w = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
-    credential_key(w)
-        && (w.contains(['_', '-', '.'])
-            || matches!(
-                w,
-                "password" | "passwd" | "apikey" | "accesstoken" | "authtoken" | "secretkey"
-            ))
+/// (`api_key abc123`): any credential name but a generic word prose uses on
+/// its own ("invalid token").
+fn credential_name(word: &str) -> bool {
+    credential_key(word)
+        && !GENERIC_CREDENTIAL_WORDS.contains(&bare(word).to_ascii_lowercase().as_str())
 }
 
-/// A word that reads as a value, not prose: it holds something other than
-/// letters (`abc123`, `sk-...`), so `x-api-key header is required` stays
-/// whole while `api_key abc123` loses its value.
-fn value_word(word: &str) -> bool {
-    word.chars().any(|c| !c.is_alphabetic()) || secret_word(word)
+/// A word that may follow a credential name as prose, not as its value.
+fn prose_after_name(word: &str) -> bool {
+    PROSE_AFTER_NAME.contains(&bare(word).to_ascii_lowercase().as_str())
 }
 
 /// Format characters that reorder, hide or split text (bidi controls,
@@ -619,7 +681,7 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
         }
         // After a credential word the rest of the line is its value
         // (`password: correct horse`), so nothing after it is kept.
-        if let Some(key) = lower.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
+        if let Some(key) = word.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
             // `token: <x>`, `x-api-key: <x>`, `password= <x>`; the
             // placeholder only when a value follows.
             out.push(word[..key.len() + 1].to_string());
@@ -630,14 +692,15 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
         }
         if let Some((key, _)) = word
             .split_once(['=', ':'])
-            .filter(|(k, v)| !v.is_empty() && credential_key(&k.to_ascii_lowercase()))
+            .filter(|(k, v)| !v.is_empty() && credential_key(k))
         {
             let sep = &word[key.len()..key.len() + 1];
             out.push(format!("{key}{sep}<redacted>"));
             break;
         }
-        if credential_name(&lower) && next.is_some_and(value_word) {
-            // `api_key abc123`: the name, then its value.
+        if credential_name(word) && next.is_some_and(|n| !prose_after_name(n)) {
+            // `api_key abc123`, `password correct horse`: the name, then
+            // its value; `x-api-key header is required` stays whole.
             out.push(word.to_string());
             out.push("<redacted>".into());
             break;

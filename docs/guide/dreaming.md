@@ -779,9 +779,10 @@ stall record and reports it:
   with bidi, zero-width and Unicode tag characters and line separators
   dropped, paths, URLs' paths, e-mail addresses and anything shaped like a
   key replaced, and everything after a credential word (`token:`,
-  `password=`, `api_key`, `Bearer`) redacted when a value follows it; a
-  word that only contains one (`max_tokens`) is not one, and
-  `x-api-key header is required` stays whole.
+  `password=`, `api_key`, `Bearer`, quoted or camelCase forms such as
+  `"password":` and `refreshToken`) redacted when a value follows it; a
+  word that only contains one (`max_tokens`) is not one, and a name
+  followed by prose (`x-api-key header is required`) stays whole.
   The scrub is by shape, so an unusual secret in an upstream message can
   still pass. Only
   `memory_dream(action="status")` shows it, in `stall` and `last_stall`:

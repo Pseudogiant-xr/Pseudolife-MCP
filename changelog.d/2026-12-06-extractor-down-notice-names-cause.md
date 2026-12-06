@@ -36,8 +36,10 @@
   bidi, zero-width and Unicode tag characters and line separators dropped,
   paths, URLs' paths, e-mail addresses and anything shaped like a key
   replaced, and everything after a credential word (`token:`, `x-api-key:`,
-  `api_key`, `Bearer`) redacted when a value follows it; a word that only
-  contains one (`max_tokens`) is kept.
+  `api_key`, `Bearer`, quoted or camelCase forms such as `"password":` and
+  `refreshToken`) redacted when a value follows it; a word that only
+  contains one (`max_tokens`) is kept, and so is a name followed by prose
+  (`x-api-key header is required`).
 - The guide no longer says the API keys are env-only: each also falls back
   to the daemon's config file, as the daemon always read it.
 - A shim's `/health` saying its CLI is signed out without naming the CLI
