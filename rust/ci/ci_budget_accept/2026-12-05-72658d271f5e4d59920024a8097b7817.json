@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "d2611907ba661eff",
+  "fingerprint": "aee69ef3e46c78cb",
+  "reason": "Only rust/ci/parity_scope.py's module docstring changed (a paragraph on the weekly run and a reworded sentence); no suite, shard, include, exclude or selection logic changed, so the parity-checks job runs the same shards at the same cost."
+}
