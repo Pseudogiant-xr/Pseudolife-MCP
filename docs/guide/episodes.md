@@ -20,8 +20,7 @@ reliably — without the agent having to remember:
    hook's size budget, so even a cold bank's session starts with the core.
    A resumed or compacted session is not served the block again: it gets
    the episode-handle line and a pointer to the full briefing (after a
-   compaction, also a daemon-side `hook-instructions.md`). On the Rust
-   daemon it also gets its
+   compaction, also a daemon-side `hook-instructions.md`). It also gets its
    [session handoff](#session-handoff-rust-daemon).
 2. **Episode lifecycle is owned by the daemon, keyed by a resolved session
    identity — hooks make that identity precise, but nothing about opening

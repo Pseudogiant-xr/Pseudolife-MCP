@@ -101,29 +101,24 @@ ownership change. The healthcheck calls the server's own `pg_isready` binary
 rather than Debian's Perl wrapper in `/usr/bin`. A data directory bind-mounted
 from the host must be owned by UID 999. The image no longer carries `gosu`:
 a root start (an older Compose file) drops to `postgres` through `setpriv`
-instead. On an existing install, `pseudolife-mcp update` applies these
-settings itself: when the PostgreSQL container differs from the release's
-Compose definition (Compose's own configuration hash for the service), it
-checks first that the files the container was created from still render the
-definition it runs (otherwise a restore could not bring it back, so it is left
-as it is with the command that brings it in line), that the new definition
-mounts the same bank volume or bind directory at the same place and runs
-PostgreSQL on the same data directory (`PGDATA`, from the definition or the
-release image's default), and that the data directory is owned by UID 999.
-It pulls the release's PostgreSQL image beside the daemon's, before the bank
-backup; after the backup it recreates that one service and waits for it to be
-healthy on the same cluster (the system identifier in the data directory the
-new container itself names) before the daemon moves. If the new container
-does not come up, update restores the previous one, waits for it to be healthy
-and fails with the cause. It never runs `down`, removes a volume or changes
-ownership. A container update does not own (another Compose project, a stack
-manager's stack, a database outside Docker) is left as it is, with one line
-saying why; a stack manager's PostgreSQL follows the stack file it is deployed
-from. The definition applied is the one in the running updater's own package,
-and the update that installs 0.23.1 still runs the older updater, so a host
-coming from 0.23.0 or earlier gets the change on its next attended
-`pseudolife-mcp update` (which applies it even with no newer release, backing
-the bank up first) or, unattended, with the next release.
+instead. On an existing install, the native updater does not apply these settings:
+`pseudolife-mcp update` recreates only the daemon and leaves the PostgreSQL
+container as it is, so a container created from an older definition keeps
+that definition. A stack manager's PostgreSQL follows the stack file it is
+deployed from.
+
+The frozen Python updater applied them from release 0.23.1 to 0.27.0, the
+last wheel: it recreated the PostgreSQL container to match the release's
+Compose definition. A host it updated in that range usually runs these
+settings already. Two cases do not: the update that installed 0.23.1 still
+ran 0.23.0's updater, and a container the updater did not manage or could
+not check was left as it was. To check which definition a container runs:
+
+```bash
+docker inspect --format '{{.Config.User}}' pseudolife-mcp-postgres
+```
+
+A container on the current definition prints `999:999`.
 
 ## Experimental agent coordination
 
@@ -167,7 +162,7 @@ action makes ordinary mail `hinted` rather than rung;
 and legacy maintainer-principal urgent rings. Conductor mail takes the maintainer
 wake path even without `urgent`: it bypasses peer need/activity gates, the
 per-recipient and nightly caps, and fan-out staggering. Signed maintainer mail
-keeps its separate `maintainer_per_recipient_per_hour` budget (30 by default).
+keeps its separate `maintainer.maintainer_per_recipient_per_hour` budget (30 by default).
 The conductor default is an unmeasured starting budget: five broadcasts to eleven
 sessions plus five individual follow-ups per hour. Explicit settings are preserved
 (see [Reopening a done park](#reopening-a-done-park)).
@@ -506,12 +501,12 @@ PSEUDOLIFE_TEST_DATABASE_URL='postgresql://fixture@127.0.0.1:6543/postgres' pseu
 
 In PowerShell set `$env:PSEUDOLIFE_TEST_DATABASE_URL` to that disposable fixture
 DSN before running the same command. There is no configured-bank or bench-server
-fallback. The command creates a fresh tagged bank, uses the real authenticated
-ASGI API and adapters to enqueue, observe a hint or synthetic listener ring,
+fallback. The command creates a fresh tagged bank, starts the installed native daemon on it, and uses its real authenticated
+HTTP API and the adapter to enqueue, observe a hint or synthetic listener ring,
 receive and acknowledge, then drops only the bank it created. It never reads
 saved client settings or uses production agents. The JSON reports individual
 stages and successful fixture removal. `harness_ack` is acknowledgment by the
-test harness; `host_delivery` and `model_ack` remain `unverified`. Console fixture state lives in the proof's temporary directory. `--timeout` bounds the async proof, excluding synchronous bank/schema setup and cleanup; shutdown can extend that budget. Cleanup uses fresh admin connections to the explicitly selected fixture server, with a separate 30-second DROP statement budget per attempt (two attempts); if both attempts fail, the report includes `fixture_removed: false`, the exact generated `fixture_bank` and a `DROP DATABASE` instruction for that owned bank only. Actual host
+test harness; `host_delivery` and `model_ack` remain `unverified`. Console fixture state lives in the proof's temporary directory. `--timeout` bounds the async proof, excluding synchronous bank/schema setup and cleanup; shutdown can extend that budget. Cleanup uses fresh admin connections to the explicitly selected fixture server, with a separate 300-second DROP statement budget per attempt (two attempts); if both attempts fail, the report includes `fixture_removed: false`, the exact generated `fixture_bank` and a `DROP DATABASE` instruction for that owned bank only. Actual host
 acceptance still needs a separately isolated supported-client session.
 
 ### Waking an idle session: `pseudolife-mcp wait-mail`
@@ -706,9 +701,10 @@ busy-check, which stays the guard against anything that takes no lease), and
 right after it launches a server it holds `gpu` for that server's pid, so the
 lease covers the model load. It checks the hold a moment later and says so if
 the hold could not take the lock (another process got it since the check) or
-could not run. It runs the CLI from the checkout (`$env:PSEUDOLIFE_LEASE_PYTHON`,
-else the checkout's `.venv`, else `python` on PATH, each as
-`-m pseudolife_memory.cli`), and only then a `pseudolife-mcp` on PATH.
+could not run. It runs the `pseudolife-mcp` on PATH. Only a checkout that
+still has the deleted Python package runs that first
+(`$env:PSEUDOLIFE_LEASE_PYTHON`, else the checkout's `.venv`, else `python`
+on PATH, each as `-m pseudolife_memory.cli`).
 
 `lease check NAME` is the launch gate for an orchestrator, in place of watching
 process CPU: it prints the local lock's state and the board's holder with the
@@ -1218,7 +1214,7 @@ Bare names, relative paths and scripts print the link with a message asking
 for a full `.exe` path. An unquoted path with spaces asks you to quote it;
 a UNC or device path asks for a drive-letter path. Known command shells
 (`cmd.exe`, `powershell.exe`, `pwsh.exe`) are refused: name the browser
-executable directly. No browser choice defers to the Python client.
+executable directly.
 
 When no browser opens, `console` prints the link and code just as
 `--no-open` does, and says why on stderr as
@@ -1250,7 +1246,8 @@ bearer token alone can do none of it.
 `verified` field in the recipient's `memory_message` receive result, which the
 served instructions tell the agent to treat as if you typed it in its own
 chat. It rings the session when it has a live wake listener, including one
-parked as done (capped at `maintainer_per_recipient_per_hour`, default 30);
+parked as done (capped at `coordination.maintainer.maintainer_per_recipient_per_hour`,
+default 30);
 there is no separate urgent setting, and the payload's `urgent` field changes
 nothing.
 When a message is not rung, the thread says why (for example "no live
@@ -1327,7 +1324,7 @@ of active keys, or `invalid` with the rule the config breaks, which fails
 the report and names the fix.
 
 Run again, it reports what is in place and changes nothing (`--check`
-only answers: exit 0 set up, 1 not), and an installer re-run asks nothing
+only answers: exit 0 set up, 1 not, 2 when that cannot be read), and an installer re-run asks nothing
 once passkeys are in place. It never renames a valid name, since every
 passkey bound to it would stop working.
 It reads and writes the daemon's config and the bank from the daemon's own
@@ -1491,7 +1488,7 @@ credential file and connects both the stdio shim and lifecycle hooks to it.
 Tokenless installations save their intended endpoint and explicit no-auth state,
 so unrelated credentials in the app environment cannot select another bank.
 For an existing installation,
-`--credentials` performs that setup from the configured bearer. A non-secret
+rerunning the installer with Codex among its clients performs that setup from the configured bearer. A non-secret
 `pseudolife/connection.json` beneath the selected Codex home records the daemon
 URL and token-file path for hooks, which do not inherit the MCP server's
 environment. The setup refuses conflicting endpoints and follows no redirects.
@@ -1512,7 +1509,7 @@ after the daemon proves possession of that mailbox's credential hash. The old
 file is retained. Files belonging to previously retired bearers are not searched
 or merged automatically. Do not set `PSEUDOLIFE_AGENT_STATE`
 to one shared file in Codex: automatic attachment refuses that configuration.
-`--disable` stops registration on subsequent connections and preserves saved mail.
+`PSEUDOLIFE_AGENT_COORDINATION=0` in the registration's `env` stops registration on subsequent connections and preserves saved mail.
 
 Transport failures report a sanitized category, operation phase and whether the
 operation outcome is known. The shim never automatically replays a tool call:
@@ -1659,7 +1656,7 @@ PSEUDOLIFE_CODEX_DOORBELL = "0"
 PSEUDOLIFE_CODEX_BIN = 'C:\path\to\codex.exe'
 ```
 
-Reconnect the MCP server afterwards; the setup helper does not set either
+Reconnect the MCP server afterwards; the installer does not set either
 value. The lookup uses absolute PATH directories only, never the working
 directory (the task's checkout), so a repository cannot supply its own
 `codex`; on Windows it then looks in the desktop app's
@@ -1866,7 +1863,7 @@ succeeds. Each line carries the row's columns, the parsed payload, and
 decision, a Codex `attention` grant, or `no_path` with the ring queued for a
 listener) carries
 `wake_reason` in its payload: what allowed the ring (`maintainer`,
-`coordinator` or `clearer` for an authority or a named clearer, else
+`conductor` or `clearer` for an authority or a named clearer, with `delegate` or `coordinator` for the conductor on rows from before the role's renames, else
 `anyone`, `clears` or `urgent`), so an export shows which authority reopened
 a session without the wake table, which it does not carry. Sends logged
 before 2026-10-03 have none. Prefer `--out` for anything you keep: a
@@ -2042,7 +2039,7 @@ exported, so wake precision is empty there). `--durations` names the suite lock'
 `full-suite.durations.jsonl` (default: the lock directory,
 `PSEUDOLIFE_SUITE_LOCK_DIR` or `~/.pseudolife-mcp/locks`).
 
-The object (`"shape": 1`) carries `report`, `shape`, `version` (the package),
+The object (`"shape": 1`) carries `report`, `shape`, `version` (the client's),
 `generated_at`, `window` (`since`, `until`, `hours`), `sources` (where
 events, wakes and durations came from: `bank`, `export`, `none`, `file`,
 `absent`), `events` (`total` and `by_kind`), and five sections. Percentiles
@@ -2457,7 +2454,7 @@ a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
 while the session stays open, and a Codex thread needs its doorbell active;
 without either, record that you are reachable on your next turn. [Reopening a done park](#reopening-a-done-park) says who
-counts as the maintainer and the coordinator.
+counts as the maintainer and the conductor.
 
 Before parking on a long dependency, make sure a host path is armed: the
 [Stop hook](#waking-an-idle-claude-code-session-the-stop-hook) in Claude Code
@@ -2501,14 +2498,14 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | --- | --- | --- |
 | `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
-| `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown` or `listener_expired` for an unarmed or expired ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
+| `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
 | `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
 
 `reason` says which branch decided (`active`, `parked_done`, `wake_disabled`,
 `listener_unknown`, `listener_expired`, `listener_rearming`, `no_steer_path`,
-`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `coordinator`,
+`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `conductor`,
 `need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed path at send time; it does not mean
 that a turn started, that the recipient read the message, or that it acted.
 Chatter never rings, and regular mail never wakes (maintainer decision
@@ -3024,7 +3021,7 @@ memory_policy:
 | `compact` (default) | The short core, ahead of the briefing, in the memory hook's output. Since 2026-09-25 it restates three of the full block's rules: search before stating a "current" version, number or benchmark; correct memory-vs-code drift on the spot; route verified external facts to `memory_world_set`. |
 | `full_separate_hook` | The full memory-loop block ([`examples/CLAUDE.memory.md`](../../examples/CLAUDE.memory.md), about 8 KB), served by a separate SessionStart output (`GET /api/hook/memory-policy`), because the block plus the briefing exceed the 9,500-byte budget of one hook output. |
 
-The separate output is the plugin's third SessionStart handler
+The separate output is the plugin's second SessionStart handler
 (`session-start.sh memory-policy`, or `lifecycle.ps1 -Event MemoryPolicy` in
 Codex on Windows); the installer's Codex hook step installs and approves it
 for manual Codex hooks too. For every other variant it answers an empty body and
@@ -3070,8 +3067,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   instruction-asymmetric: query-side text (search/recall probes) is encoded
   with `EmbeddingConfig.query_prefix`'s instruction prefix via
   `encode_query()`; everything stored (entries, fact/world/lesson claim
-  text, slot and entity-name embeddings) is encoded bare via `encode()` /
-  `encode_single()`. `query_prefix` defaults to the Qwen3-Embedding card's
+  text, slot and entity-name embeddings) is encoded bare via `encode()`.
+  `query_prefix` defaults to the Qwen3-Embedding card's
   exact instruction string — set it to `""` to restore symmetric behavior
   for a model (like the previous default, `all-MiniLM-L6-v2`) that doesn't
   distinguish query/document sides. `max_seq_length` caps the tokenizer at
@@ -3130,8 +3127,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   eviction scoring at capacity). Raise it above zero to dedup
   near-duplicate stores. Detected potential conflicts bypass this gate so
   low-novelty updates can land; this does not retire an earlier source note.
-- **Meta-filter off** (`memory.meta_filter.enabled = false` in the MCP
-  build) — the filter exists to drop auto-captured chat noise ("I don't
+- **Meta-filter off** (`memory.meta_filter.enabled = false`) — the filter
+  exists to drop auto-captured chat noise ("I don't
   have anything saved about that"); every MCP store is a deliberate tool
   call, and the filter's patterns collided with legitimate dev facts
   about memory systems themselves.
@@ -3140,21 +3137,21 @@ The LongMemEval measurements cited in this section came from the Python engine.
   days apart; with a 1h half-life the recency boost was effectively
   always zero. This knob is **doubly dormant under the flat default**:
   the depth ramp it feeds has been off since 2026-07-25 AND the ramp is
-  structurally inert with one band; it only bites on a multi-band preset
-  with `recency_boost_enabled = true`.
+  structurally inert with one band. It only bit on a multi-band preset
+  with `recency_boost_enabled = true`, and those presets are retired.
 - **MIRAS preset `flat`** (default since 2026-08-15) — one band named
   `flat` at capacity 5,250 (the previous continuum's summed total), with
   a `balanced` retention policy. Eviction is a retention-scored **true
   drop** that only fires at genuine capacity: it permanently deletes the
   entry's row (superseded entries go first), is counted
   (`memory_stats().true_drops` since start; `true_drops_total` and
-  `last_true_drop` all-time, kept in the `meta` table on Postgres) and
+  `last_true_drop` all-time, kept in the `meta` table) and
   logged as a WARNING naming the entry — a bank under real pressure is
   visible, never silent. This is the arm the preregistered flat-band
   verdict measured as tying the 8-band continuum on every gate (ranking,
   forced-eviction retention quality, real recorded queries — see the
   [benchmarks page](benchmarks.md#band-structure--the-continuum-earns-nothing-on-either-side)), so the simpler
-  structure ships. The **`continuum` preset is retained** as an optional layout: the 8-tier `working … forever` layout with promotion
+  structure ships. The previous **`continuum` preset** was the 8-tier `working … forever` layout with promotion
   thresholds, per-tier retention policies, and the 2026-07-25 demotion
   cascade (a full band demotes into the next; only overflow past
   `forever` drops). The multi-band presets (`continuum`, `titans`,
@@ -3233,7 +3230,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `<data-dir>/config.yaml` file; otherwise migration refuses before connecting
   to the bank. The command cannot back up and rewrite an external config path.
 
-  Both engines refuse a rewrite containing YAML timestamp or binary
+  The migration refuses a rewrite containing YAML timestamp or binary
   values, integers outside signed 64-bit range, or shared mapping/list
   aliases; the error names the unsupported shape and next step before
   any bank rewrite. Comments are not retained by the YAML rewrite; the
@@ -3272,7 +3269,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
 - **Cross-encoder reranker off** — wired into the pipeline but disabled by
   default; enable globally (`memory.reranker.enabled = true`) or per-call
   (`memory_search(..., rerank=True)`). Details: [Retrieval](retrieval.md#cross-encoder-reranking).
-- **BM25 hybrid lexical pool ON** (since 2026-07-25) — a pure-stdlib
+- **BM25 hybrid lexical pool ON** (since 2026-07-25) — a built-in
   sparse-retrieval channel that rescues exact-keyword queries. It shipped
   disabled, which meant every eval measured dense-only retrieval; turn it
   off with `memory.bm25.enabled = false` or per-call `bm25=False`. The
@@ -3288,8 +3285,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   weaker shallow match above a stronger deep one (measured: up to 18
   points on the LongMemEval naive-RAG arm). Under the flat default the
   ramp is additionally structural dead weight (one band, no depths), so
-  the knob has left the Console config surface; it still applies to
-  multi-band presets via `config.yaml`.
+  the knob has left the Console config surface. It applied only to
+  multi-band presets, which are retired.
 - **Superseded entries stay visible** (`memory.hide_superseded = false`,
   since v0.7.3) — an explicitly superseded entry, or one carrying a mark
   from an earlier version, is still retrievable, downranked ×0.55 to favor
@@ -3442,7 +3439,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `memory.slot_index_shadow_rate` and runs no shadow check;
   `stats()` reports `slot_index_shadow_divergences` as `0`.
 - **A null on an off-at-zero cap means off.** On twelve caps, triggers and
-  alert thresholds both daemons read `null` (or an empty value) as `0`,
+  alert thresholds the daemon reads `null` (or an empty value) as `0`,
   which turns that limit off: `memory.delete_confirm_threshold`;
   `memory.recall.expand_budget`, `max_searches_per_hop`,
   `max_total_searches` and `time_budget_seconds`;
@@ -3481,7 +3478,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   v28); temporally-cued searches serve them as an `events` block
   (aggregation cues widen the block and add `events_total`). Default-on
   since 2026-08-12: the pipeline passed its preregistered gates and a
-  2026-08-05..08-12 production soak reviewed clean. Needs Postgres; an
+  2026-08-05..08-12 production soak reviewed clean. An
   events-pass failure never stalls claims. Set `false` to opt out — see
   [Chronicle events](dreaming.md#chronicle-events-schema-v28--dated-occurrences-beside-facts).
 - **Session digests off** (`memory.dream.digest_enabled = false`) — when
@@ -3864,7 +3861,7 @@ to use your own anyway, set `POSTGRES_PASSWORD` in `ops/.env` **before the
 first launch** (see the note in `ops/docker-compose.yml` for changing it
 later).
 
-The shim is torch-free, so sessions attach near-instantly; the daemon pays
+The shim loads no model, so sessions attach near-instantly; the daemon pays
 the one-time embedder warmup once for everyone. The Rust daemon does not
 read a v≤0.1 `cms_state.pt`: the retired Python daemon migrated that file
 into Postgres on its first run, so a bank that old is migrated by a Python
@@ -3884,7 +3881,7 @@ An invalid cursor, acknowledgement state or checkpoint is the bank's own
 data, so it stays reported until it is repaired.
 
 The daemon owns its bank alone. It holds a Postgres advisory-lock *writer
-lease* for as long as it runs. A second daemon, a stdio-embedded server, or
+lease* for as long as it runs. A second daemon, or
 a maintenance script or eval that opens the same bank through the service
 refuses to start, and names the process that holds it. Stop the daemon for
 any offline maintenance that opens the bank. If the daemon loses its
@@ -3908,8 +3905,7 @@ it.
 unfinished stages in order:
 
 - `init` covers storage, the embedder, store hydration and clock reseeding.
-- `principals` covers the first read of stored principals. A daemon without
-  PostgreSQL never lists this stage.
+- `principals` covers the first read of stored principals.
 - `bank_identity` covers the first identity attempt for writable storage
   whose bank has no usable identity. The attempt takes at most 15 seconds.
 
@@ -4195,7 +4191,7 @@ admission, and client-only installs.
 
 ## Data layout
 
-**Containerized / daemon mode (recommended).** The durable source of truth
+**Containerized / daemon mode.** The durable source of truth
 is **Postgres**, which lives in an *external* Docker volume —
 `pseudolife-mcp-bank` by default (entries + facts + graph). A second
 external volume, `pseudolife-mcp-state`, holds the cortex snapshot, and
@@ -4594,7 +4590,7 @@ with the newest good one, so it is built for sudden loss: a slow decline
 of less than the threshold per backup passes. The manifest is also
 copied into the daemon, and `/health` reports it as `last_backup` (`at`,
 `age_hours`, `rotation`). The key is absent until a backup script has
-run; `pseudolife-mcp backup` does not record one yet on any tier.
+run; `pseudolife-mcp backup` does not record one yet.
 
 Deploys back up first, but nothing else backs up on a schedule. On
 Windows, register a daily run once:
@@ -4837,7 +4833,7 @@ print.
 
 | command | what it does |
 |---|---|
-| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
+| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition; the native updater recreates only the daemon and leaves the PostgreSQL container as it is. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
 | `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
@@ -4862,8 +4858,8 @@ The updater refuses when it cannot read its release source (GitHub for
 native, PyPI for Python) and you supplied no `--tag`. It also refuses a
 downgrade without `--allow-downgrade`,
 Docker installed but not answering (Docker Desktop stopped is not "no
-daemon container": the shim runtime this runs from is never pip-upgraded
-in its place), on a pip install (the frozen Python updater) an editable
+daemon container", so the run is never taken for a client-only update),
+on a pip install (the frozen Python updater) an editable
 checkout, and with
 `--clients-only` a release whose version equals a current shim runtime
 built from a checkout (a checkout-built daemon still reports the last
@@ -5171,11 +5167,12 @@ The scheduled run applies a new release only when BOTH hold: the daemon's
 `/health`, so installing the timer alone changes nothing), and the agent
 board lists no active session. It then takes the same path as an attended
 `pseudolife-mcp update`: the image pulls, backup (the checkout's script or
-the built-in `pg_dump` + state tar), the rollback tag, PostgreSQL brought in
-line with the release's definition when it differs, recreate the daemon,
+the built-in `pg_dump` + state tar), the rollback tag, recreate the daemon
+(the native updater leaves the PostgreSQL container as it is; the frozen
+Python updater first brings PostgreSQL in line with the release's
+definition when it differs),
 wait for `/health` at the new version, then the client side; the board is
-read once more after the backup, right before PostgreSQL or the daemon is
-recreated, since the backup can take minutes, and a session that started
+read once more after the backup, right before PostgreSQL (Python updater only) or the daemon is recreated, since the backup can take minutes, and a session that started
 meanwhile holds the recreate off before the rollback tag is moved (the backup already taken
 is harmless). When a release is out it posts a board notice from the
 daemon's reserved principal, stamped with the posting principal, to the
@@ -5262,7 +5259,8 @@ that command is, in PowerShell, once:
 
 `--allow-no-bearer` installs the schedule anyway, with a warning. Its
 output names the bearer the run will use. `--schedule` also refuses on a
-pip install that is not a shim runtime (it has no daemon container to
+machine with no daemon container when the command does not run from a shim
+runtime (it has nothing to
 update; a client-only machine gets [its own job](#unattended-client-updates-on-client-only-machines)).
 `--schedule` on Linux writes
 `~/.config/systemd/user/pseudolife-update.{service,timer}` with the
@@ -5332,8 +5330,8 @@ the daemon. Every run appends to `~/.pseudolife-mcp/unattended-update.log`.
 
 `--schedule` refuses on a client machine whose daemon does not answer
 `/health` at the time, naming `--daemon-url`, since the job would change
-nothing every day. A pip install that is not a shim runtime is refused as
-above.
+nothing every day. A client that does not run from a shim runtime is refused
+as above.
 
 A client-only install offers this job near the end of the run, on Linux and
 Windows: one question, default no, since it is a persistent job you did not
@@ -5351,7 +5349,7 @@ daemon-host install is never offered it and refuses the flag's `yes` or a
 time; macOS has no scheduler here. Nor is it offered where `--schedule` would
 not install the client job: a machine that still has a local
 `pseudolife-mcp-daemon` container (even a stopped one sends `--schedule` down
-the daemon host's path), or a shim installed with pipx or pip rather than as
+the daemon host's path), or a shim that is not installed as
 a shim runtime; the run says why in one line. A job whose timer or task is
 disabled is reported and offered again.
 
@@ -5540,10 +5538,10 @@ the next upstream release. The sanctioned pattern instead:
   REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER`) applied
   after upstream's `ensure_schema` tail, so daemon startup converges on
   the same shape regardless of what version it last ran.
-- **Explicit enumeration**: add the extension's tables to
-  `BENCH_RESET_TABLES` (so bench tooling can reset them) and to the
+- **Explicit enumeration**: add the extension's tables to the
   transfer CLI's `EXCLUDED_TABLES` (so ordinary bank transfer neither
-  moves nor blocks on them); give them their own portable format if their
+  moves nor blocks on them; an export refuses a public table it has no
+  policy for); give them their own portable format if their
   data needs to travel.
 
 Upstream migrations stay unaware of extensions by construction — an

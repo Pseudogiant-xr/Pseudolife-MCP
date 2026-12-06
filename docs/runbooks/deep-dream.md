@@ -157,7 +157,7 @@ refuses with `snapshot_failed` if the dump can't be written. A full
 the in-daemon snapshot is now the enforced floor.
 
 Apply then re-scores agent edges and — **unless you have set
-`memory.deep_dream.auto_apply_safe: false`, it defaults to `True`, so this
+`memory.deep_dream.auto_apply_safe: false`, it defaults to `true`, so this
 happens automatically and unreviewed** — supersedes violating edges and merges
 exact-duplicate entities. Those two halves are NOT equally reversible:
 

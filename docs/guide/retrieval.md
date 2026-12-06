@@ -147,8 +147,9 @@ memory:
     min_score: 0.1  # floor on normalised BM25 (drops noise)
 ```
 
-No new dependencies — pure stdlib. Cost is one O(N tokens) index
-rebuild per query, ≈ 20-50ms on a 40K-entry bank.
+No external service or index: the scorer is built into the daemon. Cost is
+one O(N tokens) index rebuild per query, ≈ 20-50ms on a 40K-entry bank (a
+figure from the retired Python engine, not re-measured on the Rust daemon).
 
 `memory_search(..., bm25=True, explain=True)` records per-hit `raw_bm25`,
 `normalized`, and any BM25-only injections under `trace.bm25`.
@@ -175,7 +176,7 @@ current embedder.** Until 2026-09-25 this page recommended
 measured on the MiniLM embedder (2026-06-19). On the agent searches above
 that pair would flag 26% of searches, including 20% of the searches whose
 hits the agent then reported using, and it caught 3 of the 4 absent-answer
-probes (`evals/serving_policy_replay.py`, since deleted; artifact
+probes (`evals/serving_policy_replay.py`, removed with the Python engine; artifact
 `evals/results/serving-policy-replay-20260925-r3.json`). Leave both knobs at
 their defaults until a real answerability signal exists.
 
@@ -402,7 +403,7 @@ seed search. With `verbose=False` (the default), `texts` are also
 truncated to a preview length; `verbose=True` returns full text (though
 the same entity/edge/text counts and per-entity fact cap still apply).
 A probe on the frozen Python engine (`evals/recall_cap_probe.py`, no
-DB/daemon needed, since deleted) exercised this same capping path on a synthetic 41-entity/40-edge
+DB/daemon needed, removed with the Python engine) exercised this same capping path on a synthetic 41-entity/40-edge
 fixture graph and recorded a 24.5 KB → 3.8 KB (84.4%) reduction with
 deep-hop entities still present in the result
 (`evals/results/recall-cap-186-payload-probe.json`) — a different, smaller
@@ -444,7 +445,7 @@ inside the last permitted hop's re-queries leaves that hop's entities and
 edges complete and cuts only `texts`. Graph expansion is deliberately
 untouched (the hub gate and
 `max_entities` already bound it): on the paired 20-question run
-(`evals/recall_fanout_bench.py`, since deleted;
+(`evals/recall_fanout_bench.py`, removed with the Python engine;
 `evals/results/recall-fanout-cap-20260904.json`) the caps took the mean
 call to 12.40 searches and 4.166 s with the entity, edge and iteration
 counts identical on every question and no expected target lost. A fourth

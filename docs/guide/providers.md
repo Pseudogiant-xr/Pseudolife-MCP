@@ -404,7 +404,7 @@ ops\install.ps1 -Extractor sidecar -Client codex -CodexHooks skip -Instructions 
 
 `--instructions append` can keep a standing copy even with working hooks.
 Explicit `--instructions skip` prevents that edit, including fallback;
-`--source skip` leaves existing hooks alone. The older
+`--codex-hooks skip` leaves existing hooks alone. The older
 `ops/install-hook.ps1 -Client codex` and `ops/install-hook.sh --client codex`
 still write briefing and reminder definitions, but do not perform the new
 trust and readiness workflow.
@@ -502,7 +502,8 @@ upgrade the client or configure that entry manually before using the shim.
 
 1. Inspect `codex mcp list` and `codex mcp get pseudolife-memory` (or the
    plugin's MCP configuration). Keep one registration. Identify the exact
-   executable; a repo venv can differ from a global executable or plugin cache.
+   executable; a retired Python client (a repo venv, a pipx or `pip --user`
+   install) is not the native launcher or the plugin cache.
 2. With that executable run `pseudolife-mcp doctor`. It reports the
    client's executable, its folder and version, health, instructions and tool
    annotations. It neither starts a daemon nor calls a bank tool. A healthy

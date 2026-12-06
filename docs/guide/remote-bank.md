@@ -79,7 +79,9 @@ the shim still exits with the recovery commands.
 `127.0.0.1:8765` looks local to the daemon, so the refusal above never fires.
 Before exposing anything, confirm `curl -s http://127.0.0.1:8765/health`
 reports `"auth": true` on the daemon host. A default installer run mints the
-token; a `--no-token` install must not be exposed.
+token, and the installer refuses a daemon install that would leave the
+daemon without one. A bank an earlier release installed with `--no-token`
+must not be exposed.
 
 ## Exposing the daemon
 
@@ -360,12 +362,17 @@ Tiers are `minimal`, `core` or `full`
 ([toolset tiers](configuration.md#toolset-tiers)). Generate each token with
 `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 Keep the existing `PSEUDOLIFE_MCP_TOKEN` line: it is the local sessions'
-`default` principal. Then redeploy, which recreates the daemon with the new
-environment:
+`default` principal. Then recreate the daemon with the new environment. An
+ordinary update refuses a change to the daemon's bearer settings, so use the
+handover form, on the daemon host:
 
-```powershell
-ops\update.ps1        # or: ops/update.sh
+```bash
+pseudolife-mcp update --env-file <bearer-file> --tag <version> --reinstall --daemon-only --allow-auth-change
 ```
+
+`<bearer-file>` is the env file you edited. A daemon deployed from a checkout
+takes the checkout form instead. Both forms, and what `<version>` must be, are
+in [Changing daemon bearer settings](configuration.md#changing-daemon-bearer-settings).
 
 Never put a token in a URL or in shell history. Move it to the client out of
 band.

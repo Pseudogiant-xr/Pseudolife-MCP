@@ -8,7 +8,7 @@ the [user guide](../../README.md#documentation).
 ## Canonical facts — the cortex (schema v8)
 
 Alongside the associative store (a flat similarity-ranked pool since
-2026-08-15; an 8-band layout remains an opt-in preset) sits the
+2026-08-15; the 8-band layout was retired on 2026-11-02) sits the
 **cortex**: a slot-keyed canonical-fact store. Where the associative
 store is similarity-ranked, the cortex is **identity-not-similarity,
 supersession-not-decay, currency-not-frequency** — one *current* value per

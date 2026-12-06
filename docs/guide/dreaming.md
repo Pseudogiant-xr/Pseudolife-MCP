@@ -528,7 +528,9 @@ steps:
    `PSEUDOLIFE_DREAM_FALLBACK_MODEL=extractor`,
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE=auto` (or `primary`/`fallback` to force
    a side — also switchable live in the Console's Extractor panel).
-3. Redeploy (`ops/update.ps1` / `ops/update.sh`), then **verify**:
+3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
+   --tag <the running version>` on a release install; `ops/update.ps1` /
+   `ops/update.sh` from a checkout), then **verify**:
    `memory_dream(action="status")` should show `fallback_url` populated
    and, with the shim up, `primary_healthy: true`; after the next dream,
    `last_dream_extractor.which` should read `primary` against the `:8082`
@@ -570,7 +572,7 @@ ops/install.sh --extractor openai-fallback     # or openai-only; Windows: ops\in
 ```
 
 which prompts for the GPT dreamer (GPT-5.6 Terra / Sol / Luna, GPT-6 Sol /
-Luna), registers the
+Luna, GPT-6.1 Sol), registers the
 shim to start automatically (`ops/install-codex-shim-autostart.ps1` — Task
 Scheduler, a normal pwsh window, a task for your user only, and the same
 note as the Claude shim above for a task registered earlier from an

@@ -30,17 +30,17 @@ task removes dangling images: the deploy hook does not pass
 
 ### The deploy hook
 
-`ops/update.ps1` / `ops/update.sh` call the prune script as their last
+A checkout deploy (`ops/update.ps1` / `ops/update.sh`, which hand over to
+the native client's `update --checkout`) calls the prune script as its last
 step, deliberately after the `/health` check passes:
 
 - Before the build, pruning would delete the cache the build itself
   reuses — cold-starting every deploy.
 - On the unhealthy path it would strip the cache an operator's rollback
-  rebuild needs — but that branch `exit`s before reaching this step, so
-  retention never runs against a failed deploy.
-- The call is wrapped so a retention failure only warns
-  (`Write-Warning` / a stderr `WARNING:` line) and never fails a deploy
-  that already succeeded.
+  rebuild needs — but the updater stops there, before reaching this step,
+  so retention never runs against a failed deploy.
+- A retention failure only warns (a stderr `WARNING:` line) and never
+  fails a deploy that already succeeded.
 
 Flags on the deploy script:
 
@@ -243,9 +243,10 @@ case where nothing is old enough yet; when the remaining cache is
 genuinely pinned by live images it stalls, warns, and leaves the rest to
 the age pass on a later run.
 
-**Rollback images.** After a healthy deploy the native updater
-(`pseudolife-mcp update`, which the checkout scripts run) retires its own
-rollback tags: of the tags it stamped for this Compose project (tags
+**Rollback images.** During a deploy, once it has tagged this deploy's
+rollback image and before it builds or recreates the daemon, the native
+updater (`pseudolife-mcp update`, which the checkout scripts run) retires
+its own rollback tags: of the tags it stamped for this Compose project (tags
 containing `-pre-update-pl-`, a hash of the project and a timestamp) it
 keeps the newest
 `--keep-rollbacks` (default 2), and never removes this deploy's rollback

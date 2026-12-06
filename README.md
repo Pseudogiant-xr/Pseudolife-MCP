@@ -27,8 +27,7 @@ What you get:
   that admits potential updates while preserving earlier source notes;
   whole-note replacement is explicit. (The measured verdict: a preregistered
   ablation campaign found the previous 8-band continuum tied a flat store
-  on every gate, so the simpler structure ships; the continuum remains
-  one config line away.)
+  on every gate, so the simpler structure ships. The multi-band presets were retired on 2026-11-02, and the daemon refuses them at startup.)
 - **Canonical facts, not vibes** — one *current* value per `entity.attribute`
   slot (or a member set, for slots that hold many concurrent values);
   corrections supersede rather than silently overwrite, and the full
@@ -384,8 +383,8 @@ cases where one of them is the better pick:
 It layers several complementary stores: the **associative store** (a flat
 embedding store ranked by cosine similarity fused with a BM25 lexical pool
 (on by default), with conflict-aware admission and explicit source-note
-replacement; an 8-tier
-banded layout is available as an opt-in preset); the **cortex** (slot-keyed canonical facts — one *current*
+replacement; the earlier 8-tier
+banded layout was retired on 2026-11-02); the **cortex** (slot-keyed canonical facts — one *current*
 value per `entity.attribute`, or a member set for set-valued slots — with
 provenance tiers and contender parking instead of silent overwrites); a typed **knowledge graph** over those facts
 with a closed relation vocabulary and on-read inference; the **world
@@ -413,7 +412,7 @@ deep material lives in the user guide:
 | [Configuration](docs/guide/configuration.md) | Env vars, tuned defaults, toolset tiers, stdio shim, LAN sharing, data layout, backups, schema history |
 | [Providers](docs/guide/providers.md) | Capability matrix per coding agent, memory instruction layers, AGENTS.md standard, Codex hook setup and verification, writer ids |
 | [Retrieval](docs/guide/retrieval.md) | Reranker, BM25 hybrid, abstention floors, ranking-trace debugging, `memory_recall`, the knowledge graph |
-| [Dreaming](docs/guide/dreaming.md) | Extractor tiers, the bundled sidecar, upgrading the extractor, Sonnet-fallback, cadence, deep dream, consolidation |
+| [Dreaming](docs/guide/dreaming.md) | Extractor tiers, the bundled sidecar, upgrading the extractor, a Claude or OpenAI model with local fallback, cadence, deep dream, consolidation |
 | [Episodes & sessions](docs/guide/episodes.md) | Daemon-owned session episodes, the briefing hook, nested sub-episodes, tags |
 | [The memory model](docs/guide/memory-model.md) | Cortex slots, provenance contenders, world cortex, lessons, temporal/HLC stamps |
 | [Benchmarks](docs/guide/benchmarks.md) | LongMemEval results; why extraction quality dominates |
@@ -430,7 +429,7 @@ Plus [`evals/README.md`](evals/README.md) (full benchmark methodology) and
 ## Tools exposed
 
 The surface was consolidated 2026-07-02 (55 → 32 tools; now 38 with
-`memory_toolset`, the set-slot pair and coordination): lifecycle families became verb-dispatched tools
+`memory_toolset`, the set-slot pair, coordination and `memory_reinstate`): lifecycle families became verb-dispatched tools
 (`memory_dream`, `memory_forget`, `memory_graph_review`), and
 dump/introspection views moved to the Cortex Console (REST) — the manifest
 is agent context every session, so it stays lean.
@@ -444,7 +443,7 @@ is agent context every session, so it stays lean.
 | `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses any trace invalidation and never confirms derived cortex facts |
 | `memory_forget(scope, ...)` | Forget from one store: `memory` (by text/substring/source/episode/tag — several filters narrow the match, AND across kinds like `memory_search`; a match over `memory.delete_confirm_threshold` entries, default 20, is refused with `would_delete` until the call repeats with `confirm_bulk=true`) and `fact` hard-delete; `world` and `lesson` (by entity/attribute) retire the slot with an audit row — reversible via `memory_graph_review(action="restore_slot")` |
 | `memory_stats()` | Store occupancy, hit rates, totals |
-| `memory_agents(action, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](docs/guide/configuration.md#experimental-agent-coordination)); lists peers active within the hour (three hours while holding a lease), each status with its age and a stale flag past two hours, and each row by its session's `name` (the title Claude Code or Codex shows, else one the agent set with `name`, else its `memory_session_title`, else its label and short id; [board names](docs/guide/configuration.md#board-names-and-finding-a-session)), and counts the rest as `idle_omitted`; `update` sets project, task, status, `expect` (seconds until the status is overdue), `children` (the labels of subagents working under the caller's address, which only read the board; the Claude Code plugin's subagent hooks keep their own entries there, and a Codex subagent's own row carries its `parent_agent_id`) and the park record (why the session stopped, what clears it, who can, what to do then; a plain status clears it), which every listed row carries; `claim`/`release` take or free an advisory `lease`, or an advisory claim on one exact repository file (`worktree` + relative `path` through the stdio shim; a hashed `repository_id` + `path` over direct HTTP; no globs, directories or edit enforcement — [exact repository file claims](docs/guide/configuration.md#exact-repository-file-claims)); unknown episode scope stays unknown, and activity is not a resource reservation |
+| `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](docs/guide/configuration.md#experimental-agent-coordination)); lists peers active within the hour (three hours while holding a lease), each status with its age and a stale flag past two hours, and each row by its session's `name` (the title Claude Code or Codex shows, else one the agent set with `name`, else its `memory_session_title`, else its label and short id; [board names](docs/guide/configuration.md#board-names-and-finding-a-session)), and counts the rest as `idle_omitted`; `update` sets project, task, status, `expect` (seconds until the status is overdue), `children` (the labels of subagents working under the caller's address, which only read the board; the Claude Code plugin's subagent hooks keep their own entries there, and a Codex subagent's own row carries its `parent_agent_id`) and the park record (why the session stopped, what clears it, who can, what to do then; a plain status clears it), which every listed row carries; `claim`/`release` take or free an advisory `lease`, or an advisory claim on one exact repository file (`worktree` + relative `path` through the stdio shim; a hashed `repository_id` + `path` over direct HTTP; no globs, directories or edit enforcement — [exact repository file claims](docs/guide/configuration.md#exact-repository-file-claims)); unknown episode scope stays unknown, and activity is not a resource reservation |
 | `memory_message(action, to?, text?, request_id?, reply_to?, after?, message_id?, clears?, urgent?, limit?, peer?, ack?)` | Experimental addressed mail: `send` (needs `to`, `text` and a new unique `request_id`; reuse the id only to retry the identical send after an uncertain result) to one agent (its id, or a unique prefix of 8+ hex characters), to `project:<name>` or to `all` (every attached, non-idle peer, at most 50, one request id for the burst, per-recipient receipts), non-destructive `receive` (with `ack=true` it also acknowledges the mail it returns, in a compact result), explicit recipient `ack` (one id or several comma-separated, ids or prefixes), or read-only `history` of this instance's own retained sent and received mail (`limit` ≤ 50, optional exact `peer` id; no delivery, acknowledgement or wake); requires authenticated adapter binding, remains outside memory retrieval, and never grants user approval; a subagent's own address (a Codex subagent) does not send (`child_send_refused`): its parent does. Each receipt carries the daemon's `wake` decision (`hinted`, `not_needed`, `rung`, `withheld` with the parked need, `no_path`, `capped`): a parked peer rings only for mail that clears what it declared it needs (or `urgent` mail), a peer parked `done` only for `urgent` mail from the maintainer, the maintainer's conductor for the project (`pseudolife-mcp lease conductor`) or the park's named clearer, an idle peer that has not parked only for `urgent` mail; plain mail to it waits for its next turn ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)) |
 | `memory_get(entry_id)` / `memory_reinforce(entry_id)` | Dereference a memory id to its full episode (+ `consolidated_into`); reinforce it after finding it useful |
 | `memory_fact_get(entity, attribute, verbose?)` | The one CURRENT canonical value at a slot (+ parked contenders); on an empty slot returns ranked `candidates` (same-entity, then similar slots); aged/contested facts carry a ready-made `correct_with` call (as do `memory_search` / `memory_world_search` hits) |
@@ -456,8 +455,8 @@ is agent context every session, so it stays lean.
 | `memory_world_search(query, top_k?, verbose?)` | Search world facts — each carries `effective_confidence`, a `stale` flag, and its citation |
 | `memory_outcome(task, outcome, about?, detail?, polarity?, episode?, used_ids?)` | Record a procedural outcome signal (`success`/`failure`/`correction`); the dream distils signals into lessons. `used_ids` names the search hits the work actually turned on — each credits every `retrieval_events` row in the session window that served it with a `retrieval_uses` label (`used_via=outcome`), the relevance signal a learned reranker trains on; same session, within `use_window_seconds`, or nothing is credited |
 | `memory_lesson_search(query, top_k?, verbose?)` | Recall learned lessons for the task at hand — heed `polarity` `-` dead-ends; `re_verify` flags lessons whose subject facts changed since |
-| `memory_dream(action, limit?, commit_token?, apply?, snippets?, run_id?)` | Drive the dream: `status` / `pull` / `commit` / `run` (server-side extractor) / `runs` (audit trail of recent passes) / `rollback` (revert the latest committed pass from its pre-image journal) / `deep` (full-corpus graph consolidation; dry-run unless `apply`, which snapshots the graph tables first; `snippets=false` omits candidate evidence; responses carry evidence-enriched `merge_proposals` for near-duplicate triage, with long lists capped and their full counts under `truncated`) |
-| `memory_graph_review(action, proposal_id?, proposal_ids?, proposals?, scope?, src?, dst?, relation?, store?)` | Work the review queue: `list` / `propose` / `relate` (link a pair *and* dismiss its duplicate proposal in one call) / `dismiss_pair` / `dismiss_slot_pair` / `restore_slot` / `accept_link` / `reject_link` / `accept_merge` / `accept_junk` / `reject_entity` (merge/entity decisions are audit-stamped `decided_by=agent` over MCP, `human` via Console); `list` takes `scope=<memory source>` (the project scope of the Console's Graph and Review views) to keep only analyzer findings whose entities carry that source — queued proposals (`proposed_link` / `merge_candidate` / `junk_candidate`) always list; omit or `"all"` for everything; it is not a finding-kind filter; `proposal_ids` settles many id-actions in one call; `restore_slot` undoes a `memory_forget(scope="lesson"/"world")` retirement — `store` + the retired `entity\|attribute` key in `src` (or a bare entity to restore every retired aspect). In the slot keys `restore_slot` and `dismiss_slot_pair` take, a literal `\|` inside an entity or attribute is spelled `%7C`; the one bare `\|` joins the two halves, and a key with more than one bare `\|` is refused |
+| `memory_dream(action, limit?, commit_token?, cursor?, apply?, snippets?, run_id?)` | Drive the dream: `status` / `pull` / `commit` / `run` (server-side extractor) / `runs` (audit trail of recent passes) / `rollback` (revert the latest committed pass from its pre-image journal) / `deep` (full-corpus graph consolidation; dry-run unless `apply`, which snapshots the graph tables first; `snippets=false` omits candidate evidence; responses carry evidence-enriched `merge_proposals` for near-duplicate triage, with long lists capped and their full counts under `truncated`) |
+| `memory_graph_review(action?, proposal_id?, proposal_ids?, proposals?, scope?, src?, dst?, relation?, store?)` | Work the review queue: `list` / `propose` / `relate` (link a pair *and* dismiss its duplicate proposal in one call) / `dismiss_pair` / `dismiss_slot_pair` / `restore_slot` / `accept_link` / `reject_link` / `accept_merge` / `accept_junk` / `reject_entity` (merge/entity decisions are audit-stamped `decided_by=agent` over MCP, `human` via Console); `list` takes `scope=<memory source>` (the project scope of the Console's Graph and Review views) to keep only analyzer findings whose entities carry that source — queued proposals (`proposed_link` / `merge_candidate` / `junk_candidate`) always list; omit or `"all"` for everything; it is not a finding-kind filter; `proposal_ids` settles many id-actions in one call; `restore_slot` undoes a `memory_forget(scope="lesson"/"world")` retirement — `store` + the retired `entity\|attribute` key in `src` (or a bare entity to restore every retired aspect). In the slot keys `restore_slot` and `dismiss_slot_pair` take, a literal `\|` inside an entity or attribute is spelled `%7C`; the one bare `\|` joins the two halves, and a key with more than one bare `\|` is refused |
 | `memory_session_title(title, episode?)` | Name THIS session's auto-opened episode (default titles are generic); `episode` is your session handle from the briefing — concurrent sessions share one HTTP connection, so pass it to land the rename on your own episode |
 | `memory_episode_start(title, hint?, episode?)` / `memory_episode_end(episode?)` | Open/close a nested sub-episode for a substantial task; entries stored while open carry its id; `episode` is your session handle so the nest/pop lands in your own tree when several sessions run concurrently |
 | `memory_episode_summary(id)` | Stats + tag/source distribution + recent entries within an episode |
@@ -501,7 +500,7 @@ the in-memory store is a write-through cache hydrated at startup
 v57; there are no MLP weights).
 
 The daemon runs in Docker. Claude Code attaches through a thin
-torch-free stdio **shim** (the installer default — per-session identity,
+stdio **shim** (the installer default — per-session identity,
 needed for concurrent sessions) **or** directly over **HTTP** (simpler for
 a single session):
 
@@ -1060,7 +1059,7 @@ that this install works"* and check it
 appears in the Console's Stream view at <http://127.0.0.1:8765/ui/>.
 
 Preferring stdio (this is what the installer wires by default, for
-per-session identity)? A thin torch-free **shim** proxies stdio to the
+per-session identity)? A thin **shim** proxies stdio to the
 daemon:
 [stdio shim](docs/guide/configuration.md#stdio-shim-per-session-identity)
 · [sharing one bank across machines](docs/guide/remote-bank.md)
@@ -1240,7 +1239,7 @@ Extraction is pluggable:
 
 The stack ships tier 2 preconfigured (the bespoke Gemma 4 E4B extractor
 fine-tune in a llama.cpp sidecar, internal-only). The sweep cadence,
-pointing dreams at a bigger local model or at Claude Sonnet with automatic
+pointing dreams at a bigger local model or at a Claude model with automatic
 sidecar fallback, the full-corpus **deep dream** graph pass, and the
 privacy/cost trade-offs: [Dreaming](docs/guide/dreaming.md).
 
@@ -1323,8 +1322,10 @@ live-vs-restart badges, diff-preview, and atomic save). Bookmarks into the
 pre-v3 console (`#/console`, `#/atlas`, `#/coordination`) land on the
 matching view.
 
-The **Board** is a read-only coordination view: active roster/status age, reported
-children, park needs/resume, resource holders and FIFO queues. Pending mail
+The **Board** is the coordination view: active roster/status age, reported
+children, park needs/resume, resource holders and FIFO queues. It is
+read-only, except that a maintainer signed in with a passkey can also read
+a role's thread and send or withdraw passkey-signed messages there. Pending mail
 counts are visible only for the caller's principal; the latest 100 retained
 send/read/ack/wake/expiry events omit all message bodies. This view requires
 a configured bearer on `coordination.allowed_principals`, even on an otherwise
@@ -1338,8 +1339,9 @@ also bounds the timeline. A cold durable tier reports unavailable rather than
 initializing the bank through this read.
 
 **Auth** mirrors `/mcp`: `/ui` (static shell) and `/health` are open; `/api/*`
-requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set (the console
-prompts for it and stores it locally). REST `POST` bodies are capped in
+requires the same `PSEUDOLIFE_MCP_TOKEN` bearer when one is set (the Console
+then shows a sign-in dialog: `pseudolife-mcp console` opens it signed in,
+and a token pasted under "Advanced" is stored in the browser). REST `POST` bodies are capped in
 wire bytes: 4 MiB for the text-bearing writes (`/api/facts/set`,
 `/api/consolidate`, `/api/supersede`), 32 KiB for `/api/coordination/*`,
 16 KiB for the session-end hook, 1 KiB for `/api/pair`, and 256 KiB for
@@ -1359,7 +1361,7 @@ CI rebuilds the frontend and checks it against the committed build.
 |---|---|
 | Transport | Streamable-HTTP MCP daemon (`/mcp`); stdio shim is the installer default (per-session identity) — HTTP remains for single-session setups |
 | Storage | Postgres 18 + pgvector (source of truth, ingested documents included since v57) |
-| Associative store | Flat similarity store (default since the 2026-08-15 measured verdict; the 8-tier banded preset remains opt-in); hybrid dense + BM25 ranking (BM25 on by default); contradiction detection admits potential updates, including a deterministic slot-identity path regardless of embedding similarity, while retaining earlier source notes; whole-note supersession requires an explicit replacement operation |
+| Associative store | Flat similarity store (default since the 2026-08-15 measured verdict; the 8-tier banded presets were retired on 2026-11-02); hybrid dense + BM25 ranking (BM25 on by default); contradiction detection admits potential updates, including a deterministic slot-identity path regardless of embedding similarity, while retaining earlier source notes; whole-note supersession requires an explicit replacement operation |
 | Canonical-fact cortex | Single-writer: LLM dream pass + `memory_fact_*` (regex auto-promote opt-in, default off) |
 | Set-valued slots | `memory_set_add` / `memory_set_remove` for many-current-value slots; one-way scalar→set conversion, aggregate scalars guarded (park as contender); an `assistant`-origin add cannot convert or join another tier's set, and cannot retract another tier's member |
 | Provenance contenders | Tier-rank guard `user > action > agent > assistant`; `memory_fact_resolve` |
@@ -1379,7 +1381,7 @@ CI rebuilds the frontend and checks it against the committed build.
 ## Troubleshooting
 
 Start with `curl http://127.0.0.1:8765/health` — it reports the daemon's
-package `version`, the schema version, storage backend, auth state, and
+`version`, the schema version, storage backend, auth state, and
 `persist_errors` (non-zero means
 writes are failing to reach Postgres; check `docker logs
 pseudolife-mcp-daemon`).
@@ -1458,7 +1460,7 @@ pseudolife-mcp-daemon`).
 
 ## Uninstall
 
-**Lite tier:** remove the MCP registration (`claude mcp remove
+**A retired lite install:** remove the MCP registration (`claude mcp remove
 pseudolife-memory` / `codex mcp remove pseudolife-memory`), then
 `pip uninstall pseudolife-mcp`. If you also want the bank gone, delete
 the per-user data directory (`%LOCALAPPDATA%\pseudolife-mcp` on Windows,
@@ -1480,6 +1482,8 @@ codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
 # 4. Only when you're sure: delete the data volumes (THIS is the memory).
 docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
+# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+docker volume rm pseudolife-mcp_pseudolife_rust_models
 ```
 
 A machine that ran the retired host-process daemon also has its logon
