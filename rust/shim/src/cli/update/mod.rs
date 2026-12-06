@@ -359,11 +359,16 @@ pub(crate) struct Update {
     pub(crate) interrupt_probe: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     /// Stands in for an interrupt that arrives during a cleanup scope, where
     /// a pending one is set aside (`interrupt_probe` does not apply there).
+    /// It is given the outermost scope's number (1 for the first), so one
+    /// that arrived stays pending for the rest of that scope only.
     #[cfg(test)]
-    pub(crate) cleanup_interrupt_probe: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    pub(crate) cleanup_interrupt_probe: Option<Box<dyn Fn(u32) -> bool + Send + Sync>>,
     /// How many cleanup scopes are open.
     #[cfg(test)]
     pub(crate) cleanup_depth: u32,
+    /// How many outermost cleanup scopes have opened.
+    #[cfg(test)]
+    pub(crate) cleanup_scopes: u32,
     /// Stands in for the signal the PostgreSQL step takes once its recreate
     /// returns (a real one leaks between in-process tests, #1608).
     #[cfg(test)]
@@ -608,6 +613,8 @@ impl Update {
             cleanup_interrupt_probe: None,
             #[cfg(test)]
             cleanup_depth: 0,
+            #[cfg(test)]
+            cleanup_scopes: 0,
             #[cfg(test)]
             signal_probe: None,
             #[cfg(test)]

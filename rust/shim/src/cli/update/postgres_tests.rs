@@ -38,6 +38,10 @@ struct HostState {
     restore_fails: bool,
     /// Restores that fail before one succeeds.
     restore_failures: u32,
+    /// Restores that replace the container and then exit non-zero.
+    restore_replaces_then_fails: u32,
+    /// A restore comes up on another cluster.
+    restore_other_cluster: bool,
     image_pgdata: Option<String>,
     existing_tag: Option<String>,
     generation: u32,
@@ -157,6 +161,8 @@ impl Host {
             comes: Comes::Healthy,
             restore_fails: false,
             restore_failures: 0,
+            restore_replaces_then_fails: 0,
+            restore_other_cluster: false,
             image_pgdata: Some(PGDATA.into()),
             existing_tag: None,
             generation: 0,
@@ -269,7 +275,15 @@ impl Host {
                     s.container["Id"] = json!(format!("restored-{}", s.generation));
                     s.status = "running".into();
                     s.health = "healthy".into();
-                    s.identity = IDENTITY_OK.into();
+                    s.identity = if s.restore_other_cluster {
+                        "7399999999999999999".into()
+                    } else {
+                        IDENTITY_OK.into()
+                    };
+                    if s.restore_replaces_then_fails > 0 {
+                        s.restore_replaces_then_fails -= 1;
+                        return (1, "restore failed after replacing".into());
+                    }
                     return (0, String::new());
                 }
                 match s.comes {
@@ -1625,18 +1639,11 @@ fn restarts(host: &Host) -> usize {
     host.calls().iter().filter(|c| c[0] == "restart").count()
 }
 
-/// An interrupt arriving inside a cleanup scope once `when` holds, once.
-fn one_cleanup_interrupt(
-    u: &mut Update,
-    host: &Host,
-    when: fn(&Host) -> bool,
-) -> Arc<std::sync::atomic::AtomicBool> {
-    let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (watched, seen) = (host.clone(), fired.clone());
-    u.cleanup_interrupt_probe = Some(Box::new(move || {
-        when(&watched) && !seen.swap(true, std::sync::atomic::Ordering::SeqCst)
-    }));
-    fired
+/// An interrupt arriving inside the `scope`th cleanup scope once `when`
+/// holds; it stays pending for the rest of that scope, as a real one does.
+fn interrupt_in_scope(u: &mut Update, host: &Host, scope: u32, when: fn(&Host) -> bool) {
+    let watched = host.clone();
+    u.cleanup_interrupt_probe = Some(Box::new(move |now| now == scope && when(&watched)));
 }
 
 #[test]
@@ -1647,23 +1654,18 @@ fn a_put_back_whose_up_returned_is_finished_without_another_up() {
     let (layout, host) = standard();
     let (mut u, plan) = recreated(&host, &layout);
     daemon_healthy_only_on_restored(&mut u, &host);
-    let fired = one_cleanup_interrupt(&mut u, &host, |h| force_recreates(h) > 0);
+    interrupt_in_scope(&mut u, &host, 1, |h| force_recreates(h) > 0);
     let watched = host.clone();
     // The interrupt stays pending once the cleanup scope ends.
     u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
     let settled = u.postgres_settle(&plan, "daemon-id", false);
-    assert!(
-        fired.load(std::sync::atomic::Ordering::SeqCst),
-        "the wait saw the interrupt"
-    );
     assert!(settled.restored, "{settled:?}");
     assert_eq!(settled.signal, 2);
     assert_eq!(force_recreates(&host), 1, "{:?}", host.ups());
     assert!(
-        u.report
-            .steps
-            .iter()
-            .any(|s| s.contains("running it once more")),
+        u.report.steps.iter().any(|s| s.contains(
+            "interrupted after the previous container was recreated; waiting for it to report healthy once more"
+        )),
         "{:?}",
         u.report.steps
     );
@@ -1679,19 +1681,29 @@ fn a_further_interrupt_stops_the_put_back_retry() {
     host.set(|s| s.restore_failures = 1);
     let watched = host.clone();
     u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
-    one_cleanup_interrupt(&mut u, &host, |h| force_recreates(h) > 1);
+    interrupt_in_scope(&mut u, &host, 2, |h| force_recreates(h) > 1);
     let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(!settled.restored && !settled.kept, "{settled:?}");
+    // The retry's `up` exited 0: the previous container was recreated, but
+    // the interrupt stopped the checks that would confirm it.
     assert!(
-        settled
-            .outcome
-            .contains("failed too (the update was interrupted)"),
+        settled.outcome.contains(
+            "and PostgreSQL's previous container was recreated, but the update was interrupted before it was confirmed healthy on the same cluster"
+        ),
         "{}",
         settled.outcome
     );
+    assert!(
+        settled.by_hand_line().starts_with(
+            " To bring PostgreSQL's previous container back by hand, check that pseudolife-mcp-postgres is running and healthy (docker ps), and if it is not, run:\n      "
+        ),
+        "{}",
+        settled.by_hand_line()
+    );
     assert_eq!(force_recreates(&host), 2, "{:?}", host.ups());
     let report = u.report.postgres.as_ref().unwrap();
-    assert_eq!(report["state"], "restore_failed");
+    assert_eq!(report["state"], "restore_unconfirmed");
+    assert_eq!(report["restore"], "the update was interrupted");
     assert_eq!(settled.signal, 2);
 }
 
@@ -1748,7 +1760,7 @@ fn after_a_taken_interrupt_a_second_one_during_the_daemon_check_keeps_postgres()
     assert_eq!(host.ups().len(), 1, "no put-back: {:?}", host.ups());
     assert!(
         error.message.contains(
-            "and the daemon check was interrupted as well, so PostgreSQL was left on this release's definition; the daemon was not changed. PostgreSQL's previous container, if it is wanted back:"
+            "and the daemon check was interrupted as well, so PostgreSQL was left on this release's definition without the daemon confirmed healthy on it; the daemon was not changed. The daemon was not confirmed healthy on it: check that "
         ),
         "{}",
         error.message
@@ -1765,7 +1777,7 @@ fn an_interrupted_daemon_check_after_the_put_back_is_recorded_as_interrupted() {
     u.health_probe = Some(|| None);
     // During the second daemon check (the first one restarted the daemon).
     let watched = host.clone();
-    u.cleanup_interrupt_probe = Some(Box::new(move || {
+    u.cleanup_interrupt_probe = Some(Box::new(move |_| {
         force_recreates(&watched) > 0 && restarts(&watched) > 1
     }));
     let settled = u.postgres_settle(&plan, "daemon-id", false);
@@ -1782,7 +1794,7 @@ fn an_interrupted_hash_check_is_reported_as_an_interrupt_not_changed_files() {
     u.health_probe = Some(|| None);
     // The hash command is cut short (it fails) by an interrupt.
     host.set(|s| s.previous_hash = None);
-    one_cleanup_interrupt(&mut u, &host, |_| true);
+    interrupt_in_scope(&mut u, &host, 1, |_| true);
     let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(!settled.restored && !settled.kept, "{settled:?}");
     assert!(
@@ -1800,4 +1812,82 @@ fn an_interrupted_hash_check_is_reported_as_an_interrupt_not_changed_files() {
         settled.by_hand_line()
     );
     assert_eq!(host.ups().len(), 1, "{:?}", host.ups());
+}
+
+#[test]
+fn a_put_back_whose_up_failed_after_replacing_the_container_runs_up_again() {
+    // What `up` returned decides, not what the container looks like: this
+    // `up` replaced the container (now running and healthy) and then
+    // exited non-zero, so the retry runs `up` again.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    host.set(|s| s.restore_replaces_then_fails = 1);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(settled.restored, "{settled:?}");
+    assert_eq!(force_recreates(&host), 2, "{:?}", host.ups());
+    assert!(
+        u.report.steps.iter().any(|s| s
+            == "the put-back was interrupted; running it once more (interrupt again to stop it)"),
+        "{:?}",
+        u.report.steps
+    );
+}
+
+#[test]
+fn an_interrupted_daemon_check_after_the_forward_restore_is_recorded_as_interrupted() {
+    let (layout, host) = standard();
+    host.set(|s| s.comes = Comes::Unhealthy);
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.health_probe = Some(|| None);
+    // The interrupt comes once the daemon check restarted the daemon.
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || restarts(&watched) > 0));
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_eq!(error.exit_code, 130);
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restored");
+    assert_eq!(report["daemon"], "interrupted");
+}
+
+#[test]
+fn a_failed_put_back_after_an_interrupted_daemon_check_records_it() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    host.set(|s| s.restore_fails = true);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || restarts(&watched) > 0));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(!settled.restored && !settled.kept, "{settled:?}");
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restore_failed");
+    assert_eq!(report["daemon"], "interrupted");
+}
+
+#[test]
+fn a_cluster_check_cut_short_by_an_interrupt_reports_the_interrupt() {
+    // The put-back's `up` exits 0 and its wait passes; the cluster check
+    // then fails while an interrupt is pending: the interrupt is the cause.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    host.set(|s| s.restore_other_cluster = true);
+    let watched = host.clone();
+    let reads = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    // Pending from the second read after the recreate (the wait reads once).
+    u.cleanup_interrupt_probe = Some(Box::new(move |scope| {
+        scope == 1
+            && force_recreates(&watched) > 0
+            && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1
+    }));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(!settled.restored, "{settled:?}");
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["restore"], "the update was interrupted");
+    assert_eq!(report["state"], "restore_unconfirmed");
 }

@@ -137,17 +137,24 @@ An attended `pseudolife-mcp update` applies it even with no newer release,
 backing the bank up first, when the daemon reports healthy before anything
 changes (otherwise PostgreSQL is left as it is, with the line saying so),
 and puts the previous container back if the daemon then does not recover on
-the new one. On Linux and macOS an interrupt (Ctrl+C) during the recreate
-or the daemon check also ends in the restore (a put-back the first
-interrupt cuts short runs once more, and a second interrupt stops whatever is
-still running), and the run then exits 130 with the outcome. An
+the new one. On Linux and macOS an interrupt (Ctrl+C, or SIGTERM from a
+service manager) during the recreate or the daemon check also ends in the
+restore: a put-back the first interrupt cuts short runs once more, and a
+second interrupt stops whatever is still running. An interrupt just after the
+new container came up healthy checks the daemon first, and a second one
+during that check leaves PostgreSQL on the new container, saying the daemon
+was not confirmed healthy and printing the `/health` URL to check and the
+command that brings the previous container back if the daemon does not
+answer. The run then exits 128 plus the signal (130 for Ctrl+C) with the
+outcome. An
 unattended run applies it only when it moves the daemon to a newer release,
 so on a host that updates only unattended a change waits for the next
 release. An update that finishes a legacy bank import leaves the container
 to the next update, and a checkout deploy (`--checkout`) updates the daemon
 only. The `--json` report's `postgres` key says what the step did
-(`current`, `left` with the reason, `recreated`, `restored` or
-`restore_failed`), and `rollback.postgres` holds the rollback tag, the
+(`current`, `left` with the reason, `recreated`, `restored`,
+`restore_failed`, or `restore_unconfirmed` when the previous container was
+recreated but an interrupt stopped the checks that confirm it), and `rollback.postgres` holds the rollback tag, the
 overlay and the command that restores the previous container.
 
 To check which definition a container runs:
