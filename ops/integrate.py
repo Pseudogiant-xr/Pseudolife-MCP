@@ -5115,8 +5115,15 @@ def _docs_scope(master: str, head: str, preview: str) -> tuple[bool, bool]:
     return pull, merged
 
 
+# Windows describes the process's architecture in these (W6432 only in a
+# 32-bit process on 64-bit Windows), and a guard's child that asks which
+# build this host runs (the PowerShell installer's Get-NativeTarget) finds
+# none without them. They carry no credential.
+DOCS_GUARD_ENV = CENSUS_ENV + ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
+
+
 def _docs_guard_env(home: Path, parent_env: Mapping[str, str]) -> dict[str, str]:
-    env = {key: value for key, value in parent_env.items() if key.upper() in CENSUS_ENV}
+    env = {key: value for key, value in parent_env.items() if key.upper() in DOCS_GUARD_ENV}
     env.update({name: str(home) for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")})
     # Torch uses getpass.getuser() for its cache path. Windows has no pwd fallback.
     env.update(USERNAME="docs-guard", USER="docs-guard", LOGNAME="docs-guard")

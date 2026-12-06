@@ -1050,6 +1050,29 @@ def test_doc_guards_use_a_synthetic_username(monkeypatch):
     assert "LNAME" not in env
 
 
+def test_doc_guards_keep_the_windows_architecture_and_still_drop_tokens(monkeypatch):
+    # The PowerShell installer's Get-NativeTarget reads these on Windows; a
+    # guard that drops them refuses "no native client is published for this
+    # platform ()" before reaching the refusal its test asserts.
+    caller = {"PATH": "test-path", "PROCESSOR_ARCHITECTURE": "x86", "Processor_ArchiteW6432": "AMD64",
+              "PROCESSOR_ARCHITECTURE_TOKEN": "planted-value", "PROCESSOR_IDENTIFIER": "planted-value",
+              "GH_TOKEN": "planted-value", "PSEUDOLIFE_MCP_TOKEN": "planted-value"}
+    ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    run = Mock(return_value=ok)
+    monkeypatch.setattr(integrate, "git", Mock(return_value=ok))
+    monkeypatch.setattr(integrate, "_run", run)
+    monkeypatch.setattr(integrate, "_census_run", Mock(return_value=ok))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "environ", caller)
+        integrate._docs_guards(42, "master", "preview")
+    env = run.call_args.kwargs["env"]
+    assert env["PROCESSOR_ARCHITECTURE"] == "x86"
+    assert env["Processor_ArchiteW6432"] == "AMD64"
+    # The near misses: a look-alike name and the operator's tokens stay out.
+    for name in ("PROCESSOR_ARCHITECTURE_TOKEN", "PROCESSOR_IDENTIFIER", "GH_TOKEN", "PSEUDOLIFE_MCP_TOKEN"):
+        assert name not in env
+
+
 def test_merge_docs_refuses_a_hard_census_failure(docs_world, capsys):
     world = docs_world
     world.advance_master({integrate.CENSUS:
