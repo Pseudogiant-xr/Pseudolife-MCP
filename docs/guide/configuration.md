@@ -119,11 +119,19 @@ and fails with the cause. It never runs `down`, removes a volume or changes
 ownership. A container update does not own (another Compose project, a stack
 manager's stack, a database outside Docker) is left as it is, with one line
 saying why; a stack manager's PostgreSQL follows the stack file it is deployed
-from. The definition applied is the one in the running updater's own package,
-and the update that installs 0.23.1 still runs the older updater, so a host
-coming from 0.23.0 or earlier gets the change on its next attended
-`pseudolife-mcp update` (which applies it even with no newer release, backing
-the bank up first) or, unattended, with the next release.
+from. The definition applied is the target release's own, from its verified
+Compose bundle, and a newer release's own updater runs the update
+([A newer release runs its own update](#a-newer-release-runs-its-own-update)),
+so a host gets a release's PostgreSQL change on the update to that release. An
+attended `pseudolife-mcp update` applies it even with no newer release, backing
+the bank up first; an unattended run applies it only when it moves the daemon
+to a newer release, so on a host that updates only unattended a change waits
+for the next release. An update that finishes a legacy bank import leaves the
+container to the next update, and a checkout deploy (`--checkout`) updates
+the daemon only. The `--json` report's `postgres` key says what the step did
+(`current`, `left` with the reason, `recreated`, `restored` or
+`restore_failed`), and `rollback.postgres` holds the rollback tag, the overlay
+and the command that restores the previous container.
 
 ## Experimental agent coordination
 
@@ -4837,7 +4845,7 @@ print.
 
 | command | what it does |
 |---|---|
-| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. The Python updater also checks the managed PostgreSQL image against the release's definition. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
+| `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. Before the daemon it brings the managed PostgreSQL container in line with the release's definition when it differs, as [Docker runtime account](#docker-runtime-account) describes. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
 | `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
@@ -5177,7 +5185,13 @@ wait for `/health` at the new version, then the client side; the board is
 read once more after the backup, right before PostgreSQL or the daemon is
 recreated, since the backup can take minutes, and a session that started
 meanwhile holds the recreate off before the rollback tag is moved (the backup already taken
-is harmless). When a release is out it posts a board notice from the
+is harmless). When PostgreSQL was recreated the board is read again before
+the daemon is, since PostgreSQL's health wait can take minutes too; a session
+that started then holds the daemon off (exit 4), and the notice says
+PostgreSQL is already on the release's definition, with the command that
+restores its previous container. A run whose daemon already runs the newest
+release reports nothing to do (exit 3) and leaves PostgreSQL to the next
+release or an attended update. When a release is out it posts a board notice from the
 daemon's reserved principal, stamped with the posting principal, to the
 sessions the board lists as active, provided the run's bearer principal is
 listed in [`coordination.daemon_notice_principals`](#experimental-agent-coordination)
