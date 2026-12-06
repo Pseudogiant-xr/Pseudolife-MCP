@@ -3,10 +3,10 @@
 The daemon speaks MCP, so any MCP-capable coding agent can use the same
 bank. What differs per agent is how much of the **memory loop guidance**
 its platform can carry: Claude Code and current Codex runtimes have
-lifecycle hooks, while generic MCP clients only get
-what the protocol itself delivers. This page is the honest map — what each
-provider gets, what its platform cannot support, and what to do about the
-gaps. The installer (`ops/install.sh` / `ops\install.ps1`) wires all of
+lifecycle hooks, while generic MCP clients only get what the protocol
+itself delivers. This page is the honest map — what each provider gets,
+what its platform cannot support, and what to do about the gaps. The
+installer (`ops/install.sh` / `ops\install.ps1`) wires all of
 this and prints the same matrix and a per-agent ladder at the end of every
 run.
 
@@ -23,11 +23,14 @@ run.
 \* Hook availability depends on the runtime and policy — see
 [Codex specifics](#codex-specifics) below.
 
-Every agent also gets, with no files touched: the **memory tools**, and the
-MCP server **`instructions` field** — a compact statement of the memory
-loop and startup messageboard check-in supplied at connect time; the client controls how it uses that field. It
-is deliberately client-neutral and capped at 512 characters (guard-tested),
-and the stdio shim forwards the running daemon's value unchanged.
+Every agent also gets, with no files touched:
+
+- the **memory tools**;
+- the MCP server **`instructions` field**: a compact statement of the
+  memory loop and startup messageboard check-in, supplied at connect time.
+  The client controls how it uses that field. It is deliberately
+  client-neutral and capped at 512 characters (guard-tested), and the stdio
+  shim forwards the running daemon's value unchanged.
 
 ## The hook-equivalent ladder
 
@@ -51,19 +54,21 @@ they do not enforce semantic compliance with every memory instruction:
    briefing keeps complete items and reports omissions; detailed guidance stays
    in the standing block. Claude Code (hook or plugin), Codex
    (approve setup or review the definitions in `/hooks` first).
-5. **Per-turn hooks** — with the plugin, a memory-change note printed only
-   when new lessons or other sessions' status notes landed since the last
-   one, with a one-line reminder ("Memory loop: before a review, a design or
-   work in a new area, recall (`memory_search` + `memory_lesson_search`) and
-   compare memory against the files; `memory_store(source="status")` when
-   long work starts or ends; `memory_outcome` with `used_ids` when an outcome
-   lands."); the `ops/install-hook.*` fallback
-   installs the same note (`pseudolife-mcp prompt-hook`, run through
-   `docker exec -i` on the Docker tier, where the briefing runs), and
-   re-running it replaces the fixed per-prompt line older installers wrote.
-   Plus a separate
-   coordination handler for changed inbox previews. Full addressed messages are read through `memory_message`, then
-   acknowledged after reading. Claude Code and current Codex runtimes.
+5. **Per-turn hooks** — Claude Code and current Codex runtimes.
+   - With the plugin, a memory-change note is printed only when new lessons
+     or other sessions' status notes landed since the last one, with a
+     one-line reminder ("Memory loop: before a review, a design or
+     work in a new area, recall (`memory_search` + `memory_lesson_search`) and
+     compare memory against the files; `memory_store(source="status")` when
+     long work starts or ends; `memory_outcome` with `used_ids` when an outcome
+     lands.").
+   - The `ops/install-hook.*` fallback installs the same note
+     (`pseudolife-mcp prompt-hook`, run through `docker exec -i` on the
+     Docker tier, where the briefing runs). Re-running it replaces the fixed
+     per-prompt line older installers wrote.
+   - A separate coordination handler covers changed inbox previews. Full
+     addressed messages are read through `memory_message`, then acknowledged
+     after reading.
 
 The coordination hook does not register a second mailbox or own credentials:
 the existing adapter remains responsible for identity and its lease. The agent
@@ -85,36 +90,45 @@ startup briefing is not a relevance-ranked answer to a prompt it has not seen.
 
 The provider that *talks* to the bank and the model that *consolidates* it
 are separate choices, and the installer wires both. `--extractor` /
-`-Extractor` (an interactive installer run asks; an unattended run, or one
-with no terminal, takes `sidecar`) takes `sidecar` (the bundled CPU model),
-`claude-fallback` / `claude-only` (a Claude Max plan via the CLI shim),
-`openai-fallback` / `openai-only` (a ChatGPT plan via the Codex CLI shim),
-or `endpoint` / `endpoint-fallback` (any OpenAI-compatible server, no shim:
-`--extractor-url` and `--model`) — independently of `--client`. See
-[Dreaming](dreaming.md#extractor-modes-and-dreamer-models) for the modes,
-the models and the measured extraction quality per model.
+`-Extractor` picks the dreamer, independently of `--client`. An interactive
+installer run asks; an unattended run, or one with no terminal, takes
+`sidecar`. The values:
+
+- `sidecar`: the bundled CPU model.
+- `claude-fallback` / `claude-only`: a Claude Max plan via the CLI shim.
+- `openai-fallback` / `openai-only`: a ChatGPT plan via the Codex CLI shim.
+- `endpoint` / `endpoint-fallback`: any OpenAI-compatible server, no shim
+  (`--extractor-url` and `--model`).
+
+See [Dreaming](dreaming.md#extractor-modes-and-dreamer-models) for the
+modes, the models and the measured extraction quality per model.
 
 ## Claude Code
 
 Full parity. The [plugin](../../plugin/README.md) is the recommended
-hooks/commands layer — it is the only path that registers the session
+hooks/commands layer. It is the only path that registers the session
 identity with the daemon (SessionStart forwards Claude Code's own
 `session_id`) and closes the episode on SessionEnd. Its `Stop` hook (on by
 default since 2026-09-28, `PSEUDOLIFE_AGENT_WAKE_HOOK=0` turns it off) also
-wakes an idle session when board mail that clears its declared need arrives (see
+wakes an idle session when board mail that clears its declared need arrives
+(see
 [Configuration](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
-`ops/install-hook.*`
-is the non-plugin fallback: it installs the SessionStart briefing
-(`pseudolife-mcp briefing --hook-json`, which serves the plugin hook's memory
-core and bounded briefing) and the per-turn memory-change note
-(`pseudolife-mcp prompt-hook`, the plugin hook's note: it prints only when
-new lessons or other sessions' status notes landed since the session's last
-note; re-running the installer replaces the static discipline echo older
-versions wrote), but no SessionEnd hook and no identity registration — those sessions fall
-back to the shim header or idle-gap sessionization (see
-[Episodes](episodes.md#session-lifecycle--daemon-owned-episodes)). The MCP
-transport comes from the installer either way (stdio shim by default),
-registered with `PSEUDOLIFE_WRITER_ID=claude-code` so writes are
+
+`ops/install-hook.*` is the non-plugin fallback. It installs:
+
+- the SessionStart briefing (`pseudolife-mcp briefing --hook-json`, which
+  serves the plugin hook's memory core and bounded briefing);
+- the per-turn memory-change note (`pseudolife-mcp prompt-hook`, the plugin
+  hook's note). It prints only when new lessons or other sessions' status
+  notes landed since the session's last note. Re-running the installer
+  replaces the static discipline echo older versions wrote.
+
+It installs no SessionEnd hook and no identity registration: those sessions
+fall back to the shim header or idle-gap sessionization (see
+[Episodes](episodes.md#session-lifecycle--daemon-owned-episodes)).
+
+The MCP transport comes from the installer either way (stdio shim by
+default), registered with `PSEUDOLIFE_WRITER_ID=claude-code` so writes are
 attributed per provider.
 
 Upgrading from the fallback to the plugin leaves its hooks in
@@ -127,10 +141,11 @@ backup; an edited copy of one is listed for review and kept.
 
 With the coordination adapter enabled, the plugin's coordination
 UserPromptSubmit hook prints the session's coordination digest (the
-fallback's `prompt-hook` does not) — pending addressed mail, rendered
-by the shim into a per-session file — but only on the turn after it changed;
-see [Configuration](configuration.md#experimental-agent-coordination) for the file layout
-and `PSEUDOLIFE_DIGEST_DIR`.
+fallback's `prompt-hook` does not). The digest is pending addressed mail,
+rendered by the shim into a per-session file, and it is printed only on the
+turn after it changed. See
+[Configuration](configuration.md#experimental-agent-coordination) for the
+file layout and `PSEUDOLIFE_DIGEST_DIR`.
 
 Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 [the AGENTS.md standard](#the-agentsmd-standard) for the one-line bridge.
@@ -138,45 +153,53 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 ## Claude Desktop
 
 `--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client does the merge
-as `pseudolife-mcp installer claude-desktop`, which the installers run. It
-also runs by hand with `--command <absolute shim path>` (`--dry-run` prints
-the resolved path and entry). What Desktop does differently, and what the entry carries because
-of it:
+`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
+does the merge as `pseudolife-mcp installer claude-desktop`, which the
+installers run. It also runs by hand with `--command <absolute shim path>`
+(`--dry-run` prints the resolved path and entry). What Desktop does
+differently, and what the entry carries because of it:
 
 - **Its own name.** The entry is `pseudolife-desktop`. Desktop's Code tab
   runs Claude Code, which starts its own per-session `pseudolife-memory`
   server; where an app-level entry carries the same name, Desktop sends the
   session's `mcp__pseudolife-memory__*` calls to the app-level entry and the
   session's own server gets none (seen live on 2026-09-21), so the session
-  has no board identity of its own. The registrar renames an entry it wrote
-  under the old name, recognised by `PSEUDOLIFE_WRITER_ID=claude-desktop` in
-  its `env`, and keeps its other settings: hand-added `env` keys, a
-  configured token-file path, a literal token to migrate. When both names
-  exist, `pseudolife-desktop` wins wherever both set a key, the old entry
-  fills the gaps, and the output names the `env` keys whose old values were
-  dropped (names, never values), apart from the settings the registrar
-  rewrites on every run. A `pseudolife-memory` entry the registrar did not
-  write is left untouched and reported on every run, and `pseudolife-desktop`
-  is written beside it, so Desktop loads both. Every rewrite
-  backs the config up first (`claude_desktop_config.json.bak-<timestamp>`).
-  Afterwards Chat and Cowork list the tools as `mcp__pseudolife-desktop__*`.
+  has no board identity of its own.
+
+  The registrar renames an entry it wrote under the old name, recognised by
+  `PSEUDOLIFE_WRITER_ID=claude-desktop` in its `env`, and keeps its other
+  settings: hand-added `env` keys, a configured token-file path, a literal
+  token to migrate. When both names exist, `pseudolife-desktop` wins
+  wherever both set a key, the old entry fills the gaps, and the output
+  names the `env` keys whose old values were dropped (names, never values),
+  apart from the settings the registrar rewrites on every run.
+
+  A `pseudolife-memory` entry the registrar did not write is left untouched
+  and reported on every run, and `pseudolife-desktop` is written beside it,
+  so Desktop loads both. Every rewrite backs the config up first
+  (`claude_desktop_config.json.bak-<timestamp>`). Afterwards Chat and Cowork
+  list the tools as `mcp__pseudolife-desktop__*`.
 - **Sanitized launch environment.** Desktop starts MCP servers with PATH
   plus a few system variables — none of your shell's exports. So `command`
   is the shim's absolute path (a bare `pseudolife-mcp` would not resolve),
   and a token-gated daemon gets `PSEUDOLIFE_MCP_TOKEN_FILE` — the path of a
   private file holding the bearer, reloaded per call — in the entry's
-  `env`. A token exported in the OS environment never arrives. When the
-  daemon is token-gated the installer *writes* that file (owner-only) from
-  `PSEUDOLIFE_MCP_TOKEN` in its own environment or `ops/.env`, a unique
-  `claude-desktop` principal in `PSEUDOLIFE_MCP_TOKENS`, or a literal token
-  already in the entry — the shim reads the file
-  first and unconditionally, so the registrar never points at a file it
-  did not write or validate. With no token to write it registers without
-  a credential and says so (exit 3): re-run with `PSEUDOLIFE_MCP_TOKEN`
-  set. Without a usable credential every session fails as *"Couldn't start
-  for Cowork and Code sessions … unhandled errors in a TaskGroup"*, a 401
-  (or an unusable token file) the shim now names on stderr at startup.
+  `env`. A token exported in the OS environment never arrives.
+
+  When the daemon is token-gated the installer *writes* that file
+  (owner-only) from one of three sources:
+
+  - `PSEUDOLIFE_MCP_TOKEN` in its own environment or `ops/.env`;
+  - a unique `claude-desktop` principal in `PSEUDOLIFE_MCP_TOKENS`;
+  - a literal token already in the entry.
+
+  The shim reads the file first and unconditionally, so the registrar never
+  points at a file it did not write or validate. With no token to write it
+  registers without a credential and says so (exit 3): re-run with
+  `PSEUDOLIFE_MCP_TOKEN` set. Without a usable credential every session
+  fails as *"Couldn't start for Cowork and Code sessions … unhandled errors
+  in a TaskGroup"*, a 401 (or an unusable token file) the shim now names on
+  stderr at startup.
 - **The shim must be able to read that file.** PyPI releases through
   0.15.0 read only the literal `PSEUDOLIFE_MCP_TOKEN`, which Desktop never
   delivers. Before writing anything the registrar runs `<command> --help`
@@ -184,13 +207,15 @@ of it:
   a shim that answers without it is refused (exit 4, nothing written) with
   the fix named — install the native client (rerun the installer), then
   rerun — and so is a shim from before `--help` existed (it answers
-  "unknown mode"). A probe that yields
-  no evidence (missing, not executable, timeout, any other non-zero exit,
-  exit 0 with no output) is not blocking: the run proceeds and says the
-  check did not happen, so a clean exit 0 from the registrar is proof only
-  when it printed `shim check: … reads PSEUDOLIFE_MCP_TOKEN_FILE`. The
-  probe gets no stdin and not the token variable. `--skip-shim-check`
-  bypasses it for a wrapper the probe cannot see through.
+  "unknown mode").
+
+  A probe that yields no evidence (missing, not executable, timeout, any
+  other non-zero exit, exit 0 with no output) is not blocking: the run
+  proceeds and says the check did not happen, so a clean exit 0 from the
+  registrar is proof only when it printed
+  `shim check: … reads PSEUDOLIFE_MCP_TOKEN_FILE`. The probe gets no stdin
+  and not the token variable. `--skip-shim-check` bypasses it for a wrapper
+  the probe cannot see through.
 - **Credential preservation on updates.** An ordinary rerun reuses and
   validates the entry's existing private token-file path, even if it differs
   from the installer's default. `PSEUDOLIFE_MCP_TOKEN_FILE` explicitly selects
@@ -217,20 +242,28 @@ of it:
 
 MCP wiring is first-class (`codex mcp add`, shim or `--url` HTTP;
 `PSEUDOLIFE_WRITER_ID=codex`). Current Codex runtimes support SessionStart,
-UserPromptSubmit, and SessionEnd on Windows as well as Unix. Hooks are enabled by
-default; the canonical feature key is `hooks` (`codex_hooks` is a deprecated
-alias). A managed policy or `[features] hooks = false` can disable them.
-This is runtime support, not a model capability or a promise about ordinary
-ChatGPT conversations. See the [official hook protocol](https://learn.chatgpt.com/docs/hooks).
+UserPromptSubmit, and SessionEnd on Windows as well as Unix. Hooks are
+enabled by default; the canonical feature key is `hooks` (`codex_hooks` is a
+deprecated alias). A managed policy or `[features] hooks = false` can
+disable them. This is runtime support, not a model capability or a promise
+about ordinary ChatGPT conversations. See the
+[official hook protocol](https://learn.chatgpt.com/docs/hooks).
+
+### Hook setup and approval
 
 The Docker installer defaults to automatic hook-source detection. One setup
-choice enables automatic memory briefings, reminders, and session cleanup
-(plus, where the agent board is on, a board check-in at session start and a
-new-mail hint when a peer's message is waiting), uses standing instructions
-only, or skips this integration. The automatic
-choice approves just PseudoLife's exact current hook definitions and permits
-the standing memory block as a fallback if verification fails. It does not
-approve unrelated hooks or turn off Codex's trust checks.
+choice picks among three outcomes:
+
+- automatic memory briefings, reminders, and session cleanup (plus, where
+  the agent board is on, a board check-in at session start and a new-mail
+  hint when a peer's message is waiting);
+- standing instructions only;
+- skipping this integration.
+
+The automatic choice approves just PseudoLife's exact current hook
+definitions and permits the standing memory block as a fallback if
+verification fails. It does not approve unrelated hooks or turn off Codex's
+trust checks.
 
 For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
@@ -247,71 +280,108 @@ incomplete or unrecognized plugin bundle requires review rather than
 automatically granting trust. Disabled hooks and intentional feature or
 policy restrictions remain in place.
 
+### Manual copy: the launcher
+
 Codex approves a hook by its definition (the command, timeout, `async` and
-`statusMessage`), not by the script the command runs: measured on Codex
+`statusMessage`), not by the script the command runs. Measured on Codex
 0.158.0, editing a script leaves the approval in place and editing the
-command asks again. The manual copy therefore runs through a launcher,
+command asks again.
+
+The manual copy therefore runs through a launcher,
 `~/.codex/pseudolife/hooks/run.sh` (`run.ps1` on Windows), whose commands
 never change. It runs the script bundle that `current` beside it names.
-Bundles are content-addressed and verified, and so are the launchers. The
-update (`pseudolife-mcp update`, or from a checkout `ops/update.ps1 -All`
-or `ops/update.sh --all`) writes the new bundle,
-checks it, moves `current` and removes the bundle it replaced, all without
-asking, because nothing Codex approved changed. A manual copy set up before
-2026-09-30 names a bundle directly in its commands; the update says so, and
-one more installer run that approves the Codex hooks
-(`--codex-hook-trust yes`, `-CodexHookTrust yes` on Windows) is the last
-approval it needs. When the
-`current` pointer is broken, the launcher says to rerun the installer and
-approve the Codex hooks. A client older than 0.26.0 does not know this
-release's launcher bytes, so its `doctor` and installer verification report
-the launchers as missing or modified: update that client, or rerun its own
-installer and approve the Codex hooks. Bundles from before the launcher stay, since a Codex session started
-earlier may still run them. Codex bounds SessionEnd and Interrupt timeouts
-to 1..3 seconds before hashing their definitions
+Bundles are content-addressed and verified, and so are the launchers.
+
+The update (`pseudolife-mcp update`, or from a checkout
+`ops/update.ps1 -All` or `ops/update.sh --all`) does this without asking,
+because nothing Codex approved changed:
+
+1. It writes the new bundle.
+2. It checks it.
+3. It moves `current`.
+4. It removes the bundle it replaced.
+
+Bundles from before the launcher stay, since a Codex session started
+earlier may still run them. Three cases need one more step:
+
+- **A manual copy set up before 2026-09-30** names a bundle directly in its
+  commands. The update says so, and one more installer run that approves
+  the Codex hooks (`--codex-hook-trust yes`, `-CodexHookTrust yes` on
+  Windows) is the last approval it needs.
+- **A broken `current` pointer.** The launcher says to rerun the installer
+  and approve the Codex hooks.
+- **A client older than 0.26.0** does not know this release's launcher
+  bytes, so its `doctor` and installer verification report the launchers as
+  missing or modified: update that client, or rerun its own installer and
+  approve the Codex hooks.
+
+Codex bounds SessionEnd and Interrupt timeouts to 1..3 seconds before
+hashing their definitions
 ([verified source](https://github.com/openai/codex/blob/b741e480e203f037ca726bc2a76d99a8e8668e66/codex-rs/hooks/src/engine/discovery.rs#L742-L796)).
 On builds with that normalization, changing a SessionEnd timeout from 10
 to 3 keeps the same trust identity; approve only if Codex asks.
 
+### Plugin hooks: what an update refreshes
+
 When Codex runs the plugin's hooks instead, the same update refreshes them
-too, as long as its approved definitions remain equivalent. It runs Codex's own
-`codex plugin marketplace upgrade pseudolife-mcp`, which fetches the
+too, as long as its approved definitions remain equivalent. It runs Codex's
+own `codex plugin marketplace upgrade pseudolife-mcp`, which fetches the
 marketplace and replaces both its clone and the installed copy Codex runs
 hooks from (`~/.codex/plugins/cache/pseudolife-mcp/pseudolife-memory/local`).
-It then reads that copy back and reports `refreshed`. Measured on Codex
-0.160.0, the upgrade leaves `config.toml` unchanged and every hook keeps its
-approval hash, so nothing needs approving, unless the release changes an
-approved hook definition in `plugin/hooks/hooks.json`. 0.17.0 does: the
-Stop hook's `timeout` went from 3600 to 1209600, so Codex users approve the
-plugin's hooks once more after that update. Codex keeps one installed copy and
-replaces it in place, as an update from its plugin manager does, so there is
-no older copy kept beside it. The CLI and the desktop app share the Codex home, so
-both pick up the new scripts. The update finds the Codex CLI on PATH, through
-`PSEUDOLIFE_CODEX_BIN`, in the Windows desktop app's build folder, or in the
-standalone package the desktop app installs under the Codex home
-(`packages/standalone/current/bin`). A missing or relative configured
-`PSEUDOLIFE_CODEX_BIN` is a setup error; the update does not fall back to
-another binary. The git used for the branch check comes only from absolute
-PATH entries, excluding implicit working-directory lookup, and reads
-`hooks.json` as UTF-8. The marketplace serves its branch
-(master), which can carry a `hooks.json` change that the checkout or the
-release just deployed does not. So the update first reads that branch's
-`hooks.json` from a private, blob-less clone in a temporary directory (never
-Codex's own clone), and upgrades only when its normalized definitions match
-the installed ones. The updater applies the same timeout normalization when
+It then reads that copy back and reports `refreshed`.
+
+Measured on Codex 0.160.0, the upgrade leaves `config.toml` unchanged and
+every hook keeps its approval hash, so nothing needs approving, unless the
+release changes an approved hook definition in `plugin/hooks/hooks.json`.
+0.17.0 does: the Stop hook's `timeout` went from 3600 to 1209600, so Codex
+users approve the plugin's hooks once more after that update.
+
+Codex keeps one installed copy and replaces it in place, as an update from
+its plugin manager does, so there is no older copy kept beside it. The CLI
+and the desktop app share the Codex home, so both pick up the new scripts.
+
+**Finding the tools.** The update finds the Codex CLI in one of four
+places:
+
+- on PATH;
+- through `PSEUDOLIFE_CODEX_BIN`;
+- in the Windows desktop app's build folder;
+- in the standalone package the desktop app installs under the Codex home
+  (`packages/standalone/current/bin`).
+
+A missing or relative configured `PSEUDOLIFE_CODEX_BIN` is a setup error;
+the update does not fall back to another binary. The git used for the
+branch check comes only from absolute PATH entries, excluding implicit
+working-directory lookup, and reads `hooks.json` as UTF-8.
+
+**Checking the branch first.** The marketplace serves its branch (master),
+which can carry a `hooks.json` change that the checkout or the release just
+deployed does not. So the update first reads that branch's `hooks.json`
+from a private, blob-less clone in a temporary directory (never Codex's own
+clone), and upgrades only when its normalized definitions match the
+installed ones. The updater applies the same timeout normalization when
 comparing the installed copy with the checkout and on read-back. It still
 refreshes raw clamp-only changes to remove the startup warning; every other
-field, JSON type and event's timeout stays compared. Malformed or unsupported
-definitions are not refreshed automatically. If it
-finds no Codex CLI or git, the read or the upgrade fails, the branch changes
-an approved definition, or the branch has nothing newer, the step stays `behind` and says
-why. Running `codex plugin marketplace upgrade pseudolife-mcp` yourself,
-or updating the plugin in Codex's plugin manager, does the same. A changed
-approved definition is not knowingly upgraded automatically: the update prints the
-approval steps instead. If the branch moves between inspection and Codex's
-fetch and a changed definition lands, the read-back reports `stale` with
-the approval steps. A manual upgrade can also change `hooks.json` and need
-approval when the branch has not been inspected.
+field, JSON type and event's timeout stays compared. Malformed or
+unsupported definitions are not refreshed automatically.
+
+**When it does not upgrade.** The step stays `behind` and says why when:
+
+- it finds no Codex CLI or git;
+- the read or the upgrade fails;
+- the branch changes an approved definition;
+- the branch has nothing newer.
+
+Running `codex plugin marketplace upgrade pseudolife-mcp` yourself, or
+updating the plugin in Codex's plugin manager, does the same as the
+update's own upgrade. A changed approved definition is not knowingly
+upgraded automatically: the update prints the approval steps instead. If
+the branch moves between inspection and Codex's fetch and a changed
+definition lands, the read-back reports `stale` with the approval steps. A
+manual upgrade can also change `hooks.json` and need approval when the
+branch has not been inspected.
+
+### Claude Code's hooks in the plugin
 
 The plugin's `hooks.json` also carries Claude Code's wake hook on
 `Stop` (on by default since 2026-09-28), so Codex 0.148 and later lists a
@@ -355,6 +425,8 @@ require it: a Codex that does not list it, or a user who disabled it in
 the same outcome; `pseudolife-mcp doctor` reports it among the unapproved
 handler positions until setup reruns.
 
+### Credentials, budgets and installer flags
+
 For authenticated stdio connections, setup prepares a private bearer file and
 records the same daemon URL and file path for the shim and lifecycle hooks.
 Updating that file changes the credential used by subsequent operations; users
@@ -380,6 +452,7 @@ PowerShell uses `-CodexHooks`, `-CodexHookTrust`, and `-Instructions` with
 the same values. For unattended setup, explicit `yes` authorizes scoped
 trust and the fallback; `ask` without an interactive terminal does not grant
 approval.
+
 The same approval, `yes` or a yes at the prompt (which names it), also sets
 `approval_mode = "approve"` for the `memory_message` tool, so a task the
 doorbell wakes can read its board mail without stalling on a prompt. It keeps
@@ -404,17 +477,17 @@ ops\install.ps1 -Extractor sidecar -Client codex -CodexHooks skip -Instructions 
 
 `--instructions append` can keep a standing copy even with working hooks.
 Explicit `--instructions skip` prevents that edit, including fallback;
-`--source skip` leaves existing hooks alone. The older
+`--codex-hooks skip` leaves existing hooks alone. The older
 `ops/install-hook.ps1 -Client codex` and `ops/install-hook.sh --client codex`
 still write briefing and reminder definitions, but do not perform the new
 trust and readiness workflow.
 
-The Windows installer and plugin supply
-`commandWindows` overrides, which Codex runs; Claude Code ignores the field
-and runs its Bash plugin commands through Git Bash, which it must find on
-the machine (see the plugin README's
-[Windows](../../plugin/README.md#windows) section). Plugin SessionEnd on Windows uses a bounded
-request inside Codex's three-second maximum, with idle reaping as fallback.
+The Windows installer and plugin supply `commandWindows` overrides, which
+Codex runs; Claude Code ignores the field and runs its Bash plugin commands
+through Git Bash, which it must find on the machine (see the plugin README's
+[Windows](../../plugin/README.md#windows) section). Plugin SessionEnd on
+Windows uses a bounded request inside Codex's three-second maximum, with
+idle reaping as fallback.
 SessionStart retries one transient failure within its 15-second budget. The
 native command escapes non-ASCII context so redirected JSON stays valid under
 Windows OEM code pages as well as UTF-8.
@@ -424,20 +497,20 @@ hashes from the installed Codex runtime, backs up configuration, and persists
 approved trust through Codex's configuration interface. It then checks the
 startup briefing, per-prompt reminder, and episode open/close effects through
 an actual local Codex lifecycle, without sending requests to an external
-model provider. It reports
-memory ready only when those checks pass. The check uses the configured Codex
-home in a temporary workspace; project-specific overrides or a different app
-runtime can affect another task. Start a fresh task in your Codex application
-to receive its startup briefing.
+model provider. It reports memory ready only when those checks pass. The
+check uses the configured Codex home in a temporary workspace;
+project-specific overrides or a different app runtime can affect another
+task. Start a fresh task in your Codex application to receive its startup
+briefing.
 
 If the runtime's hook or trust interface is unavailable or unsupported, or a
 hook fails verification, setup reports what remains unresolved and provides
 `/hooks` repair guidance. It installs the standing block only when approved;
 installed files or saved hashes alone never count as working hooks. New or
-changed normalized definitions require approval again. Manual copies run through the
-fixed launcher commands above, so a script update needs no new approval:
-the script bundles stay content-addressed, and only the `current` pointer
-moves to a new one after it is verified.
+changed normalized definitions require approval again. Manual copies run
+through the fixed launcher commands above, so a script update needs no new
+approval: the script bundles stay content-addressed, and only the `current`
+pointer moves to a new one after it is verified.
 
 ### Hooks versus AGENTS.md
 
@@ -476,20 +549,27 @@ says so; remove the earlier one from `PATH`, then rerun.
 
 For an update, use the intended checkout and rerun its installer with the
 same client selection when migrating an installation from before the agent
-board. `pseudolife-mcp update` moves the daemon, the shim and the plugin
-cache from a release; from a checkout, `ops/update.ps1` / `ops/update.sh`
-update the daemon only by default, and `-All` / `--all` also refresh host
-shims and client plugin caches, followed by a client restart. Follow the [README update recipe](../../README.md#updating)
-for the installer migration and Windows prerequisites. Existing custom MCP
+board. The update paths:
+
+- `pseudolife-mcp update` moves the daemon, the shim and the plugin cache
+  from a release.
+- From a checkout, `ops/update.ps1` / `ops/update.sh` update the daemon only
+  by default, and `-All` / `--all` also refresh host shims and client plugin
+  caches, followed by a client restart.
+
+Follow the [README update recipe](../../README.md#updating) for the
+installer migration and Windows prerequisites. Existing custom MCP
 registrations are preserved. If one points at a Python interpreter (the
-retired Python client), step 3 below moves it. Update the Pseudolife
-plugin through the client's plugin manager, or with `pseudolife-mcp update` or
-`-All` / `--all`, which install Claude Code's new copy beside the one running
-sessions use ([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
+retired Python client), step 3 below moves it.
+
+Update the Pseudolife plugin through the client's plugin manager, or with
+`pseudolife-mcp update` or `-All` / `--all`, which install Claude Code's new
+copy beside the one running sessions use
+([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
 Codex keeps its hook approvals when only the scripts change, and the update
 refreshes its plugin copy through `codex plugin marketplace upgrade`. The
-update says when a changed approved definition needs an approval. Editing a plugin cache directly does not
-survive plugin updates.
+update says when a changed approved definition needs an approval. Editing a
+plugin cache directly does not survive plugin updates.
 
 Stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a client always
 waits for the Docker daemon: the native shim starts a daemon only when
@@ -502,41 +582,45 @@ upgrade the client or configure that entry manually before using the shim.
 
 1. Inspect `codex mcp list` and `codex mcp get pseudolife-memory` (or the
    plugin's MCP configuration). Keep one registration. Identify the exact
-   executable; a repo venv can differ from a global executable or plugin cache.
+   executable; a retired Python client (a repo venv, a pipx or `pip --user`
+   install) is not the native launcher or the plugin cache.
 2. With that executable run `pseudolife-mcp doctor`. It reports the
    client's executable, its folder and version, health, instructions and tool
    annotations. It neither starts a daemon nor calls a bank tool. A healthy
-   endpoint alone does not establish a working stdio handshake. A shell
-   without `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE` borrows the
-   token from the Claude Code registration (`~/.claude.json`, or under
-   `CLAUDE_CONFIG_DIR`), else from the Codex one (`config.toml` under
-   `CODEX_HOME`, default `~/.codex`); `credential_source` names which, and a
-   daemon that requires a token with none found reports `BearerMissing`.
-   Its `board`
-   line says whether the agent board is on for that environment's token, or
-   the daemon's reason it is off.
-   Its `coordination` snapshot separates daemon reachability, authenticated
-   bearer admission, saved-instance registration and transport inventory.
-   Select `--host codex` or `--host claude-code` to report that host's
-   configured wake path; the default `generic` host reports unsupported idle
-   wake. `--host claude-desktop` reports no session mailbox because its MCP
-   process is shared across conversations. Wake configuration is never a
-   delivery receipt. See the [coordination diagnostic quickstart](configuration.md#coordination-diagnostic-quickstart)
-   for an optional saved-instance check and an isolated fixture proof.
-   An unreachable daemon report tells you to start it; a handshake timeout
-   suggests checking MCP access and increasing `doctor --timeout` if needed.
-   If the shim cannot fetch startup instructions within five seconds, it logs
-   a sanitized stderr message and still initializes. Tool requests retain their own fresh upstream
-   connections, but persistent authentication failures still need correction;
-   reconnect after recovery to receive the startup guidance.
+   endpoint alone does not establish a working stdio handshake.
+   - **Credential.** A shell without `PSEUDOLIFE_MCP_TOKEN` or
+     `PSEUDOLIFE_MCP_TOKEN_FILE` borrows the token from the Claude Code
+     registration (`~/.claude.json`, or under `CLAUDE_CONFIG_DIR`), else
+     from the Codex one (`config.toml` under `CODEX_HOME`, default
+     `~/.codex`). `credential_source` names which, and a daemon that
+     requires a token with none found reports `BearerMissing`.
+   - **Board.** Its `board` line says whether the agent board is on for
+     that environment's token, or the daemon's reason it is off.
+   - **Coordination.** Its `coordination` snapshot separates daemon
+     reachability, authenticated bearer admission, saved-instance
+     registration and transport inventory. Select `--host codex` or
+     `--host claude-code` to report that host's configured wake path; the
+     default `generic` host reports unsupported idle wake.
+     `--host claude-desktop` reports no session mailbox because its MCP
+     process is shared across conversations. Wake configuration is never a
+     delivery receipt. See the
+     [coordination diagnostic quickstart](configuration.md#coordination-diagnostic-quickstart)
+     for an optional saved-instance check and an isolated fixture proof.
+   - **Failures.** An unreachable daemon report tells you to start it; a
+     handshake timeout suggests checking MCP access and increasing
+     `doctor --timeout` if needed.
+   - **Startup instructions.** If the shim cannot fetch startup
+     instructions within five seconds, it logs a sanitized stderr message
+     and still initializes. Tool requests retain their own fresh upstream
+     connections, but persistent authentication failures still need
+     correction; reconnect after recovery to receive the startup guidance.
 3. If the registration points at a Python interpreter (a pipx, `pip
    --user` or installer-managed Python client), rerun the installer: it
    moves the registration to the native launcher, backing up each file it
    changes. An editable or custom registration is preserved with a warning;
    point its command at the launcher by hand. If the native client's
-   handshake fails while the daemon is
-   healthy, `doctor` names the repair: `pseudolife-mcp update --clients-only
-   --reinstall --tag <version>`.
+   handshake fails while the daemon is healthy, `doctor` names the repair:
+   `pseudolife-mcp update --clients-only --reinstall --tag <version>`.
 4. Reconnect and ask for a real memory search and lesson search. Confirm the
    tools are callable in the new task; `doctor` only proves protocol inventory.
    Store a truthful decision and verify it from another task when testing writes.
@@ -654,24 +738,29 @@ and fact writes round-tripped, writes attributed as writer `antigravity`.
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
 (every provider): it makes the shim wait for the compose container instead
 of spawning a host fallback that can shadow the real bank after a reboot.
-Gemini CLI has no
-hook system that can inject session context, so the standing file supplies
-the policy: the installer offers to append the block to `~/.gemini/GEMINI.md`
-(Gemini's default context file on a stock install; it also reads
-`AGENTS.md` where that has been configured as the context file name).
+
+Gemini CLI has no hook system that can inject session context, so the
+standing file supplies the policy: the installer offers to append the block
+to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
+it also reads `AGENTS.md` where that has been configured as the context
+file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two paste-ready `mcpServers` shapes — stdio shim
-(per-session identity; needs the `pseudolife-mcp` client on `PATH` or by its
-full path in `"command"`: the native client the installers set up) and
-plain HTTP —
-plus the usual config homes per tool. These agents get the tools and the
-server `instructions` field; there is no hook layer to wire, so pair the
-config with a standing `AGENTS.md` block (the installer offers a
-consent-gated append to a path you choose, or `--agents-file <path>`
-non-interactively). Writes arrive as the neutral `mcp-client` writer unless
-you set `PSEUDOLIFE_WRITER_ID` in the server's `env`.
+`--client generic` prints two paste-ready `mcpServers` shapes, plus the
+usual config homes per tool:
+
+- **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
+  on `PATH` or by its full path in `"command"`: the native client the
+  installers set up.
+- **plain HTTP**.
+
+These agents get the tools and the server `instructions` field. There is no
+hook layer to wire, so pair the config with a standing `AGENTS.md` block
+(the installer offers a consent-gated append to a path you choose, or
+`--agents-file <path>` non-interactively). Writes arrive as the neutral
+`mcp-client` writer unless you set `PSEUDOLIFE_WRITER_ID` in the server's
+`env`.
 
 ## The AGENTS.md standard
 
@@ -683,7 +772,7 @@ the memory block reaches almost every agent at once. Claude Code is the
 holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 `@AGENTS.md`** imports the shared file, so one copy serves every tool:
 
-```
+```text
 @AGENTS.md
 ```
 
@@ -691,11 +780,10 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim
-forwards as the `X-PL-Writer` header — so a shared bank can tell which
-agent wrote what, and toolset tiers can be keyed per client. HTTP
-registrations cannot carry env; there the daemon-side default in `ops/.env`
-applies (the installer sets it to the single selected provider's id, or the
+`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
+shared bank can tell which agent wrote what, and toolset tiers can be keyed
+per client. HTTP registrations cannot carry env; there the daemon-side
+default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
 neutral `mcp-client` for multi-provider and generic installs). Details:
 [session identity](configuration.md#session-identity) and
 [toolset tiers](configuration.md#toolset-tiers).

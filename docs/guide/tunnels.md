@@ -58,13 +58,13 @@ background from `tunnel start`, stops when you end its `tunnel run` process
 and the tunnel-client process it started.
 
 Then delete the profile directory: `~/.pseudolife-mcp/tunnel` (on Windows
-`%USERPROFILE%\.pseudolife-mcp\tunnel`, or `$env:USERPROFILE\.pseudolife-mcp\tunnel`
-in PowerShell). It holds the saved profiles, the runtime keys, logs, the
-downloaded tunnel-client and the Python client's service records
-(`pseudolife-tunnel-<profile>.service-owner`). A `--profile-dir` you chose
-may hold other files, so there delete only the tunnel's: `<profile>.profile.json`,
-`<profile>.key`, the other `<profile>.*` records and logs, `tunnel-client-v*`
-and `.bridges`.
+`%USERPROFILE%\.pseudolife-mcp\tunnel`, or
+`$env:USERPROFILE\.pseudolife-mcp\tunnel` in PowerShell). It holds the saved
+profiles, the runtime keys, logs, the downloaded tunnel-client and the Python
+client's service records (`pseudolife-tunnel-<profile>.service-owner`). A
+`--profile-dir` you chose may hold other files, so there delete only the
+tunnel's: `<profile>.profile.json`, `<profile>.key`, the other `<profile>.*`
+records and logs, `tunnel-client-v*` and `.bridges`.
 
 While the default directory still holds anything, `pseudolife-mcp doctor`
 and `update` name it as left from the retired command, from its listing
