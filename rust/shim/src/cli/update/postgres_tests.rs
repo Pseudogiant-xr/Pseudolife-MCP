@@ -1287,7 +1287,7 @@ fn a_recreate_that_succeeded_can_be_put_back_from_its_overlay() {
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
     u.postgres_pull(&plan).unwrap();
     u.postgres_apply(&plan, "daemon-id").unwrap();
-    assert_eq!(u.postgres_put_back(&plan), Ok(()));
+    assert_eq!(u.postgres_put_back(&plan, None), Ok(()));
     let ups = host.ups();
     assert_eq!(ups.len(), 2, "{ups:?}");
     let back = &ups[1];
@@ -1358,7 +1358,7 @@ fn a_put_back_refuses_when_the_previous_files_changed() {
     u.postgres_pull(&plan).unwrap();
     u.postgres_apply(&plan, "daemon-id").unwrap();
     host.set(|s| s.previous_hash = Some("3333333333333333cccc".into()));
-    let refused = u.postgres_put_back(&plan).unwrap_err();
+    let refused = u.postgres_put_back(&plan, None).unwrap_err();
     assert!(
         refused.why.contains("changed since this run read them"),
         "{}",
@@ -1439,7 +1439,7 @@ fn both_recreates_give_postgres_time_to_stop() {
 fn a_daemon_healthy_on_the_new_container_keeps_it_with_the_way_back() {
     let (layout, host) = standard();
     let (mut u, plan) = recreated(&host, &layout);
-    let settled = u.postgres_settle(&plan, "daemon-id");
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(settled.kept && !settled.restored, "{settled:?}");
     assert_eq!(settled.signal, 0);
     assert_eq!(settled.outcome, "the daemon reports healthy on it");
@@ -1464,7 +1464,7 @@ fn a_daemon_not_healthy_on_the_new_container_puts_the_previous_back() {
     let (layout, host) = standard();
     let (mut u, plan) = recreated(&host, &layout);
     daemon_healthy_only_on_restored(&mut u, &host);
-    let settled = u.postgres_settle(&plan, "daemon-id");
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(settled.restored && !settled.kept, "{settled:?}");
     assert_eq!(
         settled.outcome,
@@ -1484,7 +1484,7 @@ fn a_daemon_still_not_healthy_after_the_put_back_says_so() {
     let (layout, host) = standard();
     let (mut u, plan) = recreated(&host, &layout);
     u.health_probe = Some(|| None);
-    let settled = u.postgres_settle(&plan, "daemon-id");
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(settled.restored, "{settled:?}");
     assert!(
         settled.outcome.contains(
@@ -1512,7 +1512,7 @@ fn a_failed_put_back_names_the_command_and_a_changed_file_comes_first() {
                 s.restore_fails = true;
             }
         });
-        let settled = u.postgres_settle(&plan, "daemon-id");
+        let settled = u.postgres_settle(&plan, "daemon-id", false);
         assert!(!settled.kept && !settled.restored, "{settled:?}");
         assert!(
             settled.outcome.starts_with(
@@ -1533,6 +1533,7 @@ fn a_failed_put_back_names_the_command_and_a_changed_file_comes_first() {
             u.report.postgres.as_ref().unwrap()["state"],
             "restore_failed"
         );
+        assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "unhealthy");
     }
 }
 
@@ -1571,7 +1572,7 @@ fn an_interrupt_during_the_put_back_runs_it_once_more_and_is_reported() {
             .iter()
             .any(|up| up.contains(&"--force-recreate".to_owned()))
     }));
-    let settled = u.postgres_settle(&plan, "daemon-id");
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(settled.restored, "{settled:?}");
     assert_eq!(settled.signal, 2, "the interrupt is reported, not dropped");
     assert_eq!(host.ups().len(), 3, "{:?}", host.ups());
@@ -1592,7 +1593,7 @@ fn an_interrupt_during_the_daemon_check_is_named_and_puts_postgres_back() {
     let (mut u, plan) = recreated(&host, &layout);
     daemon_healthy_only_on_restored(&mut u, &host);
     u.interrupt_probe = Some(Box::new(|| true));
-    let settled = u.postgres_settle(&plan, "daemon-id");
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
     assert!(settled.restored, "{settled:?}");
     assert_eq!(settled.signal, 2);
     assert!(
@@ -1611,4 +1612,192 @@ fn an_interrupt_during_the_daemon_check_is_named_and_puts_postgres_back() {
     );
     // Not retried: the interrupt came before the put-back.
     assert_eq!(host.ups().len(), 2, "{:?}", host.ups());
+}
+
+fn force_recreates(host: &Host) -> usize {
+    host.ups()
+        .iter()
+        .filter(|up| up.contains(&"--force-recreate".to_owned()))
+        .count()
+}
+
+fn restarts(host: &Host) -> usize {
+    host.calls().iter().filter(|c| c[0] == "restart").count()
+}
+
+/// An interrupt arriving inside a cleanup scope once `when` holds, once.
+fn one_cleanup_interrupt(
+    u: &mut Update,
+    host: &Host,
+    when: fn(&Host) -> bool,
+) -> Arc<std::sync::atomic::AtomicBool> {
+    let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (watched, seen) = (host.clone(), fired.clone());
+    u.cleanup_interrupt_probe = Some(Box::new(move || {
+        when(&watched) && !seen.swap(true, std::sync::atomic::Ordering::SeqCst)
+    }));
+    fired
+}
+
+#[test]
+fn a_put_back_whose_up_returned_is_finished_without_another_up() {
+    // The interrupt lands in the wait after the put-back's `up` exited 0:
+    // the previous container is already back, and recreating it again
+    // would stop it.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    let fired = one_cleanup_interrupt(&mut u, &host, |h| force_recreates(h) > 0);
+    let watched = host.clone();
+    // The interrupt stays pending once the cleanup scope ends.
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(
+        fired.load(std::sync::atomic::Ordering::SeqCst),
+        "the wait saw the interrupt"
+    );
+    assert!(settled.restored, "{settled:?}");
+    assert_eq!(settled.signal, 2);
+    assert_eq!(force_recreates(&host), 1, "{:?}", host.ups());
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s.contains("running it once more")),
+        "{:?}",
+        u.report.steps
+    );
+}
+
+#[test]
+fn a_further_interrupt_stops_the_put_back_retry() {
+    // The first interrupt cuts the put-back's `up` short; the retry runs
+    // `up` again, and a further interrupt during its wait stops it.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    host.set(|s| s.restore_failures = 1);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    one_cleanup_interrupt(&mut u, &host, |h| force_recreates(h) > 1);
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(!settled.restored && !settled.kept, "{settled:?}");
+    assert!(
+        settled
+            .outcome
+            .contains("failed too (the update was interrupted)"),
+        "{}",
+        settled.outcome
+    );
+    assert_eq!(force_recreates(&host), 2, "{:?}", host.ups());
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restore_failed");
+    assert_eq!(settled.signal, 2);
+}
+
+#[test]
+fn after_a_taken_interrupt_a_second_one_stops_the_put_back() {
+    // The signal postgres_apply took is the first interrupt: one that cuts
+    // the put-back short is the second, so the put-back is not run again.
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.health_probe = Some(|| None);
+    u.signal_probe = Some(2);
+    host.set(|s| s.restore_failures = 1);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_eq!(error.exit_code, 130);
+    assert_eq!(force_recreates(&host), 1, "{:?}", host.ups());
+    assert!(
+        !u.report
+            .steps
+            .iter()
+            .any(|s| s.contains("running it once more")),
+        "{:?}",
+        u.report.steps
+    );
+    assert!(
+        error
+            .message
+            .contains("restoring PostgreSQL's previous container failed too"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        u.report.postgres.as_ref().unwrap()["state"],
+        "restore_failed"
+    );
+}
+
+#[test]
+fn after_a_taken_interrupt_a_second_one_during_the_daemon_check_keeps_postgres() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.health_probe = Some(|| None);
+    u.signal_probe = Some(2);
+    // The second interrupt comes once the daemon check restarted the daemon.
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || restarts(&watched) > 0));
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_eq!(error.exit_code, 130);
+    assert_eq!(host.ups().len(), 1, "no put-back: {:?}", host.ups());
+    assert!(
+        error.message.contains(
+            "and the daemon check was interrupted as well, so PostgreSQL was left on this release's definition; the daemon was not changed. PostgreSQL's previous container, if it is wanted back:"
+        ),
+        "{}",
+        error.message
+    );
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "recreated");
+    assert_eq!(report["daemon"], "interrupted");
+}
+
+#[test]
+fn an_interrupted_daemon_check_after_the_put_back_is_recorded_as_interrupted() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    // During the second daemon check (the first one restarted the daemon).
+    let watched = host.clone();
+    u.cleanup_interrupt_probe = Some(Box::new(move || {
+        force_recreates(&watched) > 0 && restarts(&watched) > 1
+    }));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(settled.restored, "{settled:?}");
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restored");
+    assert_eq!(report["daemon"], "interrupted");
+}
+
+#[test]
+fn an_interrupted_hash_check_is_reported_as_an_interrupt_not_changed_files() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    // The hash command is cut short (it fails) by an interrupt.
+    host.set(|s| s.previous_hash = None);
+    one_cleanup_interrupt(&mut u, &host, |_| true);
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(!settled.restored && !settled.kept, "{settled:?}");
+    assert!(
+        settled
+            .outcome
+            .contains("the update was interrupted while it checked the files"),
+        "{}",
+        settled.outcome
+    );
+    assert!(
+        settled
+            .by_hand_line()
+            .starts_with(" To bring PostgreSQL's previous container back by hand, run:\n      "),
+        "{}",
+        settled.by_hand_line()
+    );
+    assert_eq!(host.ups().len(), 1, "{:?}", host.ups());
 }

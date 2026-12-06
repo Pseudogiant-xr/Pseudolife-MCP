@@ -1587,7 +1587,7 @@ impl Update {
         // The daemon was not changed, so if it does not recover the new
         // PostgreSQL definition is what it cannot run on: the previous
         // container goes back.
-        let settled = self.postgres_settle(&plan, &daemon);
+        let settled = self.postgres_settle(&plan, &daemon, false);
         if !settled.kept || settled.signal != 0 {
             let mut message = if settled.kept {
                 format!(
@@ -2198,7 +2198,7 @@ impl Update {
                     // PostgreSQL restarted under the daemon this run now holds
                     // off recreating: it must answer again before the run ends,
                     // or the previous PostgreSQL container goes back.
-                    let settled = self.postgres_settle(plan, daemon);
+                    let settled = self.postgres_settle(plan, daemon, false);
                     error.message = if settled.kept {
                         format!(
                             "{}\nPostgreSQL is on this release's definition already and {}; the daemon was not moved.{}",

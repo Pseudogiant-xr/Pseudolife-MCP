@@ -2668,7 +2668,7 @@ def test_unattended_hold_names_the_way_back_when_the_put_back_fails(tmp_path):
         assert "To bring PostgreSQL's previous container back by hand, run:" in held.stdout, held.stdout
         assert "--force-recreate pseudolife-pg" in held.stdout, held.stdout
         assert "fixture-restore-failed" not in held.stdout + held.stderr
-        assert report["postgres"]["state"] == "restore_failed", report
+        assert report["postgres"]["state"] == "restore_failed" and report["postgres"]["daemon"] == "unhealthy", report
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix signals; Windows Ctrl+C is #2175")
