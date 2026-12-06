@@ -713,6 +713,8 @@ fn a_healthy_recreate_on_the_same_cluster_keeps_the_restore_in_the_report() {
                 "-d",
                 "--no-deps",
                 "--no-build",
+                "--timeout",
+                PG_STOP_TIMEOUT,
                 "--pull",
                 "never",
                 PG_SERVICE
@@ -732,7 +734,7 @@ fn a_healthy_recreate_on_the_same_cluster_keeps_the_restore_in_the_report() {
     assert!(tag < recreate);
     assert_eq!(calls[tag][1], "sha256:oldimage");
     assert!(
-        restore.contains("--pull never --force-recreate pseudolife-pg"),
+        restore.contains("--timeout 120 --pull never --force-recreate pseudolife-pg"),
         "{restore}"
     );
     assert_eq!(u.report.postgres.as_ref().unwrap()["state"], "recreated");
@@ -1235,4 +1237,133 @@ fn a_recreate_that_succeeded_can_be_put_back_from_its_overlay() {
             .any(|a| a.contains("docker-compose.rollback-pg-"))
     );
     assert!(!back.iter().any(|a| Path::new(a).starts_with(&host.archive)));
+}
+
+/// The guard in front of `pg_controldata`, run by a real `sh` against a live
+/// process standing in for the postmaster (Linux: it reads `/proc`).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_identity_guard_needs_the_live_server_to_use_the_probed_directory() {
+    let root = std::env::temp_dir().join(format!("pl-identity-{}", uuid::Uuid::new_v4().simple()));
+    let data = root.join("data");
+    let other = root.join("other");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let mut server = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(&data)
+        .spawn()
+        .unwrap();
+    let mut elsewhere = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(&other)
+        .spawn()
+        .unwrap();
+    let guard = |pid: u32, recorded: &std::path::Path| {
+        std::fs::write(
+            data.join("postmaster.pid"),
+            format!("{pid}\n{}\n1700000000\n5432\n", recorded.display()),
+        )
+        .unwrap();
+        std::process::Command::new("sh")
+            .args(["-c", IDENTITY_GUARD, "sh"])
+            .arg(&data)
+            .status()
+            .unwrap()
+            .success()
+    };
+    // The live server runs from the probed directory and records it.
+    assert!(guard(server.id(), &data));
+    // A stale postmaster.pid naming another directory (a data_directory
+    // setting elsewhere): a live pid such as 1 is not enough.
+    assert!(!guard(server.id(), &other));
+    // The live process named runs from somewhere else.
+    assert!(!guard(elsewhere.id(), &data));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    elsewhere.kill().unwrap();
+    elsewhere.wait().unwrap();
+    // No live process.
+    assert!(!guard(server.id(), &data));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_put_back_refuses_when_the_previous_files_changed() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.postgres_apply(&plan, "daemon-id").unwrap();
+    host.set(|s| s.previous_hash = Some("3333333333333333cccc".into()));
+    let why = u.postgres_put_back(&plan).expect("refused");
+    assert!(why.contains("changed since this run read them"), "{why}");
+    assert_eq!(host.ups().len(), 1, "only the forward recreate ran");
+}
+
+#[test]
+fn an_interrupt_after_a_healthy_recreate_checks_the_daemon() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.signal_probe = Some(2);
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_eq!(error.exit_code, 130);
+    assert!(
+        error
+            .message
+            .contains("came up healthy on this release's definition (same cluster), and the daemon reports healthy on it"),
+        "{}",
+        error.message
+    );
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s == "the daemon reports healthy on the PostgreSQL container"),
+        "{:?}",
+        u.report.steps
+    );
+}
+
+#[test]
+fn the_way_back_is_written_before_the_recreate() {
+    let (layout, host) = standard();
+    let (u, result) = applied(&host, &layout);
+    result.unwrap();
+    let steps = &u.report.steps;
+    let back = steps
+        .iter()
+        .position(|s| {
+            s.starts_with("PostgreSQL rollback overlay: ")
+                && s.contains("--force-recreate pseudolife-pg")
+        })
+        .expect("the rollback line");
+    let recreating = steps
+        .iter()
+        .position(|s| s.starts_with("recreating the PostgreSQL container"))
+        .expect("the recreate line");
+    assert!(back < recreating, "{steps:?}");
+    assert!(
+        steps[back].contains("docker-compose.rollback-pg-"),
+        "{steps:?}"
+    );
+}
+
+#[test]
+fn both_recreates_give_postgres_time_to_stop() {
+    let (layout, host) = standard();
+    host.set(|s| s.comes = Comes::Unhealthy);
+    let (_u, result) = applied(&host, &layout);
+    result.unwrap_err();
+    let ups = host.ups();
+    assert_eq!(ups.len(), 2, "{ups:?}");
+    for up in &ups {
+        assert!(
+            up.windows(2)
+                .any(|w| w[0] == "--timeout" && w[1] == PG_STOP_TIMEOUT),
+            "{up:?}"
+        );
+    }
 }

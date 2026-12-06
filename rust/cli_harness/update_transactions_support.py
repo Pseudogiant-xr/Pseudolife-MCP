@@ -81,9 +81,13 @@ elif a[:1]==["compose"] and "--hash" in a:
   out="pseudolife-pg "+(s.get("pg_release_hash") or running if release_files(a) else s.get("pg_files_hash") or running)+"\n"
 elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
  s.setdefault("pg_ups",[]).append("restore" if "--force-recreate" in a else "release")
+ # Compose's own progress output, which update captures and never prints.
+ out="fixture-compose-up-stdout";sys.stderr.write("fixture-compose-up-stderr\n")
  if "--force-recreate" in a:pg["Id"]="pg-restored";pg["health"]="healthy"
  else:
-  pg["Id"]="pg-new";pg["health"]="unhealthy" if s.get("pg_comes")=="unhealthy" else "healthy"
+  pg["Id"]="pg-new";pg["health"]=s.get("pg_comes") if s.get("pg_comes") in ("unhealthy","starting") else "healthy"
+  # "starting" never turns healthy: the harness interrupts the wait.
+  if pg["health"]=="starting":p.with_name("pg-up-requested").touch()
   if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
@@ -408,7 +412,7 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     (home / "bridge-health-requested").touch()
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
-                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") == "pg-new" else "ok",
+                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") == "pg-new" else "ok",
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,
@@ -538,7 +542,8 @@ def stages(state):
 def _postgres_differs(state, comes="healthy"):
     """The release's PostgreSQL definition differs from the running
     container's: the release's image, run as the postgres account on the same
-    bank volume (``comes`` "unhealthy" models a definition that cannot start)."""
+    bank volume (``comes`` "unhealthy" models a definition that cannot start,
+    "starting" one whose health wait never ends)."""
     state["pg_release_hash"] = "b" * 16
     state["pg_comes"] = comes
     state["config"]["services"]["pseudolife-pg"].update(

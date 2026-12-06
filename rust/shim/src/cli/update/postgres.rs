@@ -33,14 +33,35 @@ use super::*;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 pub(crate) const PG_SERVICE: &str = "pseudolife-pg";
+/// Seconds Compose gives the old PostgreSQL container to stop before it
+/// kills it, for both the recreate and the restore. Unmeasured: Compose's
+/// 10 s default can kill a fast shutdown still writing its final checkpoint
+/// on a large or busy bank, which costs a crash recovery in the health wait
+/// that follows; two minutes is a generous bound, not a measured one.
+const PG_STOP_TIMEOUT: &str = "120";
 /// The label Compose stamps on a container with its service's hash.
 const CONFIG_HASH: &str = "com.docker.compose.config-hash";
+/// Succeeds only while a running server uses the data directory `$1`: its
+/// postmaster.pid names a live process, records `$1` itself as the data
+/// directory (a pid alone proves nothing: `/proc/1` always exists in a
+/// container), and that process's working directory, where readable, is
+/// `$1` (the postmaster runs from its data directory). A `data_directory`
+/// setting elsewhere leaves the old control file under `$1` with a stale
+/// or no postmaster.pid, so this fails there.
+macro_rules! identity_guard {
+    () => {
+        r#"f="$1/postmaster.pid"; p=$(sed -n 1p "$f" 2>/dev/null) && d=$(sed -n 2p "$f" 2>/dev/null) && [ -n "$p" ] && [ -n "$d" ] && [ -d "/proc/$p" ] && a=$(cd "$1" 2>/dev/null && pwd -P) && b=$(cd "$d" 2>/dev/null && pwd -P) && [ "$a" = "$b" ] && { c=$(readlink "/proc/$p/cwd" 2>/dev/null); [ -z "$c" ] || [ "$c" = "$a" ]; }"#
+    };
+}
+#[cfg(all(test, target_os = "linux"))]
+const IDENTITY_GUARD: &str = identity_guard!();
 /// Reads the system identifier of the cluster in the data directory `$1`
-/// (the server's own `pg_controldata`; PG_MAJOR is set by the image), and
-/// only while the running server uses that directory: its postmaster.pid
-/// names a live process. A `data_directory` setting elsewhere leaves the
-/// old control file under `$1` but no postmaster.pid, so it reads nothing.
-const IDENTITY: &str = r#"p=$(head -n 1 "$1/postmaster.pid" 2>/dev/null) && [ -n "$p" ] && [ -d "/proc/$p" ] && exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#;
+/// (the server's own `pg_controldata`; PG_MAJOR is set by the image), only
+/// when the guard above shows the running server uses that directory.
+const IDENTITY: &str = concat!(
+    identity_guard!(),
+    r#" && exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#
+);
 
 /// What a release update needs to recreate PostgreSQL, decided before
 /// anything changes.
@@ -668,6 +689,22 @@ impl Update {
         }
     }
 
+    /// Takes (and clears) a pending interrupt's signal number, 0 for none.
+    fn postgres_take_signal(&mut self) -> i32 {
+        #[cfg(test)]
+        if let Some(signal) = self.signal_probe.take() {
+            return signal;
+        }
+        #[cfg(unix)]
+        {
+            signals::take().0
+        }
+        #[cfg(not(unix))]
+        {
+            0
+        }
+    }
+
     fn postgres_sleep(&self) {
         let delay = std::time::Duration::from_millis(self.o.health_delay_ms);
         #[cfg(unix)]
@@ -762,7 +799,17 @@ impl Update {
     fn postgres_up(&self, args: &[String], env: &Environment, tail: &[&str]) -> Option<String> {
         let mut command = vec!["compose".to_owned()];
         command.extend(args.iter().cloned());
-        command.extend(["up", "-d", "--no-deps", "--no-build"].map(str::to_owned));
+        command.extend(
+            [
+                "up",
+                "-d",
+                "--no-deps",
+                "--no-build",
+                "--timeout",
+                PG_STOP_TIMEOUT,
+            ]
+            .map(str::to_owned),
+        );
         command.extend(tail.iter().map(|s| (*s).to_owned()));
         command.push(PG_SERVICE.into());
         // Compose errors can carry interpolated credentials: never print them
@@ -847,7 +894,9 @@ impl Update {
         // stack override's pull_policy: always would try the registry for it.
         let mut restore = compose_line(
             &restore_args,
-            &format!("up -d --no-deps --no-build --pull never --force-recreate {PG_SERVICE}"),
+            &format!(
+                "up -d --no-deps --no-build --timeout {PG_STOP_TIMEOUT} --pull never --force-recreate {PG_SERVICE}"
+            ),
         );
         if let Some(value) = plan.env.get("PSEUDOLIFE_IMAGE_TAG") {
             // The release's Rust overlay requires the variable to interpolate.
@@ -863,6 +912,12 @@ impl Update {
         let rollback =
             json!({"tag": tag, "image_id": plan.image_id, "overlay": overlay, "restore": restore});
         self.step(format!("tagged the PostgreSQL rollback image: {tag}"));
+        // Written before the recreate, so an interrupted or killed run still
+        // leaves the way back on screen and in the report.
+        self.step(format!(
+            "PostgreSQL rollback overlay: {}; to bring the previous container back: {restore}",
+            overlay.display()
+        ));
         self.step(format!(
             "recreating the PostgreSQL container on {}{} (same bank volume; the daemon waits)...",
             plan.image,
@@ -881,8 +936,7 @@ impl Update {
             self.postgres_recreate(plan, daemon_id, &restore, &restore_args, &rollback);
         // Taking the signal keeps the guard from ending the process before
         // this outcome is reported.
-        #[cfg(unix)]
-        let signal = match signals::take().0 {
+        let signal = match self.postgres_take_signal() {
             late if signal == 0 => late,
             _ => signal,
         };
@@ -891,9 +945,20 @@ impl Update {
         }
         let code = u8::try_from(128 + signal).unwrap_or(130);
         let mut error = match result {
-            Ok(restore) => UpdateError::new(format!(
-                "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster); the daemon was not changed. PostgreSQL's previous container, if it is wanted back:\n      {restore}"
-            )),
+            Ok(restore) => {
+                // PostgreSQL restarted under the daemon, which this run will
+                // not recreate now: it must answer on the new container.
+                let daemon = match self.daemon_after_postgres(daemon_id) {
+                    Ok(()) => "the daemon reports healthy on it".to_owned(),
+                    Err(again) => format!(
+                        "the daemon does not report healthy on it ({})",
+                        again.message.lines().next().unwrap_or("")
+                    ),
+                };
+                UpdateError::new(format!(
+                    "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster), and {daemon}; the daemon was not changed. PostgreSQL's previous container, if it is wanted back:\n      {restore}"
+                ))
+            }
             Err(error) => error,
         };
         error.exit_code = code;
@@ -940,10 +1005,7 @@ impl Update {
         let back = self.postgres_restore(plan, restore_args);
         // The daemon check below must run: an interrupt the restore carried
         // through is taken here and reported with the outcome.
-        #[cfg(unix)]
-        let signal = signals::take().0;
-        #[cfg(not(unix))]
-        let signal = 0;
+        let signal = self.postgres_take_signal();
         if let Some(back) = back {
             self.report.postgres = Some(
                 json!({"state": "restore_failed", "detail": why, "restore": back, "rollback": rollback}),
@@ -1016,9 +1078,69 @@ impl Update {
         else {
             return Some("this run recorded no PostgreSQL rollback overlay".into());
         };
+        // As before the recreate: the files the previous container was
+        // created from must still render it, or the put-back would recreate
+        // something else.
+        if self
+            .postgres_hash(&plan.previous_args, &plan.env)
+            .as_deref()
+            != Some(plan.previous_hash.as_str())
+        {
+            return Some(format!(
+                "the compose files or env file the previous {PG_SERVICE} container was created from changed since this run read them, so it was not recreated from them"
+            ));
+        }
         let mut args = plan.previous_args.clone();
         args.extend(["-f".into(), overlay]);
         self.postgres_restore(plan, &args)
+    }
+
+    /// The daemon did not report healthy on the recreated PostgreSQL: put
+    /// the previous container back and check the daemon again. Returns
+    /// whether the put-back worked and a clause saying what happened, and
+    /// records the same in the report.
+    pub(crate) fn postgres_back_for_daemon(
+        &mut self,
+        plan: &Plan,
+        daemon_id: &str,
+        detail: &str,
+    ) -> (bool, String) {
+        self.warn(format!(
+            "the daemon did not recover on this release's PostgreSQL definition: {}; restoring the previous PostgreSQL container...",
+            detail.lines().next().unwrap_or("")
+        ));
+        let rollback = self.report.rollback["postgres"].clone();
+        if let Some(back) = self.postgres_put_back(plan) {
+            self.report.postgres = Some(
+                json!({"state": "restore_failed", "detail": detail, "restore": back, "rollback": rollback}),
+            );
+            return (
+                false,
+                format!(
+                    "restoring PostgreSQL's previous container failed too ({back}); the bank volume is unchanged and the backup above holds it"
+                ),
+            );
+        }
+        let (healthy, daemon) = match self.daemon_after_postgres(daemon_id) {
+            Ok(()) => (true, "the daemon reports healthy on it again".to_owned()),
+            Err(again) => (
+                false,
+                format!(
+                    "the daemon still does not report healthy ({}); see docker logs {DAEMON_CONTAINER}",
+                    again.message.lines().next().unwrap_or("")
+                ),
+            ),
+        };
+        self.report.postgres = Some(json!({
+            "state": "restored",
+            "detail": detail,
+            "rollback": rollback,
+            "daemon": if healthy { "healthy" } else { "unhealthy" },
+        }));
+        (
+            true,
+            format!("PostgreSQL's previous container is restored (same cluster) and {daemon}"),
+        )
     }
 
     /// PostgreSQL was recreated under a daemon this run did not recreate:

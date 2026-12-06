@@ -357,6 +357,10 @@ pub(crate) struct Update {
     /// Stands in for a pending interrupt in the PostgreSQL step's waits.
     #[cfg(test)]
     pub(crate) interrupt_probe: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Stands in for the signal the PostgreSQL step takes once its recreate
+    /// returns (a real one leaks between in-process tests, #1608).
+    #[cfg(test)]
+    pub(crate) signal_probe: Option<i32>,
     /// The data directory the PostgreSQL step writes its rollback overlay
     /// under, in place of the user's.
     #[cfg(test)]
@@ -593,6 +597,8 @@ impl Update {
             command_script: None,
             #[cfg(test)]
             interrupt_probe: None,
+            #[cfg(test)]
+            signal_probe: None,
             #[cfg(test)]
             data_override: None,
             #[cfg(test)]
