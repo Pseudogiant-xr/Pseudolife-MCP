@@ -43,7 +43,7 @@ def _await_file(path, process):
 # Runs only inside the disposable home. Its sole authority is the explicit
 # fixture-state path passed by the harness, never the caller's environment.
 DOCKER = r'''
-import gzip,io,json,os,pathlib,sys,tarfile
+import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
 s=json.loads(p.read_text());a=sys.argv[1:]
 def models_overlay(s,files):
@@ -52,7 +52,8 @@ def models_overlay(s,files):
  return any(v.endswith("docker-compose.rust-daemon.yml") for v in files) or bool(
   s.get("models_overlay") and any(v.endswith("docker-compose.rust-ghcr.yml") for v in files))
 s["calls"].append(a)
-code=0;out=""
+# mark: a file touched once the state is written; slow: then never return.
+code=0;out="";mark=None;slow=False
 # The stack's PostgreSQL container (the update's PostgreSQL step, issue
 # #2170): in line with the release by default; a row that sets pg_release_hash
 # models a release whose definition differs.
@@ -83,11 +84,15 @@ elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
  s.setdefault("pg_ups",[]).append("restore" if "--force-recreate" in a else "release")
  # Compose's own progress output, which update captures and never prints.
  out="fixture-compose-up-stdout";sys.stderr.write("fixture-compose-up-stderr\n")
- if "--force-recreate" in a:pg["Id"]="pg-restored";pg["health"]="healthy"
+ if "--force-recreate" in a:
+  # A put-back the harness interrupts (once), or one that fails.
+  if s.pop("pg_restore_slow",None):mark="pg-restore-started";slow=True
+  elif s.get("pg_restore_fails"):code=1;sys.stderr.write("fixture-restore-failed\n")
+  else:pg["Id"]="pg-restored";pg["health"]="healthy"
  else:
   pg["Id"]="pg-new";pg["health"]=s.get("pg_comes") if s.get("pg_comes") in ("unhealthy","starting") else "healthy"
   # "starting" never turns healthy: the harness interrupts the wait.
-  if pg["health"]=="starting":p.with_name("pg-up-requested").touch()
+  if pg["health"]=="starting":mark="pg-up-requested"
   if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
@@ -243,6 +248,8 @@ elif a[:1]==["cp"]:
   with tarfile.open(target,"w:gz") as tar:
    member=tarfile.TarInfo("config.yaml");member.size=2;tar.addfile(member,io.BytesIO(b"{}"))
 p.write_text(json.dumps(s))
+if mark:p.with_name(mark).touch()
+if slow:time.sleep(60);raise SystemExit(1)
 # The helpers' NUL-framed answers carry no trailing newline, as Docker relays them.
 sys.stdout.write(out if out.endswith("\0") else out+"\n")
 raise SystemExit(code)
@@ -412,7 +419,7 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     (home / "bridge-health-requested").touch()
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
-                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") == "pg-new" else "ok",
+                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,

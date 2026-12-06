@@ -1584,22 +1584,33 @@ impl Update {
             "      PostgreSQL's previous container, if it is wanted back:".into(),
             format!("      {restore}"),
         ];
-        if let Err(error) = self.daemon_after_postgres(&daemon) {
-            // The daemon was not changed, so the new PostgreSQL definition is
-            // what it cannot run on: the previous container goes back.
-            let (restored, outcome) = self.postgres_back_for_daemon(&plan, &daemon, &error.message);
-            let message = if restored {
+        // The daemon was not changed, so if it does not recover the new
+        // PostgreSQL definition is what it cannot run on: the previous
+        // container goes back.
+        let settled = self.postgres_settle(&plan, &daemon);
+        if !settled.kept || settled.signal != 0 {
+            let mut message = if settled.kept {
                 format!(
-                    "the daemon did not recover after PostgreSQL moved to this release's definition, so {outcome}. Report this at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update"
+                    "the update was interrupted after PostgreSQL moved to this release's definition, and {}.{}",
+                    settled.outcome,
+                    settled.by_hand_line()
                 )
             } else {
                 format!(
-                    "the daemon did not recover after PostgreSQL moved to this release's definition, and {outcome}. To roll back:\n{}",
-                    self.rollback_lines.join("\n")
+                    "PostgreSQL moved to this release's definition, but {}.{}",
+                    settled.outcome,
+                    settled.by_hand_line()
                 )
             };
+            if settled.restored {
+                message.push_str(" Report this at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update");
+            }
             self.rollback_lines.clear();
-            return Err(UpdateError::new(message));
+            let mut error = UpdateError::new(message);
+            if settled.signal != 0 {
+                error.exit_code = u8::try_from(128 + settled.signal).unwrap_or(130);
+            }
+            return Err(error);
         }
         if !self.o.as_json {
             let _ = output("    Rolled-back PostgreSQL if ever needed:\n", false);
@@ -2187,30 +2198,28 @@ impl Update {
                     // PostgreSQL restarted under the daemon this run now holds
                     // off recreating: it must answer again before the run ends,
                     // or the previous PostgreSQL container goes back.
-                    error.message = match self.daemon_after_postgres(daemon) {
-                        Ok(()) => {
-                            if let Some(postgres) = self.report.postgres.as_mut() {
-                                postgres["daemon"] = json!("healthy");
-                            }
-                            format!(
-                                "{}\nPostgreSQL is on this release's definition already and the daemon reports healthy on it; the daemon was not moved. PostgreSQL's previous container, if it is wanted back:\n      {restore}",
-                                error.message
-                            )
-                        }
-                        Err(again) => {
-                            let (restored, outcome) =
-                                self.postgres_back_for_daemon(plan, daemon, &again.message);
-                            let tail = if restored {
-                                String::new()
-                            } else {
-                                format!(" To bring it back by hand:\n      {restore}")
-                            };
-                            format!(
-                                "{}\nThe daemon was not moved, and it did not report healthy on this release's PostgreSQL definition, so {outcome}.{tail}",
-                                error.message
-                            )
-                        }
+                    let settled = self.postgres_settle(plan, daemon);
+                    error.message = if settled.kept {
+                        format!(
+                            "{}\nPostgreSQL is on this release's definition already and {}; the daemon was not moved.{}",
+                            error.message,
+                            settled.outcome,
+                            settled.by_hand_line()
+                        )
+                    } else {
+                        format!(
+                            "{}\nPostgreSQL moved to this release's definition, but {}; the daemon was not moved.{}",
+                            error.message,
+                            settled.outcome,
+                            settled.by_hand_line()
+                        )
                     };
+                    if settled.signal != 0 {
+                        error
+                            .message
+                            .push_str("\nThe update was interrupted meanwhile; it stopped here.");
+                        error.exit_code = u8::try_from(128 + settled.signal).unwrap_or(130);
+                    }
                     self.rollback_lines.clear();
                     return Err(error);
                 }

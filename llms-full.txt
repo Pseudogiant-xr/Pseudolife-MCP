@@ -6192,7 +6192,9 @@ backing the bank up first, when the daemon reports healthy before anything
 changes (otherwise PostgreSQL is left as it is, with the line saying so),
 and puts the previous container back if the daemon then does not recover on
 the new one. On Linux and macOS an interrupt (Ctrl+C) during the recreate
-also ends in the restore, and the run then exits 130 with the outcome. An
+or the daemon check also ends in the restore (a put-back an interrupt cuts
+short runs once more; a second interrupt stops it), and the run then exits
+130 with the outcome. An
 unattended run applies it only when it moves the daemon to a newer release,
 so on a host that updates only unattended a change waits for the next
 release. An update that finishes a legacy bank import leaves the container

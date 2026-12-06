@@ -63,6 +63,45 @@ const IDENTITY: &str = concat!(
     r#" && exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#
 );
 
+/// Why a put-back of the previous PostgreSQL container did not happen.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PutBack {
+    pub why: String,
+    /// The files it was created from changed: they go back first.
+    pub files_changed: bool,
+}
+
+/// What became of PostgreSQL after the daemon was checked on a container
+/// this run recreated.
+#[derive(Debug, Clone)]
+pub(crate) struct Settled {
+    /// The daemon reports healthy on the new container, which stays.
+    pub kept: bool,
+    /// The previous container is back (never with `kept`).
+    pub restored: bool,
+    /// A clause saying what happened.
+    pub outcome: String,
+    /// What to do by hand to bring the previous container back: when it was
+    /// kept and might be wanted, or when the put-back failed.
+    pub by_hand: Option<String>,
+    /// An interrupt taken meanwhile: its signal number, 0 for none.
+    pub signal: i32,
+}
+
+impl Settled {
+    /// " PostgreSQL's previous container, if it is wanted back: ..." or
+    /// " To bring it back by hand: ...", empty when it is back.
+    pub(crate) fn by_hand_line(&self) -> String {
+        match &self.by_hand {
+            Some(how) if self.kept => {
+                format!(" PostgreSQL's previous container, if it is wanted back:\n      {how}")
+            }
+            Some(how) => format!(" To bring PostgreSQL's previous container back by hand, {how}"),
+            None => String::new(),
+        }
+    }
+}
+
 /// What a release update needs to recreate PostgreSQL, decided before
 /// anything changes.
 #[derive(Debug, Clone)]
@@ -695,6 +734,12 @@ impl Update {
         if let Some(signal) = self.signal_probe.take() {
             return signal;
         }
+        // As the real one: taking a pending interrupt clears it.
+        #[cfg(test)]
+        if self.interrupt_probe.as_ref().is_some_and(|probe| probe()) {
+            self.interrupt_probe = None;
+            return 2;
+        }
         #[cfg(unix)]
         {
             signals::take().0
@@ -945,18 +990,15 @@ impl Update {
         }
         let code = u8::try_from(128 + signal).unwrap_or(130);
         let mut error = match result {
-            Ok(restore) => {
+            Ok(_) => {
                 // PostgreSQL restarted under the daemon, which this run will
-                // not recreate now: it must answer on the new container.
-                let daemon = match self.daemon_after_postgres(daemon_id) {
-                    Ok(()) => "the daemon reports healthy on it".to_owned(),
-                    Err(again) => format!(
-                        "the daemon does not report healthy on it ({})",
-                        again.message.lines().next().unwrap_or("")
-                    ),
-                };
+                // not recreate now: it must answer on the new container, or
+                // the previous container goes back, as cleanup.
+                let settled = self.postgres_settle(plan, daemon_id);
                 UpdateError::new(format!(
-                    "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster), and {daemon}; the daemon was not changed. PostgreSQL's previous container, if it is wanted back:\n      {restore}"
+                    "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster), and {}; the daemon was not changed.{}",
+                    settled.outcome,
+                    settled.by_hand_line()
                 ))
             }
             Err(error) => error,
@@ -1021,11 +1063,17 @@ impl Update {
         self.report.postgres =
             Some(json!({"state": "restored", "detail": why, "rollback": rollback}));
         let daemon = match self.daemon_after_postgres(daemon_id) {
-            Ok(()) => String::new(),
-            Err(error) => format!(
-                " The daemon did not recover on the restored container: {}.",
-                error.message.lines().next().unwrap_or("")
-            ),
+            Ok(()) => {
+                self.postgres_report_daemon(true);
+                String::new()
+            }
+            Err(error) => {
+                self.postgres_report_daemon(false);
+                format!(
+                    " The daemon did not recover on the restored container: {}.",
+                    error.message.lines().next().unwrap_or("")
+                )
+            }
         };
         (
             Err(UpdateError::new(format!(
@@ -1040,16 +1088,45 @@ impl Update {
     /// it is healthy on the same cluster, else why not. It runs even after an
     /// interrupt; a second one stops it.
     fn postgres_restore(&mut self, plan: &Plan, restore_args: &[String]) -> Option<String> {
+        // Read before the cleanup scope sets the pending signal aside.
+        let interrupted = self.postgres_interrupted();
+        self.postgres_cleanup(|u| u.postgres_restore_now(plan, restore_args, interrupted))
+    }
+
+    /// Runs `f` as cleanup: a pending interrupt is set aside for its length
+    /// (and kept afterwards), so it runs; a further interrupt stops it.
+    fn postgres_cleanup<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         #[cfg(unix)]
         let _cleanup = signals::CleanupSignal::new();
         #[cfg(test)]
         let cleared = self.interrupt_probe.take();
+        let result = f(self);
+        #[cfg(test)]
+        {
+            self.interrupt_probe = cleared;
+        }
+        result
+    }
+
+    fn postgres_restore_now(
+        &mut self,
+        plan: &Plan,
+        restore_args: &[String],
+        interrupted: bool,
+    ) -> Option<String> {
         let (now_id, status, health) = self.postgres_state();
-        let back = if now_id == plan.container_id
+        // After an interrupt the previous container is recreated even when it
+        // reads as running and healthy: the engine goes on stopping it after
+        // the Compose client that asked is interrupted (Docker 29.9 with
+        // Compose 5.7, 6 December 2026: still "running, healthy" with the
+        // same id for 22 s of a 25 s shutdown, then exited and left so).
+        if !interrupted
+            && now_id == plan.container_id
             && status == "running"
             && matches!(health.as_str(), "healthy" | "")
         {
-            // Compose refused before replacing it: the previous container
+            // Compose refused on its own before replacing it: its stop, had
+            // it asked for one, has returned, so the previous container
             // still serves, and recreating it would only stop it.
             self.step("Docker Compose did not replace the previous PostgreSQL container; it is still running");
             None
@@ -1061,22 +1138,21 @@ impl Update {
             )
             .or_else(|| self.postgres_wait_healthy(&now_id))
             .or_else(|| self.postgres_verify_cluster(plan))
-        };
-        #[cfg(test)]
-        {
-            self.interrupt_probe = cleared;
         }
-        back
     }
 
     /// After a recreate that succeeded: brings the previous container back
-    /// from the rollback overlay `postgres_apply` recorded.
-    pub(crate) fn postgres_put_back(&mut self, plan: &Plan) -> Option<String> {
+    /// from the rollback overlay `postgres_apply` recorded. `Err` says why
+    /// not, and whether it was the previous files changing.
+    pub(crate) fn postgres_put_back(&mut self, plan: &Plan) -> std::result::Result<(), PutBack> {
         let Some(overlay) = self.report.rollback["postgres"]["overlay"]
             .as_str()
             .map(str::to_owned)
         else {
-            return Some("this run recorded no PostgreSQL rollback overlay".into());
+            return Err(PutBack {
+                why: "this run recorded no PostgreSQL rollback overlay".into(),
+                files_changed: false,
+            });
         };
         // As before the recreate: the files the previous container was
         // created from must still render it, or the put-back would recreate
@@ -1086,69 +1162,163 @@ impl Update {
             .as_deref()
             != Some(plan.previous_hash.as_str())
         {
-            return Some(format!(
-                "the compose files or env file the previous {PG_SERVICE} container was created from changed since this run read them, so it was not recreated from them"
-            ));
+            return Err(PutBack {
+                why: format!(
+                    "the compose files or env file the previous {PG_SERVICE} container was created from changed since this run read them, so it was not recreated from them"
+                ),
+                files_changed: true,
+            });
         }
         let mut args = plan.previous_args.clone();
         args.extend(["-f".into(), overlay]);
-        self.postgres_restore(plan, &args)
+        match self.postgres_restore(plan, &args) {
+            Some(why) => Err(PutBack {
+                why,
+                files_changed: false,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Records the daemon check's result on the report's `postgres` entry.
+    fn postgres_report_daemon(&mut self, healthy: bool) {
+        if let Some(postgres) = self.report.postgres.as_mut() {
+            postgres["daemon"] = json!(if healthy { "healthy" } else { "unhealthy" });
+        }
+    }
+
+    /// After PostgreSQL was recreated under a daemon this run does not
+    /// recreate (now or at all): the daemon must report healthy on the new
+    /// container, or the previous container goes back. One signal guard
+    /// covers the check and the put-back, so an interrupt during either is
+    /// recorded, not acted on at once: the put-back runs (once more as
+    /// cleanup when the interrupt cut it short; a second interrupt stops it)
+    /// and the caller reports the outcome and exits 128 + the signal.
+    pub(crate) fn postgres_settle(&mut self, plan: &Plan, daemon_id: &str) -> Settled {
+        #[cfg(unix)]
+        let _signals = signals::Guard::new().ok();
+        let mut settled = match self.daemon_after_postgres(daemon_id) {
+            Ok(()) => {
+                self.postgres_report_daemon(true);
+                Settled {
+                    kept: true,
+                    restored: false,
+                    outcome: "the daemon reports healthy on it".into(),
+                    by_hand: self.report.rollback["postgres"]["restore"]
+                        .as_str()
+                        .map(str::to_owned),
+                    signal: 0,
+                }
+            }
+            Err(error) => self.postgres_back_for_daemon(plan, daemon_id, &error.message),
+        };
+        // Taken here, so the guard does not end the process before the
+        // caller reports this outcome.
+        settled.signal = self.postgres_take_signal();
+        settled
     }
 
     /// The daemon did not report healthy on the recreated PostgreSQL: put
-    /// the previous container back and check the daemon again. Returns
-    /// whether the put-back worked and a clause saying what happened, and
-    /// records the same in the report.
-    pub(crate) fn postgres_back_for_daemon(
-        &mut self,
-        plan: &Plan,
-        daemon_id: &str,
-        detail: &str,
-    ) -> (bool, String) {
-        self.warn(format!(
-            "the daemon did not recover on this release's PostgreSQL definition: {}; restoring the previous PostgreSQL container...",
-            detail.lines().next().unwrap_or("")
-        ));
-        let rollback = self.report.rollback["postgres"].clone();
-        if let Some(back) = self.postgres_put_back(plan) {
-            self.report.postgres = Some(
-                json!({"state": "restore_failed", "detail": detail, "restore": back, "rollback": rollback}),
-            );
-            return (
-                false,
-                format!(
-                    "restoring PostgreSQL's previous container failed too ({back}); the bank volume is unchanged and the backup above holds it"
-                ),
-            );
-        }
-        let (healthy, daemon) = match self.daemon_after_postgres(daemon_id) {
-            Ok(()) => (true, "the daemon reports healthy on it again".to_owned()),
-            Err(again) => (
-                false,
-                format!(
-                    "the daemon still does not report healthy ({}); see docker logs {DAEMON_CONTAINER}",
-                    again.message.lines().next().unwrap_or("")
-                ),
-            ),
+    /// the previous container back and check the daemon again, recording
+    /// the outcome in the report.
+    fn postgres_back_for_daemon(&mut self, plan: &Plan, daemon_id: &str, detail: &str) -> Settled {
+        // An interrupt pending now cut the daemon check short and is why
+        // this cleanup runs, not a reason to stop it.
+        let pending = self.postgres_interrupted();
+        let cause = if pending {
+            "the daemon check was interrupted"
+        } else {
+            "the daemon did not report healthy on it"
         };
+        if pending {
+            self.warn("the update was interrupted before the daemon reported healthy on this release's PostgreSQL definition; restoring the previous PostgreSQL container...");
+        } else {
+            self.warn(format!(
+                "the daemon did not recover on this release's PostgreSQL definition: {}; restoring the previous PostgreSQL container...",
+                detail.lines().next().unwrap_or("")
+            ));
+        }
+        let rollback = self.report.rollback["postgres"].clone();
+        let restore = rollback["restore"].as_str().map(str::to_owned);
+        // An interrupt that arrives during the put-back cuts it short, so it
+        // runs once more with that interrupt set aside (a further one stops
+        // it).
+        let mut back = self.postgres_cleanup(|u| u.postgres_put_back(plan));
+        if back.is_err() && !pending && self.postgres_interrupted() {
+            self.step(
+                "the put-back was interrupted; running it once more (interrupt again to stop it)",
+            );
+            back = self.postgres_cleanup(|u| u.postgres_put_back(plan));
+        }
+        if let Err(refused) = back {
+            let why = refused.why;
+            self.report.postgres = Some(
+                json!({"state": "restore_failed", "detail": detail, "restore": why, "rollback": rollback}),
+            );
+            // A restore from files that changed would recreate something
+            // else: those go back first.
+            let by_hand = restore.map(|restore| {
+                if refused.files_changed {
+                    format!(
+                        "put back the compose files and env file it was created from, then run:\n      {restore}"
+                    )
+                } else {
+                    format!("run:\n      {restore}")
+                }
+            });
+            return Settled {
+                kept: false,
+                restored: false,
+                outcome: format!(
+                    "{cause}, and restoring PostgreSQL's previous container failed too ({why}); the bank volume is unchanged and the backup above holds it"
+                ),
+                by_hand,
+                signal: 0,
+            };
+        }
+        // The daemon check on the restored container is part of the cleanup.
+        let (healthy, daemon) =
+            self.postgres_cleanup(|u| match u.daemon_after_postgres(daemon_id) {
+                Ok(()) => (true, "the daemon reports healthy on it again".to_owned()),
+                Err(again) => (
+                    false,
+                    format!(
+                        "the daemon still does not report healthy ({}); see docker logs {DAEMON_CONTAINER}",
+                        again.message.lines().next().unwrap_or("")
+                    ),
+                ),
+            });
         self.report.postgres = Some(json!({
             "state": "restored",
             "detail": detail,
             "rollback": rollback,
             "daemon": if healthy { "healthy" } else { "unhealthy" },
         }));
-        (
-            true,
-            format!("PostgreSQL's previous container is restored (same cluster) and {daemon}"),
-        )
+        Settled {
+            kept: false,
+            restored: true,
+            outcome: format!(
+                "{cause}, so PostgreSQL's previous container is restored (same cluster) and {daemon}"
+            ),
+            by_hand: None,
+            signal: 0,
+        }
     }
 
     /// PostgreSQL was recreated under a daemon this run did not recreate:
     /// the daemon must answer healthy again, restarted once (the container
     /// `daemon_id` recorded before anything changed, same image) if not.
     pub(crate) fn daemon_after_postgres(&mut self, daemon_id: &str) -> Result<()> {
+        let interrupted = || {
+            UpdateError::new(
+                "the update was interrupted before the daemon reported healthy on the PostgreSQL container",
+            )
+        };
         for attempt in 0..2 {
             for retry in 0..self.o.health_retries {
+                if self.postgres_interrupted() {
+                    return Err(interrupted());
+                }
                 if self.daemon_health().is_some_and(|h| h["status"] == "ok") {
                     self.step("the daemon reports healthy on the PostgreSQL container");
                     return Ok(());
@@ -1166,6 +1336,9 @@ impl Update {
                     .0
                     != 0
                 {
+                    if self.postgres_interrupted() {
+                        return Err(interrupted());
+                    }
                     return Err(UpdateError::new(format!(
                         "restarting {DAEMON_CONTAINER} failed; run docker restart {DAEMON_CONTAINER}"
                     )));

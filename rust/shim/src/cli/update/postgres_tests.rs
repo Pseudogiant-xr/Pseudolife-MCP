@@ -36,6 +36,8 @@ struct HostState {
     owner: String,
     comes: Comes,
     restore_fails: bool,
+    /// Restores that fail before one succeeds.
+    restore_failures: u32,
     image_pgdata: Option<String>,
     existing_tag: Option<String>,
     generation: u32,
@@ -154,6 +156,7 @@ impl Host {
             owner: "999".into(),
             comes: Comes::Healthy,
             restore_fails: false,
+            restore_failures: 0,
             image_pgdata: Some(PGDATA.into()),
             existing_tag: None,
             generation: 0,
@@ -259,6 +262,10 @@ impl Host {
                     if s.restore_fails {
                         return (1, "restore failed".into());
                     }
+                    if s.restore_failures > 0 {
+                        s.restore_failures -= 1;
+                        return (1, "restore failed".into());
+                    }
                     s.container["Id"] = json!(format!("restored-{}", s.generation));
                     s.status = "running".into();
                     s.health = "healthy".into();
@@ -305,6 +312,34 @@ fn plan(update: &mut Update, layout: &Layout) -> Result<Option<Plan>> {
         env: &env,
         archive: &layout.archive,
     })
+}
+
+thread_local! {
+    /// The host whose PostgreSQL container decides the daemon's health.
+    static DAEMON_HOST: std::cell::RefCell<Option<Host>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The daemon reports healthy only on a restored (previous) PostgreSQL
+/// container.
+fn daemon_healthy_only_on_restored(u: &mut Update, host: &Host) {
+    DAEMON_HOST.with(|h| *h.borrow_mut() = Some(host.clone()));
+    u.health_probe = Some(|| {
+        DAEMON_HOST.with(|h| {
+            let host = h.borrow();
+            let state = host.as_ref()?.state.lock().unwrap();
+            let id = state.container["Id"].as_str().unwrap_or_default();
+            Some(json!({"status": if id.starts_with("restored") { "ok" } else { "down" }}))
+        })
+    });
+}
+
+/// A run whose PostgreSQL recreate succeeded.
+fn recreated(host: &Host, layout: &Layout) -> (Update, Plan) {
+    let mut u = update(host, layout);
+    let plan = plan(&mut u, layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    u.postgres_apply(&plan, "daemon-id").unwrap();
+    (u, plan)
 }
 
 fn left(update: &Update) -> String {
@@ -804,6 +839,7 @@ fn a_container_that_never_becomes_healthy_restores_the_old_one() {
     let (u, result) = applied(&host, &layout);
     let error = result.unwrap_err();
     assert_restored(&host, &u, &error, "its healthcheck reports unhealthy");
+    assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "healthy");
 }
 
 #[test]
@@ -836,6 +872,32 @@ fn an_interrupt_after_the_recreate_ends_in_the_restore() {
     u.interrupt_probe = Some(Box::new(move || !watched.ups().is_empty()));
     let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
     assert_restored(&host, &u, &error, "the update was interrupted");
+    assert_eq!(error.exit_code, 130);
+    // The daemon check after the restore ran: the interrupt was taken.
+    assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "healthy");
+}
+
+#[test]
+fn an_interrupt_before_compose_replaced_the_container_still_recreates_it() {
+    // The engine goes on stopping a container after the Compose client that
+    // asked is interrupted, so after an interrupt one that still reads as
+    // running and healthy is recreated, not trusted.
+    let (layout, host) = standard();
+    host.set(|s| s.comes = Comes::UpFails);
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().unwrap();
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || !watched.ups().is_empty()));
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_restored(&host, &u, &error, "the update was interrupted");
+    assert!(
+        !u.report
+            .steps
+            .iter()
+            .any(|s| s.contains("did not replace the previous PostgreSQL container")),
+        "{:?}",
+        u.report.steps
+    );
 }
 
 #[test]
@@ -1225,7 +1287,7 @@ fn a_recreate_that_succeeded_can_be_put_back_from_its_overlay() {
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
     u.postgres_pull(&plan).unwrap();
     u.postgres_apply(&plan, "daemon-id").unwrap();
-    assert_eq!(u.postgres_put_back(&plan), None);
+    assert_eq!(u.postgres_put_back(&plan), Ok(()));
     let ups = host.ups();
     assert_eq!(ups.len(), 2, "{ups:?}");
     let back = &ups[1];
@@ -1296,8 +1358,13 @@ fn a_put_back_refuses_when_the_previous_files_changed() {
     u.postgres_pull(&plan).unwrap();
     u.postgres_apply(&plan, "daemon-id").unwrap();
     host.set(|s| s.previous_hash = Some("3333333333333333cccc".into()));
-    let why = u.postgres_put_back(&plan).expect("refused");
-    assert!(why.contains("changed since this run read them"), "{why}");
+    let refused = u.postgres_put_back(&plan).unwrap_err();
+    assert!(
+        refused.why.contains("changed since this run read them"),
+        "{}",
+        refused.why
+    );
+    assert!(refused.files_changed);
     assert_eq!(host.ups().len(), 1, "only the forward recreate ran");
 }
 
@@ -1366,4 +1433,182 @@ fn both_recreates_give_postgres_time_to_stop() {
             "{up:?}"
         );
     }
+}
+
+#[test]
+fn a_daemon_healthy_on_the_new_container_keeps_it_with_the_way_back() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    let settled = u.postgres_settle(&plan, "daemon-id");
+    assert!(settled.kept && !settled.restored, "{settled:?}");
+    assert_eq!(settled.signal, 0);
+    assert_eq!(settled.outcome, "the daemon reports healthy on it");
+    assert!(
+        settled
+            .by_hand_line()
+            .starts_with(" PostgreSQL's previous container, if it is wanted back:\n      "),
+        "{}",
+        settled.by_hand_line()
+    );
+    assert!(
+        settled
+            .by_hand_line()
+            .contains("--force-recreate pseudolife-pg")
+    );
+    assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "healthy");
+    assert_eq!(host.ups().len(), 1);
+}
+
+#[test]
+fn a_daemon_not_healthy_on_the_new_container_puts_the_previous_back() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    let settled = u.postgres_settle(&plan, "daemon-id");
+    assert!(settled.restored && !settled.kept, "{settled:?}");
+    assert_eq!(
+        settled.outcome,
+        "the daemon did not report healthy on it, so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again"
+    );
+    assert_eq!(settled.by_hand_line(), "");
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restored");
+    assert_eq!(report["daemon"], "healthy");
+    let ups = host.ups();
+    assert_eq!(ups.len(), 2, "{ups:?}");
+    assert!(ups[1].contains(&"--force-recreate".to_owned()));
+}
+
+#[test]
+fn a_daemon_still_not_healthy_after_the_put_back_says_so() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    let settled = u.postgres_settle(&plan, "daemon-id");
+    assert!(settled.restored, "{settled:?}");
+    assert!(
+        settled.outcome.contains(
+            "so PostgreSQL's previous container is restored (same cluster) and the daemon still does not report healthy"
+        ),
+        "{}",
+        settled.outcome
+    );
+    assert!(settled.outcome.contains("docker logs pseudolife-mcp"));
+    let report = u.report.postgres.as_ref().unwrap();
+    assert_eq!(report["state"], "restored");
+    assert_eq!(report["daemon"], "unhealthy");
+}
+
+#[test]
+fn a_failed_put_back_names_the_command_and_a_changed_file_comes_first() {
+    for files_changed in [false, true] {
+        let (layout, host) = standard();
+        let (mut u, plan) = recreated(&host, &layout);
+        u.health_probe = Some(|| None);
+        host.set(|s| {
+            if files_changed {
+                s.previous_hash = Some("3333333333333333cccc".into());
+            } else {
+                s.restore_fails = true;
+            }
+        });
+        let settled = u.postgres_settle(&plan, "daemon-id");
+        assert!(!settled.kept && !settled.restored, "{settled:?}");
+        assert!(
+            settled.outcome.starts_with(
+                "the daemon did not report healthy on it, and restoring PostgreSQL's previous container failed too ("
+            ),
+            "{}",
+            settled.outcome
+        );
+        let line = settled.by_hand_line();
+        let expected = if files_changed {
+            " To bring PostgreSQL's previous container back by hand, put back the compose files and env file it was created from, then run:\n      "
+        } else {
+            " To bring PostgreSQL's previous container back by hand, run:\n      "
+        };
+        assert!(line.starts_with(expected), "{line}");
+        assert!(line.contains("--force-recreate pseudolife-pg"), "{line}");
+        assert_eq!(
+            u.report.postgres.as_ref().unwrap()["state"],
+            "restore_failed"
+        );
+    }
+}
+
+#[test]
+fn an_interrupt_after_a_healthy_recreate_puts_postgres_back_when_the_daemon_is_not_healthy() {
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    u.postgres_pull(&plan).unwrap();
+    daemon_healthy_only_on_restored(&mut u, &host);
+    u.signal_probe = Some(2);
+    let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
+    assert_eq!(error.exit_code, 130);
+    assert!(
+        error.message.contains(
+            "came up healthy on this release's definition (same cluster), and the daemon did not report healthy on it, so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again"
+        ),
+        "{}",
+        error.message
+    );
+    assert_eq!(u.report.postgres.as_ref().unwrap()["state"], "restored");
+    assert_eq!(host.ups().len(), 2, "{:?}", host.ups());
+}
+
+#[test]
+fn an_interrupt_during_the_put_back_runs_it_once_more_and_is_reported() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    // The interrupt cuts the first put-back short.
+    host.set(|s| s.restore_failures = 1);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || {
+        watched
+            .ups()
+            .iter()
+            .any(|up| up.contains(&"--force-recreate".to_owned()))
+    }));
+    let settled = u.postgres_settle(&plan, "daemon-id");
+    assert!(settled.restored, "{settled:?}");
+    assert_eq!(settled.signal, 2, "the interrupt is reported, not dropped");
+    assert_eq!(host.ups().len(), 3, "{:?}", host.ups());
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s.contains("running it once more")),
+        "{:?}",
+        u.report.steps
+    );
+    assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "healthy");
+}
+
+#[test]
+fn an_interrupt_during_the_daemon_check_is_named_and_puts_postgres_back() {
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    u.interrupt_probe = Some(Box::new(|| true));
+    let settled = u.postgres_settle(&plan, "daemon-id");
+    assert!(settled.restored, "{settled:?}");
+    assert_eq!(settled.signal, 2);
+    assert!(
+        settled.outcome.starts_with(
+            "the daemon check was interrupted, so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again"
+        ),
+        "{}",
+        settled.outcome
+    );
+    assert!(
+        u.report.steps.iter().any(|s| s.contains(
+            "interrupted before the daemon reported healthy on this release's PostgreSQL definition"
+        )),
+        "{:?}",
+        u.report.steps
+    );
+    // Not retried: the interrupt came before the put-back.
+    assert_eq!(host.ups().len(), 2, "{:?}", host.ups());
 }
