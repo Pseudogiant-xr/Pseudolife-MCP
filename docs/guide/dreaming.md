@@ -300,7 +300,9 @@ Console's Settings view edits the endpoint, model, timeout, and token budget
 live — flip its "Settings source" switch to `config` first (while it is
 `env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
 settings and the panel's values are ignored). The API keys (primary and
-fallback) stay env-only either way. The *model alone* needs no source
+fallback) are not on the panel either way: each comes from its env
+variable, else from `memory.dream.extractor_api_key` /
+`memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
 flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
 owners while the endpoint wiring keeps its owner.
@@ -749,6 +751,67 @@ stall record and reports it:
   found the primary down and the fallback served: a warning, not a stall,
   since dreams still land). `last_error` is an HTTP status or an exception
   type, never the endpoint's answer.
+- **What it was.** The record's `cause` says what the probe or the extract
+  call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
+  naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
+  sign-in error in its answer), `probe_refused` (the primary probe's
+  401/403; the probe sends no API key, so this says nothing of the key, and
+  the fix is to let `/health` and `/models` answer without one or to set
+  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
+  resolve from the daemon), `unreachable` (any other transport failure),
+  `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
+  400 or 404 whose answer names the requested model as not served; `model`
+  names it; the lines name it only when it is not a file path (one that
+  starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`
+  scheme, holds a backslash, or ends in `.gguf`, `.bin` or `.safetensors`;
+  an `org/model` id is named), and `/health` never), `http_error` (any other error
+  answer), `bad_reply` (an answer that is not a chat-completion reply),
+  `bad_output` (a reply whose content is not the JSON the dream asked for:
+  the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
+  a failure) or `unknown`. `endpoint` is the URL the daemon dialled, without
+  userinfo or query; with `extractor_mode` `fallback`, `endpoint_role:
+  "fallback"` says it is the fallback, and the fixes name its settings
+  (`PSEUDOLIFE_DREAM_FALLBACK_BASE_URL`, `_FALLBACK_API_KEY`,
+  `_FALLBACK_MODEL`). The lines print `last_error` with a `/health` status
+  token only when it is one the daemon knows (`login_required`,
+  `cli_error`); any other token stays in the record. `upstream_said` is the
+  endpoint's own error line (a shim's CLI output, an API's error message),
+  in its words, not the daemon's: its first line, with bidi, zero-width and
+  Unicode tag characters dropped and line separators made spaces, cut to
+  120 characters plus an ellipsis (121 in all). The scrub guarantees four
+  things:
+  1. The daemon's own extractor keys (primary and fallback, from the
+     environment or the config file, trimmed of surrounding whitespace)
+     are redacted wherever they appear, inside a longer word too, before
+     the cut; a key shorter than 8 characters (a placeholder such as
+     `EMPTY`) is not searched for.
+  2. Every `name:value` or `name=value` pair whose name is a credential
+     name (`token`, `api_key`, `x-api-key`, `password`, `"apiKey"`,
+     `refreshToken`, `APIToken`, `DBPassword`, `PGPASSWORD`,
+     `user[password]`), attached or spaced, anywhere in JSON or a query
+     string, is redacted with the rest of the line after it.
+  3. The value after `Bearer` or `Basic` (the rest of its word, or the
+     next word, quoted too), URL userinfo, and token-shaped words, also
+     inside JSON, are redacted. After a scheme written in lowercase, a
+     plain lowercase next word is prose, not a value (`Missing bearer or
+     basic authentication in header`).
+  4. Ordinary error lines come through whole: `OAuth token has expired`,
+     `OAuth session expired`, `Invalid OAuth token`, `Invalid API key`,
+     `Invalid API key · Please run /login`, `Missing bearer or basic
+     authentication in header`, `api_key is missing`, `x-api-key header
+     is required` and `max_tokens: 32000` are kept as written.
+
+  Paths (not one name after a slash, such as `/login`), URLs' paths and
+  e-mail addresses are replaced as well; beyond the four guarantees the
+  scrub is best effort. A value with no separator
+  before it (`password is hunter2`) is kept: it can only echo text the
+  extractor was given, and every caller that can read the status can read
+  that memory text already (the daemon serves one bank, and each
+  authenticated caller of the status can search it). Only
+  `memory_dream(action="status")` shows it, in `stall` and `last_stall`:
+  the session-start line, the briefing, `stall_line` and the board notice
+  never quote it, since they reach an agent's context or the maintainer's
+  mail unasked, and say instead that the status shows it.
 - **The primary's own cause.** In `auto` mode the failed health probe that
   sent a dream to the fallback is kept with it. The probe reads the
   shim's `/health` status (`login_required` is `login_expired`). If the
@@ -771,11 +834,16 @@ stall record and reports it:
   while dreams are served) and `last_stall`; `/health` reports
   `extractor: "stalled"` with a `stall` sub-object while `status` stays
   `ok` (the fallback warning keeps `configured`); the session-start block
-  and `pseudolife-mcp briefing` open with one line, for example:
+  and `pseudolife-mcp briefing` open with one line that names the cause,
+  the URL the daemon tried and the one fix, the same text as
+  `memory_dream(action="status")`'s `stall_line`, for example:
 
   ```text
-  Pseudolife-MCP: dreams stalled since 2026-09-28 09:10+00:00 (login_expired): the extractor CLI is signed out on the machine running the CLI shim; sign it in there: run `claude`, then `/login` (or `codex login`).
+  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point its URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
   ```
+
+  A cause the daemon cannot tell is said to be unknown, with where to look
+  (`memory_dream(action="status")` and the daemon's log).
 - **On the board.** The daemon posts, as the reserved sender `daemon`, one
   message to every attached, non-idle session when a stall begins and one
   when it clears. A begin or repeat goes out at most once every
@@ -805,9 +873,15 @@ you work on.
   `"status": "cli_error"`, with the CLI's own output from stdout and stderr
   in `detail`.
 - **The stall record.** The daemon carries the provider and user into the
-  record (`provider`, `shim_user`), plus `shim_host` when the primary shim
-  runs on another machine. In `primary` mode, where no auto-mode probe runs,
-  a dream that fails with `login_expired` asks the shim's `/health` once.
+  record (`provider`, `shim_user`), plus `shim_host` (taken from the
+  configured primary URL, never from the answer) when the primary shim
+  runs on another machine. The user name is the one value from an
+  endpoint's answer the pushed lines print, because the account to sign in
+  as is what makes the fix one a person can act on: one name of at most 32
+  characters with no space, of letters, digits, `.`, `_`, `-` and `\`
+  (`DOMAIN\user`), or it is left out. In `primary` mode, where no
+  auto-mode probe runs, a dream that fails with `login_expired` asks the
+  shim's `/health` once.
 - **Every surface names the sign-in.** That means the session-start line,
   `pseudolife-mcp briefing`, the board notice, the Console (the Observatory
   and the Dreamer card), `pseudolife-mcp doctor` and `memory_dream(action=
@@ -815,26 +889,25 @@ you work on.
   which user, and the one command, for example:
 
   ```text
-  Pseudolife-MCP: dreams stalled since 2026-10-27 03:01+11:00 (login_expired): the Claude Code CLI is signed out on the machine running the Pseudolife daemon (box.example); sign it in there as svc: run `claude`, then `/login`.
+  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the Claude Code CLI is signed out on the machine running the Pseudolife daemon, so the fallback is serving; sign it in there as root: run `claude auth login` (or `claude`, then `/login`); `claude auth status` confirms it.
   ```
+
+  `claude auth login` signs in without the interactive screen, so it works
+  over SSH on a headless machine.
 - **Which machine the line names.**
   - A shim on another machine than the daemon is named by its own host:
     "the machine running the CLI shim (<host>)".
-  - Otherwise the session-start line names the daemon's machine by the
-    address the session reaches it at, and doctor does the same with its own
-    daemon URL. A loopback address gets the generic "the machine running the
-    Pseudolife daemon", because an SSH tunnel to a remote daemon looks the
-    same.
-  - The briefing, the board notice and the Console always use the generic
-    words.
-  - `/health` is unauthenticated, so it carries the provider and, for a
-    shim on another machine, only `"shim_remote": true`, never its host or
-    the user; doctor then says "the machine running the CLI shim, not the
-    daemon's".
-- **Recovery.** While the shim's cached verdict is a sign-in failure, it
-  re-checks every 30 seconds, so the notice clears soon after you sign in.
-  Other failures keep the 5-minute pace. The next sweep's dream then closes
-  the stall.
+  - Otherwise every surface says "the machine running the Pseudolife
+    daemon".
+  - `/health` is unauthenticated, so its `stall` object carries the reason,
+    the times, the `cause` and a `line` without the URL, OS user, host,
+    error or upstream text ("the machine running the CLI shim" for a shim
+    elsewhere). `pseudolife-mcp doctor` prints that line.
+- **Recovery.** The shim answers `/health` from its last check and starts a
+  new check in the background: while that verdict is a sign-in failure, the
+  first read 30 seconds or more after the check starts one (5 minutes for
+  other failures), and the reads after it finishes see the result. The next
+  sweep's dream then closes the stall.
 
 ## Session digests (opt-in) — one prose memory per closed session
 

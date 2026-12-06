@@ -248,12 +248,29 @@ pub fn extractor_status(
 }
 
 /// The `stall` sub-object (daemon.py:295-296): this probe is
-/// unauthenticated, so only the reason and times, never the error text.
+/// unauthenticated, so the reason, the times, the cause code and the
+/// stall line without its identifiers (no URL, OS user, host, error text or
+/// upstream line), which doctor prints; never the error text itself.
 pub fn stall_fields(stall: &Map<String, Value>) -> Value {
     let mut out = Map::new();
-    for key in ["since", "reason", "consecutive_failures", "last_success_at"] {
+    for key in [
+        "since",
+        "reason",
+        "consecutive_failures",
+        "last_success_at",
+        "cause",
+    ] {
         out.insert(key.into(), stall.get(key).cloned().unwrap_or(Value::Null));
     }
+    let line = crate::dream::stall_text::public_stall_line(Some(stall));
+    out.insert(
+        "line".into(),
+        if line.is_empty() {
+            Value::Null
+        } else {
+            json!(line)
+        },
+    );
     Value::Object(out)
 }
 
@@ -642,7 +659,7 @@ mod tests {
     fn stall_after(results: &[(Value, bool)]) -> Map<String, Value> {
         let mut tracker = crate::dream::run::StallTracker::default();
         for (result, fallback) in results {
-            tracker.record(result.as_object().unwrap(), *fallback, None);
+            tracker.record(result.as_object().unwrap(), *fallback, None, None);
         }
         tracker
             .snapshot()
@@ -668,16 +685,33 @@ mod tests {
     }
 
     #[test]
-    fn the_stall_object_is_only_the_reason_and_times() {
+    fn the_stall_object_is_the_reason_times_cause_and_public_line() {
         let failed = json!({"pulled": 1, "extractor_failed": true,
-            "extractor_error": {"reason": "http_503", "error": "secret upstream detail"}});
+            "extractor_error": {"reason": "http_503", "error": "secret upstream detail",
+                "cause": "http_error", "detail": "boom at /srv/secret"}});
         let record = stall_after(&[(failed.clone(), false), (failed, false)]);
         let fields = stall_fields(&record);
         let keys: Vec<&String> = fields.as_object().unwrap().keys().collect();
         assert_eq!(
             keys,
-            ["since", "reason", "consecutive_failures", "last_success_at"]
+            [
+                "since",
+                "reason",
+                "consecutive_failures",
+                "last_success_at",
+                "cause",
+                "line"
+            ]
         );
+        assert_eq!(fields["cause"], json!("http_error"));
+        let line = fields["line"].as_str().unwrap();
+        assert!(
+            line.contains("answers with an error; its log has the cause"),
+            "{line}"
+        );
+        for leak in ["secret", "boom", "/srv"] {
+            assert!(!line.contains(leak), "{leak} leaked: {line}");
+        }
         assert_eq!(fields["reason"], json!("http_503"));
         assert_eq!(fields["consecutive_failures"], json!(2));
         assert_eq!(fields["last_success_at"], Value::Null);
@@ -687,7 +721,8 @@ mod tests {
         partial.insert("reason".into(), json!("x"));
         assert_eq!(
             stall_fields(&partial),
-            json!({"since": null, "reason": "x", "consecutive_failures": null, "last_success_at": null})
+            json!({"since": null, "reason": "x", "consecutive_failures": null,
+                "last_success_at": null, "cause": null, "line": null})
         );
     }
 
@@ -710,12 +745,29 @@ mod tests {
             "extractor_error": {"reason": "http_503", "error": "upstream failure"}});
         {
             let mut stall = service.dream_run().stall.lock().unwrap();
-            stall.record(failed.as_object().unwrap(), false, None);
-            stall.record(failed.as_object().unwrap(), false, None);
+            stall.record(
+                failed.as_object().unwrap(),
+                false,
+                None,
+                Some("http://10.0.0.5:8082/v1"),
+            );
+            stall.record(
+                failed.as_object().unwrap(),
+                false,
+                None,
+                Some("http://10.0.0.5:8082/v1"),
+            );
         }
         let p = payload(&service, &crate::auth::PrincipalStore::new(), false).await;
         assert_eq!(p["extractor"], json!("stalled"));
         assert_eq!(p["stall"]["reason"], json!("http_503"));
+        // The unauthenticated line names the cause, never the endpoint.
+        let line = p["stall"]["line"].as_str().unwrap();
+        assert!(
+            line.starts_with("Pseudolife-MCP: dreams stalled since "),
+            "{line}"
+        );
+        assert!(!line.contains("10.0.0.5"), "{line}");
         let keys: Vec<&String> = p.as_object().unwrap().keys().collect();
         let at = |k: &str| keys.iter().position(|x| *x == k).unwrap();
         assert_eq!(at("stall"), at("extractor") + 1);

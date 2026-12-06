@@ -262,14 +262,19 @@ fn fifo_replacement_is_interruptible_and_listener_permissions_override_umask() {
     let mode = listener
         .as_ref()
         .map(|path| fs::metadata(path).unwrap().permissions().mode() & 0o777);
-    fs::remove_file(&digest).unwrap();
+    // Make the FIFO beside the digest and rename it over the digest, as the
+    // shim replaces its digest. Removing the digest first left an instant
+    // with no digest, and a waiter polling then exits 2 ("the digest file
+    // disappeared") without ever opening the FIFO (#2002).
+    let fifo = home.join("replacement.fifo");
     // The mkfifo command: rustix has no mkfifoat on Apple targets.
     let made = std::process::Command::new("mkfifo")
         .args(["-m", "600"])
-        .arg(&digest)
+        .arg(&fifo)
         .status()
         .unwrap();
-    assert!(made.success(), "mkfifo {}: {made}", digest.display());
+    assert!(made.success(), "mkfifo {}: {made}", fifo.display());
+    fs::rename(&fifo, &digest).unwrap();
     // Linux: interrupt only once the waiter holds the FIFO for reading, past
     // its interrupt guard (a nonblocking writer can open a FIFO only while a
     // reader has it open); its read polls the interrupt flag, so the held
@@ -284,10 +289,18 @@ fn fifo_replacement_is_interruptible_and_listener_permissions_override_umask() {
             rustix::fs::Mode::empty(),
         ) {
             Ok(writer) => break writer,
-            Err(rustix::io::Errno::NXIO) if Instant::now() < reader_by => {
+            // A waiter that already exited will never open it: fail now with
+            // what it said instead of spinning until the deadline.
+            Err(rustix::io::Errno::NXIO)
+                if Instant::now() < reader_by && child.try_wait().unwrap().is_none() =>
+            {
                 std::thread::sleep(Duration::from_millis(2));
             }
-            Err(error) => panic!("wait-mail never opened the replaced digest FIFO: {error}"),
+            Err(error) => {
+                let report = child_report(child);
+                let _ = fs::remove_dir_all(&home);
+                panic!("wait-mail never opened the replaced digest FIFO: {error}; {report}")
+            }
         }
     };
     // Elsewhere the waiter blocks in open() until a writer appears and then
@@ -314,10 +327,38 @@ fn fifo_replacement_is_interruptible_and_listener_permissions_override_umask() {
     let output = child.wait_with_output().unwrap();
     let listener_left = listener.is_some_and(|path| path.exists());
     fs::remove_dir_all(home).unwrap();
-    assert_eq!(mode, Some(0o600));
-    assert!(!forced);
-    assert_eq!(output.status.code(), Some(130));
-    assert!(!listener_left);
+    let report = format!(
+        "wait-mail exited {}, stderr: {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(mode, Some(0o600), "{report}");
+    assert!(!forced, "{report}");
+    assert_eq!(output.status.code(), Some(130), "{report}");
+    assert!(!listener_left, "{report}");
+}
+
+/// What a `wait-mail` child did: its exit status and stderr, after stopping
+/// it if it still runs, so a failed contract test explains itself.
+#[cfg(target_os = "linux")]
+fn child_report(mut child: std::process::Child) -> String {
+    let running = child.try_wait().unwrap().is_none();
+    if running {
+        let _ = child.kill();
+    }
+    match child.wait_with_output() {
+        Ok(output) => format!(
+            "wait-mail {} {}, stderr: {:?}",
+            if running {
+                "was still running; killed:"
+            } else {
+                "had exited"
+            },
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        Err(error) => format!("wait-mail could not be reaped: {error}"),
+    }
 }
 
 #[test]
