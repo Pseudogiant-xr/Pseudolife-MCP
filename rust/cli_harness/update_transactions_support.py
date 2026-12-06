@@ -53,7 +53,38 @@ def models_overlay(s,files):
   s.get("models_overlay") and any(v.endswith("docker-compose.rust-ghcr.yml") for v in files))
 s["calls"].append(a)
 code=0;out=""
-if a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
+# The stack's PostgreSQL container (the update's PostgreSQL step, issue
+# #2170): in line with the release by default; a row that sets pg_release_hash
+# models a release whose definition differs.
+pg=s.get("postgres");PG="pseudolife-mcp-postgres"
+def release_files(a):
+ # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
+ return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
+if a[:1]==["inspect"] and a[-1:]==[PG]:
+ if pg is None:code=1;out="Error: No such object: "+PG
+ elif "-f" in a:
+  f=a[a.index("-f")+1]
+  if "State.Status" in f:out=pg["Id"]+"|"+pg.get("status","running")+"|"+pg.get("health","healthy")
+  elif "Config.Env" in f:out=json.dumps(pg["Config"]["Env"])
+  elif "Labels" in f:out=json.dumps(pg["Config"]["Labels"])
+  else:out=pg["Id"]
+ else:out=json.dumps([pg])
+elif a[:2]==["exec",PG] and pg is not None and "stat" in a:out=pg.get("owner","999")
+elif a[:2]==["exec",PG] and pg is not None and any("pg_controldata" in v for v in a):out=pg.get("identity","7300000000000000001")
+elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:code=int(bool(s.get("pg_pull_fails")))
+elif a[:2]==["image","inspect"] and "/pseudolife-pg:" in a[-1] and "Config.Env" in " ".join(a):out=json.dumps(["PGDATA=/var/lib/postgresql/18/docker"])
+elif a[:1]==["compose"] and "--hash" in a:
+ if pg is None:code=1
+ else:
+  running=pg["Config"]["Labels"]["com.docker.compose.config-hash"]
+  out="pseudolife-pg "+(s.get("pg_release_hash") or running if release_files(a) else s.get("pg_files_hash") or running)+"\n"
+elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
+ s.setdefault("pg_ups",[]).append("restore" if "--force-recreate" in a else "release")
+ if "--force-recreate" in a:pg["Id"]="pg-restored";pg["health"]="healthy"
+ else:
+  pg["Id"]="pg-new";pg["health"]="unhealthy" if s.get("pg_comes")=="unhealthy" else "healthy"
+  if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
+elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
  if "--format" in a: out=s["running"]["Image"]
  elif "-f" in a:
@@ -401,7 +432,11 @@ def host(tmp_path, failure="", mode="release", python_build=True):
             elif self.path == "/api/coordination/agents":
                 # Backup completion brings a peer onto the board. Only the
                 # callback inside deploy_release can observe this transition.
-                active = not current.get("no_board_peer") and any(a[:1] == ["fixture-backup"] for a in current["calls"])
+                # board_peer_after_pg: the peer arrives once PostgreSQL was
+                # recreated, so only the re-read before the daemon sees it.
+                arrival = (lambda a: a[:1] == ["compose"] and "up" in a and a[-1] == "pseudolife-pg") \
+                    if current.get("board_peer_after_pg") else (lambda a: a[:1] == ["fixture-backup"])
+                active = not current.get("no_board_peer") and any(arrival(a) for a in current["calls"])
                 payload = {"agents": [{"agent_id": "fixture-peer", "task": "working"}] if active else []}
             elif self.path == "/api/daemon-notice":
                 with state_path.with_name("notices.jsonl").open("a", encoding="utf-8") as notices:
@@ -431,6 +466,14 @@ def host(tmp_path, failure="", mode="release", python_build=True):
         state["running"]["Config"]["Labels"] = {"com.docker.compose.project": "fixture-project", "com.docker.compose.service": SERVICE,
                     "com.docker.compose.project.config_files": str(ops / "docker-compose.yml"),
                     "com.docker.compose.project.working_dir": str(ops), "com.docker.compose.project.environment_file": str(ops / ".env")}
+    state["postgres"] = {"Id": "pg-old", "Image": "sha256:pg-old",
+                         "Mounts": [{"Type": "volume", "Name": "fixture-pgdata", "Destination": "/var/lib/postgresql"}],
+                         "Config": {"Env": ["PGDATA=/var/lib/postgresql/18/docker", "PG_MAJOR=18"],
+                                    "Labels": {"com.docker.compose.project": "fixture-project",
+                                               "com.docker.compose.service": "pseudolife-pg",
+                                               "com.docker.compose.project.config_files": str(ops / "docker-compose.yml"),
+                                               "com.docker.compose.project.working_dir": str(ops),
+                                               "com.docker.compose.config-hash": "a" * 16}}}
     state_path.write_text(json.dumps(state))
     # Consume exactly the producer's bundle, including Dockerfile.extractor.
     # A hand-built five-file tar missed the sixth release asset in review.
@@ -488,6 +531,33 @@ def stages(state):
             result.append("build")
         elif args[:1] == ["compose"] and "up" in args:
             result.append("up")
+    return result
+
+
+def _postgres_differs(state, comes="healthy"):
+    """The release's PostgreSQL definition differs from the running
+    container's: the release's image, run as the postgres account on the same
+    bank volume (``comes`` "unhealthy" models a definition that cannot start)."""
+    state["pg_release_hash"] = "b" * 16
+    state["pg_comes"] = comes
+    state["config"]["services"]["pseudolife-pg"].update(
+        image="ghcr.io/pseudogiant-xr/pseudolife-pg:18", user="999:999",
+        volumes=[{"type": "volume", "source": "pgdata", "target": "/var/lib/postgresql"}])
+    state["config"]["volumes"]["pgdata"] = {"name": "fixture-pgdata"}
+
+
+def pg_stages(state):
+    """The ordered backup, PostgreSQL and daemon mutations of a run."""
+    result = []
+    for args in state["calls"]:
+        if args[:1] == ["fixture-backup"] or args[:1] == ["exec"] and any("pg_dump" in s for s in args):
+            result.append("backup")
+        elif args[:1] == ["compose"] and "up" in args:
+            result.append("pg-" + ("restore" if "--force-recreate" in args else "up") if args[-1] == "pseudolife-pg" else "daemon-up")
+        elif args[:1] == ["pull"]:
+            result.append("pg-pull" if "/pseudolife-pg:" in args[-1] else "pull")
+        elif args[:1] == ["tag"]:
+            result.append("pg-tag" if "/pseudolife-pg:" in args[-1] else "tag")
     return result
 
 
