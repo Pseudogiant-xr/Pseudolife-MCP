@@ -5487,7 +5487,7 @@ settings itself: when the PostgreSQL container differs from the release's
 Compose definition (Compose's own configuration hash for the service), it
 checks first that the files the container was created from still render the
 definition it runs (otherwise a restore could not bring it back, so it is left
-as it is with the command that brings it in line), that the new definition
+as it is, naming the files to put back), that the new definition
 mounts the same bank volume or bind directory at the same place and runs
 PostgreSQL on the same data directory (`PGDATA`, from the definition or the
 release image's default), and that the data directory is owned by UID 999.
@@ -5505,7 +5505,9 @@ Compose bundle, and a newer release's own updater runs the update
 ([A newer release runs its own update](#a-newer-release-runs-its-own-update)),
 so a host gets a release's PostgreSQL change on the update to that release. An
 attended `pseudolife-mcp update` applies it even with no newer release, backing
-the bank up first; on Linux and macOS an interrupt (Ctrl+C) during the
+the bank up first, when the daemon reports healthy before anything changes
+(otherwise PostgreSQL is left as it is, with the line saying so), and puts the
+previous container back if the daemon then does not recover on the new one; on Linux and macOS an interrupt (Ctrl+C) during the
 recreate also ends in the restore, and the run then exits 130 with the
 outcome; an unattended run applies it only when it moves the daemon
 to a newer release, so on a host that updates only unattended a change waits
@@ -10570,9 +10572,11 @@ recreated, since the backup can take minutes, and a session that started
 meanwhile holds the recreate off before the rollback tag is moved (the backup already taken
 is harmless). When PostgreSQL was recreated the board is read again before
 the daemon is, since PostgreSQL's health wait can take minutes too; a session
-that started then holds the daemon off (exit 4), and the notice says
-PostgreSQL is already on the release's definition, with the command that
-restores its previous container. A run whose daemon already runs the newest
+that started then holds the daemon off (exit 4). The daemon is checked on the
+new PostgreSQL first: when it reports healthy the notice says PostgreSQL is
+already on the release's definition, with the command that restores its
+previous container; when it does not, the previous container is put back, the
+daemon is checked again, and the notice says which happened. A run whose daemon already runs the newest
 release reports nothing to do (exit 3) and leaves PostgreSQL to the next
 release or an attended update. When a release is out it posts a board notice from the
 daemon's reserved principal, stamped with the posting principal, to the
