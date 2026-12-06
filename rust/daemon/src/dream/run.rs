@@ -106,8 +106,17 @@ impl RunState {
     }
 }
 
-/// Ends a pass's count in the stall tracker however `run_auto` returns.
+/// A dream pass counted in the stall tracker from `begin` until it is
+/// dropped, however `run_auto` returns or is dropped mid-flight (the sweep
+/// drops its pass at shutdown).
 struct InFlight<'a>(&'a Mutex<StallTracker>);
+
+impl<'a> InFlight<'a> {
+    fn begin(stall: &'a Mutex<StallTracker>) -> Self {
+        stall.lock().expect("stall tracker").pass_started();
+        InFlight(stall)
+    }
+}
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
@@ -183,6 +192,10 @@ pub struct StallTracker {
     /// stall while one runs, since its record is the better witness and
     /// may be a failure the probe could not see.
     in_flight: u32,
+    /// The overdue rule opened the stall: no pass recorded why dreams
+    /// stopped, and any cause it carries is an earlier failure's, so only
+    /// a dream closes it.
+    overdue_opened: bool,
 }
 
 /// `DreamStallTracker.OVERDUE_SWEEPS`.
@@ -490,6 +503,7 @@ impl StallTracker {
         self.cause_from_probe = false;
         self.last_failure_at = None;
         self.connected = false;
+        self.overdue_opened = false;
         self.due_since = None;
         if let Some(mut stall) = self.stall.take() {
             stall.insert("recovered_at".into(), json!(now));
@@ -512,7 +526,7 @@ impl StallTracker {
         let Some(stall) = &self.stall else {
             return false;
         };
-        if self.in_flight > 0 {
+        if self.in_flight > 0 || self.overdue_opened {
             return false;
         }
         if !Self::hard(stall) {
@@ -610,6 +624,7 @@ impl StallTracker {
             if self.last_error.is_none() {
                 self.last_error = Some("no dream succeeded while the backlog was due".into());
             }
+            self.overdue_opened = true;
             self.open(due);
         }
     }
@@ -691,6 +706,38 @@ impl StallTracker {
     pub fn snapshot(&self) -> (Value, Value) {
         let v = |m: &Option<Map<String, Value>>| m.clone().map_or(Value::Null, Value::Object);
         (v(&self.stall), v(&self.last_stall))
+    }
+
+    /// `dream_status`' `(stall, last_stall)`: the answer of the probe its
+    /// extractor fields made (`primary_healthy`) is applied first, and only
+    /// when healthy (`true`; a failed or absent probe changes nothing), so
+    /// `primary_healthy` and the stall are one view; then the overdue rule
+    /// once a sweep set its interval; then the snapshot.
+    pub fn status_view(
+        &mut self,
+        primary_healthy: Option<&Value>,
+        primary_url: Option<&str>,
+        probe: (f64, bool),
+        overdue: (i64, i64, bool),
+    ) -> (Value, Value) {
+        self.status_view_at(primary_healthy, primary_url, probe, overdue, now())
+    }
+
+    fn status_view_at(
+        &mut self,
+        primary_healthy: Option<&Value>,
+        primary_url: Option<&str>,
+        (probe_started, pass_due): (f64, bool),
+        (backlog, min_batch, would_fire): (i64, i64, bool),
+        now: f64,
+    ) -> (Value, Value) {
+        if let (Some(Value::Bool(true)), Some(url)) = (primary_healthy, primary_url) {
+            self.primary_answers_at(probe_started, pass_due, url, now);
+        }
+        if let Some(interval) = self.sweep_interval() {
+            self.check_overdue_at(backlog, min_batch, would_fire, interval, now);
+        }
+        self.snapshot()
     }
 }
 
@@ -2089,13 +2136,7 @@ pub async fn run_auto(
     let cfg = &svc.config.dream;
     // Counted until the pass is recorded, so no probe closes the stall
     // under a pass whose record may be a failure.
-    ready
-        .dream_run
-        .stall
-        .lock()
-        .expect("stall tracker")
-        .pass_started();
-    let _in_flight = InFlight(&ready.dream_run.stall);
+    let _in_flight = InFlight::begin(&ready.dream_run.stall);
     let (extractor, which, probe) = match super::extractor::build_extractor_with_fallback(cfg).await
     {
         Ok(x) => x,

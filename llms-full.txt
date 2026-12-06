@@ -4836,36 +4836,51 @@ stall record and reports it:
   extractor and closes nothing. The primary answering its health check
   (HTTP 200 from `/health`, or from `/models` where `/health` is a 404)
   closes it too, as `recovered_by: "probe"`, leaving `last_success_at` at
-  the last dream:
+  the last dream. A close by the check shows only that the primary answers
+  its health check, not that an extraction works: the next dream is the
+  proof. It closes:
   - always while the fallback is serving (`served_by_fallback`);
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
-    URL, and the check disproves its cause: one the primary's probe
-    classified, or the extract call not reaching the endpoint
+    URL, and the check disproves its cause: one the primary's own probe
+    recorded (`signed_out`, `probe_refused`, `cli_error`, or the probe's
+    own HTTP or transport failure, also when the fallback then failed
+    too), or the extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
-    true`). A timeout or reset after connecting, what the endpoint answered
-    (`model_not_served`, `http_error`, `bad_reply`, `bad_output`,
-    `auth_refused`) and `overdue` wait for the next dream, and so does a
-    stall about the fallback alone (`extractor_mode` `fallback`,
-    `endpoint_role: "fallback"`), whatever its URL.
-  - A failed check neither opens nor closes anything, the answer to a
-    check that began before the latest failure is ignored, and no check
-    closes anything while a dream pass runs. A memory stored during the
-    check counts as a pass due.
+    true`). A timeout the request's own timer reports (the whole request
+    ran out, not the connection attempt) counts as after connecting, so it
+    never closes on a check. A timeout or reset after connecting, what the
+    endpoint answered (`model_not_served`, `http_error`, `bad_reply`,
+    `bad_output`, `auth_refused`) and `overdue` wait for the next dream,
+    and so does a stall about the fallback alone (`extractor_mode`
+    `fallback`, `endpoint_role: "fallback"`), whatever its URL.
+  - A stall the overdue rule opened waits for a dream too, the fallback's
+    included, whatever cause it carries from an earlier failure.
+  - A failed check neither opens nor closes anything, and the answer to a
+    check that began before the latest failure is ignored. No check closes
+    anything while a dream pass runs, the fallback's stall included, so for
+    up to one pass (240 s by default) `memory_dream(action="status")` can
+    show `primary_healthy: true` beside the open stall. A memory stored, or
+    one reinstated with `memory_reinstate`, after the status began reading
+    whether a pass is due counts as a pass due.
   - The check is the one `memory_dream(action="status")` already makes
-    beside a fallback; with no fallback, each sweep tick makes one, with a
-    3 s timeout, while a stall it could close is open and no pass is due.
-    Session start never checks.
+    beside a fallback; with no fallback, each sweep tick makes one while a
+    stall it could close is open and no pass is due. Each request has a 3 s
+    timeout, and a check can make two (`/health`, then `/models` where
+    `/health` is a 404). Session start never checks.
   - So once the primary answers, the stall closes at the next sweep tick
     (or, beside a fallback, the next status read): within one sweep
     interval (600 s by default), plus the
     shim's cache cycle (**Recovery**, below). A recovery notice is posted
     to the board only for an incident it announced, once: "The primary
     dream extractor answers its health check again at <time> (was <reason>
-    since <time>); no dream has run on it yet." An incident that closes
-    while its first notice is on the way still gets it.
+    since <time>); no dream has run on it yet." after the fallback served,
+    and "The dream extractor answers its health check again at <time> (was
+    <reason> since <time>); no dream has run on it yet." after a stall that
+    stopped dreams. An incident that closes while its first notice is on
+    the way still gets it.
   - The check sends no API key, so a primary that wants one even for
     `/health` and `/models` answers 401 and is never closed by a check; its
     next dream closes it.

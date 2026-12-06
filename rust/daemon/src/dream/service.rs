@@ -151,19 +151,24 @@ struct Pending {
     payload: Value,
 }
 
+/// Whether a resident waits for a dream: pending, from a source the
+/// dream takes (`_pending_dream_entries`' filter).
+pub(super) fn dream_pending(e: &crate::bank::Entry, cfg: &DreamConfig) -> bool {
+    e.dream_state.as_deref() == Some("pending")
+        && match cfg.eligible_sources.as_ref().filter(|s| !s.is_empty()) {
+            Some(allowed) => allowed.contains(&e.source),
+            None => !cfg.exclude_sources.contains(&e.source),
+        }
+}
+
 /// `_pending_dream_entries` (`service_dream.py:1045-1078`): eligible
 /// pending residents ordered by `(timestamp, db_id)`.
 fn pending_entries(ready: &Ready, cfg: &DreamConfig, limit: Option<usize>) -> Vec<Pending> {
-    let allowed = cfg.eligible_sources.as_ref().filter(|s| !s.is_empty());
     let bank = ready.bank.read().expect("bank lock");
     let mut rows: Vec<Pending> = bank
         .entries
         .iter()
-        .filter(|e| e.dream_state.as_deref() == Some("pending"))
-        .filter(|e| match allowed {
-            Some(allowed) => allowed.contains(&e.source),
-            None => !cfg.exclude_sources.contains(&e.source),
-        })
+        .filter(|e| dream_pending(e, cfg))
         .map(|e| Pending {
             id: e.id,
             ts: e.ts,
@@ -800,6 +805,9 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     let ws = ready.write.lock().await;
     let mut tracking = ready.dream.lock().await;
     ensure(ready, cfg, &mut tracking, true).await;
+    // Taken before whether a pass is due is read: a store or reinstatement
+    // after it makes the probe's answer one applied as if a pass were due.
+    let due_mark = super::ticks::DueMark::take(ready, cfg);
     let backlog = if tracking.error.is_some() {
         0
     } else {
@@ -881,24 +889,23 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     let probe_started = crate::episodes::now();
     let extractor =
         super::extractor::status_extractor_fields(cfg, last_dream_extractor.as_ref()).await;
-    // A store during the probe may have made a pass due since `would_fire`
-    // was read; the probe's answer is then applied as if one were.
-    let due = would_fire || super::ticks::wrote_since(ready, probe_started);
+    // A store or reinstatement since the mark may have made a pass due
+    // after `would_fire` was read; the probe's answer is then applied as if
+    // one were.
+    let due = would_fire || due_mark.passed(ready, cfg);
     // The stall tracker is process-local; the overdue rule applies once a
     // sweep runs (its tick sets the interval).
-    let (stall, last_stall) = {
-        let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
-        if let (Some(Value::Bool(true)), Some(url)) = (
+    let (stall, last_stall) = ready
+        .dream_run
+        .stall
+        .lock()
+        .expect("stall tracker")
+        .status_view(
             extractor.get("primary_healthy"),
             endpoints.primary_url.as_deref(),
-        ) {
-            tracker.primary_answers(probe_started, due, url);
-        }
-        if let Some(interval) = tracker.sweep_interval() {
-            tracker.check_overdue(backlog as i64, cfg.min_batch, would_fire, interval);
-        }
-        tracker.snapshot()
-    };
+            (probe_started, due),
+            (backlog as i64, cfg.min_batch, would_fire),
+        );
     let notice = super::run::stall_line(stall.as_object(), None);
     out.insert("stall".into(), stall);
     out.insert("last_stall".into(), last_stall);
