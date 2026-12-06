@@ -802,6 +802,10 @@ pub struct ExtractorError {
     pub model_unserved: Option<String>,
     /// Which part of an answer that arrived could not be read.
     pub read: Option<ReadPart>,
+    /// A transport failure (a timeout or an unreachable endpoint) that
+    /// struck after the connection was made: the endpoint was there, so a
+    /// healthy `/health` answer does not disprove it.
+    pub connected: bool,
 }
 
 /// Where reading an answer that arrived failed: its chat-completion
@@ -919,6 +923,12 @@ pub fn failure_cause(e: &ExtractFailure) -> (&'static str, Option<String>, Optio
     }
 }
 
+/// Whether a failure struck after the connection was made
+/// ([`ExtractorError::connected`]).
+pub fn failure_connected(e: &ExtractFailure) -> bool {
+    matches!(e, ExtractFailure::Extractor(x) if x.connected)
+}
+
 /// `classify_extractor_error` for any failure a method returns: an
 /// `ExtractorError` by its chain, an escaped exception by its type name.
 pub fn classify_failure(e: &ExtractFailure) -> (&'static str, String) {
@@ -968,6 +978,7 @@ pub(super) struct Raised {
     detail: Option<String>,
     model_unserved: Option<String>,
     read: Option<ReadPart>,
+    connected: bool,
 }
 
 impl Raised {
@@ -980,6 +991,7 @@ impl Raised {
             detail: None,
             model_unserved: None,
             read: None,
+            connected: false,
         }
     }
 
@@ -1005,6 +1017,7 @@ impl Raised {
             detail: self.detail,
             model_unserved: self.model_unserved,
             read: self.read,
+            connected: self.connected,
         }
     }
 }
@@ -1285,8 +1298,22 @@ enum Phase {
 
 /// The exception urllib raises for a reqwest failure, found by type along
 /// the error's source chain. The text never comes from reqwest's own
-/// `Display`, which names the URL (and so any userinfo in it).
+/// `Display`, which names the URL (and so any userinfo in it). A timeout or
+/// unreachable failure is `connected` unless reqwest says it struck while
+/// connecting: the whole-request timeout is not a connect error even when
+/// it fires before a connection, so a timeout counts as unconnected only
+/// when the daemon knows it was.
 fn transport_failure(e: &reqwest::Error, phase: Phase) -> Raised {
+    let mut raised = transport_failure_of(e, phase);
+    raised.connected = match &raised.cause {
+        Cause::Timeout => !e.is_connect(),
+        Cause::Unreachable(name) => name != "gaierror" && !e.is_connect(),
+        _ => false,
+    };
+    raised
+}
+
+fn transport_failure_of(e: &reqwest::Error, phase: Phase) -> Raised {
     if e.is_timeout() {
         return Raised::new(Cause::Timeout, "timed out");
     }
@@ -3703,6 +3730,7 @@ mod tests {
             detail: None,
             model_unserved: None,
             read: None,
+            connected: false,
         };
         assert_eq!(
             e("extract failed: not logged in").classify().0,
