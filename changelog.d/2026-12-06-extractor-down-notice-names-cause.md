@@ -9,20 +9,23 @@
   come from one wording function, so they cannot disagree again.
 - Causes other than a signed-out CLI are named too, from what the probe or
   the extract call saw: nothing listening at the URL the daemon dialled, a
-  timeout, a host name that does not resolve, the CLI behind a shim failing
-  (its first line, quoted), a model the endpoint does not serve, any other
-  HTTP error (with the endpoint's own error line), an answer that is not a
-  chat-completion reply, a model reply that is not the JSON the dream asked
+  timeout, a host name that does not resolve, the CLI behind a shim failing,
+  a model the endpoint does not serve, any other HTTP error, an answer that
+  is not a chat-completion reply, a model reply that is not the JSON the dream asked
   for, or a 401/403 to the primary probe (which sends no API key, so the line
   says that is not a verdict on the key). A cause the daemon cannot tell is
   said to be unknown, with where to look. Each fix names where the setting
   lives: `PSEUDOLIFE_DREAM_BASE_URL` (or the Console's Extractor panel when
   its settings source is `config`), `PSEUDOLIFE_DREAM_API_KEY` (env-only), or
   the Console's Dreamer card for the model. The stall record gains `cause`,
-  `endpoint`, `detail` and `model` when they are known.
-- A quoted upstream line is its first line only, at most 120 characters,
-  with paths, URLs' paths, e-mail addresses, the value after a credential
-  word (`token:`, `x-api-key:`, `Bearer`) and anything shaped like a key
+  `endpoint`, `upstream_said` and `model` when they are known.
+- The lines never quote the upstream's own words, since they reach an
+  agent's context or the maintainer's mail unasked: an error the daemon
+  could not classify is said to be one, and the line points at
+  `memory_dream(action="status")`, whose `stall` and `last_stall` keep the
+  upstream's first line as `upstream_said`: at most 120 characters, with
+  paths, URLs' paths, e-mail addresses, the value after a credential word
+  (`token:`, `x-api-key:`, `Bearer`) and anything shaped like a key
   replaced.
 - `/health`'s `stall` object gains `cause` and `line`: the same stall line
   without the URL, model, OS user, host, error or upstream text, since

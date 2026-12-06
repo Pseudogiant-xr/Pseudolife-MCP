@@ -762,12 +762,16 @@ stall record and reports it:
   `bad_output` (a reply whose content is not the JSON the dream asked for:
   the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
   a failure) or `unknown`. `endpoint` is the URL the daemon dialled, without
-  userinfo or query. `detail` is the endpoint's own error line (a shim's CLI
-  output, an API's error message): its first line, at most 120 characters,
-  with paths, URLs' paths, e-mail addresses, the value after a credential
-  word (`token:`, `Bearer`) and anything shaped like a key replaced. The
-  scrub is by shape, so an unusual secret in an upstream message can still
-  pass: these lines reach only authenticated surfaces.
+  userinfo or query. `upstream_said` is the endpoint's own error line (a
+  shim's CLI output, an API's error message), in its words, not the
+  daemon's: its first line, at most 120 characters, with paths, URLs'
+  paths, e-mail addresses, the value after a credential word (`token:`,
+  `Bearer`) and anything shaped like a key replaced. The scrub is by shape,
+  so an unusual secret in an upstream message can still pass. Only
+  `memory_dream(action="status")` shows it, in `stall` and `last_stall`:
+  the session-start line, the briefing, `stall_line` and the board notice
+  never quote it, since they reach an agent's context or the maintainer's
+  mail unasked, and say instead that the status shows it.
 - **The primary's own cause.** In `auto` mode the failed health probe that
   sent a dream to the fallback is kept with it. The probe reads the
   shim's `/health` status (`login_required` is `login_expired`). If the

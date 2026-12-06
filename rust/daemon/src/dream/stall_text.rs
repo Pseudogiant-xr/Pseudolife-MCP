@@ -8,6 +8,12 @@
 //! extract call or the primary probe, `extractor.rs`), so the wording never
 //! guesses from `last_error`'s text; a record without one falls back to its
 //! `reason` and says what it does not know.
+//!
+//! No line here quotes the upstream's own words: each is pushed into an
+//! agent's context or a maintainer's mail, so it carries only the daemon's
+//! wording and fields the daemon produced or validated. The upstream's
+//! scrubbed first line stays in the record as `upstream_said`, which only
+//! pulled surfaces (`dream_status`' `stall` and `last_stall`) show.
 
 use serde_json::{Map, Value};
 
@@ -54,6 +60,11 @@ const URL_SETTING: &str = "`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extract
 
 /// The quoted upstream line's length cap, in characters.
 const DETAIL_CHARS: usize = 120;
+
+/// The stall record's field for the upstream's own first line, scrubbed and
+/// cut: its words, not the daemon's, so it is named for who said it. Only
+/// pulled surfaces show it (`dream_status`' `stall` and `last_stall`).
+pub(crate) const UPSTREAM_SAID: &str = "upstream_said";
 
 /// `_stall_reason`: a known reason, else `extractor_error`.
 pub(crate) fn stall_reason(record: &Map<String, Value>) -> String {
@@ -151,14 +162,22 @@ fn signed_out(
     ))
 }
 
-/// `"<line>"` as data: no double quote or backtick inside, so the Console's
-/// code spans and an agent's reading both end where the quote does.
-fn quoted(detail: &str) -> String {
-    format!("\"{}\"", detail.replace(['"', '`'], "'"))
+/// Where the upstream's own words are, when the record kept them: the
+/// line never quotes them, since a pushed line reaches an agent's context
+/// and an upstream message is text nobody vetted.
+fn upstream_words(record: &Map<String, Value>) -> &'static str {
+    if text(record, UPSTREAM_SAID).is_some() {
+        "; `memory_dream(action=\"status\")` shows its answer's first line as `upstream_said`"
+    } else {
+        ""
+    }
 }
 
 /// What the line says after the colon: the cause the record holds, the
-/// endpoint the daemon tried, and the one fix.
+/// endpoint the daemon tried, and the one fix. Every word is the daemon's,
+/// or a field the daemon produced or validated (the cause, the HTTP status,
+/// the scrubbed URL, the provider, the OS user, the shim's host, the model
+/// it asked for); the upstream's own message never appears here.
 fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Audience) -> String {
     let reason = stall_reason(record);
     let cause = cause_of(record, &reason);
@@ -186,11 +205,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         .filter(|_| private)
         .map(|e| format!(" ({e})"))
         .unwrap_or_default();
-    let detail = text(record, "detail").filter(|_| private).map(quoted);
-    let said = detail
-        .as_deref()
-        .map(|d| format!(": {d}"))
-        .unwrap_or_default();
+    let said = if private { upstream_words(record) } else { "" };
     match cause.as_str() {
         cause::SIGNED_OUT => match signed_out(record, serving, where_, audience) {
             Some(t) => t,
@@ -199,7 +214,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             ),
         },
         cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{said}{serving}; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)"
+            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only){said}"
         ),
         cause::PROBE_REFUSED => format!(
             "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, extraction may still work, and the daemon's log shows whether the extract calls fail too"
@@ -226,16 +241,11 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 "{s} does not serve the model{model}{serving}; set the dream extractor model to one its /models lists (the Console's Dreamer card)"
             )
         }
-        cause::CLI_ERROR => match detail {
-            Some(d) => format!(
-                "the CLI behind {s} fails: {d}{serving}; fix that on the machine running the CLI shim (its log has the rest)"
-            ),
-            None => format!(
-                "the CLI behind {s} fails{serving}; its log, on the machine running the CLI shim, has the error"
-            ),
-        },
+        cause::CLI_ERROR => format!(
+            "the CLI behind {s} returned an error the daemon could not classify{serving}; the CLI shim's log, on the machine running it, has the error{said}"
+        ),
         cause::HTTP_ERROR => format!(
-            "{s} answers with an error{err}{said}{serving}; its log has the cause"
+            "{s} answers with an error{err}{serving}; its log has the cause{said}"
         ),
         cause::BAD_REPLY => format!(
             "{s} sent an answer that is not a chat-completion reply{err}{serving}; check that the dream extractor URL is an OpenAI-compatible /v1 endpoint ({URL_SETTING})"
@@ -245,7 +255,8 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         ),
         cause::OVERDUE => "no dream has succeeded for 3 sweep intervals while memories were waiting, and no pass recorded a cause, so the cause is unknown; `memory_dream(action=\"status\")` shows whether the extractor answers, and the daemon's log has each pass".to_string(),
         _ => format!(
-            "{s} failed{err}, a failure the daemon does not classify{serving}; `memory_dream(action=\"status\")` shows whether it answers, and the daemon's log has the rest"
+            "{s} failed{err}, a failure the daemon does not classify{serving}; `memory_dream(action=\"status\")` shows whether it answers, and the daemon's log has the rest{}",
+            if said.is_empty() { "" } else { " (the status shows its answer's first line as `upstream_said`)" }
         ),
     }
 }

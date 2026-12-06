@@ -242,7 +242,7 @@ impl StallTracker {
         for (key, value) in [
             ("cause", &self.cause),
             ("endpoint", &self.endpoint),
-            ("detail", &self.detail),
+            (super::stall_text::UPSTREAM_SAID, &self.detail),
             ("model", &self.model),
         ] {
             if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
@@ -2444,7 +2444,7 @@ mod tests {
             stall["endpoint"],
             json!("http://host.docker.internal:8082/v1")
         );
-        assert_eq!(stall["detail"], json!("claude -p rc=1: boom"));
+        assert_eq!(stall["upstream_said"], json!("claude -p rc=1: boom"));
         // A hard failure of the extract call replaces all three.
         let held = json!({"pulled": 1, "extractor_failed": true, "hold_phase": "extract",
             "extractor_error": {"reason": "extractor_error", "error": "HTTP 404",
@@ -2459,7 +2459,7 @@ mod tests {
         assert_eq!(stall["cause"], json!("model_not_served"));
         assert_eq!(stall["model"], json!("qwen-27b"));
         assert_eq!(stall["endpoint"], json!("http://10.0.0.5:8082/v1"));
-        assert!(stall.get("detail").is_none(), "{stall}");
+        assert!(stall.get("upstream_said").is_none(), "{stall}");
         // A shim that named the signed-out CLI makes that the cause.
         let refused = json!({"pulled": 1, "extractor_failed": true, "hold_phase": "extract",
             "extractor_error": {"reason": "login_expired", "error": "HTTP 500",
