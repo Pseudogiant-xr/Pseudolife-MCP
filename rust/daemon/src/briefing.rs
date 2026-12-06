@@ -405,34 +405,20 @@ fn review_queue_line_inner(block: &Value) -> Option<String> {
 }
 
 /// `dream_stall_line(stall)`: one line while dreams are stalled (or the
-/// fallback is serving), else empty. Never fails.
+/// fallback is serving), else empty. Never fails. The same text as
+/// `dream_status`' `stall_line` for the same record: both are
+/// `dream::stall_text`'s.
 pub fn dream_stall_line(stall: &Value) -> String {
-    dream_stall_line_with(stall, crate::dream::run::local_minute)
+    crate::dream::stall_text::stall_line(stall.as_object(), None)
 }
 
-/// `dream_stall_line` with the local-minute formatter given (the tests pin
-/// it; the host's time zone would otherwise move the expected text).
-fn dream_stall_line_with(stall: &Value, minute: impl Fn(f64) -> String) -> String {
-    let Some(record) = stall.as_object().filter(|s| !s.is_empty()) else {
-        return String::new();
-    };
-    let Some(since) = record.get("since").and_then(Value::as_f64) else {
-        return String::new();
-    };
-    let since = minute(since);
-    if since.is_empty() {
-        return String::new();
-    }
-    let reason = crate::dream::run::stall_reason(record);
-    let head = if reason == "served_by_fallback" {
-        "dream primary extractor down"
-    } else {
-        "dreams stalled"
-    };
-    format!(
-        "Pseudolife-MCP: {head} since {since} ({reason}): {}.",
-        crate::dream::run::stall_remedy(&reason)
-    )
+/// The stall tests' view of [`dream_stall_line`] with a fixed minute.
+#[cfg(test)]
+pub(crate) fn dream_stall_line_with_for_tests(
+    stall: &Value,
+    minute: impl Fn(f64) -> String,
+) -> String {
+    crate::dream::stall_text::stall_line_with(stall.as_object(), None, minute)
 }
 
 /// `dream_stall_state()["stall"]`.
@@ -858,26 +844,33 @@ mod tests {
     }
 
     #[test]
-    fn stall_lines_follow_python() {
-        // `memory/dream.py` `dream_stall_line` with `_local_minute` replaced
-        // by the same stub, computed in Python.
+    fn stall_lines_name_what_the_record_knows() {
         let minute = |ts: f64| format!("<minute {ts}>");
-        let line = |v: Value| dream_stall_line_with(&v, minute);
+        let line = |v: Value| dream_stall_line_with_for_tests(&v, minute);
         assert_eq!(
             line(json!({"since": 100.0, "reason": "login_expired"})),
-            "Pseudolife-MCP: dreams stalled since <minute 100> (login_expired): the extractor \
-             CLI is signed out on the machine running the CLI shim; sign it in there: run \
-             `claude`, then `/login` (or `codex login`)."
+            concat!(
+                "Pseudolife-MCP: dreams stalled since <minute 100> (login_expired): the extractor ",
+                "refused the daemon's credentials; sign in the CLI it runs, or set the API key it ",
+                "expects (the Console's Extractor panel)."
+            )
         );
         assert_eq!(
-            line(json!({"since": 7, "reason": "extractor_unreachable"})),
-            "Pseudolife-MCP: dreams stalled since <minute 7> (extractor_unreachable): check the \
-             extractor endpoint is up and reachable from the daemon."
+            line(json!({"since": 7, "reason": "extractor_unreachable", "last_error": "OSError"})),
+            concat!(
+                "Pseudolife-MCP: dreams stalled since <minute 7> (extractor_unreachable): the ",
+                "extractor could not be reached (OSError); check that it is running and reachable ",
+                "from the daemon."
+            )
         );
         assert_eq!(
             line(json!({"since": 1.5, "reason": "served_by_fallback"})),
-            "Pseudolife-MCP: dream primary extractor down since <minute 1.5> (served_by_fallback): \
-             the primary is down and the fallback is serving; check the primary extractor."
+            concat!(
+                "Pseudolife-MCP: dream primary extractor down since <minute 1.5> ",
+                "(served_by_fallback): the primary extractor failed, a failure the daemon does not ",
+                "classify, so the fallback is serving; `memory_dream(action=\"status\")` shows ",
+                "whether it answers, and the daemon's log has the rest."
+            )
         );
         for unknown in [
             json!({"since": 2.0, "reason": "something-new"}),
@@ -885,13 +878,22 @@ mod tests {
         ] {
             assert_eq!(
                 line(unknown),
-                "Pseudolife-MCP: dreams stalled since <minute 2> (extractor_error): the \
-                 extractor answers with errors; check its log."
+                concat!(
+                    "Pseudolife-MCP: dreams stalled since <minute 2> (extractor_error): the ",
+                    "extractor failed, a failure the daemon does not classify; ",
+                    "`memory_dream(action=\"status\")` shows whether it answers, and the daemon's ",
+                    "log has the rest."
+                )
             );
         }
         for none in [json!({"reason": "login_expired"}), json!({}), Value::Null] {
             assert_eq!(line(none), "");
         }
+        // An empty minute (an unrepresentable time) leaves no line.
+        assert_eq!(
+            dream_stall_line_with_for_tests(&json!({"since": 1.0}), |_| String::new()),
+            ""
+        );
     }
 
     #[test]

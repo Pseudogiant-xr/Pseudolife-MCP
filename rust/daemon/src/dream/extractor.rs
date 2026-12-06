@@ -794,6 +794,11 @@ pub struct ExtractorError {
     /// `message` redacts.
     pub redacted_auth_words: bool,
     pub cause: Cause,
+    /// The refused answer's own error line, scrubbed (`stall_text::safe_detail`).
+    pub detail: Option<String>,
+    /// The model the call asked for, when the refused answer named it as
+    /// one the endpoint does not serve.
+    pub model_unserved: Option<String>,
 }
 
 impl std::fmt::Display for ExtractorError {
@@ -813,11 +818,27 @@ fn auth_words() -> &'static regex::Regex {
 }
 
 impl ExtractorError {
+    fn auth(&self) -> bool {
+        self.auth_failure || self.redacted_auth_words || auth_words().is_match(&self.message)
+    }
+
+    /// The dream-stall record's `cause` (`stall_text::cause`).
+    pub fn stall_cause(&self) -> &'static str {
+        use super::stall_text::cause;
+        if self.auth() {
+            return cause::AUTH_REFUSED;
+        }
+        match &self.cause {
+            Cause::Http(_) if self.model_unserved.is_some() => cause::MODEL_NOT_SERVED,
+            Cause::Http(_) => cause::HTTP_ERROR,
+            other => transport_stall_cause(other),
+        }
+    }
+
     /// `classify_extractor_error` (`memory/dream.py:2278-2308`):
     /// `(reason, error)` for the dream-stall record.
     pub fn classify(&self) -> (&'static str, String) {
-        let auth =
-            self.auth_failure || self.redacted_auth_words || auth_words().is_match(&self.message);
+        let auth = self.auth();
         let failed = if auth {
             "login_expired"
         } else {
@@ -830,6 +851,56 @@ impl ExtractorError {
             Cause::Unreachable(name) => ("extractor_unreachable", format!("unreachable ({name})")),
             Cause::Other(name) => (failed, name.clone()),
         }
+    }
+}
+
+/// The stall cause of a failure that is not an HTTP answer.
+fn transport_stall_cause(c: &Cause) -> &'static str {
+    use super::stall_text::cause;
+    match c {
+        Cause::Http(_) => cause::HTTP_ERROR,
+        Cause::Timeout => cause::TIMEOUT,
+        Cause::Refused => cause::CONNECTION_REFUSED,
+        Cause::Unreachable(name) if name == "gaierror" => cause::UNRESOLVED,
+        Cause::Unreachable(_) => cause::UNREACHABLE,
+        // What a reply the daemon could not read raises.
+        Cause::Other(name) if READ_FAILURES.contains(&name.as_str()) => cause::BAD_REPLY,
+        Cause::Other(_) => cause::UNKNOWN,
+    }
+}
+
+/// The exception types reading an answer raises: it arrived, and it was
+/// not a reply.
+const READ_FAILURES: [&str; 11] = [
+    "JSONDecodeError",
+    "StopIteration",
+    "RecursionError",
+    "UnicodeDecodeError",
+    "KeyError",
+    "TypeError",
+    "IndexError",
+    "BadStatusLine",
+    "IncompleteRead",
+    "OverflowError",
+    "ExtractorError",
+];
+
+/// What the stall record says of a failure beyond its reason: the cause,
+/// the upstream error's scrubbed first line, and the model an endpoint said
+/// it does not serve.
+pub fn failure_cause(e: &ExtractFailure) -> (&'static str, Option<String>, Option<String>) {
+    use super::stall_text::cause;
+    match e {
+        ExtractFailure::Extractor(x) => {
+            (x.stall_cause(), x.detail.clone(), x.model_unserved.clone())
+        }
+        ExtractFailure::Uncaught(u) if auth_words().is_match(&u.message) => {
+            (cause::AUTH_REFUSED, None, None)
+        }
+        ExtractFailure::Uncaught(u) if READ_FAILURES.contains(&u.type_name) => {
+            (cause::BAD_REPLY, None, None)
+        }
+        ExtractFailure::Uncaught(_) => (cause::UNKNOWN, None, None),
     }
 }
 
@@ -879,6 +950,8 @@ pub(super) struct Raised {
     /// Auth words in text Python's message has and `text` redacts.
     redacted_auth_words: bool,
     pub(super) cause: Cause,
+    detail: Option<String>,
+    model_unserved: Option<String>,
 }
 
 impl Raised {
@@ -888,6 +961,8 @@ impl Raised {
             auth: false,
             redacted_auth_words: false,
             cause,
+            detail: None,
+            model_unserved: None,
         }
     }
 
@@ -902,6 +977,8 @@ impl Raised {
             auth_failure: keep_auth && self.auth,
             redacted_auth_words: self.redacted_auth_words,
             cause: self.cause,
+            detail: self.detail,
+            model_unserved: self.model_unserved,
         }
     }
 }
@@ -1371,6 +1448,44 @@ async fn peek_body(mut resp: reqwest::Response) -> Vec<u8> {
     out
 }
 
+/// A refused answer's own error line, scrubbed: the JSON body's `detail`,
+/// `error` (a string, or an object's `message`) or `message`.
+fn answer_detail(body: &[u8]) -> Option<String> {
+    let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body))?;
+    let obj = answer.as_object()?;
+    let line = obj
+        .get("detail")
+        .and_then(Value::as_str)
+        .or_else(|| match obj.get("error")? {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(e) => e.get("message").and_then(Value::as_str),
+            _ => None,
+        })
+        .or_else(|| obj.get("message").and_then(Value::as_str))?;
+    super::stall_text::safe_detail(line)
+}
+
+/// The requested model, when a 400 or 404 answer names it as one the
+/// endpoint does not serve: the body carries `model_not_found`, or names
+/// the model beside "not found", "does not exist" or "not supported".
+fn model_unserved(code: u16, body: &str, model: &str) -> Option<String> {
+    if !matches!(code, 400 | 404) || model.is_empty() {
+        return None;
+    }
+    let lower = body.to_lowercase();
+    let says = lower.contains("model_not_found")
+        || (body.contains(model)
+            && [
+                "not found",
+                "does not exist",
+                "not supported",
+                "unknown model",
+            ]
+            .iter()
+            .any(|w| lower.contains(w)));
+    says.then(|| model.to_string())
+}
+
 /// A whole answer body, refused once it passes `limit` bytes.
 async fn capped_body(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>, Raised> {
     let mut out = Vec::new();
@@ -1574,12 +1689,15 @@ impl Compat {
         if !status.is_success() {
             let code = status.as_u16();
             let text = http_error_text(code, &reason_phrase(&resp), &url, resp.headers());
-            // Only the first bytes are read, and only for the auth hint.
+            // Only the first bytes are read: for the auth hint, the stall
+            // notice's quoted error line, and whether the answer names the
+            // requested model as one the endpoint does not serve.
             let peek = peek_body(resp).await;
+            let peeked = String::from_utf8_lossy(&peek);
             let mut raised = Raised::new(Cause::Http(code), text);
-            raised.auth = code == 401
-                || code == 403
-                || auth_words().is_match(&String::from_utf8_lossy(&peek));
+            raised.auth = code == 401 || code == 403 || auth_words().is_match(&peeked);
+            raised.detail = answer_detail(&peek);
+            raised.model_unserved = model_unserved(code, &peeked, &self.model);
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
@@ -2023,6 +2141,7 @@ pub async fn build_extractor_with_fallback_using(
         Some(url) => probe_primary(url, retry_delay).await,
         None => Some(ProbeCause::plain(
             "extractor_error",
+            super::stall_text::cause::UNKNOWN,
             "no primary endpoint".to_string(),
         )),
     };
@@ -2032,7 +2151,13 @@ pub async fn build_extractor_with_fallback_using(
     let fallback_url = r.fallback_url.as_deref().unwrap_or("");
     let probe = PrimaryProbe {
         reason: cause.reason.to_string(),
+        cause: cause.cause.to_string(),
         error: cause.error,
+        detail: cause.detail,
+        url: r
+            .primary_url
+            .as_deref()
+            .and_then(super::stall_text::safe_url),
         fallback_resolves: url_resolves(fallback_url).await,
         shim_host: cause
             .provider
@@ -2085,7 +2210,13 @@ pub async fn build_extractor_with_fallback_using(
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrimaryProbe {
     pub reason: String,
+    /// The stall record's `cause` (`stall_text::cause`).
+    pub cause: String,
     pub error: String,
+    /// The answer's own error line, scrubbed.
+    pub detail: Option<String>,
+    /// The primary's URL as the stall line may show it.
+    pub url: Option<String>,
     pub fallback_resolves: bool,
     /// A signed-out shim's provider and OS user (its `login_required`
     /// answer), for the signed-out notice.
@@ -2155,7 +2286,10 @@ pub async fn signed_out_probe(
     let provider = cause.provider?;
     Some(PrimaryProbe {
         reason: cause.reason.to_string(),
+        cause: cause.cause.to_string(),
         error: cause.error,
+        detail: cause.detail,
+        url: super::stall_text::safe_url(url),
         fallback_resolves: true,
         provider: Some(provider),
         shim_user: cause.shim_user,
@@ -2235,13 +2369,25 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
         .filter(|u| shim_user_shape(u))
         .map(String::from);
     let login = matches!(code, 401 | 403) || login_required;
+    use super::stall_text::cause as c;
+    let cause = if login && provider.is_some() {
+        c::SIGNED_OUT
+    } else if login {
+        c::AUTH_REFUSED
+    } else if status.as_deref() == Some("cli_error") {
+        c::CLI_ERROR
+    } else {
+        c::HTTP_ERROR
+    };
     ProbeCause {
         reason: if login {
             "login_expired"
         } else {
             "extractor_error"
         },
+        cause,
         error,
+        detail: answer_detail(peek),
         provider,
         shim_user,
     }
@@ -2262,16 +2408,22 @@ fn shim_user_shape(user: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProbeCause {
     pub reason: &'static str,
+    /// The stall record's `cause` (`stall_text::cause`).
+    pub cause: &'static str,
     pub error: String,
+    /// The answer's own error line (a shim's CLI output), scrubbed.
+    pub detail: Option<String>,
     pub provider: Option<String>,
     pub shim_user: Option<String>,
 }
 
 impl ProbeCause {
-    fn plain(reason: &'static str, error: String) -> Self {
+    fn plain(reason: &'static str, cause: &'static str, error: String) -> Self {
         ProbeCause {
             reason,
+            cause,
             error,
+            detail: None,
             provider: None,
             shim_user: None,
         }
@@ -2294,18 +2446,24 @@ pub async fn probe_endpoint_cause(base_url: &str, timeout: f64) -> Option<ProbeC
             Ok((status, _)) if (200..300).contains(&status) => {
                 return Some(ProbeCause::plain(
                     "extractor_error",
+                    super::stall_text::cause::HTTP_ERROR,
                     format!("{path} HTTP {status}"),
                 ));
             }
             Ok((404, _)) if path == "/health" => continue,
             Ok((status, body)) => return Some(probe_answer_cause(path, status, &body)),
             Err(raised) => {
-                let (reason, error) = raised.label("probe", false).classify();
-                return Some(ProbeCause::plain(reason, error));
+                let labelled = raised.label("probe", false);
+                let (reason, error) = labelled.classify();
+                return Some(ProbeCause::plain(reason, labelled.stall_cause(), error));
             }
         }
     }
-    Some(ProbeCause::plain("extractor_error", "no answer".into()))
+    Some(ProbeCause::plain(
+        "extractor_error",
+        super::stall_text::cause::UNKNOWN,
+        "no answer".into(),
+    ))
 }
 
 /// `_probe_primary` (`memory/dream.py`): the primary's probe cause
@@ -3423,6 +3581,8 @@ mod tests {
             auth_failure: false,
             redacted_auth_words: false,
             cause: Cause::Other("KeyError".into()),
+            detail: None,
+            model_unserved: None,
         };
         assert_eq!(
             e("extract failed: not logged in").classify().0,
@@ -3432,5 +3592,138 @@ mod tests {
             e("extract failed: author catalog index").classify().0,
             "extractor_error"
         );
+    }
+
+    /// The stall cause, scrubbed upstream line and unserved model an extract
+    /// failure carries, from the answer the endpoint gave.
+    #[tokio::test]
+    async fn extract_failures_carry_their_stall_cause() {
+        use super::super::stall_text::cause as c;
+        let cause_at = |base: String| async move {
+            let notes: Vec<String> = ["n1"].map(String::from).to_vec();
+            let e = ctor("primary", &base)
+                .extract(&notes, &[], None)
+                .await
+                .expect_err("the call fails");
+            failure_cause(&e)
+        };
+        let unserved = br#"{"error": {"message": "The model `qwen-27b` does not exist.", "type": "invalid_request_error", "code": "model_not_found"}}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "404 Not Found",
+                unserved,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::MODEL_NOT_SERVED,
+                Some("The model `qwen-27b` does not exist.".to_string()),
+                Some("qwen-27b".to_string())
+            )
+        );
+        // vLLM's and Ollama's wording names the model without the code.
+        let named = br#"{"error": "model \"qwen-27b\" not found, try pulling it first"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response("404 Not Found", named, &[], None)))
+                .await
+                .0,
+            c::MODEL_NOT_SERVED
+        );
+        // Near misses: a 404 that does not name the model is a wrong path,
+        // and a 500 naming it is no claim that it is not served.
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "404 Not Found",
+                b"404 page not found",
+                &[],
+                None
+            )))
+            .await,
+            (c::HTTP_ERROR, None, None)
+        );
+        let busy = br#"{"error": "qwen-27b not found in cache, retry"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "500 Internal Server Error",
+                busy,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::HTTP_ERROR,
+                Some("qwen-27b not found in cache, retry".to_string()),
+                None
+            )
+        );
+        // A shim's CLI failure: its first line, scrubbed.
+        let cli = br#"{"error": "claude -p rc=1: stderr: Credit balance is too low\n  at /home/alice/x.js"}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "500 Internal Server Error",
+                cli,
+                &[],
+                None
+            )))
+            .await,
+            (
+                c::HTTP_ERROR,
+                Some("claude -p rc=1: stderr: Credit balance is too low".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            cause_at(serve_raw(raw_response(
+                "401 Unauthorized",
+                b"{}",
+                &[],
+                None
+            )))
+            .await
+            .0,
+            c::AUTH_REFUSED
+        );
+        assert_eq!(cause_at(serve_raw(Vec::new())).await.0, c::UNREACHABLE);
+        let truncated = raw_response("200 OK", b"{\"choices\": [", &[], Some(200));
+        assert_eq!(cause_at(serve_raw(truncated)).await.0, c::BAD_REPLY);
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            drop(l);
+            format!("http://127.0.0.1:{port}/v1")
+        };
+        assert_eq!(cause_at(closed).await.0, c::CONNECTION_REFUSED);
+    }
+
+    /// A probe's answer names the stall cause and quotes a shim's CLI line.
+    #[test]
+    fn probe_answers_carry_their_stall_cause() {
+        use super::super::stall_text::cause as c;
+        let of = |code: u16, body: &[u8]| {
+            let p = probe_answer_cause("/health", code, body);
+            (p.cause, p.detail)
+        };
+        assert_eq!(
+            of(503, br#"{"status": "login_required", "provider": "claude", "user": "root", "detail": "Not logged in"}"#),
+            (c::SIGNED_OUT, Some("Not logged in".to_string()))
+        );
+        assert_eq!(
+            of(
+                503,
+                br#"{"status": "login_required", "detail": "Not logged in"}"#
+            )
+            .0,
+            c::AUTH_REFUSED
+        );
+        assert_eq!(
+            of(503, br#"{"status": "cli_error", "detail": "claude -p rc=1: stderr: API Error: 529 Overloaded\nmore"}"#),
+            (
+                c::CLI_ERROR,
+                Some("claude -p rc=1: stderr: API Error: 529 Overloaded".to_string())
+            )
+        );
+        assert_eq!(of(503, b"<html>bad gateway</html>"), (c::HTTP_ERROR, None));
+        assert_eq!(of(401, b"{}").0, c::AUTH_REFUSED);
     }
 }

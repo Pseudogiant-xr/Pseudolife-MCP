@@ -33,6 +33,36 @@ struct Shim {
     unlisted_models: Mutex<std::collections::HashSet<String>>,
 }
 
+/// How long a signed-out `/health` answer is served before a read starts a
+/// new check: 30 seconds, or the shorter `--health-ttl` for Codex.
+fn login_ttl(kind: Kind, ttl: std::time::Duration) -> std::time::Duration {
+    let cap = std::time::Duration::from_secs(30);
+    if kind == Kind::Claude {
+        cap
+    } else {
+        ttl.min(cap)
+    }
+}
+
+/// The fix a signed-out `/health` answer carries. `health()` serves a cached
+/// answer and refreshes it in the background, so the text says when a new
+/// check starts and which reads see it, not a recovery deadline.
+fn sign_in_fix(kind: Kind, who: &str, ttl: std::time::Duration) -> String {
+    let wait = login_ttl(kind, ttl).as_secs();
+    let when = format!(
+        "no restart needed: the first /health read {wait} seconds after this check starts a new one, and the reads after it finishes answer from it"
+    );
+    if kind == Kind::Claude {
+        format!(
+            "sign in to the Claude CLI on the shim host {who}: run `claude auth login` (or `claude`, then `/login`); {when}"
+        )
+    } else {
+        format!(
+            "sign in to the Codex CLI on the shim host {who}: run `codex login` (or `codex login --with-api-key` for an API key); {when}"
+        )
+    }
+}
+
 // Ignored bodies are not needed by the endpoint. Give a split write time to
 // finish, but cap total drain time even when a sender keeps supplying bytes.
 const IGNORED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -110,15 +140,7 @@ impl Shim {
                         .as_ref()
                         .map(|u| format!("as {u}"))
                         .unwrap_or_else(|| "as the user the shim runs as".into());
-                    let fix = if c.kind == Kind::Claude {
-                        format!(
-                            "sign in to the Claude CLI on the shim host {who}: run `claude`, then `/login`; /health recovers within 30 seconds, no restart needed"
-                        )
-                    } else {
-                        format!(
-                            "sign in to the Codex CLI on the shim host {who}: run `codex login` (or `codex login --with-api-key` for an API key); /health recovers within 30 seconds, no restart needed"
-                        )
-                    };
+                    let fix = sign_in_fix(c.kind, &who, c.ttl);
                     let mut v = json!({"status":"login_required","detail":detail,"fix":fix,"provider":c.kind.name()});
                     if let Some(user) = user {
                         v["user"] = json!(user);
@@ -143,11 +165,7 @@ impl Shim {
             let mut guard = self.health.lock().expect("health mutex");
             guard.as_mut().map(|h| {
                 let ttl = if h.body["status"] == "login_required" {
-                    if self.config.kind == Kind::Claude {
-                        std::time::Duration::from_secs(30)
-                    } else {
-                        self.config.ttl.min(std::time::Duration::from_secs(30))
-                    }
+                    login_ttl(self.config.kind, self.config.ttl)
                 } else {
                     self.config.ttl
                 };
@@ -691,6 +709,30 @@ mod tests {
         let mut body = vec![0; length];
         reader.read_exact(&mut body).await.unwrap();
         body
+    }
+
+    #[test]
+    fn the_sign_in_fix_says_when_health_checks_again() {
+        let secs = std::time::Duration::from_secs;
+        let claude = sign_in_fix(Kind::Claude, "as fixture", secs(300));
+        assert_eq!(
+            claude,
+            "sign in to the Claude CLI on the shim host as fixture: run `claude auth login` (or `claude`, then `/login`); no restart needed: the first /health read 30 seconds after this check starts a new one, and the reads after it finishes answer from it"
+        );
+        let codex = sign_in_fix(Kind::Codex, "as fixture", secs(300));
+        assert_eq!(
+            codex,
+            "sign in to the Codex CLI on the shim host as fixture: run `codex login` (or `codex login --with-api-key` for an API key); no restart needed: the first /health read 30 seconds after this check starts a new one, and the reads after it finishes answer from it"
+        );
+        // A shorter --health-ttl shortens the Codex wait, and the text says so.
+        assert!(
+            sign_in_fix(Kind::Codex, "as fixture", secs(10))
+                .contains("the first /health read 10 seconds after this check")
+        );
+        assert!(
+            sign_in_fix(Kind::Claude, "as fixture", secs(10))
+                .contains("the first /health read 30 seconds after this check")
+        );
     }
 
     fn fixture_shim() -> Arc<Shim> {

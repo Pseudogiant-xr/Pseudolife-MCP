@@ -557,20 +557,31 @@ fn caps(health: Option<&Map<String, Value>>) -> Value {
 /// `dream_health_line(health, daemon_url)`: `unknown` with no `/health`
 /// answer, `no stall reported` for any answer without a stall object (an
 /// empty `{}` included, as Python's `isinstance(health, dict)` admits it).
-/// A stall object (only a Python daemon sends one) is named by its kind;
-/// the session-start hook's full stall line is not rendered here.
+/// A stall object's `line` (the daemon's own stall line without
+/// identifiers: the cause and the fix) is shown as written; an older
+/// daemon's stall, which has none, is named by its `reason` (a Python
+/// daemon's `kind`) with where the cause is.
 fn dreams(health: Option<&Map<String, Value>>) -> Value {
+    /// The longest line doctor shows as the daemon wrote it.
+    const MAX_LINE: usize = 1000;
     match health {
         None => json!("unknown"),
         Some(health) => match health.get("stall") {
             Some(Value::Object(stall)) => {
-                let kind = stall
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .filter(|kind| !kind.is_empty())
+                if let Some(line) = stall.get("line").and_then(Value::as_str).filter(|line| {
+                    !line.is_empty()
+                        && line.chars().count() <= MAX_LINE
+                        && !line.chars().any(char::is_control)
+                }) {
+                    return json!(line);
+                }
+                let reason = ["reason", "kind"]
+                    .iter()
+                    .find_map(|key| stall.get(*key).and_then(Value::as_str))
+                    .filter(|reason| !reason.is_empty())
                     .unwrap_or("unknown");
                 json!(format!(
-                    "stalled ({kind}): the daemon reports a dream stall; this client does not render its detail, so read the session-start briefing or the daemon's log for the fix"
+                    "stalled ({reason}): the daemon reports a dream stall but sends no cause (it is older than this client); memory_dream(action=\"status\") names the cause and the fix in its stall_line"
                 ))
             }
             _ => json!("no stall reported"),
@@ -1576,22 +1587,52 @@ mod tests {
                 json!("no stall reported")
             );
         }
-        // A stall object is named by its kind, never a deferral.
-        let stalled = |kind: &str| {
+        // A daemon's own stall line (cause and fix, no identifiers) is shown
+        // as it wrote it.
+        let said = "Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the Claude Code CLI is signed out on the machine running the Pseudolife daemon, so the fallback is serving; sign it in there: run `claude auth login` (or `claude`, then `/login`); `claude auth status` confirms it.";
+        assert_eq!(
+            line(Some(json!({"status": "ok", "stall": {
+                "reason": "served_by_fallback", "cause": "signed_out", "line": said}}))),
+            json!(said)
+        );
+        // An older daemon sends no line: its reason is named, with where the
+        // cause is.
+        let older = |reason: &str| {
             json!(format!(
-                "stalled ({kind}): the daemon reports a dream stall; this client does not render its detail, so read the session-start briefing or the daemon's log for the fix"
+                "stalled ({reason}): the daemon reports a dream stall but sends no cause (it is older than this client); memory_dream(action=\"status\") names the cause and the fix in its stall_line"
             ))
         };
         assert_eq!(
-            line(Some(json!({"status": "ok", "stall": {}}))),
-            stalled("unknown")
+            line(Some(
+                json!({"status": "ok", "stall": {"reason": "served_by_fallback"}})
+            )),
+            older("served_by_fallback")
         );
+        assert_eq!(
+            line(Some(json!({"status": "ok", "stall": {}}))),
+            older("unknown")
+        );
+        // A Python daemon named the kind.
         assert_eq!(
             line(Some(
                 json!({"status": "ok", "stall": {"kind": "signed_out"}})
             )),
-            stalled("signed_out")
+            older("signed_out")
         );
+        // A line that is not one printable line is not shown.
+        for bad in [
+            json!("two\nlines"),
+            json!(""),
+            json!(7),
+            json!("x".repeat(2000)),
+        ] {
+            assert_eq!(
+                line(Some(
+                    json!({"status": "ok", "stall": {"reason": "extractor_error", "line": bad}})
+                )),
+                older("extractor_error")
+            );
+        }
     }
 
     #[test]

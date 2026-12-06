@@ -4276,7 +4276,7 @@
   },
   "health/claude/Not logged in": [
    503,
-   "{\"status\": \"login_required\", \"detail\": \"claude -p rc=1: stderr: Not logged in\", \"fix\": \"sign in to the Claude CLI on the shim host as fixture: run `claude`, then `/login`; /health recovers within 30 seconds, no restart needed\", \"provider\": \"claude\", \"user\": \"fixture\"}"
+   "{\"status\": \"login_required\", \"detail\": \"claude -p rc=1: stderr: Not logged in\", \"fix\": \"sign in to the Claude CLI on the shim host as fixture: run `claude auth login` (or `claude`, then `/login`); no restart needed: the first /health read 30 seconds after this check starts a new one, and the reads after it finishes answer from it\", \"provider\": \"claude\", \"user\": \"fixture\"}"
   ],
   "health/claude/rate limit": [
    503,
@@ -4284,7 +4284,7 @@
   ],
   "health/codex/Not logged in": [
    503,
-   "{\"status\": \"login_required\", \"detail\": \"codex exec rc=1: stderr: Not logged in\", \"fix\": \"sign in to the Codex CLI on the shim host as fixture: run `codex login` (or `codex login --with-api-key` for an API key); /health recovers within 30 seconds, no restart needed\", \"provider\": \"codex\", \"user\": \"fixture\"}"
+   "{\"status\": \"login_required\", \"detail\": \"codex exec rc=1: stderr: Not logged in\", \"fix\": \"sign in to the Codex CLI on the shim host as fixture: run `codex login` (or `codex login --with-api-key` for an API key); no restart needed: the first /health read 30 seconds after this check starts a new one, and the reads after it finishes answer from it\", \"provider\": \"codex\", \"user\": \"fixture\"}"
   ],
   "health/codex/rate limit": [
    503,

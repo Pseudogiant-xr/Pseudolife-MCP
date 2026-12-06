@@ -227,6 +227,8 @@ fn raised_here(message: &str) -> ExtractorError {
         auth_failure: false,
         redacted_auth_words: false,
         cause: Cause::Other("ExtractorError".into()),
+        detail: None,
+        model_unserved: None,
     }
 }
 
