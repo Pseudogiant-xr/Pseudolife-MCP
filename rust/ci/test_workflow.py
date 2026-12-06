@@ -1638,6 +1638,9 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
                                 # parity_scope.builds_needed: false only on a push whose
                                 # batch passed every pair and all six builds.
                                 "builds": "${{ steps.parity.outputs.builds }}",
+                                # parity_scope.linux_rows: false only on a pull request
+                                # whose diff does not reach the row.
+                                "migrate_flat": "${{ steps.parity.outputs.migrate_flat }}",
                                 # The Linux pool's exact-case batch ref (test_linux_pool_workflow.py).
                                 "integrate": "${{ steps.trusted.outputs.integrate }}"}
     checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")

@@ -97,6 +97,7 @@ SHARDS = [
 # since the freeze (hosted Windows' cli-live and Linux's split H5 suites went
 # with those suites).
 SYSTEMS = ("ubuntu-latest", "windows-latest")
+LINUX = "ubuntu-latest"
 STATIC_EXCLUDE: tuple[dict, ...] = ()
 
 # Every pull request that runs parity at all runs these: the CLI rows most
@@ -119,12 +120,30 @@ ROW_SUITES = {
     "expose": "w1c-connection",
     "restore": "w1c-connection",
     "conductor_watch": "w1c-connection",
+    "migrate_flat": "cli",
 }
+# Rows only the Linux leg of their suite replays, and only on a run that
+# reaches them (linux_rows; the scope job writes one true/false output per
+# row, false also when a master push leaves out the row's Linux shard:
+# rows_replayed). Windows skips them: their Windows goldens are recorded on the Windows
+# dev VM when the code changes (maintainer, 30 November and 4 December 2026,
+# #2115). A master push skips the pairs its batch passed, and the nightly a
+# push that passed, so a commit whose batch did not reach the row gets no
+# replay of its own; the last batch that reached it stands for it.
+# migrate_flat runs the sibling native daemon and pg_dump against the shard's
+# disposable PostgreSQL: 23-24 s for its 35 cases on a Linux dev box
+# (2026-12-04, the parity step's own script).
+LINUX_ONLY_ROWS = ("migrate_flat",)
+# The LINUX_ONLY_ROWS a daemon crate change reaches: the row runs the
+# sibling pseudolife-daemon to migrate the bank.
+DAEMON_ROWS = ("migrate_flat",)
+# Row modules another row imports (migrate_flat's file rule calls backup's).
+ROW_IMPORTS = {"migrate_flat": ("backup",)}
 # Rows no shard replays since the freeze: their only CI goldens were
 # recordings the H5 suites made from the Python oracle in the same run
-# (backup has no committed golden; audit's and migrate_flat's committed ones
-# were never replayed in CI). A change to them reaches the floor only.
-UNREPLAYED_ROWS = ("audit", "backup", "migrate_flat")
+# (backup has no committed golden; audit's committed one was never replayed
+# in CI). A change to them reaches the floor only.
+UNREPLAYED_ROWS = ("audit", "backup")
 # The pseudolife-stdio binary: every CLI row.
 SHIM = ("cli", "w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect")
 # The pseudolife-daemon crate (and its graph and dream contract binaries).
@@ -380,6 +399,59 @@ def row_of(kind: str, name: str) -> str:
     return name.split(".", 1)[0]
 
 
+def rows_reached(path: str) -> tuple[str, ...]:
+    """The LINUX_ONLY_ROWS one changed file reaches: all of them for a file
+    that reaches every suite (``reached``), otherwise their own row files and
+    the row files they import, their commands' shim code or the whole
+    binary, and for DAEMON_ROWS the daemon crate."""
+    suites = reached(path)
+    if suites == ALL:
+        return LINUX_ONLY_ROWS
+    parts = PurePosixPath(path).parts
+    if parts[:2] == ("rust", "cli_harness"):
+        # Only rows/, goldens/ and specs/ files get here; the rest reach ALL.
+        row = row_of(parts[2], parts[-1]) if len(parts) > 3 else ""
+        return tuple(name for name in LINUX_ONLY_ROWS if row == name or row in ROW_IMPORTS.get(name, ()))
+    if not suites:
+        return ()
+    if parts[:2] == ("rust", "shim"):
+        if parts[2:4] == ("src", "cli") and len(parts) > 4 and parts[4] in SHIM_COMMANDS:
+            return tuple(name for name in LINUX_ONLY_ROWS if name in SHIM_COMMANDS[parts[4]])
+        return LINUX_ONLY_ROWS  # the whole binary
+    if parts[:2] == ("rust", "daemon"):
+        return DAEMON_ROWS  # the crate; its harness reached ALL above
+    return ()
+
+
+def linux_rows(event: str, files: list[str] | None) -> tuple[list[str], dict[str, tuple[str, ...]]]:
+    """The LINUX_ONLY_ROWS this run replays, and the files that reached each.
+
+    Every event but a pull request, and a pull request whose diff cannot be
+    read, replays them all, as ``select`` runs every suite."""
+    if event != "pull_request" or not files:
+        return list(LINUX_ONLY_ROWS), {}
+    chosen, reasons = set(), {}
+    for path in files:
+        found = rows_reached(path)
+        if set(found) - chosen:
+            reasons[path] = found
+        chosen.update(found)
+    return [name for name in LINUX_ONLY_ROWS if name in chosen], reasons
+
+
+def rows_replayed(rows: list[str], values: dict) -> tuple[list[str], list[str]]:
+    """Which of these rows replay in the matrix ``values``, and which do not
+    because a master push's merged batch passed their Linux shard on the same
+    tree (``pruned`` left it out), so no job runs their step."""
+    excluded = {(pair["os"], pair["suite"]) for pair in values["exclude"]}
+    replayed, skipped = [], []
+    for name in rows:
+        suite = ROW_SUITES[name]
+        runs = suite in values["suite"] and (LINUX, suite) not in excluded
+        (replayed if runs else skipped).append(name)
+    return replayed, skipped
+
+
 def select(event: str, files: list[str] | None) -> tuple[list[str], dict[str, tuple[str, ...]]]:
     """The suites to run, in matrix order, and why each file widened them."""
     if event != "pull_request" or not files:
@@ -554,6 +626,16 @@ def main(argv: list[str] | None = None) -> int:
         print("parity: the merged batch passed these on the same tree, so they are left out: "
               + ", ".join(left_out(suites, values)))
     print(f"parity: running {len(values['suite'])} of {len(SUITES)} suites: {', '.join(values['suite'])}")
+    chosen, row_reasons = linux_rows(options.event, files)
+    for path, found in row_reasons.items():
+        print(f"parity: {path} -> Linux row {', '.join(found)}")
+    rows, passed_rows = rows_replayed(chosen, values)
+    if passed_rows:
+        shards = ", ".join(sorted({f"{LINUX}/{ROW_SUITES[name]}" for name in passed_rows}))
+        print(f"parity: Linux-only rows: {', '.join(rows) or 'none'} (the merged batch passed {shards} "
+              f"on the same tree, so nothing replays {', '.join(passed_rows)})")
+    else:
+        print(f"parity: Linux-only rows: {', '.join(rows) or 'none'}")
     needed = builds_needed(options.event, passed, values)
     if not needed:
         print("parity: the merged batch passed every pair and every build on the same tree, "
@@ -567,6 +649,11 @@ def main(argv: list[str] | None = None) -> int:
         # false only when nothing on this push reads the builds: rust.yml
         # skips them then, and anything else (empty included) builds.
         output.write(f"builds={str(needed).lower()}\n")
+        # One true/false per LINUX_ONLY_ROWS row, read by that row's Linux
+        # replay step, which runs unless this says false: true only when the
+        # row is chosen and its Linux shard is in this run's matrix.
+        for name in LINUX_ONLY_ROWS:
+            output.write(f"{name}={str(name in rows).lower()}\n")
     return 0
 
 
