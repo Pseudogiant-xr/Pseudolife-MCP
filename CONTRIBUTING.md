@@ -168,10 +168,10 @@ owns the merge.
 These validation rules began as a trial on 2026-09-28 and have been
 permanent since 2026-10-19.
 
-CI's full-suite lane runs this exact invocation
+CI's full-suite lane, `test`, runs this invocation through
+`ops/ci_tests.sh`, which adds only timing and report options
 (`-n 2 --dist loadfile` shards whole files across two workers so
-module-scoped fixtures keep their semantics): the `test` lane, on the test
-tooling alone. A new test file adds its line to `tests/suite_classes.txt`.
+module-scoped fixtures keep their semantics), on the test tooling alone. A new test file adds its line to `tests/suite_classes.txt`.
 Two more lanes run narrower fixed file lists: `test-lite-windows` for the
 product paths that differ on Windows, and `test-lite-macos` for the plugin
 hooks and installers under macOS's bash 3.2 and BSD tools. The
