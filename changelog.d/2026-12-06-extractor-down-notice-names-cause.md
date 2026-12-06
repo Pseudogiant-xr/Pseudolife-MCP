@@ -23,7 +23,8 @@
   Console's Dreamer card for the model; with `extractor_mode` `fallback`,
   the fallback's `PSEUDOLIFE_DREAM_FALLBACK_*` settings (its key also
   `memory.dream.fallback_api_key`). A model that is a file path (one that
-  starts with a slash, a tilde, a backslash, `./`, `../` or a drive letter)
+  starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`
+  scheme, holds a backslash, or ends in `.gguf`, `.bin` or `.safetensors`)
   is called "the configured model"; an `org/model` id is named. The stall record
   gains `cause`, `endpoint`, `endpoint_role`, `upstream_said` and `model`
   when they are known.
@@ -32,14 +33,25 @@
   could not classify is said to be one, a `/health` status token the daemon
   does not know is left out of the printed error, and the line points at
   `memory_dream(action="status")`, whose `stall` and `last_stall` keep the
-  upstream's first line as `upstream_said`: at most 120 characters, with
-  bidi, zero-width and Unicode tag characters and line separators dropped,
-  paths, URLs' paths, e-mail addresses and anything shaped like a key
-  replaced, and everything after a credential word (`token:`, `x-api-key:`,
-  `api_key`, `Bearer`, quoted or camelCase forms such as `"password":` and
-  `refreshToken`) redacted when a value follows it; a word that only
-  contains one (`max_tokens`) is kept, and so is a name followed by prose
-  (`x-api-key header is required`).
+  upstream's first line as `upstream_said`, cut to 120 characters plus an
+  ellipsis. Its scrub guarantees four things: the daemon's own primary and
+  fallback extractor keys are redacted wherever they appear, inside a
+  longer word too, before the cut (keys of 8 characters or more); every
+  attached or spaced `name:value` / `name=value` pair whose name is a
+  credential name, anywhere in JSON or a query string, is redacted with the
+  rest of the line; the value after `Bearer` or `Basic` (the next word, or
+  the rest of its word), URL userinfo and token-shaped words are redacted;
+  and ordinary lines such as `OAuth token has expired`, `Invalid API key`,
+  `x-api-key header is required` and `max_tokens: 32000` come through whole.
+  Everything else (paths, e-mail addresses) is best effort, and a value with
+  no separator before it (`password is hunter2`) is kept, since it can only
+  echo memory text every caller of the status can already read. Bidi,
+  zero-width and Unicode tag characters are dropped and line separators
+  become spaces.
+- The one value from an endpoint's answer that the pushed lines print is
+  the signed-out shim's OS user (`sign it in there as root`): one name of
+  at most 32 characters with no space, from a fixed character set, because
+  the account to sign in as is what makes the fix actionable.
 - The guide no longer says the API keys are env-only: each also falls back
   to the daemon's config file, as the daemon always read it.
 - A shim's `/health` saying its CLI is signed out without naming the CLI

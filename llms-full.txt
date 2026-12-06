@@ -4853,8 +4853,9 @@ stall record and reports it:
   `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`
   names it; the lines name it only when it is not a file path (one that
-  starts with a slash, a tilde, a backslash, `./`, `../` or a drive
-  letter; an `org/model` id is named), and `/health` never), `http_error` (any other error
+  starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`
+  scheme, holds a backslash, or ends in `.gguf`, `.bin` or `.safetensors`;
+  an `org/model` id is named), and `/health` never), `http_error` (any other error
   answer), `bad_reply` (an answer that is not a chat-completion reply),
   `bad_output` (a reply whose content is not the JSON the dream asked for:
   the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
@@ -4866,16 +4867,32 @@ stall record and reports it:
   token only when it is one the daemon knows (`login_required`,
   `cli_error`); any other token stays in the record. `upstream_said` is the
   endpoint's own error line (a shim's CLI output, an API's error message),
-  in its words, not the daemon's: its first line, at most 120 characters,
-  with bidi, zero-width and Unicode tag characters and line separators
-  dropped, paths, URLs' paths, e-mail addresses and anything shaped like a
-  key replaced, and everything after a credential word (`token:`,
-  `password=`, `api_key`, `Bearer`, quoted or camelCase forms such as
-  `"password":` and `refreshToken`) redacted when a value follows it; a
-  word that only contains one (`max_tokens`) is not one, and a name
-  followed by prose (`x-api-key header is required`) stays whole.
-  The scrub is by shape, so an unusual secret in an upstream message can
-  still pass. Only
+  in its words, not the daemon's: its first line, with bidi, zero-width and
+  Unicode tag characters dropped and line separators made spaces, cut to
+  120 characters plus an ellipsis (121 in all). The scrub guarantees four
+  things:
+  1. The daemon's own extractor keys (primary and fallback, from the
+     environment or the config file) are redacted wherever they appear,
+     inside a longer word too, before the cut; a key shorter than 8
+     characters (a placeholder such as `EMPTY`) is not searched for.
+  2. Every `name:value` or `name=value` pair whose name is a credential
+     name (`token`, `api_key`, `x-api-key`, `password`, `"apiKey"`,
+     `refreshToken`), attached or spaced, anywhere in JSON or a query
+     string, is redacted with the rest of the line after it.
+  3. The value after `Bearer` or `Basic` (the rest of its word, or the
+     next word, quoted too), URL userinfo, and token-shaped words, also
+     inside JSON, are redacted.
+  4. Ordinary error lines come through whole: `OAuth token has expired`,
+     `OAuth session expired`, `Invalid OAuth token`, `Invalid API key`,
+     `api_key is missing`, `x-api-key header is required` and
+     `max_tokens: 32000` are kept as written.
+
+  Paths, URLs' paths and e-mail addresses are replaced as well; beyond the
+  four guarantees the scrub is best effort. A value with no separator
+  before it (`password is hunter2`) is kept: it can only echo text the
+  extractor was given, and every caller that can read the status can read
+  that memory text already (the daemon serves one bank, and each
+  authenticated caller of the status can search it). Only
   `memory_dream(action="status")` shows it, in `stall` and `last_stall`:
   the session-start line, the briefing, `stall_line` and the board notice
   never quote it, since they reach an agent's context or the maintainer's
@@ -4941,9 +4958,15 @@ you work on.
   `"status": "cli_error"`, with the CLI's own output from stdout and stderr
   in `detail`.
 - **The stall record.** The daemon carries the provider and user into the
-  record (`provider`, `shim_user`), plus `shim_host` when the primary shim
-  runs on another machine. In `primary` mode, where no auto-mode probe runs,
-  a dream that fails with `login_expired` asks the shim's `/health` once.
+  record (`provider`, `shim_user`), plus `shim_host` (taken from the
+  configured primary URL, never from the answer) when the primary shim
+  runs on another machine. The user name is the one value from an
+  endpoint's answer the pushed lines print, because the account to sign in
+  as is what makes the fix one a person can act on: one name of at most 32
+  characters with no space, of letters, digits, `.`, `_`, `-` and `\`
+  (`DOMAIN\user`), or it is left out. In `primary` mode, where no
+  auto-mode probe runs, a dream that fails with `login_expired` asks the
+  shim's `/health` once.
 - **Every surface names the sign-in.** That means the session-start line,
   `pseudolife-mcp briefing`, the board notice, the Console (the Observatory
   and the Dreamer card), `pseudolife-mcp doctor` and `memory_dream(action=

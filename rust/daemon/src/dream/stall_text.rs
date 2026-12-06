@@ -232,17 +232,25 @@ fn pushed_error(error: &str) -> String {
         .into_owned()
 }
 
+/// The extensions of a model file a server is asked for by its path.
+const MODEL_FILE_EXTENSIONS: [&str; 3] = [".gguf", ".bin", ".safetensors"];
+
 /// A model id a pushed line may name: not a file path (a llama.cpp server
 /// is asked for a model by its file path), which starts with a slash, a
-/// tilde, a backslash, `./`, `../` or a drive letter; an `org/model` id
+/// tilde, `./`, `../`, a drive letter or a `file:` scheme, holds a
+/// backslash, or ends in a model file's extension; an `org/model` id
 /// prints.
 fn nameable_model(model: &str) -> bool {
     let b = model.as_bytes();
+    let lower = model.to_ascii_lowercase();
     let drive =
         b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
-    !(model.starts_with(['/', '~', '\\'])
+    !(model.starts_with(['/', '~'])
         || model.starts_with("./")
         || model.starts_with("../")
+        || model.contains('\\')
+        || lower.starts_with("file:")
+        || MODEL_FILE_EXTENSIONS.iter().any(|e| lower.ends_with(e))
         || drive)
 }
 
@@ -460,6 +468,8 @@ pub(crate) fn safe_url(url: &str) -> Option<String> {
     Some(format!("{}://{host}{port}{path}", parsed.scheme()))
 }
 
+/// A part of a word shaped like a token: a known key prefix, or a long run
+/// of key-like characters with letters and digits mixed in.
 fn secret_word(word: &str) -> bool {
     let w = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
     let lower = w.to_ascii_lowercase();
@@ -470,7 +480,6 @@ fn secret_word(word: &str) -> bool {
     {
         return true;
     }
-    // A long run of key-like characters with letters and digits mixed in.
     let keyish = w
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '/' | '='));
@@ -479,6 +488,10 @@ fn secret_word(word: &str) -> bool {
         && w.chars().any(|c| c.is_ascii_digit())
         && w.chars().any(|c| c.is_ascii_alphabetic())
 }
+
+/// The shortest daemon key the line is searched for: a placeholder key such
+/// as `EMPTY` must not blank ordinary words.
+pub(crate) const MIN_KEY_CHARS: usize = 8;
 
 /// The words a credential's name ends in.
 const CREDENTIAL_WORDS: [&str; 9] = [
@@ -493,108 +506,147 @@ const CREDENTIAL_WORDS: [&str; 9] = [
     "credentials",
 ];
 
-/// The single credential words prose uses on their own ("invalid token"),
-/// which name nothing without a separator after them.
-const GENERIC_CREDENTIAL_WORDS: [&str; 7] = [
-    "key",
-    "token",
-    "secret",
-    "auth",
-    "authorization",
-    "credential",
-    "credentials",
-];
-
-/// The words that may follow a credential name as prose rather than as its
-/// value (`x-api-key header is required`).
-const PROSE_AFTER_NAME: [&str; 32] = [
-    "a",
-    "an",
-    "and",
-    "are",
-    "empty",
-    "expired",
-    "field",
-    "for",
-    "from",
-    "has",
-    "have",
-    "header",
-    "headers",
-    "in",
-    "invalid",
-    "is",
-    "missing",
-    "must",
-    "not",
-    "of",
-    "or",
-    "parameter",
-    "rejected",
-    "required",
-    "should",
-    "the",
-    "to",
-    "too",
-    "value",
-    "was",
-    "were",
-    "with",
-];
-
-/// A word without the quotes, brackets and punctuation around it
-/// (`"api_key"` is `api_key`).
-fn bare(word: &str) -> &str {
-    word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-}
-
-/// A word naming a credential (`token`, `x-api-key`, `"password"`,
-/// `refreshToken`): it is a credential word, or ends in one after `_`, `-`
-/// or `.` (`access_token`) or at a camelCase boundary (`apiKey`), or is a
-/// run-together `apikey` / `accesstoken`. `max_tokens` and `maxTokens` are
-/// not one.
-fn credential_key(word: &str) -> bool {
-    let w = bare(word);
-    let lower = w.to_ascii_lowercase();
+/// A name (a run of letters, digits, `_`, `-` and `.`) that names a
+/// credential: a credential word, or one after `_`, `-` or `.`
+/// (`access_token`, `x-api-key`) or at a camelCase boundary read from the
+/// original bytes (`apiKey`, `refreshToken`), or a run-together `apikey` /
+/// `accesstoken`. `max_tokens`, `maxTokens`, `monkey` and `OAuth` are not
+/// one.
+fn credential_key(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
         "apikey" | "accesstoken" | "authtoken" | "secretkey"
     ) {
         return true;
     }
+    let b = name.as_bytes();
     CREDENTIAL_WORDS.iter().any(|cw| {
         lower.strip_suffix(cw).is_some_and(|head| {
+            let at = head.len();
             head.is_empty()
                 || head.ends_with(['_', '-', '.'])
-                || (w.as_bytes()[head.len()].is_ascii_uppercase()
-                    && head
-                        .chars()
-                        .last()
-                        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+                || (b[at].is_ascii_uppercase()
+                    && (b[at - 1].is_ascii_lowercase() || b[at - 1].is_ascii_digit()))
         })
     })
 }
 
-/// A word that names a credential with no separator after it
-/// (`api_key abc123`): any credential name but a generic word prose uses on
-/// its own ("invalid token").
-fn credential_name(word: &str) -> bool {
-    credential_key(word)
-        && !GENERIC_CREDENTIAL_WORDS.contains(&bare(word).to_ascii_lowercase().as_str())
+/// A byte of a name `credential_key` reads.
+fn name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
 }
 
-/// A word that may follow a credential name as prose, not as its value.
-fn prose_after_name(word: &str) -> bool {
-    PROSE_AFTER_NAME.contains(&bare(word).to_ascii_lowercase().as_str())
+/// The line with everything after the first credential pair's separator
+/// redacted: a credential name, an optional closing quote, then `:` or `=`
+/// (spaced or not) and a value. The pair can sit anywhere, inside JSON
+/// (`{"model":"m","api_key":"<v>"}`) or a query (`x?a=1&api_key=<v>`), and
+/// every later pair goes with it; a name with no separator (`api_key is
+/// missing`) or no value after it (`missing token:`) is kept.
+fn redact_pairs(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if !name_byte(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && name_byte(b[i]) {
+            i += 1;
+        }
+        if !credential_key(&s[start..i]) {
+            continue;
+        }
+        let mut j = i;
+        if j < b.len() && matches!(b[j], b'"' | b'\'' | b'`') {
+            j += 1;
+        }
+        while j < b.len() && b[j] == b' ' {
+            j += 1;
+        }
+        if j < b.len() && matches!(b[j], b':' | b'=') {
+            let mut k = j + 1;
+            while k < b.len() && b[k] == b' ' {
+                k += 1;
+            }
+            if k < b.len() {
+                return format!("{}<redacted>", &s[..k]);
+            }
+        }
+    }
+    s.to_string()
+}
+
+/// JSON and query punctuation a word is split on before its parts are
+/// checked for a token shape or an auth scheme.
+fn split_char(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\''
+            | '`'
+            | '{'
+            | '}'
+            | '['
+            | ']'
+            | '('
+            | ')'
+            | ','
+            | ';'
+            | '&'
+            | '?'
+            | '='
+            | ':'
+            | '<'
+            | '>'
+    )
+}
+
+/// A word's parts: token-shaped ones redacted, and anything after a
+/// `Bearer` or `Basic` part redacted. `true` when the word ends on the
+/// scheme, so the next word is its value (`'Bearer <v>'`).
+fn scrub_parts(word: &str, out: &mut String) -> bool {
+    let mut rest = word;
+    while !rest.is_empty() {
+        let cut = rest.find(split_char).unwrap_or(rest.len());
+        let (part, after) = rest.split_at(cut);
+        if part.is_empty() {
+            let c = after.chars().next().map_or(0, char::len_utf8);
+            out.push_str(&after[..c]);
+            rest = &after[c..];
+            continue;
+        }
+        if part.eq_ignore_ascii_case("bearer") || part.eq_ignore_ascii_case("basic") {
+            out.push_str(part);
+            let value = after.find(|c: char| c.is_alphanumeric());
+            match value {
+                Some(at) => {
+                    out.push_str(&after[..at]);
+                    out.push_str("<redacted>");
+                    return false;
+                }
+                None => {
+                    out.push_str(after);
+                    return true;
+                }
+            }
+        }
+        if secret_word(part) {
+            out.push_str("<redacted>");
+        } else {
+            out.push_str(part);
+        }
+        rest = after;
+    }
+    false
 }
 
 /// Format characters that reorder, hide or split text (bidi controls,
-/// zero-width characters, the soft hyphen, the Unicode tag block, the line
-/// and paragraph separators), dropped from a quoted line.
+/// zero-width characters, the soft hyphen, the Unicode tag block), dropped
+/// from a quoted line.
 fn format_char(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
-        | '\u{2028}' | '\u{2029}'
         | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}'
         | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
 }
@@ -625,39 +677,66 @@ fn path_word(word: &str) -> bool {
         || w.contains('\\')
 }
 
-/// The first line of an upstream error, as the record may keep it: control
-/// characters made spaces and format characters dropped; home and other
-/// paths, URLs' paths, e-mail addresses and anything shaped like a key
-/// replaced; everything after a credential word (`token:`, `api_key`,
-/// `password=`) redacted to the end of the line; cut to `DETAIL_CHARS`
-/// characters. `None` when nothing is left.
+/// [`safe_detail_with`] without daemon keys, for tests of the other passes.
+#[cfg(test)]
 pub(crate) fn safe_detail(raw: &str) -> Option<String> {
+    safe_detail_with(raw, &[])
+}
+
+/// The first line of an upstream answer as the record may keep it
+/// (`upstream_said`), or `None` when nothing is left. In order:
+///
+/// 1. Format characters are dropped, the first non-empty line is taken,
+///    and control characters and the line and paragraph separators become
+///    spaces.
+/// 2. **The daemon's own keys:** each of `keys` (the extractor keys it
+///    sends, [`MIN_KEY_CHARS`] or longer) is redacted wherever it appears,
+///    inside a longer word too.
+/// 3. URLs become `scheme://host` (no userinfo, path or query), paths
+///    `<path>` and `user@host` words `<redacted>`.
+/// 4. **Shapes:** each word is split on JSON and query punctuation; a
+///    token-shaped part is redacted, and so is the value after a `Bearer`
+///    or `Basic` part (the rest of its word, or the next word).
+/// 5. **Every attached pair:** from the first `name:value` or `name=value`
+///    whose name is a credential name (`api_key`, `"apiKey"`, `token =`),
+///    the rest of the line is redacted.
+/// 6. The line is cut to `DETAIL_CHARS` characters plus an ellipsis.
+///
+/// Those are its guarantees. A value with no separator before it (`password
+/// hunter2`) is kept: it can only be an echo of text the extractor was
+/// given, which every caller that can read `dream_status` can read already.
+pub(crate) fn safe_detail_with(raw: &str, keys: &[String]) -> Option<String> {
     let first = raw
         .lines()
         .map(|l| l.chars().filter(|c| !format_char(*c)).collect::<String>())
         .map(|l| l.trim().to_string())
         .find(|l| !l.is_empty())?;
-    let clean: String = first
+    let mut clean: String = first
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
+    let mut keys: Vec<&str> = keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| k.chars().count() >= MIN_KEY_CHARS)
+        .collect();
+    keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    for key in keys {
+        clean = clean.replace(key, "<redacted>");
+    }
     let mut out: Vec<String> = Vec::new();
-    // The word after `token:` / `Authorization:` / `Bearer` is the value.
+    // The word after a `Bearer` or `Basic` that ends its word is the value.
     let mut redact_next = false;
     // A path can hold a space: the next slashed word continues it.
     let mut in_path = false;
-    let words: Vec<&str> = clean.split_whitespace().collect();
-    for (i, &word) in words.iter().enumerate() {
-        let next = words.get(i + 1).copied();
-        let lower = word.to_ascii_lowercase();
+    for word in clean.split_whitespace() {
         let was_path = std::mem::take(&mut in_path);
-        if lower == "bearer" || lower == "basic" {
-            // `Authorization: Bearer <x>`: the scheme word is kept and the
-            // value after it redacted.
-            out.push(word.to_string());
-            redact_next = true;
-            continue;
-        }
         if std::mem::take(&mut redact_next) {
             out.push("<redacted>".into());
             continue;
@@ -679,43 +758,15 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
             in_path = true;
             continue;
         }
-        // After a credential word the rest of the line is its value
-        // (`password: correct horse`), so nothing after it is kept.
-        if let Some(key) = word.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
-            // `token: <x>`, `x-api-key: <x>`, `password= <x>`; the
-            // placeholder only when a value follows.
-            out.push(word[..key.len() + 1].to_string());
-            if next.is_some() {
-                out.push("<redacted>".into());
-            }
-            break;
-        }
-        if let Some((key, _)) = word
-            .split_once(['=', ':'])
-            .filter(|(k, v)| !v.is_empty() && credential_key(k))
-        {
-            let sep = &word[key.len()..key.len() + 1];
-            out.push(format!("{key}{sep}<redacted>"));
-            break;
-        }
-        if credential_name(word) && next.is_some_and(|n| !prose_after_name(n)) {
-            // `api_key abc123`, `password correct horse`: the name, then
-            // its value; `x-api-key header is required` stays whole.
-            out.push(word.to_string());
-            out.push("<redacted>".into());
-            break;
-        }
         if email_word(word) {
             out.push("<redacted>".into());
             continue;
         }
-        if secret_word(word) {
-            out.push("<redacted>".into());
-            continue;
-        }
-        out.push(word.to_string());
+        let mut scrubbed = String::new();
+        redact_next = scrub_parts(word, &mut scrubbed);
+        out.push(scrubbed);
     }
-    let joined = out.join(" ");
+    let joined = redact_pairs(&out.join(" "));
     if joined.is_empty() {
         return None;
     }

@@ -439,7 +439,10 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
             shim_user: None,
             shim_host: None,
         };
+        // `login_expired`, so the record keeps the identity and the line
+        // names who to sign in as.
         let identified = PrimaryProbe {
+            reason: "login_expired".into(),
             provider: Some("claude".into()),
             shim_user: Some("root".into()),
             shim_host: Some("gpu-box.example".into()),
@@ -460,6 +463,11 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
                 );
             }
             let record = check(&format!("probe {c}"), &t);
+            if probe.shim_user.is_some() {
+                // The one value from the answer a pushed line carries.
+                let line = crate::briefing::dream_stall_line(&t.snapshot().0);
+                assert!(line.contains("sign it in there as root"), "{c}: {line}");
+            }
             // The raw token stays in the pulled record's error.
             assert!(
                 record["last_error"].as_str().unwrap().contains(token),
@@ -577,8 +585,8 @@ fn a_probe_sign_in_failure_without_a_cli_says_signed_out() {
     assert!(!line.contains("credentials"), "{line}");
 }
 
-/// The scrubber redacts everything after a credential word, a credential
-/// name with no separator, and drops characters that reorder or hide text.
+/// The scrubber redacts everything after a credential pair's separator,
+/// and drops characters that reorder or hide text.
 #[test]
 fn the_scrubber_redacts_to_the_end_after_a_credential_word() {
     let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
@@ -587,7 +595,6 @@ fn the_scrubber_redacts_to_the_end_after_a_credential_word() {
             "password: correct horse battery",
             &["correct", "horse", "battery"][..],
         ),
-        ("bad api_key abc123 rejected", &["abc123", "rejected"][..]),
         ("token=s3cr3t and more", &["s3cr3t", "more"][..]),
     ] {
         let got = safe(raw);
@@ -608,7 +615,7 @@ fn the_scrubber_redacts_to_the_end_after_a_credential_word() {
 }
 
 /// A word only containing a credential word is not one, and a credential
-/// name with no value after it keeps the rest of the line: the field
+/// name with no separator after it keeps the rest of the line: the field
 /// `upstream_said` must still say what went wrong.
 #[test]
 fn the_scrubber_keeps_words_that_only_look_like_credentials() {
@@ -625,16 +632,13 @@ fn the_scrubber_keeps_words_that_only_look_like_credentials() {
     assert_eq!(safe("missing token:"), "missing token:");
     // The real ones still lose their values.
     assert_eq!(safe("access_token: abc"), "access_token: <redacted>");
-    assert_eq!(safe("bad api_key abc123 now"), "bad api_key <redacted>");
     assert_eq!(safe("Authorization: x y"), "Authorization: <redacted>");
-    // Quoted (JSON) and camelCase names, and a bare name before a value
-    // of letters, still lose their values.
+    // Quoted (JSON) and camelCase names still lose their values.
     for (raw, leak) in [
         (r#"body {"password": "hunter"}"#, "hunter"),
         (r#"{"apiKey":"zzzz"}"#, "zzzz"),
         ("refreshToken: opensesame", "opensesame"),
         ("clientSecret=opensesame", "opensesame"),
-        ("password correct horse", "correct"),
     ] {
         let got = safe(raw);
         assert!(!got.contains(leak), "{leak} leaked from {raw:?}: {got}");
@@ -643,11 +647,13 @@ fn the_scrubber_keeps_words_that_only_look_like_credentials() {
     // Their near misses keep every word.
     assert_eq!(safe("maxTokens: 32000"), "maxTokens: 32000");
     assert_eq!(safe("api_key is missing"), "api_key is missing");
-    // Tag characters and line or paragraph separators are dropped.
+    // Tag characters are dropped, and line or paragraph separators become
+    // spaces, so the words either side stay apart.
     assert_eq!(
         safe("ok\u{E0041}\u{E0042} then\u{2028}more\u{2029}"),
-        "ok thenmore"
+        "ok then more"
     );
+    assert_eq!(safe("password\u{2028}hunter2"), "password hunter2");
 }
 
 /// `/health` is unauthenticated: its line names the cause and the fix but
@@ -711,6 +717,13 @@ fn the_public_line_never_names_the_model() {
         "\\\\nas\\models\\q.gguf",
         "./q.gguf",
         "../models/q.gguf",
+        // A relative path, a backslash, a `file:` URL, a model file.
+        "models/gemma.gguf",
+        "models\\gemma",
+        "file:///srv/models/q",
+        "FILE:q",
+        "pytorch_model.bin",
+        "model.SafeTensors",
     ] {
         named["model"] = serde_json::json!(path);
         let line = line_of(named.clone());
@@ -775,6 +788,145 @@ fn credentials_and_paths_in_upstream_lines_are_scrubbed() {
         safe("Error parsing /etc/x.json: EOF now"),
         "Error parsing <path> EOF now"
     );
+}
+
+/// `upstream_said` guarantee 1: the daemon's own extractor keys are
+/// redacted by exact match wherever they appear, inside a longer word or
+/// behind a format character too, before the cut; a key shorter than
+/// `MIN_KEY_CHARS` blanks nothing.
+#[test]
+fn upstream_said_never_carries_the_daemons_keys() {
+    use super::super::stall_text::{MIN_KEY_CHARS, safe_detail, safe_detail_with};
+    // Built at run time, so the tracked tree holds no key-shaped text; each
+    // is short of the token shapes, so only the exact match catches it.
+    let primary = format!("plum{}", "tree7walrus");
+    let fallback = format!("fig{}", "leaf3heron");
+    let keys = vec![primary.clone(), fallback.clone()];
+    for raw in [
+        format!("unknown client {primary}"),
+        format!("client x{fallback}y is not allowed"),
+        format!(r#"{{"seen":"{primary}","also":"{fallback}"}}"#),
+        format!("bad header plu\u{200B}{}", &primary[3..]),
+        format!("{} {primary}", "x".repeat(110)),
+    ] {
+        let got = safe_detail_with(&raw, &keys).unwrap();
+        for key in [&primary, &fallback] {
+            assert!(!got.contains(&key[..6]), "{key} leaked from {raw:?}: {got}");
+        }
+        // The cut may end inside the placeholder, never inside the key.
+        assert!(got.contains("<redacted"), "{raw:?}: {got}");
+    }
+    // Without the keys the same lines pass: no other rule catches them.
+    let unkeyed = safe_detail(&format!("unknown client {primary}")).unwrap();
+    assert!(unkeyed.contains(&primary), "{unkeyed}");
+    // A placeholder key shorter than the minimum blanks nothing.
+    assert!("EMPTY".len() < MIN_KEY_CHARS);
+    assert_eq!(
+        safe_detail_with("EMPTY response from EMPTY", &["EMPTY".to_string()]).as_deref(),
+        Some("EMPTY response from EMPTY")
+    );
+}
+
+/// `upstream_said` guarantee 2: every attached or spaced `name:value` /
+/// `name=value` pair whose name is a credential name is redacted, wherever
+/// it sits in JSON or a query, with the rest of the line after it; a URL is
+/// read as a URL first, never as a pair.
+#[test]
+fn upstream_said_redacts_every_credential_pair() {
+    let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
+    for (raw, want) in [
+        (
+            r#"{"model":"m","api_key":"zzzz"}"#,
+            r#"{"model":"m","api_key":<redacted>"#,
+        ),
+        ("x?a=1&api_key=vvvv&b=2", "x?a=1&api_key=<redacted>"),
+        ("token = vvvv", "token = <redacted>"),
+        (
+            r#"{"password": "correct horse"}"#,
+            r#"{"password": <redacted>"#,
+        ),
+        (r#"{"apiKey":"zzzz"}"#, r#"{"apiKey":<redacted>"#),
+        ("refreshToken: opensesame", "refreshToken: <redacted>"),
+        ("clientSecret=opensesame", "clientSecret=<redacted>"),
+        // After a spaced separator the value's end is unknown, so the rest
+        // of the line goes.
+        ("password: correct horse battery", "password: <redacted>"),
+        (
+            "PSEUDOLIFE_DREAM_API_KEY=vvvv rejected",
+            "PSEUDOLIFE_DREAM_API_KEY=<redacted>",
+        ),
+    ] {
+        assert_eq!(safe(raw), want, "{raw}");
+    }
+    assert_eq!(
+        safe("POST http://auth:8080/v1 failed"),
+        "POST http://auth failed"
+    );
+}
+
+/// `upstream_said` guarantee 3: the value after `Bearer` or `Basic`, quoted
+/// or attached, URL userinfo, and token-shaped words inside JSON.
+#[test]
+fn upstream_said_redacts_auth_schemes_userinfo_and_token_shapes() {
+    let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
+    // Built at run time, so the tracked tree holds no token-shaped text.
+    let ghp = format!("ghp_{}", "Zx9Yw8Vu".repeat(5));
+    for (raw, want) in [
+        (
+            "Authorization: Bearer abc.def-ghi".to_string(),
+            "Authorization: <redacted>",
+        ),
+        (
+            "header 'Bearer vvvv' refused".to_string(),
+            "header 'Bearer <redacted> refused",
+        ),
+        (
+            r#"got "Basic dXNlcjpwYXNz" back"#.to_string(),
+            r#"got "Basic <redacted> back"#,
+        ),
+        (
+            "Bearer:vvvv refused".to_string(),
+            "Bearer:<redacted> refused",
+        ),
+        (
+            "GET https://alice:pa55word@api.example.com/v1 failed".to_string(),
+            "GET https://api.example.com failed",
+        ),
+        (format!(r#"{{"x":"{ghp}"}}"#), r#"{"x":"<redacted>"}"#),
+    ] {
+        assert_eq!(safe(&raw), want, "{raw}");
+    }
+}
+
+/// `upstream_said` guarantee 4: the must-keep corpus comes through whole.
+/// So do values with no separator before them (`password is hunter2`): the
+/// rule that read the word after a credential name as its value is gone,
+/// since such a value can only echo text the extractor was given, which
+/// every caller that can read `dream_status` can read already.
+#[test]
+fn upstream_said_keeps_the_must_keep_corpus() {
+    let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
+    for line in [
+        "OAuth token has expired",
+        "OAuth session expired",
+        "Invalid OAuth token",
+        "Invalid API key",
+        "api_key is missing",
+        "x-api-key header is required",
+        "max_tokens is too large: 32000",
+        "max_tokens: 32000",
+        "maxTokens: 32000",
+        // Near misses of a pair: not a credential name, or no value.
+        "OAuth: session expired",
+        "monkey: 3",
+        "missing token:",
+        // Kept by design: no separator between the name and the value.
+        "password is hunter2",
+        "password correct horse",
+        "bad api_key abc123 rejected",
+    ] {
+        assert_eq!(safe(line), line);
+    }
 }
 
 /// Writes what this code answers for every golden case to the file
