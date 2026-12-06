@@ -501,10 +501,9 @@ fn files_that_no_longer_render_the_running_definition_are_left_with_the_fix() {
     assert!(plan(&mut u, &layout).unwrap().is_none());
     let line = left(&u);
     assert!(line.contains("no longer render"), "{line}");
-    assert!(
-        line.contains("up -d --no-deps --no-build pseudolife-pg"),
-        "{line}"
-    );
+    // It names the files to put back, never an unchecked recreate.
+    assert!(line.contains("Put back the compose files"), "{line}");
+    assert!(!line.contains("up -d"), "{line}");
 }
 
 #[test]

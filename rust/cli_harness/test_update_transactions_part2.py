@@ -2566,7 +2566,7 @@ def test_release_without_a_backup_leaves_a_differing_postgres_alone(tmp_path):
 
 
 def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
-    with _pg_host(tmp_path) as (repo, env, state_path):
+    with _pg_host(tmp_path, no_board_peer=True) as (repo, env, state_path):
         env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
         _edit(state_path, lambda state: _postgres_differs(state, "unhealthy"))
         result = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
