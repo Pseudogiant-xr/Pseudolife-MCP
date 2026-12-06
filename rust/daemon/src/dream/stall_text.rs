@@ -33,14 +33,24 @@ pub(crate) mod cause {
     pub const CLI_ERROR: &str = "cli_error";
     /// Any other non-2xx answer.
     pub const HTTP_ERROR: &str = "http_error";
-    /// An answer the daemon could not read as a reply.
+    /// The endpoint's answer was not a chat-completion reply.
     pub const BAD_REPLY: &str = "bad_reply";
+    /// The reply arrived, and the model's content was not the JSON the
+    /// dream asked for.
+    pub const BAD_OUTPUT: &str = "bad_output";
+    /// The primary probe's GET (sent without credentials) got 401/403, so
+    /// it says nothing of the key the extract calls send.
+    pub const PROBE_REFUSED: &str = "probe_refused";
     /// The overdue rule: no dream succeeded while memories waited, and no
     /// pass recorded why.
     pub const OVERDUE: &str = "overdue";
     /// A failure the daemon does not classify.
     pub const UNKNOWN: &str = "unknown";
 }
+
+/// Where the dream extractor's URL is set: the env owns it unless the
+/// Console's Extractor panel was switched to `config`.
+const URL_SETTING: &str = "`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`";
 
 /// The quoted upstream line's length cap, in characters.
 const DETAIL_CHARS: usize = 120;
@@ -189,26 +199,31 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             ),
         },
         cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{said}{serving}; sign in the CLI it runs, or set the API key it expects (the Console's Extractor panel)"
+            "{s} refused the daemon's credentials{err}{said}{serving}; sign in the CLI it runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only)"
+        ),
+        cause::PROBE_REFUSED => format!(
+            "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, extraction may still work, and the daemon's log shows whether the extract calls fail too"
         ),
         cause::CONNECTION_REFUSED => format!(
-            "{s} refused the connection (nothing listens there){serving}; start it, or point the dream extractor URL at where it listens (the Console's Extractor panel)"
+            "{s} refused the connection (nothing listens there){serving}; start it, or point the dream extractor URL at where it listens ({URL_SETTING})"
         ),
         cause::TIMEOUT => format!(
             "{s} did not answer in time{serving}; check that it is running and not stuck (its log shows what it is doing)"
         ),
         cause::UNRESOLVED => format!(
-            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in the dream extractor URL (the Console's Extractor panel)"
+            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in the dream extractor URL ({URL_SETTING})"
         ),
         cause::UNREACHABLE => format!(
             "{s} could not be reached{err}{serving}; check that it is running and reachable from the daemon"
         ),
         cause::MODEL_NOT_SERVED => {
+            // A model id can be a file path (llama.cpp): never on `/health`.
             let model = text(record, "model")
+                .filter(|_| private)
                 .map(|m| format!(" {m}"))
                 .unwrap_or_default();
             format!(
-                "{s} does not serve the model{model}{serving}; set the dream extractor model to one its /models lists (the Console's Extractor panel)"
+                "{s} does not serve the model{model}{serving}; set the dream extractor model to one its /models lists (the Console's Dreamer card)"
             )
         }
         cause::CLI_ERROR => match detail {
@@ -223,7 +238,10 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} answers with an error{err}{said}{serving}; its log has the cause"
         ),
         cause::BAD_REPLY => format!(
-            "{s} sent a reply the daemon cannot read{err}{serving}; check that the URL is an OpenAI-compatible /v1 endpoint"
+            "{s} sent an answer that is not a chat-completion reply{err}{serving}; check that the dream extractor URL is an OpenAI-compatible /v1 endpoint ({URL_SETTING})"
+        ),
+        cause::BAD_OUTPUT => format!(
+            "the model behind {s} answered, but not with the JSON a dream asks for{err}{serving}; use a model that follows JSON instructions (the Console's Dreamer card), and the daemon's log has the error"
         ),
         cause::OVERDUE => "no dream has succeeded for 3 sweep intervals while memories were waiting, and no pass recorded a cause, so the cause is unknown; `memory_dream(action=\"status\")` shows whether the extractor answers, and the daemon's log has each pass".to_string(),
         _ => format!(
@@ -359,6 +377,34 @@ fn secret_word(word: &str) -> bool {
         && w.chars().any(|c| c.is_ascii_alphabetic())
 }
 
+/// A word naming a credential (`token`, `x-api-key`, `password`).
+fn credential_key(lower: &str) -> bool {
+    [
+        "key",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "auth",
+        "credential",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+}
+
+/// `user@host`, with or without a dot in the host.
+fn email_word(word: &str) -> bool {
+    word.split_once('@').is_some_and(|(user, host)| {
+        user.chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+            && host
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 fn path_word(word: &str) -> bool {
     let w = word.trim_start_matches(['(', '[', '{', '\'', '"', '<']);
     w.starts_with('/')
@@ -383,37 +429,22 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let mut out: Vec<String> = Vec::new();
+    // The word after `token:` / `Authorization:` / `Bearer` is the value.
     let mut redact_next = false;
+    // A path can hold a space: the next slashed word continues it.
+    let mut in_path = false;
     for word in clean.split_whitespace() {
         let lower = word.to_ascii_lowercase();
-        if redact_next {
-            out.push("<redacted>".into());
-            redact_next = false;
-            continue;
-        }
-        if lower == "bearer" || lower == "basic" || lower == "authorization:" {
+        let was_path = std::mem::take(&mut in_path);
+        if lower == "bearer" || lower == "basic" {
+            // `Authorization: Bearer <x>`: the scheme word is kept and the
+            // value after it redacted.
             out.push(word.to_string());
-            // `Authorization: Bearer <x>`: the scheme word redacts what follows.
-            redact_next = lower != "authorization:";
+            redact_next = true;
             continue;
         }
-        if let Some((key, _)) = word.split_once(['=', ':']).filter(|(k, v)| {
-            let k = k.to_ascii_lowercase();
-            !v.is_empty()
-                && [
-                    "key",
-                    "token",
-                    "secret",
-                    "password",
-                    "passwd",
-                    "auth",
-                    "credential",
-                ]
-                .iter()
-                .any(|s| k.contains(s))
-        }) {
-            let sep = &word[key.len()..key.len() + 1];
-            out.push(format!("{key}{sep}<redacted>"));
+        if std::mem::take(&mut redact_next) {
+            out.push("<redacted>".into());
             continue;
         }
         if word.contains("://") {
@@ -428,12 +459,27 @@ pub(crate) fn safe_detail(raw: &str) -> Option<String> {
             );
             continue;
         }
-        if word.contains('@') && word.contains('.') {
-            out.push("<redacted>".into());
+        if path_word(word) || (was_path && word.contains(['/', '\\'])) {
+            out.push("<path>".into());
+            in_path = true;
             continue;
         }
-        if path_word(word) {
-            out.push("<path>".into());
+        if let Some(key) = lower.strip_suffix([':', '=']).filter(|k| credential_key(k)) {
+            // `token: <x>`, `x-api-key: <x>`, `password= <x>`.
+            out.push(word[..key.len() + 1].to_string());
+            redact_next = true;
+            continue;
+        }
+        if let Some((key, _)) = word
+            .split_once(['=', ':'])
+            .filter(|(k, v)| !v.is_empty() && credential_key(&k.to_ascii_lowercase()))
+        {
+            let sep = &word[key.len()..key.len() + 1];
+            out.push(format!("{key}{sep}<redacted>"));
+            continue;
+        }
+        if email_word(word) {
+            out.push("<redacted>".into());
             continue;
         }
         if secret_word(word) {

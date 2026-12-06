@@ -751,18 +751,23 @@ stall record and reports it:
   type, never the endpoint's answer.
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim named its signed-out CLI), `auth_refused`
-  (401/403 or a sign-in error from an endpoint that named no CLI),
-  `connection_refused`, `timeout`, `unresolved` (the host name does not
+  (an extract call's 401/403 or a sign-in error from an endpoint that named
+  no CLI), `probe_refused` (the primary probe's 401/403; the probe sends no
+  API key, so this says nothing of the key), `connection_refused`, `timeout`, `unresolved` (the host name does not
   resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`
-  names it), `http_error` (any other error answer), `bad_reply` (an answer
-  that is not a reply), `overdue` (the overdue rule, when no pass recorded
+  names it; `/health` never shows the model), `http_error` (any other error
+  answer), `bad_reply` (an answer that is not a chat-completion reply),
+  `bad_output` (a reply whose content is not the JSON the dream asked for:
+  the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
   a failure) or `unknown`. `endpoint` is the URL the daemon dialled, without
   userinfo or query. `detail` is the endpoint's own error line (a shim's CLI
   output, an API's error message): its first line, at most 120 characters,
-  with paths, URLs' paths, e-mail addresses and anything shaped like a key
-  or credential replaced.
+  with paths, URLs' paths, e-mail addresses, the value after a credential
+  word (`token:`, `Bearer`) and anything shaped like a key replaced. The
+  scrub is by shape, so an unusual secret in an upstream message can still
+  pass: these lines reach only authenticated surfaces.
 - **The primary's own cause.** In `auto` mode the failed health probe that
   sent a dream to the fallback is kept with it. The probe reads the
   shim's `/health` status (`login_required` is `login_expired`). If the
@@ -790,7 +795,7 @@ stall record and reports it:
   `memory_dream(action="status")`'s `stall_line`, for example:
 
   ```text
-  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point the dream extractor URL at where it listens (the Console's Extractor panel).
+  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point the dream extractor URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
   ```
 
   A cause the daemon cannot tell is said to be unknown, with where to look
@@ -848,10 +853,11 @@ you work on.
     the times, the `cause` and a `line` without the URL, OS user, host,
     error or upstream text ("the machine running the CLI shim" for a shim
     elsewhere). `pseudolife-mcp doctor` prints that line.
-- **Recovery.** While the shim's cached verdict is a sign-in failure, it
-  re-checks every 30 seconds, so the notice clears soon after you sign in.
-  Other failures keep the 5-minute pace. The next sweep's dream then closes
-  the stall.
+- **Recovery.** The shim answers `/health` from its last check and starts a
+  new check in the background: while that verdict is a sign-in failure, the
+  first read 30 seconds or more after the check starts one (5 minutes for
+  other failures), and the reads after it finishes see the result. The next
+  sweep's dream then closes the stall.
 
 ## Session digests (opt-in) — one prose memory per closed session
 

@@ -799,6 +799,17 @@ pub struct ExtractorError {
     /// The model the call asked for, when the refused answer named it as
     /// one the endpoint does not serve.
     pub model_unserved: Option<String>,
+    /// Which part of an answer that arrived could not be read.
+    pub read: Option<ReadPart>,
+}
+
+/// Where reading an answer that arrived failed: its chat-completion
+/// envelope (the endpoint is not OpenAI-compatible), or the model's content
+/// (not the JSON the stage asked for).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPart {
+    Envelope,
+    Content,
 }
 
 impl std::fmt::Display for ExtractorError {
@@ -831,6 +842,12 @@ impl ExtractorError {
         match &self.cause {
             Cause::Http(_) if self.model_unserved.is_some() => cause::MODEL_NOT_SERVED,
             Cause::Http(_) => cause::HTTP_ERROR,
+            Cause::Other(name) if READ_FAILURES.contains(&name.as_str()) => match self.read {
+                Some(ReadPart::Envelope) => cause::BAD_REPLY,
+                Some(ReadPart::Content) => cause::BAD_OUTPUT,
+                // A read failure the daemon cannot place.
+                None => cause::UNKNOWN,
+            },
             other => transport_stall_cause(other),
         }
     }
@@ -863,8 +880,6 @@ fn transport_stall_cause(c: &Cause) -> &'static str {
         Cause::Refused => cause::CONNECTION_REFUSED,
         Cause::Unreachable(name) if name == "gaierror" => cause::UNRESOLVED,
         Cause::Unreachable(_) => cause::UNREACHABLE,
-        // What a reply the daemon could not read raises.
-        Cause::Other(name) if READ_FAILURES.contains(&name.as_str()) => cause::BAD_REPLY,
         Cause::Other(_) => cause::UNKNOWN,
     }
 }
@@ -897,9 +912,8 @@ pub fn failure_cause(e: &ExtractFailure) -> (&'static str, Option<String>, Optio
         ExtractFailure::Uncaught(u) if auth_words().is_match(&u.message) => {
             (cause::AUTH_REFUSED, None, None)
         }
-        ExtractFailure::Uncaught(u) if READ_FAILURES.contains(&u.type_name) => {
-            (cause::BAD_REPLY, None, None)
-        }
+        // Raised outside the extractor's reads: the daemon cannot say which
+        // part of the answer it came from.
         ExtractFailure::Uncaught(_) => (cause::UNKNOWN, None, None),
     }
 }
@@ -952,6 +966,7 @@ pub(super) struct Raised {
     pub(super) cause: Cause,
     detail: Option<String>,
     model_unserved: Option<String>,
+    read: Option<ReadPart>,
 }
 
 impl Raised {
@@ -963,7 +978,16 @@ impl Raised {
             cause,
             detail: None,
             model_unserved: None,
+            read: None,
         }
+    }
+
+    /// The same failure, placed: a read failure of `part` of the answer.
+    pub(super) fn reading(mut self, part: ReadPart) -> Self {
+        if matches!(self.cause, Cause::Other(_)) {
+            self.read = Some(part);
+        }
+        self
     }
 
     pub(super) fn other(type_name: &str, text: impl Into<String>) -> Self {
@@ -979,6 +1003,7 @@ impl Raised {
             cause: self.cause,
             detail: self.detail,
             model_unserved: self.model_unserved,
+            read: self.read,
         }
     }
 }
@@ -1465,24 +1490,32 @@ fn answer_detail(body: &[u8]) -> Option<String> {
     super::stall_text::safe_detail(line)
 }
 
-/// The requested model, when a 400 or 404 answer names it as one the
-/// endpoint does not serve: the body carries `model_not_found`, or names
-/// the model beside "not found", "does not exist" or "not supported".
+/// The requested model, when a 400 or 404 answer says that model is not
+/// served: the body carries `model_not_found`, or names the model right
+/// before "not found" / "does not exist" or right after "unknown model" /
+/// "no such model". A refusal that only mentions the model (an unsupported
+/// option "for model x", a proxy's "Model Group=x") is not one.
 fn model_unserved(code: u16, body: &str, model: &str) -> Option<String> {
     if !matches!(code, 400 | 404) || model.is_empty() {
         return None;
     }
     let lower = body.to_lowercase();
+    let m = model.to_lowercase();
+    // The body is JSON text, so a quoted name inside a string is `\"x\"`.
+    let quote = |c: char| matches!(c, '"' | '\'' | '`' | ':' | '\\') || c.is_whitespace();
     let says = lower.contains("model_not_found")
-        || (body.contains(model)
-            && [
-                "not found",
-                "does not exist",
-                "not supported",
-                "unknown model",
-            ]
-            .iter()
-            .any(|w| lower.contains(w)));
+        || lower.match_indices(&m).any(|(at, _)| {
+            let after = lower[at + m.len()..].trim_start_matches(quote);
+            let after = after.strip_prefix("was ").unwrap_or(after);
+            let after = after.strip_prefix("is ").unwrap_or(after);
+            let before = lower[..at].trim_end_matches(quote);
+            ["not found", "does not exist"]
+                .iter()
+                .any(|w| after.starts_with(w))
+                || ["unknown model", "no such model"]
+                    .iter()
+                    .any(|w| before.ends_with(w))
+        });
     says.then(|| model.to_string())
 }
 
@@ -1639,13 +1672,16 @@ impl Compat {
             (Some(s), Some(e)) if e > s => &content[s..=e],
             _ => content.as_str(),
         };
-        loads(content)
+        loads(content).map_err(|r| r.reading(ReadPart::Content))
     }
 
     /// The reply's message content, as `completion` reads it.
     pub(super) async fn content(&self, body: String) -> Result<String, Raised> {
-        let data = self.post_json(body).await?;
-        content_of(&data)
+        let data = self
+            .post_json(body)
+            .await
+            .map_err(|r| r.reading(ReadPart::Envelope))?;
+        content_of(&data).map_err(|r| r.reading(ReadPart::Envelope))
     }
 
     /// POST the body and `json.loads` the reply (`data`).
@@ -2372,8 +2408,11 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8]) -> ProbeCause {
     use super::stall_text::cause as c;
     let cause = if login && provider.is_some() {
         c::SIGNED_OUT
-    } else if login {
+    } else if login_required {
         c::AUTH_REFUSED
+    } else if login {
+        // A bare 401/403 to the probe's GET, which sends no key.
+        c::PROBE_REFUSED
     } else if status.as_deref() == Some("cli_error") {
         c::CLI_ERROR
     } else {
@@ -3583,6 +3622,7 @@ mod tests {
             cause: Cause::Other("KeyError".into()),
             detail: None,
             model_unserved: None,
+            read: None,
         };
         assert_eq!(
             e("extract failed: not logged in").classify().0,
@@ -3642,6 +3682,19 @@ mod tests {
             .await,
             (c::HTTP_ERROR, None, None)
         );
+        // A 400 that names the model while refusing an option the client
+        // sent is not "model not served" (a proxy's error appends the model).
+        for refused in [
+            &br#"{"error": {"message": "response_format is not supported for model qwen-27b"}}"#[..],
+            &br#"{"error": {"message": "litellm.BadRequestError: reasoning_effort is not supported. Received Model Group=qwen-27b"}}"#[..],
+        ] {
+            assert_eq!(
+                cause_at(serve_raw(raw_response("400 Bad Request", refused, &[], None)))
+                    .await
+                    .0,
+                c::HTTP_ERROR
+            );
+        }
         let busy = br#"{"error": "qwen-27b not found in cache, retry"}"#;
         assert_eq!(
             cause_at(serve_raw(raw_response(
@@ -3687,6 +3740,15 @@ mod tests {
         assert_eq!(cause_at(serve_raw(Vec::new())).await.0, c::UNREACHABLE);
         let truncated = raw_response("200 OK", b"{\"choices\": [", &[], Some(200));
         assert_eq!(cause_at(serve_raw(truncated)).await.0, c::BAD_REPLY);
+        // A chat reply whose content is prose, not JSON: the model, not the
+        // endpoint.
+        let prose = br#"{"choices": [{"message": {"content": "I cannot help with that."}}]}"#;
+        assert_eq!(
+            cause_at(serve_raw(raw_response("200 OK", prose, &[], None)))
+                .await
+                .0,
+            "bad_output"
+        );
         let closed = {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let port = l.local_addr().unwrap().port();
@@ -3724,6 +3786,7 @@ mod tests {
             )
         );
         assert_eq!(of(503, b"<html>bad gateway</html>"), (c::HTTP_ERROR, None));
-        assert_eq!(of(401, b"{}").0, c::AUTH_REFUSED);
+        // The probe sends no key, so its 401 says nothing of the key.
+        assert_eq!(of(401, b"{}").0, "probe_refused");
     }
 }

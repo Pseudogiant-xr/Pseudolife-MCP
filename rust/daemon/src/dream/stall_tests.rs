@@ -182,7 +182,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
             "Pseudolife-MCP: dream primary extractor down since <m> (served_by_fallback): the \
              primary extractor at http://host.docker.internal:8082/v1 refused the connection \
              (nothing listens there), so the fallback is serving; start it, or point the dream \
-             extractor URL at where it listens (the Console's Extractor panel).",
+             extractor URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
+             Console's Extractor panel when its settings source is `config`).",
         ),
         (
             base("extractor_unreachable", "timeout", "timed out"),
@@ -198,7 +199,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
             ),
             "Pseudolife-MCP: dreams stalled since <m> (extractor_unreachable): the extractor at \
              http://host.docker.internal:8082/v1 has a host name that does not resolve from the \
-             daemon; fix the host in the dream extractor URL (the Console's Extractor panel).",
+             daemon; fix the host in the dream extractor URL (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
+             Console's Extractor panel when its settings source is `config`).",
         ),
         (
             {
@@ -224,7 +226,7 @@ fn every_recorded_cause_is_named_with_its_fix() {
             },
             "Pseudolife-MCP: dreams stalled since <m> (extractor_error): the extractor at \
              http://host.docker.internal:8082/v1 does not serve the model gpt-6.2-sol; set the \
-             dream extractor model to one its /models lists (the Console's Extractor panel).",
+             dream extractor model to one its /models lists (the Console's Dreamer card).",
         ),
         (
             base("extractor_error", "http_error", "HTTP 502"),
@@ -235,15 +237,36 @@ fn every_recorded_cause_is_named_with_its_fix() {
         (
             base("extractor_error", "bad_reply", "JSONDecodeError"),
             "Pseudolife-MCP: dreams stalled since <m> (extractor_error): the extractor at \
-             http://host.docker.internal:8082/v1 sent a reply the daemon cannot read \
-             (JSONDecodeError); check that the URL is an OpenAI-compatible /v1 endpoint.",
+             http://host.docker.internal:8082/v1 sent an answer that is not a chat-completion \
+             reply (JSONDecodeError); check that the dream extractor URL is an OpenAI-compatible \
+             /v1 endpoint (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
+             Console's Extractor panel when its settings source is `config`).",
+        ),
+        (
+            base("extractor_error", "bad_output", "JSONDecodeError"),
+            "Pseudolife-MCP: dreams stalled since <m> (extractor_error): the model behind the \
+             extractor at http://host.docker.internal:8082/v1 answered, but not with the JSON a \
+             dream asks for (JSONDecodeError); use a model that follows JSON instructions (the \
+             Console's Dreamer card), and the daemon's log has the error.",
+        ),
+        (
+            base(
+                "served_by_fallback",
+                "probe_refused",
+                "primary /health HTTP 401",
+            ),
+            "Pseudolife-MCP: dream primary extractor down since <m> (served_by_fallback): the \
+             primary extractor at http://host.docker.internal:8082/v1 refused the daemon's health \
+             check (/health HTTP 401), which carries no API key, so the fallback is serving; if it \
+             needs a key even for /health and /models, extraction may still work, and the \
+             daemon's log shows whether the extract calls fail too.",
         ),
         (
             base("login_expired", "auth_refused", "HTTP 401"),
             "Pseudolife-MCP: dreams stalled since <m> (login_expired): the extractor at \
              http://host.docker.internal:8082/v1 refused the daemon's credentials (HTTP 401); \
-             sign in the CLI it runs, or set the API key it expects (the Console's Extractor \
-             panel).",
+             sign in the CLI it runs, or set the API key it expects in \
+             `PSEUDOLIFE_DREAM_API_KEY` and recreate the daemon (keys are env-only).",
         ),
     ];
     for (record, want) in cases {
@@ -340,6 +363,60 @@ fn the_public_line_carries_no_identifiers() {
     for leak in ["host.docker.internal", "8082", "boom", "root", "gpu-box"] {
         assert!(!public.contains(leak), "{leak} leaked: {public}");
     }
+}
+
+/// A model id can be a file path (llama.cpp serves one): `/health`'s
+/// unauthenticated line names the cause and the fix, never the model.
+#[test]
+fn the_public_line_never_names_the_model() {
+    let record = serde_json::json!({"since": 1.0, "reason": "extractor_error",
+        "cause": "model_not_served", "consecutive_failures": 2, "last_error": "HTTP 404",
+        "model": "/home/alice/models/qwen.gguf"});
+    let public = super::super::stall_text::public_stall_line_with(Some(&obj(&record)), |_| {
+        "<m>".to_string()
+    });
+    assert!(public.contains("does not serve the model;"), "{public}");
+    for leak in ["alice", "qwen.gguf"] {
+        assert!(!public.contains(leak), "{leak} leaked: {public}");
+    }
+    // The private line still names it.
+    assert!(line_of(record).contains("/home/alice/models/qwen.gguf"));
+}
+
+/// Values after a credential word, paths before a `:line:col` suffix or
+/// holding a space, and bare `user@host` are all replaced.
+#[test]
+fn credentials_and_paths_in_upstream_lines_are_scrubbed() {
+    let safe = |raw: &str| super::super::stall_text::safe_detail(raw).unwrap();
+    for (raw, leaks) in [
+        ("invalid token: abc123def456", &["abc123def456"][..]),
+        (
+            "header x-api-key: abcd1234efgh rejected",
+            &["abcd1234efgh"][..],
+        ),
+        ("password: hunter2", &["hunter2"][..]),
+        (
+            "Error parsing /home/alice/.codex/auth.json:1:5: EOF",
+            &["alice", ".codex"][..],
+        ),
+        (
+            "cannot open /Users/Alice Smith/x.json now",
+            &["Alice", "Smith", "x.json"][..],
+        ),
+        ("mail alice@corp bounced", &["alice@corp"][..]),
+        ("Authorization: Bearer abc.def-ghi", &["abc.def-ghi"][..]),
+    ] {
+        let out = safe(raw);
+        for leak in leaks {
+            assert!(!out.contains(leak), "{leak} leaked from {raw:?}: {out}");
+        }
+    }
+    // Near misses keep their words.
+    assert_eq!(safe("cannot open file now"), "cannot open file now");
+    assert_eq!(
+        safe("Error parsing /etc/x.json: EOF now"),
+        "Error parsing <path> EOF now"
+    );
 }
 
 /// Writes what this code answers for every golden case to the file

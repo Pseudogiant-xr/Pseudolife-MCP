@@ -48,9 +48,11 @@ fn login_ttl(kind: Kind, ttl: std::time::Duration) -> std::time::Duration {
 /// answer and refreshes it in the background, so the text says when a new
 /// check starts and which reads see it, not a recovery deadline.
 fn sign_in_fix(kind: Kind, who: &str, ttl: std::time::Duration) -> String {
-    let wait = login_ttl(kind, ttl).as_secs();
+    // `--health-ttl` takes fractions: say the wait as the shim keeps it.
+    let secs = (login_ttl(kind, ttl).as_secs_f64() * 1000.0).round() / 1000.0;
+    let unit = if secs == 1.0 { "second" } else { "seconds" };
     let when = format!(
-        "no restart needed: the first /health read {wait} seconds after this check starts a new one, and the reads after it finishes answer from it"
+        "no restart needed: the first /health read {secs} {unit} after this check starts a new one, and the reads after it finishes answer from it"
     );
     if kind == Kind::Claude {
         format!(
@@ -732,6 +734,11 @@ mod tests {
         assert!(
             sign_in_fix(Kind::Claude, "as fixture", secs(10))
                 .contains("the first /health read 30 seconds after this check")
+        );
+        let fraction = std::time::Duration::from_millis(2500);
+        assert!(
+            sign_in_fix(Kind::Codex, "as fixture", fraction)
+                .contains("the first /health read 2.5 seconds after this check")
         );
     }
 

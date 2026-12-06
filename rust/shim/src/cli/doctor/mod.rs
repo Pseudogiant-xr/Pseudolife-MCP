@@ -581,7 +581,7 @@ fn dreams(health: Option<&Map<String, Value>>) -> Value {
                     .filter(|reason| !reason.is_empty())
                     .unwrap_or("unknown");
                 json!(format!(
-                    "stalled ({reason}): the daemon reports a dream stall but sends no cause (it is older than this client); memory_dream(action=\"status\") names the cause and the fix in its stall_line"
+                    "stalled ({reason}): the daemon reports a dream stall but /health sends no line for it; memory_dream(action=\"status\") shows the stall and its stall_line"
                 ))
             }
             _ => json!("no stall reported"),
@@ -1599,7 +1599,7 @@ mod tests {
         // cause is.
         let older = |reason: &str| {
             json!(format!(
-                "stalled ({reason}): the daemon reports a dream stall but sends no cause (it is older than this client); memory_dream(action=\"status\") names the cause and the fix in its stall_line"
+                "stalled ({reason}): the daemon reports a dream stall but /health sends no line for it; memory_dream(action=\"status\") shows the stall and its stall_line"
             ))
         };
         assert_eq!(

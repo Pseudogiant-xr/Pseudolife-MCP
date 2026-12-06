@@ -229,6 +229,8 @@ fn raised_here(message: &str) -> ExtractorError {
         cause: Cause::Other("ExtractorError".into()),
         detail: None,
         model_unserved: None,
+        // The extractor's own checks of the model's reply.
+        read: Some(super::extractor::ReadPart::Content),
     }
 }
 
