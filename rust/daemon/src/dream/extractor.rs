@@ -1712,17 +1712,6 @@ impl Compat {
         loads(content).map_err(|r| r.reading(ReadPart::Content))
     }
 
-    /// An extraction pass's reply: [`pass_reply`] of the content.
-    async fn pass_completion(
-        &self,
-        body: String,
-        keys: &[&str],
-        yields: impl Fn(&Value) -> bool,
-    ) -> Result<Value, Raised> {
-        let content = self.content(body).await?;
-        pass_reply(&content, keys, yields).map_err(|r| r.reading(ReadPart::Content))
-    }
-
     /// The reply's message content, as `completion` reads it.
     pub(super) async fn content(&self, body: String) -> Result<String, Raised> {
         let data = self
@@ -1871,26 +1860,11 @@ impl Compat {
             return Ok(Vec::new());
         };
         let n = texts.iter().filter(|t| !t.is_empty()).count();
-        let parsed = self
-            .pass_completion(body, &["claims", "events"], |v| {
-                parse_claims(&v["claims"], n).is_ok_and(|c| !c.is_empty())
-            })
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("extract", true))?;
-        let raw = match &parsed {
-            Value::Object(m) => m.get("claims").cloned().unwrap_or(Value::Array(vec![])),
-            _ => Value::Array(vec![]),
-        };
-        // `events_from_parsed` runs inside the try: its escape is an
-        // ExtractorError here.
-        let events = events_from_parsed(&parsed, n)
-            .map_err(|u| Raised::other(u.type_name, u.message).label("extract", true))?;
-        let mut out: Vec<Extracted> = parse_claims(&raw, n)?
-            .into_iter()
-            .map(Extracted::Claim)
-            .collect();
-        out.extend(events.into_iter().map(Extracted::Event));
-        Ok(out)
+        claims_reply(&content, n)
     }
 
     /// `extract_events` (`memory/dream.py:1399-1443`); a bare list reply is
@@ -1900,13 +1874,11 @@ impl Compat {
             return Ok(Vec::new());
         };
         let n = texts.iter().filter(|t| !t.is_empty()).count();
-        let parsed = self
-            .pass_completion(body, &["events"], |v| {
-                events_from_parsed(v, n).is_ok_and(|e| !e.is_empty())
-            })
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("events pass", false))?;
-        Ok(events_from_parsed(&parsed, n)?)
+        events_reply(&content, n)
     }
 
     /// `extract_relations` (`memory/dream.py:1603-1659`); a bare list reply
@@ -1919,35 +1891,92 @@ impl Compat {
         let Some(body) = self.relations_body(texts, relations) else {
             return Ok(Vec::new());
         };
-        let parsed = self
-            .pass_completion(body, &["relations"], |v| {
-                parse_relations(&v["relations"]).is_ok_and(|r| !r.is_empty())
-            })
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("extract_relations", false))?;
-        let raw = match &parsed {
-            Value::Object(m) => m.get("relations").cloned().unwrap_or(Value::Array(vec![])),
-            _ => Value::Array(vec![]),
-        };
-        Ok(parse_relations(&raw)?)
+        relations_reply(&content)
     }
+}
+
+/// The claims pass's reading of a reply's content (`extract`'s `try`):
+/// claims, then the events the same reply carries.
+fn claims_reply(content: &str, n: usize) -> Result<Vec<Extracted>, ExtractFailure> {
+    let parsed = pass_reply(content, &["claims", "events"], |v| {
+        match (parse_claims(&v["claims"], n), events_from_parsed(v, n)) {
+            (Ok(c), Ok(e)) => !c.is_empty() || !e.is_empty(),
+            _ => false,
+        }
+    })
+    .map_err(|r| r.reading(ReadPart::Content).label("extract", true))?;
+    let raw = match &parsed {
+        Value::Object(m) => m.get("claims").cloned().unwrap_or(Value::Array(vec![])),
+        _ => Value::Array(vec![]),
+    };
+    // `events_from_parsed` runs inside the try: its escape is an
+    // ExtractorError here.
+    let events = events_from_parsed(&parsed, n)
+        .map_err(|u| Raised::other(u.type_name, u.message).label("extract", true))?;
+    let mut out: Vec<Extracted> = parse_claims(&raw, n)?
+        .into_iter()
+        .map(Extracted::Claim)
+        .collect();
+    out.extend(events.into_iter().map(Extracted::Event));
+    Ok(out)
+}
+
+/// The events pass's reading of a reply's content.
+fn events_reply(content: &str, n: usize) -> Result<Vec<Event>, ExtractFailure> {
+    let parsed = pass_reply(content, &["events"], |v| {
+        events_from_parsed(v, n).is_ok_and(|e| !e.is_empty())
+    })
+    .map_err(|r| r.reading(ReadPart::Content).label("events pass", false))?;
+    Ok(events_from_parsed(&parsed, n)?)
+}
+
+/// The relations pass's reading of a reply's content.
+fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> {
+    let parsed = pass_reply(content, &["relations"], |v| {
+        parse_relations(&v["relations"]).is_ok_and(|r| !r.is_empty())
+    })
+    .map_err(|r| {
+        r.reading(ReadPart::Content)
+            .label("extract_relations", false)
+    })?;
+    let raw = match &parsed {
+        Value::Object(m) => m.get("relations").cloned().unwrap_or(Value::Array(vec![])),
+        _ => Value::Array(vec![]),
+    };
+    Ok(parse_relations(&raw)?)
 }
 
 /// The reply of an extraction pass whose list sits under `keys[0]` (the
 /// claims pass also reads `events`): the content cut from the first `{` to
 /// the last `}` and parsed, exactly as [`Compat::completion`] reads it,
-/// unless that is not an object carrying one of `keys`. Then a reply whose
-/// outermost value is a list (its first `[` before any `{`, its last `]`
-/// after any `}`) that parses as one is read as that pass's list,
-/// `{keys[0]: list}`, so a model that answers `[{...}, {...}]` instead of
-/// `{"events": [{...}, {...}]}` is not cut to `{...}, {...}` (`Extra data`)
-/// or to its one item (no key, so nothing). It is read only when `yields`
-/// says the pass's own item parsing gets at least one item from it without
-/// failing, so a list of anything else keeps the cut's error and fails the
-/// pass as before (the claims pass holding its batch for a retry) instead
-/// of succeeding with nothing; a list that carries one of `keys` in an item
-/// is a list of wrapped replies, not of items, and is not read either. In every other case the cut's own result or error
-/// stands.
+/// unless that is not an object carrying one of `keys`. Then two more
+/// readings are tried, each taken only when `yields` says the pass's own
+/// item parsing gets at least one item from it without failing:
+///
+/// - a reply whose outermost value is a list (its first `[` before any `{`,
+///   its last `]` after any `}`) that parses as one, read as that pass's
+///   list, `{keys[0]: list}`, unless an item carries one of `keys` (a list
+///   of wrapped replies, not of items). A model that answers `[{...},
+///   {...}]` instead of `{"events": [{...}, {...}]}` is then not cut to
+///   `{...}, {...}` (`Extra data`) or to its one item (no key, so nothing);
+/// - the first complete JSON value at the first `{`, when no `[` comes
+///   before it (so never an item of a list); `yields` holds only for an
+///   object carrying the pass's key with an item under it. A fenced object
+///   followed by prose that itself holds a `}` (a quoted `{"events": []}`)
+///   is then not cut inside the prose (`Extra data`). It is not read when
+///   any later object in the reply would also give the pass an item: such
+///   a reply is ambiguous (an example echoed from the prompt, then the
+///   answer), and reading the first would write the example. A cut that
+///   parses starts at the same `{` and is this same value, so this reading
+///   changes only a cut that failed.
+///
+/// Anything else keeps the cut's own result or error, so a reply the pass
+/// gets nothing from fails the pass as before (the claims pass holding its
+/// batch for a retry) instead of succeeding with nothing.
 fn pass_reply(
     content: &str,
     keys: &[&str],
@@ -1959,17 +1988,59 @@ fn pass_reply(
     };
     let parsed = loads(cut);
     if let Ok(Value::Object(m)) = &parsed
-        && keys.iter().any(|k| m.contains_key(*k))
+        && carries(m, keys)
     {
         return parsed;
     }
-    let Some(items) = outermost_list(content, keys) else {
-        return parsed;
-    };
-    let mut m = Map::new();
-    m.insert(keys[0].to_string(), Value::Array(items));
-    let listed = Value::Object(m);
-    if yields(&listed) { Ok(listed) } else { parsed }
+    if let Some(items) = outermost_list(content, keys) {
+        let mut m = Map::new();
+        m.insert(keys[0].to_string(), Value::Array(items));
+        let listed = Value::Object(m);
+        if yields(&listed) {
+            return Ok(listed);
+        }
+    }
+    if let Some((first, rest)) = first_object(content)
+        && yields(&first)
+        && !objects(rest).any(|later| yields(&later))
+    {
+        return Ok(first);
+    }
+    parsed
+}
+
+/// Whether a reply object carries one of the pass's `keys`.
+fn carries(m: &Map<String, Value>, keys: &[&str]) -> bool {
+    keys.iter().any(|k| m.contains_key(*k))
+}
+
+/// The first complete JSON value at `content`'s first `{`, as
+/// [`pass_reply`] reads it (an object with no `[` before it), and the text
+/// after it.
+fn first_object(content: &str) -> Option<(Value, &str)> {
+    let start = content.find('{')?;
+    if content.find('[').is_some_and(|i| i < start) {
+        return None;
+    }
+    let (value, len) = object_prefix(&content[start..])?;
+    Some((value, &content[start + len..]))
+}
+
+/// Every object that a complete JSON value forms from some `{` of `text`,
+/// nested ones included.
+fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
+    text.match_indices('{')
+        .filter_map(|(i, _)| object_prefix(&text[i..]).map(|(v, _)| v))
+}
+
+/// The object `text` starts with, as the reply's `json.loads` reads it, and
+/// its byte length.
+fn object_prefix(text: &str) -> Option<(Value, usize)> {
+    let lone = !crate::mutants::active("mcp-dream-extractor-strict-surrogates");
+    match crate::mcp::py_loads::loads_reply_prefix(text, lone)? {
+        (object @ Value::Object(_), len) => Some((object, len)),
+        _ => None,
+    }
 }
 
 /// The items of `content`'s outermost list, as [`pass_reply`] reads it.
@@ -1984,10 +2055,9 @@ fn outermost_list(content: &str, keys: &[&str]) -> Option<Vec<Value>> {
     let Ok(Value::Array(items)) = loads(&content[start..=end]) else {
         return None;
     };
-    let wrapped = items.iter().any(|item| {
-        item.as_object()
-            .is_some_and(|m| keys.iter().any(|k| m.contains_key(*k)))
-    });
+    let wrapped = items
+        .iter()
+        .any(|item| item.as_object().is_some_and(|m| carries(m, keys)));
     (!wrapped).then_some(items)
 }
 
@@ -4036,35 +4106,23 @@ mod tests {
 
     // ---- A reply whose outermost JSON value is a list ----------------------
 
-    /// A server answering every request with `content` as the message.
-    fn serve_content(content: &str) -> String {
-        serve_raw(raw_response("200 OK", &envelope(content), &[], None))
-    }
+    // The three passes' readings of a reply's content, as each `extract*`
+    // method applies them once the reply's envelope is read: no server.
 
-    fn texts() -> Vec<String> {
-        ["n1", "n2", "n3"].map(String::from).to_vec()
-    }
-
-    async fn events_at(content: &str) -> Result<Value, (String, String, String)> {
-        ctor("primary", &serve_content(content))
-            .extract_events(&texts())
-            .await
+    fn events_at(content: &str) -> Result<Value, (String, String, String)> {
+        events_reply(content, 3)
             .map(|v| Value::Array(v.iter().map(Event::to_json).collect()))
             .map_err(failure_parts)
     }
 
-    async fn extract_at(content: &str) -> Result<Value, (String, String, String)> {
-        ctor("primary", &serve_content(content))
-            .extract(&texts(), &[], None)
-            .await
+    fn extract_at(content: &str) -> Result<Value, (String, String, String)> {
+        claims_reply(content, 3)
             .map(|v| Value::Array(v.iter().map(Extracted::to_json).collect()))
             .map_err(failure_parts)
     }
 
-    async fn relations_at(content: &str) -> Result<Value, (String, String, String)> {
-        ctor("primary", &serve_content(content))
-            .extract_relations(&texts()[..2], &[("uses".into(), "u".into())])
-            .await
+    fn relations_at(content: &str) -> Result<Value, (String, String, String)> {
+        relations_reply(content)
             .map(|v| Value::Array(v.iter().map(RelationClaim::to_json).collect()))
             .map_err(failure_parts)
     }
@@ -4155,24 +4213,24 @@ mod tests {
     }
 
     /// Each pass's reply under `content`, as `pass` reads it.
-    async fn pass_at(pass: &str, content: &str) -> Result<Value, (String, String, String)> {
+    fn pass_at(pass: &str, content: &str) -> Result<Value, (String, String, String)> {
         match pass {
-            "events" => events_at(content).await,
-            "extract" => extract_at(content).await,
-            _ => relations_at(content).await,
+            "events" => events_at(content),
+            "extract" => extract_at(content),
+            _ => relations_at(content),
         }
     }
 
     /// Every (pass, shape) whose reply did not read as `want`, so one run
     /// names every pass and shape that fails, not only the first.
-    async fn bare_list_misses(shape: &str, render: impl Fn(&Value) -> String) -> Vec<String> {
+    fn bare_list_misses(shape: &str, render: impl Fn(&Value) -> String) -> Vec<String> {
         let mut misses = Vec::new();
         for (pass, items, want) in [
             ("events", two_events(), two_events_parsed()),
             ("extract", two_claims(), two_claims_parsed()),
             ("relations", two_relations(), two_relations_parsed()),
         ] {
-            let got = pass_at(pass, &render(&items)).await;
+            let got = pass_at(pass, &render(&items));
             if got != Ok(want.clone()) {
                 misses.push(format!("{pass} {shape}: {got:?}"));
             }
@@ -4180,24 +4238,21 @@ mod tests {
         misses
     }
 
-    #[tokio::test]
-    async fn a_bare_list_reply_is_each_pass_s_list() {
-        let mut misses = bare_list_misses("pretty-printed", pretty).await;
-        misses.extend(bare_list_misses("one-line", pyjson::dumps).await);
-        misses.extend(
-            bare_list_misses("fenced after prose", |v| {
-                format!("Here they are:\n```json\n{}\n```", pretty(v))
-            })
-            .await,
-        );
+    #[test]
+    fn a_bare_list_reply_is_each_pass_s_list() {
+        let mut misses = bare_list_misses("pretty-printed", pretty);
+        misses.extend(bare_list_misses("one-line", pyjson::dumps));
+        misses.extend(bare_list_misses("fenced after prose", |v| {
+            format!("Here they are:\n```json\n{}\n```", pretty(v))
+        }));
         assert!(misses.is_empty(), "{misses:#?}");
     }
 
-    #[tokio::test]
-    async fn a_bare_list_reply_skips_its_non_items_as_the_object_did() {
+    #[test]
+    fn a_bare_list_reply_skips_its_non_items_as_the_object_did() {
         let content = r#"[{"description": "x"}, 3, {"what": "y"}]"#;
         assert_eq!(
-            events_at(content).await,
+            events_at(content),
             Ok(
                 json!([{"kind": "event", "description": "x", "actor": "user",
                        "date": null, "date_phrase": null}])
@@ -4205,8 +4260,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_one_item_bare_list_reply_is_that_item() {
+    #[test]
+    fn a_one_item_bare_list_reply_is_that_item() {
         let mut misses = Vec::new();
         for (pass, items, want) in [
             ("events", two_events(), two_events_parsed()),
@@ -4214,7 +4269,7 @@ mod tests {
             ("relations", two_relations(), two_relations_parsed()),
         ] {
             let content = pyjson::dumps(&json!([items[0]]));
-            let got = pass_at(pass, &content).await;
+            let got = pass_at(pass, &content);
             if got != Ok(json!([want[0]])) {
                 misses.push(format!("{pass}: {got:?}"));
             }
@@ -4222,32 +4277,32 @@ mod tests {
         assert!(misses.is_empty(), "{misses:#?}");
     }
 
-    #[tokio::test]
-    async fn replies_the_bare_list_reading_does_not_touch() {
+    #[test]
+    fn replies_the_bare_list_reading_does_not_touch() {
         let ev = json!([{"kind": "event", "description": "x", "actor": "user",
                          "date": null, "date_phrase": null}]);
         // A list wrapping the asked-for object: the object is read, as before.
         let wrapped = r#"[{"events": [{"description": "x"}]}]"#;
-        assert_eq!(events_at(wrapped).await, Ok(ev.clone()));
+        assert_eq!(events_at(wrapped), Ok(ev.clone()));
         // The claims pass reads the events that ride its reply the same way.
-        assert_eq!(extract_at(wrapped).await, Ok(ev.clone()));
+        assert_eq!(extract_at(wrapped), Ok(ev.clone()));
         // The object is read first: a list before it is never reached.
         assert_eq!(
-            events_at(r#"[1] {"events": [{"description": "x"}]}"#).await,
+            events_at(r#"[1] {"events": [{"description": "x"}]}"#),
             Ok(ev.clone())
         );
         // An object with another key holding a list stays empty.
         assert_eq!(
-            events_at(r#"{"items": [{"description": "x"}]}"#).await,
+            events_at(r#"{"items": [{"description": "x"}]}"#),
             Ok(json!([]))
         );
         assert_eq!(
-            extract_at(r#"{"facts": [{"entity": "e", "attribute": "a", "value": "v"}]}"#).await,
+            extract_at(r#"{"facts": [{"entity": "e", "attribute": "a", "value": "v"}]}"#),
             Ok(json!([]))
         );
         // Several wrapped objects are not a list of items: the old error.
         let several = r#"[{"events": [{"description": "x"}]}, {"events": []}]"#;
-        let (message, reason, error) = events_at(several).await.unwrap_err();
+        let (message, reason, error) = events_at(several).unwrap_err();
         assert!(
             message.starts_with("events pass failed: Extra data: line 1 column 35 "),
             "{message}"
@@ -4259,7 +4314,7 @@ mod tests {
         // An item carrying the key marks a wrapped reply even when it would
         // also read as an item: the old error.
         let marked = r#"[{"events": [], "description": "x"}, {"events": []}]"#;
-        let (message, ..) = events_at(marked).await.unwrap_err();
+        let (message, ..) = events_at(marked).unwrap_err();
         assert!(
             message.starts_with("events pass failed: Extra data: "),
             "{message}"
@@ -4267,7 +4322,7 @@ mod tests {
         // A list of other objects gives the pass nothing to read, so the
         // reply keeps its error and the batch is held, not committed empty.
         let facts = r#"[{"facts": [{"entity": "e"}]}, {"facts": []}]"#;
-        let (message, reason, error) = extract_at(facts).await.unwrap_err();
+        let (message, reason, error) = extract_at(facts).unwrap_err();
         assert_eq!(
             message,
             "extract failed: Extra data: line 1 column 29 (char 28)"
@@ -4277,35 +4332,31 @@ mod tests {
             ("extractor_error", "JSONDecodeError")
         );
         // ... and one such object still reads as nothing, as before.
-        assert_eq!(events_at(r#"[{"what": "x"}]"#).await, Ok(json!([])));
+        assert_eq!(events_at(r#"[{"what": "x"}]"#), Ok(json!([])));
         // An object before the list, or after it: not the outermost value.
-        let (message, ..) = events_at(r#"{"note": 1} [{"description": "x"}]"#)
-            .await
-            .unwrap_err();
+        let (message, ..) = events_at(r#"{"note": 1} [{"description": "x"}]"#).unwrap_err();
         assert_eq!(
             message,
             "events pass failed: Extra data: line 1 column 13 (char 12)"
         );
-        let (message, ..) = events_at(r#"[{"description": "x"}] {"note": 1}"#)
-            .await
-            .unwrap_err();
+        let (message, ..) = events_at(r#"[{"description": "x"}] {"note": 1}"#).unwrap_err();
         assert_eq!(
             message,
             "events pass failed: Extra data: line 1 column 21 (char 20)"
         );
         // Prose with a bracket before the list: the old error.
         let prose = format!("[note] {}", pyjson::dumps(&two_events()));
-        let (message, ..) = events_at(&prose).await.unwrap_err();
+        let (message, ..) = events_at(&prose).unwrap_err();
         assert!(
             message.starts_with("events pass failed: Extra data: "),
             "{message}"
         );
         // The goldens' near misses, unchanged.
         assert_eq!(
-            extract_at(r#"{"claims": {"a": 1}, "events": "x"}"#).await,
+            extract_at(r#"{"claims": {"a": 1}, "events": "x"}"#),
             Ok(json!([]))
         );
-        let (message, reason, error) = extract_at(r#"{"claims": [1 2]}"#).await.unwrap_err();
+        let (message, reason, error) = extract_at(r#"{"claims": [1 2]}"#).unwrap_err();
         assert_eq!(
             message,
             "extract failed: Expecting ',' delimiter: line 1 column 15 (char 14)"
@@ -4319,11 +4370,167 @@ mod tests {
             "\"value\": \"v\"}]}\n``` [trailing]"
         );
         assert_eq!(
-            extract_at(mixed).await,
+            extract_at(mixed),
             Ok(json!([{"entity": "e", "attribute": "a", "value": "v",
                        "confidence": 0.7, "origin": "agent"}]))
         );
         // A list with no object span at all reads as before: nothing.
-        assert_eq!(extract_at("[1, 2]").await, Ok(json!([])));
+        assert_eq!(extract_at("[1, 2]"), Ok(json!([])));
+    }
+
+    // ---- An object reply followed by more text ----------------------------
+
+    /// A fenced object, then prose that quotes an empty example: the shape
+    /// an extractor CLI's chatty answer takes.
+    fn chatty(key: &str, object: &Value) -> String {
+        format!(
+            "```json\n{}\n```\n\nI found one item. If nothing had qualified I would \
+             have answered `{{\"{key}\": []}}` instead.",
+            pyjson::dumps(object)
+        )
+    }
+
+    #[test]
+    fn a_fenced_object_cut_to_the_prose_after_it_is_extra_data_at_line_2() {
+        // The signature such a reply leaves when cut to its last `}`: the
+        // object ends on the cut's first line, and the fence after it is
+        // extra data.
+        let content = chatty("events", &json!({"events": [two_events()[0].clone()]}));
+        let cut = &content[content.find('{').unwrap()..=content.rfind('}').unwrap()];
+        let Err(err) = loads(cut) else {
+            panic!("the cut is not one JSON value");
+        };
+        assert!(
+            err.text.starts_with("Extra data: line 2 column 1 "),
+            "{}",
+            err.text
+        );
+    }
+
+    #[test]
+    fn an_object_reply_followed_by_prose_is_read() {
+        let mut misses = Vec::new();
+        for (pass, key, items, want) in [
+            ("events", "events", two_events(), two_events_parsed()),
+            ("extract", "claims", two_claims(), two_claims_parsed()),
+            (
+                "relations",
+                "relations",
+                two_relations(),
+                two_relations_parsed(),
+            ),
+        ] {
+            let content = chatty(key, &json!({key: [items[0].clone()]}));
+            let got = pass_at(pass, &content);
+            if got != Ok(json!([want[0]])) {
+                misses.push(format!("{pass} fenced then prose: {got:?}"));
+            }
+        }
+        let a = json!([{"kind": "event", "description": "a", "actor": "user",
+                        "date": null, "date_phrase": null}]);
+        for (shape, content) in [(
+            "prose around it",
+            r#"Sure, here you go: {"events": [{"description": "a"}]} Let me know if {you} need more."#,
+        )] {
+            let got = events_at(content);
+            if got != Ok(a.clone()) {
+                misses.push(format!("events {shape}: {got:?}"));
+            }
+        }
+        // The claims pass reads the events its object carries, with no claim.
+        let got = extract_at(
+            "{\"claims\": [], \"events\": [{\"description\": \"a\"}]}\nEmpty would be {\"claims\": []}.",
+        );
+        if got != Ok(a.clone()) {
+            misses.push(format!("extract events only: {got:?}"));
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn object_replies_with_more_text_that_keep_their_error() {
+        let mut misses = Vec::new();
+        for (shape, pass, content, want) in [
+            (
+                "truncated",
+                "events",
+                r#"{"events": [{"description": "a"}"#,
+                "events pass failed: Expecting ',' delimiter: line 1 column 33 (char 32)",
+            ),
+            (
+                "a first object without the key",
+                "events",
+                "{\"note\": 1}\n{\"events\": [{\"description\": \"a\"}]}",
+                "events pass failed: Extra data: line 2 column 1 (char 12)",
+            ),
+            (
+                "a quoted empty example first",
+                "events",
+                "For example `{\"events\": []}` means none. Here:\n```json\n\
+                 {\"events\": [{\"description\": \"a\"}]}\n```",
+                "events pass failed: Extra data: line 1 column 15 (char 14)",
+            ),
+            (
+                "a quoted empty example first",
+                "extract",
+                "For example `{\"claims\": []}` means none. Here:\n```json\n\
+                 {\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", \"value\": \"v\"}]}\n```",
+                "extract failed: Extra data: line 1 column 15 (char 14)",
+            ),
+            (
+                "a list before the object",
+                "events",
+                r#"[1] {"events": [{"description": "a"}]} see {"y": 2}"#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "braces in the prose before the object",
+                "events",
+                r#"Use {braces} here: {"events": [{"description": "a"}]} done {"y": 2}"#,
+                "events pass failed: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+            ),
+            (
+                "two objects that both give items",
+                "events",
+                "{\"events\": [{\"description\": \"a\"}]}\n{\"events\": [{\"description\": \"b\"}]}",
+                "events pass failed: Extra data: line 2 column 1 (char 35)",
+            ),
+            (
+                "an example echoed before the answer",
+                "events",
+                "Following the format `{\"events\": [{\"description\": \"adopted a kitten\"}]}`, \
+                 here:\n```json\n{\"events\": [{\"description\": \"a\"}]}\n```",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an item that fails beside one that reads",
+                "extract",
+                "{\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", \"value\": \"v\", \
+                 \"source\": 1e999}], \"events\": [{\"description\": \"x\"}]}\n\
+                 Empty would be {\"claims\": []}.",
+                "extract failed: Extra data: line 2 column 1 (char 113)",
+            ),
+            (
+                "a listed item that fails beside one that reads",
+                "events",
+                r#"[{"description": "a", "source": 1e999}, {"description": "b"}]"#,
+                "events pass failed: Extra data: line 1 column 38 (char 37)",
+            ),
+            (
+                "a list of other objects",
+                "relations",
+                r#"[{"src": "a"}, {"dst": "b"}]"#,
+                "extract_relations failed: Extra data: line 1 column 13 (char 12)",
+            ),
+        ] {
+            match pass_at(pass, content) {
+                Err((message, reason, error))
+                    if message == want
+                        && reason == "extractor_error"
+                        && error == "JSONDecodeError" => {}
+                got => misses.push(format!("{pass} {shape}: {got:?}")),
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
     }
 }

@@ -1,4 +1,4 @@
-### Fixed (2026-12-07 — a dream extractor reply that is a bare JSON list is read, not dropped)
+### Fixed (2026-12-07 — a dream extractor reply that is a bare JSON list, or an object followed by chatter, is read, not dropped)
 
 - The dream's claims, events and relations passes now accept a model reply
   whose outermost JSON value is a list of items, such as
@@ -9,11 +9,21 @@
   pretty-printed list, skipping that cycle's events; on the claims pass the
   same reply could stall the dream on one batch), and a list of one item
   silently gave nothing.
+- They also accept the asked-for object followed by more text that itself
+  holds a `}`, such as a fenced object and then a sentence quoting
+  `{"events": []}`. The same cut ended inside that sentence and failed
+  with `Extra data: line 2 column 1 ...`. The first complete JSON object in
+  the reply is now read, unless a later object would also give the pass
+  something: a reply that echoes an example from the prompt and then
+  answers is ambiguous, and still fails as before rather than writing the
+  example.
 - Every reply that gave claims, events or relations before gives the same
   ones: an object carrying the pass's key (`claims` or `events` for the
   claims pass) is still used first. A list is read only when it is the
-  reply's outermost value, none of its items carries that key, and the pass
-  gets at least one claim, event or relation from it; any other reply keeps
-  its old result or error message, so a list of something else still fails
-  the pass as before (the claims pass holding its batch for a retry)
-  instead of succeeding with nothing.
+  reply's outermost value and none of its items carries that key; a first
+  object is read only when the whole cut failed and no `[` comes before it;
+  and either is read only when the pass gets at least one claim, event or
+  relation from it and none of its items fails to read. Any other reply
+  keeps its old result or error message, so a reply the pass gets nothing
+  from still fails the pass as before (the claims pass holding its batch
+  for a retry) instead of succeeding with nothing.
