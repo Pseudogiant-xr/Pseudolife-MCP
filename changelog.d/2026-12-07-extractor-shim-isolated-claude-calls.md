@@ -9,9 +9,10 @@
   prompt tokens per call measured on one machine), a project `CLAUDE.md`
   could change the extractor's reply, and a slow or failing hook slowed or
   failed extraction. A dream makes a hundred or more such calls.
-- The shim now passes `--safe-mode`, which loads none of those, and
-  `--no-session-persistence`, so the calls no longer leave a session
-  transcript each under `~/.claude/projects`. Sign-in is unchanged:
+- The shim now passes `--safe-mode`, which loads none of those (settings an
+  administrator manages, and the hooks of organisation-managed plugins,
+  still apply), and `--no-session-persistence`, so the calls no longer
+  leave a session transcript each under `~/.claude/projects`. Sign-in is unchanged:
   subscription login, `ANTHROPIC_API_KEY` and `apiKeyHelper` all still work.
   The native shim and the Python runner (`evals/claude_shim.py`) both do
   this; the Codex shim already isolated its calls.

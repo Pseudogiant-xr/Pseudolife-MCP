@@ -645,7 +645,8 @@ def test_a_sign_in_failure_is_rechecked_sooner(monkeypatch, ttl, status, age, re
     assert bool(started) is refreshes
 
 
-@pytest.mark.parametrize("ttl,wait", [(300.0, "30 seconds"), (10.0, "10 seconds"), (2.5, "2.5 seconds")])
+@pytest.mark.parametrize("ttl,wait", [(300.0, "30 seconds"), (10.0, "10 seconds"), (2.5, "2.5 seconds"),
+                                      (12.3456, "12.346 seconds"), (1.0, "1 second")])
 def test_the_sign_in_fix_matches_the_native_shim(ttl, wait):
     # The native shim's wording (rust/shim/src/extractor_shim/mod.rs,
     # sign_in_fix): a shorter --health-ttl shortens the wait, and the

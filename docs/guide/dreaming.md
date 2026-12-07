@@ -435,10 +435,12 @@ sidecar entirely; `ops\install.ps1 -Extractor ...` on Windows). The manual
 steps are below.
 
 Each extraction is one `claude -p` call kept apart from your own Claude Code
-setup. The shim passes `--safe-mode`, so none of your hooks, installed
+setup. The shim passes `--safe-mode`, so none of your own hooks, installed
 plugins (the Pseudolife plugin's own included), `CLAUDE.md` files or skills
 load into it, and `--no-session-persistence`, so the calls leave no session
-transcripts; MCP servers and tools are off too. Sign-in works as usual: your
+transcripts; MCP servers and tools are off too. Settings an administrator
+manages (policy settings and the hooks of organisation-managed plugins)
+still apply, as Claude Code's safe mode keeps them. Sign-in works as usual: your
 subscription login, `ANTHROPIC_API_KEY` or an `apiKeyHelper` in your
 settings. A Claude CLI too old to know one of those flags still serves: the
 shim drops the flag the CLI refused, logs one line saying what that costs,

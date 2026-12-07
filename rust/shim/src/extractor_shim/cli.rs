@@ -167,19 +167,21 @@ fn codex_reply(out: &str) -> Result<String, ReplyError> {
 }
 
 /// Flags that keep each `claude -p` call apart from the user's own Claude
-/// Code setup. `--safe-mode` loads none of their hooks, installed plugins
-/// (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills,
-/// while sign-in (subscription login, API key, `apiKeyHelper`) works as
+/// Code setup. `--safe-mode` loads none of their own hooks, installed plugins
+/// (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills
+/// (administrator-managed settings and plugins still apply), while sign-in (subscription login, API key, `apiKeyHelper`) works as
 /// usual; `--no-session-persistence` keeps the calls out of the user's
 /// session transcripts. The Codex arguments isolate the same way.
 pub(super) const CLAUDE_ISOLATION: [&str; 2] = ["--safe-mode", "--no-session-persistence"];
 
-/// The isolation flag a Claude CLI too old to know it refused, read from
-/// commander's exact `unknown option '<flag>'` error on stderr.
+/// The isolation flag a Claude CLI too old to know it refused: a stderr line
+/// that is exactly its option parser's `error: unknown option '<flag>'`, so
+/// the same words quoted inside another failure never count.
 pub(super) fn refused_isolation_flag(stderr: &str) -> Option<&'static str> {
-    CLAUDE_ISOLATION
-        .into_iter()
-        .find(|flag| stderr.contains(&format!("unknown option '{flag}'")))
+    CLAUDE_ISOLATION.into_iter().find(|flag| {
+        let refusal = format!("error: unknown option '{flag}'");
+        stderr.lines().any(|line| line.trim() == refusal)
+    })
 }
 
 /// The one log line for a refused isolation flag: what it costs and the fix.
@@ -437,12 +439,14 @@ pub(super) async fn call(
         }
         args.push("-".into());
     }
+    // Decided once per call: a flag refused during this call stays out of its
+    // retries whatever the retry interval (a zero --health-ttl included).
+    let mut isolation = if c.kind == Kind::Claude {
+        calls.isolation(c.ttl)
+    } else {
+        vec![]
+    };
     let (status, out, err) = loop {
-        let isolation = if c.kind == Kind::Claude {
-            calls.isolation(c.ttl)
-        } else {
-            vec![]
-        };
         let mut argv = args.clone();
         argv.splice(
             isolation_at..isolation_at,
@@ -453,6 +457,7 @@ pub(super) async fn call(
             && let Some(flag) = refused_isolation_flag(&String::from_utf8_lossy(&err))
                 .filter(|flag| isolation.contains(flag))
         {
+            isolation.retain(|offered| *offered != flag);
             if calls.refuse(flag) {
                 log(c, &isolation_notice(flag, c.ttl));
             }
@@ -560,6 +565,8 @@ mod tests {
         for stderr in [
             "error: unknown option '--verbose'",
             "error: unknown option '--safe-modes'",
+            "wrapper failed; the last run said error: unknown option '--safe-mode'",
+            "claude: error: unknown option '--safe-mode' (cached)",
             "error: option '--safe-mode' cannot be used with '--bare'",
             "API Error: 500 while running with --safe-mode",
             "",
@@ -630,15 +637,18 @@ mod tests {
             Self { dir }
         }
         fn config(&self) -> Config {
-            super::super::config::parse(vec![
+            self.config_with(&[])
+        }
+        fn config_with(&self, extra: &[&str]) -> Config {
+            let mut args: Vec<std::ffi::OsString> = vec![
                 "claude".into(),
                 "--cli".into(),
                 self.dir.join("claude").into_os_string(),
                 "--model".into(),
                 "fixture".into(),
-            ])
-            .unwrap()
-            .unwrap()
+            ];
+            args.extend(extra.iter().map(Into::into));
+            super::super::config::parse(args).unwrap().unwrap()
         }
         fn argvs(&self) -> Vec<String> {
             fs::read_to_string(self.dir.join("journal"))
@@ -710,6 +720,25 @@ mod tests {
             fake.argvs(),
             [ISOLATED.to_owned(), without.clone(), without]
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_zero_retry_interval_still_drops_the_flag_for_the_call() {
+        // --health-ttl 0 expires a refusal at once; the call itself must not
+        // offer the refused flag again, or it would loop forever.
+        let fake = FakeClaude::new(&["--safe-mode"], None);
+        let c = fake.config_with(&["--health-ttl", "0"]);
+        let mut calls = Calls::default();
+        let answer = tokio::time::timeout(
+            Duration::from_secs(30),
+            call(&c, &mut calls, "", "hi", "fixture", None),
+        )
+        .await
+        .expect("the call ends");
+        assert_eq!(answer.unwrap(), "OK");
+        let without = ISOLATED.replace("[--safe-mode]", "");
+        assert_eq!(fake.argvs(), [ISOLATED.to_owned(), without]);
     }
 
     #[cfg(unix)]

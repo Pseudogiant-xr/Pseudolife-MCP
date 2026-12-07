@@ -96,8 +96,10 @@ def _when(secs: float) -> str:
     """When a signed-out ``/health`` checks again, as the native shim says
     it: the answer comes from the last check, and the first read ``secs``
     after it starts a new one."""
+    secs = round(secs * 1000) / 1000  # the native shim's millisecond rounding
+    shown = repr(secs).removesuffix(".0")  # and its shortest-form printing
     unit = "second" if secs == 1 else "seconds"
-    return (f"no restart needed: the first /health read {secs:g} {unit} "
+    return (f"no restart needed: the first /health read {shown} {unit} "
             "after this check starts a new one, and the reads after it "
             "finishes answer from it")
 

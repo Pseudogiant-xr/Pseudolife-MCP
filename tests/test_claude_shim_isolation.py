@@ -91,10 +91,22 @@ def test_a_cli_that_refuses_both_flags_still_answers():
     assert len(argvs) == 3 and argvs[-1] == BASE
 
 
+def test_a_zero_retry_interval_still_drops_the_flag_for_the_call(monkeypatch):
+    # A zero interval expires a refusal at once; the call itself must not
+    # offer the refused flag again, or it would loop forever.
+    cli = shim.ClaudeCli(Path("claude"), "m", 30.0)
+    monkeypatch.setattr(cli, "_HEALTH_TTL", 0.0)
+    cli._run, argvs = fake_cli(refuse=["--safe-mode"])
+    assert cli.chat("", "hi") == "OK"
+    assert argvs == [BASE + ISOLATION, BASE + ["--no-session-persistence"]]
+
+
 @pytest.mark.parametrize("stderr", [
     "error: unknown option '--verbose'",
     "error: unknown option '--safe-modes'",
     "error: option '--safe-mode' cannot be used with '--bare'",
+    "wrapper failed; the last run said error: unknown option '--safe-mode'",
+    "claude: error: unknown option '--safe-mode' (cached)",
 ])
 def test_any_other_failure_is_not_retried(stderr):
     cli = shim.ClaudeCli(Path("claude"), "m", 30.0)

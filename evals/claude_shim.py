@@ -104,8 +104,10 @@ def _when(secs: float) -> str:
     """When a signed-out ``/health`` checks again, as the native shim says
     it: the answer comes from the last check, and the first read ``secs``
     after it starts a new one."""
+    secs = round(secs * 1000) / 1000  # the native shim's millisecond rounding
+    shown = repr(secs).removesuffix(".0")  # and its shortest-form printing
     unit = "second" if secs == 1 else "seconds"
-    return (f"no restart needed: the first /health read {secs:g} {unit} "
+    return (f"no restart needed: the first /health read {shown} {unit} "
             "after this check starts a new one, and the reads after it "
             "finishes answer from it")
 
@@ -146,19 +148,23 @@ def _bounded(text: str, limit: int) -> str:
 
 
 # Flags that keep each ``claude -p`` call apart from the user's own Claude
-# Code setup: ``--safe-mode`` loads none of their hooks, installed plugins
-# (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills,
-# while sign-in works as usual; ``--no-session-persistence`` keeps the calls
+# Code setup: ``--safe-mode`` loads none of their own hooks, installed plugins
+# (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills
+# (administrator-managed settings and plugins still apply), while sign-in
+# works as usual; ``--no-session-persistence`` keeps the calls
 # out of their session transcripts. The native shim passes the same flags.
 _ISOLATION = ("--safe-mode", "--no-session-persistence")
 
 
 def _refused_isolation_flag(stderr: bytes) -> str | None:
-    """The isolation flag a Claude CLI too old to know it refused, read from
-    its option parser's exact ``unknown option '<flag>'`` error."""
-    text = (stderr or b"").decode("utf-8", "replace")
+    """The isolation flag a Claude CLI too old to know it refused: a stderr
+    line that is exactly its option parser's ``error: unknown option
+    '<flag>'``, so the same words quoted inside another failure never
+    count."""
+    lines = {line.strip() for line in
+             (stderr or b"").decode("utf-8", "replace").splitlines()}
     return next((flag for flag in _ISOLATION
-                 if f"unknown option '{flag}'" in text), None)
+                 if f"error: unknown option '{flag}'" in lines), None)
 
 
 def _isolation_notice(flag: str, retry_after: float) -> str:
@@ -676,15 +682,18 @@ class ClaudeCli:
                       payload: bytes) -> tuple[int, bytes, bytes]:
         """``_run`` with the isolation flags inserted at ``at``; a flag the
         CLI refuses is dropped and the call made again without it."""
+        now = time.monotonic()
+        self._refused = {flag: when for flag, when in self._refused.items()
+                         if now - when < self._HEALTH_TTL}
+        # Decided once per call: a flag refused during this call stays out of
+        # its retries whatever the retry interval (zero included).
+        isolation = [f for f in _ISOLATION if f not in self._refused]
         while True:
-            now = time.monotonic()
-            self._refused = {flag: when for flag, when in self._refused.items()
-                             if now - when < self._HEALTH_TTL}
-            isolation = [f for f in _ISOLATION if f not in self._refused]
             rc, stdout, stderr = self._run(cmd[:at] + isolation + cmd[at:], payload)
             flag = _refused_isolation_flag(stderr) if rc != 0 else None
             if flag not in isolation:
                 return rc, stdout, stderr
+            isolation.remove(flag)
             self._refused[flag] = time.monotonic()
             if flag not in self._refusals_reported:
                 self._refusals_reported.add(flag)
