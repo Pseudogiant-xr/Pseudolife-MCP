@@ -812,7 +812,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_managed_shim_keeps_prompt_caching_off_after_its_environment_scrub() {
+    async fn a_managed_shim_also_runs_claude_with_prompt_caching_off() {
         let fake = FakeClaude::new(&[], None);
         let settings = fake.dir.join("shims.env");
         fs::write(&settings, "").unwrap();
@@ -849,6 +849,9 @@ mod tests {
         assert_eq!(fake.caching(), ["1", "1"]);
     }
 
+    // This only discriminates when the test process does not itself export
+    // DISABLE_PROMPT_CACHING=1; the extractor contract harness seeds 0 and
+    // records the Codex child's value, so it checks this robustly.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_codex_call_is_left_alone() {

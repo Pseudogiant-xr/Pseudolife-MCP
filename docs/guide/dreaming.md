@@ -451,9 +451,13 @@ The shim also runs each call with prompt caching off
 (`DISABLE_PROMPT_CACHING=1`). Every extraction prompt ends in its own batch
 of notes and known facts, so a cached prompt is almost never read back, and
 on a Claude subscription the CLI writes each one at the one-hour cache rate,
-twice the price of plain input. With caching off, a set of measured calls
-cost about a third less and returned the same kind of replies. A Claude
-CLI that does not know the variable ignores it and caches as before.
+twice the price of plain input. Five measured claims calls cost $0.165
+with caching off against $0.243 with the default cache, and returned the
+same kind of replies
+(`evals/results/extractor-shim-prompt-cache-20261207.json`). Those are the
+CLI's own API-price figures; how a subscription's usage limits weigh cache
+writes was not measured. A Claude CLI that does not know the variable
+ignores it and caches as before.
 
 1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
