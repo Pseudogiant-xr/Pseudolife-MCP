@@ -584,7 +584,10 @@ mod tests {
     #[test]
     fn the_notice_names_the_cost_and_the_fix() {
         let notice = isolation_notice("--safe-mode", Duration::from_secs(300));
-        assert!(notice.contains("hooks, installed plugins and CLAUDE.md files"), "{notice}");
+        assert!(
+            notice.contains("hooks, installed plugins and CLAUDE.md files"),
+            "{notice}"
+        );
         assert!(notice.contains("`claude update`"), "{notice}");
         assert!(notice.contains("every 300 seconds"), "{notice}");
         let notice = isolation_notice("--no-session-persistence", Duration::from_millis(2500));
@@ -603,7 +606,8 @@ mod tests {
     impl FakeClaude {
         fn new(refuse: &[&str], fail_with: Option<&str>) -> Self {
             use std::os::unix::fs::PermissionsExt;
-            let dir = std::env::temp_dir().join(format!("claude-isolation-{}", uuid::Uuid::new_v4()));
+            let dir =
+                std::env::temp_dir().join(format!("claude-isolation-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&dir).unwrap();
             let journal = dir.join("journal");
             let mut script = format!(
@@ -661,9 +665,16 @@ mod tests {
         let fake = FakeClaude::new(&[], None);
         let c = fake.config();
         let mut calls = Calls::default();
-        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
         assert_eq!(
-            call(&c, &mut calls, "sys", "hi", "fixture", Some("low")).await.unwrap(),
+            call(&c, &mut calls, "", "hi", "fixture", None)
+                .await
+                .unwrap(),
+            "OK"
+        );
+        assert_eq!(
+            call(&c, &mut calls, "sys", "hi", "fixture", Some("low"))
+                .await
+                .unwrap(),
             "OK"
         );
         assert_eq!(
@@ -681,11 +692,24 @@ mod tests {
         let fake = FakeClaude::new(&["--safe-mode"], None);
         let c = fake.config();
         let mut calls = Calls::default();
-        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        assert_eq!(
+            call(&c, &mut calls, "", "hi", "fixture", None)
+                .await
+                .unwrap(),
+            "OK"
+        );
         // Later calls skip the refused flag straight away.
-        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        assert_eq!(
+            call(&c, &mut calls, "", "hi", "fixture", None)
+                .await
+                .unwrap(),
+            "OK"
+        );
         let without = ISOLATED.replace("[--safe-mode]", "");
-        assert_eq!(fake.argvs(), [ISOLATED.to_owned(), without.clone(), without]);
+        assert_eq!(
+            fake.argvs(),
+            [ISOLATED.to_owned(), without.clone(), without]
+        );
     }
 
     #[cfg(unix)]
@@ -694,7 +718,12 @@ mod tests {
         let fake = FakeClaude::new(&["--safe-mode", "--no-session-persistence"], None);
         let c = fake.config();
         let mut calls = Calls::default();
-        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        assert_eq!(
+            call(&c, &mut calls, "", "hi", "fixture", None)
+                .await
+                .unwrap(),
+            "OK"
+        );
         let argvs = fake.argvs();
         assert_eq!(argvs.len(), 3, "{argvs:?}");
         assert!(!argvs[2].contains("[--safe-mode]") && !argvs[2].contains("[--no-session"));
@@ -706,8 +735,14 @@ mod tests {
         let fake = FakeClaude::new(&[], Some("error: unknown option '--verbose'"));
         let c = fake.config();
         let mut calls = Calls::default();
-        let error = call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap_err();
-        assert!(error.message.contains("unknown option '--verbose'"), "{}", error.message);
+        let error = call(&c, &mut calls, "", "hi", "fixture", None)
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.contains("unknown option '--verbose'"),
+            "{}",
+            error.message
+        );
         assert_eq!(fake.argvs(), [ISOLATED]);
         assert_eq!(calls.isolation(Duration::from_secs(3600)), CLAUDE_ISOLATION);
     }
