@@ -10106,8 +10106,11 @@ def test_merge_dismisses_an_alert_whose_rule_is_unnamed(world, capsys):
 
 
 
-@pytest.mark.parametrize("others", [[], [_elsewhere_instance(ref="refs/pull/900/merge", line=12)]],
-                         ids=["empty", "own-ref-elsewhere-only"])
+@pytest.mark.parametrize("others", [
+    [],
+    # Test code itself, so only the missing instance can refuse.
+    [_elsewhere_instance("rust/shim/tests/board_policy.rs", 30, ref="refs/pull/900/merge")],
+], ids=["empty", "own-ref-elsewhere-only"])
 def test_merge_refuses_an_instance_listing_without_the_instance_it_judged(world, capsys, others):
     # An empty or partial listing could hide an instance in production code.
     _scanned(world, capsys)
