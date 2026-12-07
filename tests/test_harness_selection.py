@@ -91,6 +91,50 @@ def test_docs_scope_module_is_allowed_only_in_scope(tree):
         recipe(tree)
 
 
+DEPINFO = "python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio -- cargo build --locked -p pseudolife-stdio"
+
+
+def _rust_default_job(tree, job, step):
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"].setdefault(job, {"steps": []})["defaults"] = {"run": {"working-directory": "rust"}}
+    for existing in value["jobs"][job]["steps"]:
+        existing["working-directory"] = "."
+    value["jobs"][job]["steps"].append(step)
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+
+
+@pytest.mark.parametrize("job", ["rust", "candidate", "candidate-harness", "stress-candidate",
+                                 "stress-candidate-harness"])
+def test_the_depinfo_check_runs_from_a_root_step_in_the_compiling_jobs(tree, job):
+    # It reruns the job's own compile, so it adds no test to the selection.
+    expected = recipe(tree).commands
+    _rust_default_job(tree, job, {"working-directory": ".", "run": DEPINFO})
+    assert recipe(tree).commands == expected
+
+
+@pytest.mark.parametrize("job", ["rust", "candidate"])
+def test_the_depinfo_check_from_the_rust_directory_refuses(tree, job):
+    _rust_default_job(tree, job, {"run": DEPINFO.replace("ops/", "../ops/")})
+    with pytest.raises(selection.SelectionError, match="explicit repository root"):
+        recipe(tree)
+
+
+@pytest.mark.parametrize("job, command, match", [
+    ("parity-pool", DEPINFO, "unclassified Rust script"),
+    ("fixtures", DEPINFO, "unclassified Rust script"),
+    ("rust", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo test", "rerun of a cargo check"),
+    ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x -- cargo nextest run",
+     "rerun of a cargo check"),
+    ("candidate", "python ops/codeql_depinfo.py --cwd rust --expect x", "rerun of a cargo check"),
+])
+def test_the_depinfo_check_is_classified_only_as_a_compile_rerun_in_its_jobs(tree, job, command, match):
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"].setdefault(job, {"steps": []})["steps"].append({"run": command})
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    with pytest.raises(selection.SelectionError, match=match):
+        recipe(tree)
+
+
 def test_a_batch_head_with_an_unlisted_rust_job_path_refuses(tree):
     workflow(tree, "rust", "python -m pytest -q rust/test_new.py")
     with pytest.raises(selection.SelectionError, match="RUST_HARNESS omits.*rust/test_new.py"):
