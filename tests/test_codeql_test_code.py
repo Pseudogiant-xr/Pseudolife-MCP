@@ -185,6 +185,9 @@ def _file_edges(path: str, text: str, tracked: set[str], test: bool, mod_rs: boo
     for line in code.metavariable_mods(text):
         unresolved.add(f"{path}:{line} mod $... (a macro builds the module name, which "
                        "the guard cannot follow: declare the module by name)")
+    for line, what in code.hidden_includes(text):
+        unresolved.add(f"{path}:{line} {what}, which may include a file the guard cannot "
+                       "see: call include! by name with one string literal")
     # `include!` compiles another file's text in place
     # (src/credentials.rs includes tests/auth_windows_private_state/mod.rs).
     for macro, literal, line, site_test_only in code.includes(text):
@@ -747,9 +750,14 @@ def test_an_inline_module_choosing_its_path_by_cfg_attr_is_flagged():
     ('include!("../x/../tests/common.rs");\n', [("include", "../x/../tests/common.rs")]),
     ('include!(concat!(env!("OUT_DIR"), "/../../src/x.rs"));\n', [("include", None)]),
     ('include!(concat!(env!("OUT_DIR"), "/a\\\\b.rs"));\n', [("include", None)]),
+    ('r#include!("a/b.rs");\n', [("include", "a/b.rs")]),
+    # concat! joins its literals, so the `..` is split across two of them.
+    ('include!(concat!(env!("OUT_DIR"), "/.", "./", "tests/x.rs"));\n', [("include", None)]),
+    ('include!(concat!(env!("OUT_DIR"), "/a.", ".b", "/c.rs"));\n', []),   # `a..b`, not `..`
 ], ids=["manifest-dir-concat", "macro-arg", "literal", "multi-line-literal", "out-dir",
         "out-dir-several", "brackets", "braces", "brackets-unfollowable", "trailing-comma",
-        "backslash", "escape", "dot-dot-followed", "out-dir-dot-dot", "out-dir-backslash"])
+        "backslash", "escape", "dot-dot-followed", "out-dir-dot-dot", "out-dir-backslash",
+        "raw-name", "out-dir-split-dot-dot", "out-dir-dots-in-a-name"])
 def test_an_include_the_guard_cannot_follow_is_reported(text, expected):
     assert [(m, lit) for m, lit, _, _ in code.includes(text)] == expected
 
@@ -769,6 +777,28 @@ def test_the_language_check_flags_another_languages_file_under_a_rust_glob(ext):
     assert _strays(glob, paths) == [f"rust/shim/tests/fixtures/x{ext}"]
 
 
+@pytest.mark.parametrize("text, expected", [
+    ('use std::include as inc;\ninc!("x.rs");\n', [(1, "include renamed by `use ... as`")]),
+    ("pub use std::{\n    include_str as text,\n    vec,\n};\n",
+     [(2, "include_str renamed by `use ... as`")]),
+    ("use std::r#include as inc;\n", [(1, "include renamed by `use ... as`")]),
+    ('macro_rules! m {\n    ($m:ident) => {\n        $m!("x.rs")\n    };\n}\n',
+     [(3, "$m! (a macro call named by a metavariable)")]),
+    ("macro_rules! m {\n    ($m:path) => { $m![1] };\n}\n",
+     [(2, "$m! (a macro call named by a metavariable)")]),
+    # The near misses.
+    ("use std::include;\nuse std::vec as v;\n", []),
+    ("fn f(include: u8) -> u32 {\n    include as u32\n}\n", []),
+    ("use std::vec;\nfn f(include: u8) -> u32 {\n    include as u32\n}\n", []),
+    ("fn f() -> impl Sized + use<> {\n    let include = 1u8;\n    include as u32\n}\n", []),
+    ("macro_rules! m {\n    ($x:expr) => { $x != 1 };\n}\n", []),
+    ("macro_rules! m {\n    () => { $crate::inner!() };\n}\n", []),
+], ids=["use-as", "use-group-as", "use-raw-as", "metavariable-call", "metavariable-brackets",
+        "use-plain", "cast", "use-then-cast", "precise-capture-cast", "not-equal",
+        "dollar-crate"])
+def test_an_include_called_under_another_name_is_reported(text, expected):
+    assert code.hidden_includes(text) == expected
+
 
 @pytest.mark.parametrize("text, expected", [
     ('include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/mod.rs"));\n',
@@ -779,8 +809,11 @@ def test_the_language_check_flags_another_languages_file_under_a_rust_glob(ext):
     ('#[cfg_attr(unix, path = "u")]\nmod outer {\n    mod inner;\n}\n',
      "mod inner (an inline module around it picks its path by cfg_attr"),
     ("m! {\n    mod hidden;\n}\n", "mod hidden (inside macro input"),
+    ("use std::include as inc;\n", "include renamed by `use ... as`, which may include"),
+    ("macro_rules! m {\n    ($m:ident) => { $m!(\"x.rs\") };\n}\n",
+     "$m! (a macro call named by a metavariable), which may include"),
 ], ids=["unfollowable-include", "metavariable-mod", "untracked-include", "unresolved-mod",
-        "inline-cfg-attr", "in-macro"])
+        "inline-cfg-attr", "in-macro", "renamed-include", "metavariable-macro"])
 def test_an_edge_the_walk_cannot_follow_is_reported(text, expected):
     unresolved: set[str] = set()
     code_edges = _file_edges("rust/c/src/lib.rs", text, {"rust/c/src/lib.rs"}, False, True,
