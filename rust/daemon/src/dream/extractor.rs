@@ -2017,35 +2017,36 @@ fn pass_reply(
 /// skipped after the bracket:
 ///
 /// - a `[` that decodes as a list that is not a non-empty list of numbers
-///   (`[]`, `[null]`, `[{...}]`), or that does not decode and is followed
-///   by `{` or by nothing (a truncated list of items); a `[` before a word
-///   (`[Note]`, `[[Daily notes]]`) is prose;
+///   (`[]`, `[null]`, `[{...}]`), or that does not decode and ends its line
+///   or is followed by `{` or by nothing (a truncated list); any other `[`
+///   (`[Note]`, `[[Daily notes]]`) is prose, passed over one byte;
 /// - a `{` followed by `"` or `}` that does not decode as an object (a
 ///   truncated answer), or decodes as one that holds a non-empty list or
 ///   object, that the pass would read as one of its items, or that begins
-///   its line (after only spaces, tabs, `` ` ``, `>`, `-`, `*`, `+`, digits,
-///   `.` or `)`, as a list marker leaves it; the rest of the first object's
-///   own line counts as a line), as an empty answer on its own line does.
-///   Any other `{` (`{x}`) is prose.
+///   its line ([`line_lead`]; the rest of the first object's own line
+///   counts as a line), as an empty answer on its own line does. Any other
+///   `{` (`{x}`) is prose.
 ///
-/// A decoded list of numbers or harmless object is skipped whole, and the
-/// line state is kept as the scan advances, so `rest` is read once.
+/// A decoded list of numbers or harmless object is skipped whole, and a
+/// line's start is read only up to its first bracket, so the scan is linear
+/// in `rest`: only a `[` that fails to decode is parsed again from the next
+/// bracket, and the parser's depth cap bounds each such parse.
 fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
-    // Only marker characters since the current line began.
-    let mut blank = true;
+    // Where the current line begins, and whether a bracket came before on it.
+    let mut line = 0;
+    let mut met = false;
     let mut i = 0;
     while let Some(off) = rest[i..].find(['{', '[']) {
         let at = i + off;
-        let gap = match rest[i..at].rfind('\n') {
-            Some(n) => {
-                blank = true;
-                &rest[i + n + 1..at]
-            }
-            None => &rest[i..at],
-        };
-        blank = blank && gap.trim_matches(line_marker).is_empty();
-        let next = rest[at + 1..]
-            .trim_start_matches([' ', '\t', '\n', '\r'])
+        if let Some(n) = rest[i..at].rfind('\n') {
+            line = i + n + 1;
+            met = false;
+        }
+        let leads = !met && line_lead(&rest[line..at]);
+        let after = rest[at + 1..].trim_start_matches([' ', '\t']);
+        let ends_line = matches!(after.chars().next(), None | Some('\n' | '\r'));
+        let next = after
+            .trim_start_matches(['\n', '\r', ' ', '\t'])
             .chars()
             .next();
         let len = if rest[at..].starts_with('[') {
@@ -2056,34 +2057,38 @@ fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool
                     len
                 }
                 Some(_) => return true,
-                None if matches!(next, None | Some('{')) => return true,
+                None if ends_line || matches!(next, None | Some('{')) => return true,
                 None => 1,
             }
         } else if matches!(next, Some('"' | '}')) {
             let Some((object @ Value::Object(_), len)) = value_prefix(&rest[at..]) else {
                 return true;
             };
-            if blank || !flat(&object) || is_item(&object, keys, yields) {
+            if leads || !flat(&object) || is_item(&object, keys, yields) {
                 return true;
             }
             len
         } else {
             1
         };
-        blank = false;
+        met = true;
         i = at + len;
     }
     false
 }
 
-/// Whether `c` may come before an answer on its own line: indentation, a
-/// code span's backtick, a quote's `>` or a list marker (`-`, `*`, `+`,
-/// `1.`, `1)`).
-fn line_marker(c: char) -> bool {
-    matches!(
-        c,
-        ' ' | '\t' | '\r' | '`' | '>' | '-' | '*' | '+' | '.' | ')'
-    ) || c.is_ascii_digit()
+/// Whether `text`, a line's start before a bracket, leaves the bracket
+/// beginning its line: empty, or one list marker (`-`, `*`, `+`, `1.`,
+/// `1)`), once indentation, code-span backticks and a quote's `>` are
+/// trimmed. A date or a number (`2026-12-07`, `1.5`) is prose.
+fn line_lead(text: &str) -> bool {
+    let lead = text.trim_matches([' ', '\t', '\r', '`', '>']);
+    match lead {
+        "" | "-" | "*" | "+" => true,
+        _ => lead
+            .strip_suffix(['.', ')'])
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+    }
 }
 
 /// Whether every value of an object is a scalar or an empty list or object.
@@ -4564,6 +4569,20 @@ mod tests {
                 "{\"events\": [{\"description\": \"a\"}]}\nAs noted in [1, 2] and [3]. {x}",
             ),
             ("many flat objects in the prose", flats.as_str()),
+            (
+                "a quoted example after a date",
+                "{\"events\": [{\"description\": \"a\"}]}\n2026-12-07 {\"events\": []} was \
+                 the empty example.",
+            ),
+            (
+                "a quoted example after a cited note on its line",
+                "{\"events\": [{\"description\": \"a\"}]}\n[1] {\"events\": []} is the empty \
+                 example.",
+            ),
+            (
+                "a quoted example after a number",
+                "{\"events\": [{\"description\": \"a\"}]}\n1.5 {\"events\": []} is a quote.",
+            ),
         ] {
             let got = events_at(content);
             if got != Ok(a.clone()) {
@@ -4775,6 +4794,26 @@ mod tests {
                 "an example, then a list cut off at its bracket",
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x} ["#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off after its line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}` and \
+                 {x}.\n[\nnull",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off before its first item",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, see {x}, mine: [{"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a numbered marker",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 1. {\"events\": []}",
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (
