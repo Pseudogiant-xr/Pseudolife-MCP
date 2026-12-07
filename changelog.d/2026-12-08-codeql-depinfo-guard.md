@@ -6,8 +6,7 @@
   text, which cannot see an edge a procedural macro or macro indirection
   creates. `ops/codeql_depinfo.py` asks the compiler instead: after each CI
   compile (the Rust job's three check configurations on Linux and Windows,
-  both release candidates, the macOS client build, and the release
-  workflow's native build for every release target) it reruns the same
+  both release candidates, and the macOS client build) it reruns the same
   cargo command, reads the dep-info of every lib, bin, proc-macro and build
   script not compiled as a test, and fails if any of them read a test-only
   file. It refuses rather than passes on anything it cannot read or place,

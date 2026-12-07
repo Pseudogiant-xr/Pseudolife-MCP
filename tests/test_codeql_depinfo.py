@@ -612,10 +612,6 @@ CANDIDATE_CMD = "cargo build --locked --release --bin pseudolife-stdio --bin pse
 HARNESS_CANDIDATE_CMD = ("cargo build --locked --release -p pseudolife-daemon --bins "
                          "--features mutants,graph-harness,contract-harness,principal-harness -j 3")
 CLIENT_CMD = "cargo build --locked -p pseudolife-stdio -j 4"
-RELEASE_CMD = ("cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio "
-               "--target ${{ matrix.target }} -j 3")
-# A step run from the repository root, not rust/, names the script from there.
-ROOT_PREFIX = "python ops/codeql_depinfo.py --expect "
 CHECKED = {
     ("rust.yml", "rust", "Check all targets"):
         ("pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
@@ -633,10 +629,6 @@ CHECKED = {
         ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
     ("ci.yml", "test-lite-macos", "Build the native client the installer tests run"):
         ("pseudolife-stdio", None, CLIENT_CMD),
-    # Every release target and OS, macOS and aarch64 included, before the
-    # binary is packaged.
-    ("release.yml", "rust-assets", "Build the native CLI"):
-        ("pseudolife-stdio", None, RELEASE_CMD),
 }
 ALL = ("rust.yml", "rust", "Check all targets")
 NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
@@ -674,11 +666,15 @@ COVERED = {
          "--bin pseudolife-stdio -j 3 \\", CANDIDATE),
 }
 # A compile no batch runs, with the reason it is outside the check.
-EXCLUDED: dict = {}
+EXCLUDED = {
+    ("release.yml", "rust-assets", "Build the native CLI"):
+        ("cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio "
+         "--target ${{ matrix.target }} -j 3",
+         "release only: runs on a published release or a manual dispatch, never on a batch"),
+}
 # Cargo subcommands that compile nothing; any other cargo call is a compile.
 NOT_COMPILES = {"fmt", "metadata", "tree", "locate-project", "pkgid", "version"}
-CHECK_LINE = re.compile(r"(?:" + re.escape(PREFIX) + "|" + re.escape(ROOT_PREFIX) + r")[a-z0-9,-]+ -- "
-                        r"cargo (?:check|build)(?: (?:[^\s;&|`$()<>]+|\$\{\{ matrix\.target \}\}))*")
+CHECK_LINE = re.compile(re.escape(PREFIX) + r"[a-z0-9,-]+ -- cargo (?:check|build) [^;&|`$()<>]*")
 
 
 def _compile_lines(text):
@@ -734,8 +730,6 @@ def test_the_compile_scan_counts_every_cargo_call_but_the_checks_own():
     assert _compile_lines("# cargo build in a comment\nrm -rf ~/.cargo/registry") == []
     check = f"{PREFIX}x -- cargo check --locked"
     assert _compile_lines(check) == []
-    assert _compile_lines(f"{ROOT_PREFIX}x -- cargo build --target ${{{{ matrix.target }}}} -j 3") == []
-    assert _compile_lines(f"{ROOT_PREFIX}x -- cargo build --target ${{{{ secrets.x }}}}") != []
     assert _compile_lines(check + " && cargo build --features y") == [check + " && cargo build --features y"]
 
 
@@ -751,8 +745,7 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
         assert compile_step.get("id") == step_id
     command = _cargo_line(compile_step["run"])
     assert command == literal
-    prefix = ROOT_PREFIX if workflow == "release.yml" else PREFIX
-    assert check_step["run"].strip() == f"{prefix}{expect} -- {command}"
+    assert check_step["run"].strip() == f"{PREFIX}{expect} -- {command}"
     assert check_step.get("name") == "Check no test-only file is compiled into non-test code"
     assert "continue-on-error" not in check_step and "shell" not in check_step
     # The rerun must build what the step built: no step-level environment on
@@ -760,9 +753,6 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
     assert "env" not in compile_step and "env" not in check_step
     if workflow == "ci.yml":
         assert check_step.get("working-directory") == "rust"
-    elif workflow == "release.yml":
-        assert "defaults" not in _jobs(workflow)[job_name] and "working-directory" not in check_step
-        assert "working-directory" not in compile_step
     else:
         assert _jobs(workflow)[job_name]["defaults"]["run"]["working-directory"] == "rust"
         assert "working-directory" not in check_step
@@ -794,8 +784,6 @@ def test_the_check_runs_on_every_os_the_rust_jobs_build():
     for name in ("rust", "candidate", "candidate-harness"):
         assert jobs[name]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"], name
     assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-latest"
-    targets = {t["target"] for t in _jobs("release.yml")["rust-assets"]["strategy"]["matrix"]["include"]}
-    assert {"aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"} <= targets
 
 
 @FLAVOURS
