@@ -5633,7 +5633,8 @@ The default moved from 600 to 1,200 on 7 December 2026 (maintainer
 decision): in long entries such as assistant replies the answer often
 sits past the first 600, and an agent that does not follow `truncated:
 true` with `memory_get` never sees it. The figures above describe the
-600 cut this ledger measured; a rerun prices the new default.
+600 cut this ledger measured; no native ledger has measured the new
+default.
 
 ## `memory_recall` is the expensive one
 

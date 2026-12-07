@@ -3287,7 +3287,10 @@ mod tests {
     #[test]
     fn search_entry_text_cap_defaults_to_1200_and_an_explicit_value_wins() {
         assert_eq!(cfg("").memory.mcp.entry_text_chars, 1200);
-        assert_eq!(cfg("memory:\n  top_k: 8\n").memory.mcp.entry_text_chars, 1200);
+        assert_eq!(
+            cfg("memory:\n  top_k: 8\n").memory.mcp.entry_text_chars,
+            1200
+        );
         let explicit = cfg("memory:\n  mcp:\n    entry_text_chars: 600\n");
         assert_eq!(explicit.memory.mcp.entry_text_chars, 600);
     }

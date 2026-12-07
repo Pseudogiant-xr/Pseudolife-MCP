@@ -9920,9 +9920,10 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   Measured on the 2026-09-04 agent token ledger
   (`evals/agent_token_ledger.py`, r3, since deleted): a default `top_k=8`
-  search fell from 14,745 to 9,951 chars mean at the 600 cut then in force, `memory_fact_get` from
-  2,175 to 1,296. These are PROJECTIONS above the service layer: ranking,
-  `min_score` and every benchmark number are unaffected.
+  search fell from 14,745 to 9,951 chars mean at the 600 cut then in
+  force, `memory_fact_get` from 2,175 to 1,296. These are PROJECTIONS above
+  the service layer: ranking, `min_score` and every benchmark number are
+  unaffected.
 
   Set `compact_payloads: false` to restore the pre-2026-09-04 payloads
   verbatim. Four things do not follow the knob: superseded hits keep the
