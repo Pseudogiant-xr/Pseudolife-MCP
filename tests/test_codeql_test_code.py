@@ -152,6 +152,9 @@ def _rust_reach() -> dict[str, set[bool]]:
                 _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name} (an inline module around "
                                 "it picks its path by cfg_attr, which the resolver does not "
                                 "follow: extend resolve_mod)")
+            elif not candidates and not alternatives and decl.in_macro:
+                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name} (inside macro input, "
+                                "which may emit it: give it a file or move it out of the macro)")
             elif not candidates and not alternatives:
                 _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name}")
             for child in candidates[:1]:
@@ -646,9 +649,30 @@ def test_a_cfg_test_declaration_sharing_a_line_is_still_test_only_for_reach():
     assert decls["t"].test_only and not decls["a"].test_only
 
 
-def test_a_mod_inside_macro_input_is_no_declaration():
-    text = "macro_rules! m {\n    (mod $x:ident;) => {};\n}\nm!(mod example;);\nmod real;\n"
-    assert [d.name for d in code.mod_declarations(text)] == ["real"]
+def test_a_mod_inside_macro_input_stays_an_edge_never_made_test_only():
+    # The macro may emit it, so the guard follows it (and fails on it when it
+    # resolves to nothing); an attribute inside the input decides nothing.
+    text = ("macro_rules! m {\n    (mod $x:ident;) => {};\n}\n"
+            "m!(#[cfg(test)] mod example;);\nmod real;\n")
+    decls = {d.name: d for d in code.mod_declarations(text)}
+    assert sorted(decls) == ["example", "real"]
+    assert decls["example"].in_macro and not decls["example"].test_only
+    assert not decls["real"].in_macro
+
+
+@pytest.mark.parametrize("text", [
+    "#[cfg(test)]\nfn t<T>() where T: Copy, {\n    f();\n}\nfn prod() {\n    secret();\n}\n",
+    "#[cfg(test)]\nfn t() -> Vec<u8> where u8: Copy, {\n    f();\n}\nfn prod() {\n    secret();\n}\n",
+])
+def test_a_where_clauses_trailing_comma_ends_the_header(text):
+    # The body after `where T: Copy,` is the body: the item ends at its `}`.
+    assert code.test_only_spans(text) == [(1, 4)]
+    assert _reason(text, 6) is None
+
+
+def test_a_const_or_static_initialiser_block_is_part_of_the_item():
+    text = "#[cfg(test)]\nconst N: usize = {\n    1\n};\nfn prod() {}\n"
+    assert code.test_only_spans(text) == [(1, 4)]
 
 
 def test_an_outermost_inline_modules_path_is_relative_to_the_files_folder():

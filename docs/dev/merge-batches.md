@@ -176,8 +176,9 @@ Each change waits for hosted CI once, on its batch:
   there too, judged on that ref's own copy of the file. Then `merge` checks
   every gate and judges the alerts once more, dismisses each alert as "used
   in tests" with a comment naming its rule and file, lists them in one
-  comment on the batch, waits for the result to turn green and merges. It dismisses nothing and refuses when an alert
-  sits anywhere else (naming those alerts), when an `Analyze` job or any
+  comment on the batch, waits for the result to turn green and merges. It
+  dismisses nothing and refuses when an alert sits anywhere else (naming
+  those alerts), when an `Analyze` job or any
   other check is red, when the batch changes the globs, their reader or
   their guard, or when an alert or instance listing may be cut off; those
   alerts stay the maintainer's to triage.

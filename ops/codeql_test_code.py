@@ -399,16 +399,23 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
     after = i + (2 if keyword == "macro_rules" else 1)       # macro_rules ! name
     if after < n and tokens[after].kind == "ident":
         name = tokens[after].text
-    depth = 0
+    depth = angle = 0
     k = i + 1
     while k < n:
         t = tokens[k]
         k += 1
         if t.kind != "punct":
             continue
-        if t.text == "{" and depth == 0 and tokens[k - 2].text in ("<", ",", "="):
-            # A const-generic or initialiser block in the header (`S<{ N }>`,
-            # `= { .. };`), not the body: step over it.
+        if t.text == "<" and depth == 0:
+            angle += 1
+        elif t.text == ">" and depth == 0 and tokens[k - 2].text not in ("-", "="):
+            angle = max(0, angle - 1)        # not the `>` of `->` or `=>`
+        if t.text == "{" and depth == 0 and (
+                (angle > 0 and tokens[k - 2].text in ("<", ","))
+                or (keyword in ("const", "static") and tokens[k - 2].text == "=")):
+            # A const-generic argument (`S<{ N }>`) or a const/static
+            # initialiser block (`= { .. };`), not the body: step over it. A
+            # `{` after a where clause's trailing comma is the body.
             close = _matching(tokens, k - 1)
             if close is None:
                 return None
@@ -580,6 +587,7 @@ class ModDecl:
     cfg_paths: tuple = ()     # paths a `#[cfg_attr(..., path = "...")]` may select
     inline_rooted: bool = False   # the outermost inline module has its own `#[path]`
     inline_cfg: bool = False      # an inline module around it picks a path by cfg_attr
+    in_macro: bool = False        # it sits in macro input, which may or may not emit it
 
 
 def _string_value(token: Token) -> str | None:
@@ -619,8 +627,9 @@ def mod_declarations(text: str) -> list[ModDecl]:
             continue
         if k > 0 and tokens[k - 1].kind == "ident" and tokens[k - 1].text not in _QUALIFIERS:
             continue
-        if any(a < k < b for a, b in macros):
-            continue                 # macro input: what it emits is the macro's choice
+        # Macro input: the macro may emit it, so it stays an edge (never made
+        # test-only by an attribute inside the input, which items() skips).
+        in_macro = any(a < k < b for a, b in macros)
         item = attributed.get(k)
         attrs = item.attrs if item else ()
         path_attr = next((p for p in (_path_value(a) for a in attrs) if p is not None), None)
@@ -632,7 +641,8 @@ def mod_declarations(text: str) -> list[ModDecl]:
         test_only = any(first <= k <= last for first, last in spans)
         decls.append(ModDecl(tokens[k + 1].text.removeprefix("r#"), path_attr,
                              tuple(s[2] for s in around), test_only, t.line, cfg_paths,
-                             bool(around) and around[0][3], any(s[4] for s in around)))
+                             bool(around) and around[0][3], any(s[4] for s in around),
+                             in_macro))
     return decls
 
 
