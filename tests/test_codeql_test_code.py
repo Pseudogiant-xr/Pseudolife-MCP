@@ -670,9 +670,16 @@ def test_a_where_clauses_trailing_comma_ends_the_header(text):
     assert _reason(text, 6) is None
 
 
-def test_a_const_or_static_initialiser_block_is_part_of_the_item():
-    text = "#[cfg(test)]\nconst N: usize = {\n    1\n};\nfn prod() {}\n"
-    assert code.test_only_spans(text) == [(1, 4)]
+@pytest.mark.parametrize("text", [
+    "#[cfg(test)]\nconst N: usize = {\n    1\n};\nfn prod() {}\n",
+    "#[cfg(test)]\nfn t() -> S<1, { 2 }> {\n    f();\n}\nfn prod() {}\n",
+    "#[cfg(test)]\nfn t() where T: X<1 < 2, {\n    f();\n}\nfn prod() {\n    secret();\n}\n",
+])
+def test_an_item_whose_header_holds_a_block_is_never_test_code(text):
+    # Stepping over a header block only lengthens the item, so a test item
+    # read that way could run on over production code: fail closed.
+    assert code.test_only_spans(text) == []
+    assert all(_reason(text, line) is None for line in range(1, text.count("\n") + 1))
 
 
 def test_an_outermost_inline_modules_path_is_relative_to_the_files_folder():

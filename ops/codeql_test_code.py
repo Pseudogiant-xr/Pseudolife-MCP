@@ -370,10 +370,12 @@ def _attribute_runs(tokens: list[Token]):
         yield start, attrs, i
 
 
-def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | None] | None:
-    """(keyword, name, keyword index, last index, body index) of the item
-    starting at token i (after its attributes), or None when no recognised
-    item starts there."""
+def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | None, bool] | None:
+    """(keyword, name, keyword index, last index, body index, stepped) of the
+    item starting at token i (after its attributes), or None when no
+    recognised item starts there. `stepped` says a `{` in the header was
+    taken for part of it: that reading only ever lengthens the item, so an
+    item read that way never counts as test code (fail closed)."""
     n = len(tokens)
     while i < n and tokens[i].kind == "ident" and (
             tokens[i].text in _QUALIFIERS
@@ -400,6 +402,7 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
     if after < n and tokens[after].kind == "ident":
         name = tokens[after].text
     depth = angle = 0
+    stepped = False
     k = i + 1
     while k < n:
         t = tokens[k]
@@ -420,10 +423,11 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
             if close is None:
                 return None
             k = close + 1
+            stepped = True
             continue
         if t.text == "{" and depth == 0:
             close = _matching(tokens, k - 1)
-            return None if close is None else (keyword, name, first, close, k - 1)
+            return None if close is None else (keyword, name, first, close, k - 1, stepped)
         if t.text in _OPEN:
             depth += 1
         elif t.text in _CLOSE:
@@ -431,7 +435,7 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
             if depth < 0:
                 return None          # the enclosing block closed first
         elif t.text == ";" and depth == 0:
-            return keyword, name, first, k - 1, None
+            return keyword, name, first, k - 1, None, stepped
     return None
 
 
@@ -530,10 +534,10 @@ def items(tokens: list[Token]) -> list[Item]:
         item = _item_at(tokens, after)
         if item is None:
             continue
-        keyword, name, first, last, body = item
+        keyword, name, first, last, body, stepped = item
         if last + 1 < n and tokens[last + 1].text == ";" and tokens[last].text == "}":
             last += 1                    # `use a::{b, c};`, `const S: T = T { .. };`
-        alone = ((start == 0 or tokens[start - 1].end < tokens[start].line)
+        alone = not stepped and ((start == 0 or tokens[start - 1].end < tokens[start].line)
                  and (last + 1 >= n or tokens[last + 1].line > tokens[last].end))
         found.append(Item(keyword, name, tokens[start].line, tokens[last].end,
                           _run_is_test_only(attrs), tuple(tuple(a) for a in attrs),
