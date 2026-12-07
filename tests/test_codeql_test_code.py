@@ -88,13 +88,17 @@ CODE_SUFFIXES = (".rs", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".c
 
 
 def test_every_glob_matches_something_and_only_its_language():
-    suffix = {"rust": (".rs",), "python": (".py",)}
     for glob in _globs():
         matched = [p for p in _tracked() if glob.regex.fullmatch(p)]
         assert matched, f"{glob.glob} matches no tracked file"
-        code_files = [p for p in matched if p.endswith(CODE_SUFFIXES)]
-        stray = [p for p in code_files if not p.endswith(suffix[glob.language])]
+        stray = _strays(glob, matched)
         assert not stray, f"{glob.glob} ({glob.language}) also matches {stray[:5]}"
+
+
+def _strays(glob, paths: list[str]) -> list[str]:
+    """The code files among `paths` written in a language other than the glob's."""
+    suffix = {"rust": (".rs",), "python": (".py",)}[glob.language]
+    return [p for p in paths if p.endswith(CODE_SUFFIXES) and not p.endswith(suffix)]
 
 
 _UNRESOLVED: set[str] = set()
@@ -152,38 +156,50 @@ def _rust_reach() -> dict[str, set[bool]]:
         if (path, test, mod_rs) in seen:
             continue
         seen.add((path, test, mod_rs))
-        text = _text(path)
-        for decl in code.mod_declarations(text):
-            candidates = [c for c in code.resolve_mod(path, decl, mod_rs) if c in tracked]
-            alternatives = [c for c in code.cfg_path_alternatives(path, decl, mod_rs) if c in tracked]
-            if decl.inline_cfg:
-                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name} (an inline module around "
-                                "it picks its path by cfg_attr, which the resolver does not "
-                                "follow: extend resolve_mod)")
-            elif not candidates and not alternatives and decl.in_macro:
-                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name} (inside macro input, "
-                                "which may emit it: give it a file or move it out of the macro)")
-            elif not candidates and not alternatives:
-                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name}")
-            for child in candidates[:1]:
-                queue.append((child, test or decl.test_only,
-                              decl.path_attr is not None or child.endswith("/mod.rs")))
-            for child in alternatives:
-                queue.append((child, test or decl.test_only, True))
-        # `include!` compiles another file's text in place
-        # (src/credentials.rs includes tests/auth_windows_private_state/mod.rs).
-        for line in code.metavariable_mods(text):
-            _UNRESOLVED.add(f"{path}:{line} mod $... (a macro builds the module name, which "
-                            "the guard cannot follow: declare the module by name)")
-        for macro, literal, line, site_test_only in code.includes(text):
-            if literal is None:
-                _UNRESOLVED.add(f"{path}:{line} {macro}! with an argument the guard cannot "
-                                "follow: give it one string literal")
-                continue
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
-            if macro == "include" and target in tracked:
-                queue.append((target, test or site_test_only, mod_rs))
+        queue += _file_edges(path, _text(path), tracked, test, mod_rs, _UNRESOLVED)
     return reach
+
+
+def _file_edges(path: str, text: str, tracked: set[str], test: bool, mod_rs: bool,
+                unresolved: set[str]) -> list[tuple[str, bool, bool]]:
+    """The (file, test-only, mod-rs) edges a Rust file adds to the walk; each
+    edge the guard cannot follow goes to `unresolved` instead."""
+    edges = []
+    for decl in code.mod_declarations(text):
+        candidates = [c for c in code.resolve_mod(path, decl, mod_rs) if c in tracked]
+        alternatives = [c for c in code.cfg_path_alternatives(path, decl, mod_rs) if c in tracked]
+        if decl.inline_cfg:
+            unresolved.add(f"{path}:{decl.line} mod {decl.name} (an inline module around "
+                           "it picks its path by cfg_attr, which the resolver does not "
+                           "follow: extend resolve_mod)")
+        elif not candidates and not alternatives and decl.in_macro:
+            unresolved.add(f"{path}:{decl.line} mod {decl.name} (inside macro input, "
+                           "which may emit it: give it a file or move it out of the macro)")
+        elif not candidates and not alternatives:
+            unresolved.add(f"{path}:{decl.line} mod {decl.name}")
+        for child in candidates[:1]:
+            edges.append((child, test or decl.test_only,
+                          decl.path_attr is not None or child.endswith("/mod.rs")))
+        for child in alternatives:
+            edges.append((child, test or decl.test_only, True))
+    for line in code.metavariable_mods(text):
+        unresolved.add(f"{path}:{line} mod $... (a macro builds the module name, which "
+                       "the guard cannot follow: declare the module by name)")
+    # `include!` compiles another file's text in place
+    # (src/credentials.rs includes tests/auth_windows_private_state/mod.rs).
+    for macro, literal, line, site_test_only in code.includes(text):
+        if literal is None:
+            unresolved.add(f"{path}:{line} {macro}! with an argument the guard cannot "
+                           "follow: give it one string literal without a backslash")
+            continue
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
+        if macro != "include":
+            continue
+        if target in tracked:
+            edges.append((target, test or site_test_only, mod_rs))
+        else:
+            unresolved.add(f"{path}:{line} include! of {target}, which is not a tracked file")
+    return edges
 
 
 def _rust_files():
@@ -722,8 +738,18 @@ def test_an_inline_module_choosing_its_path_by_cfg_attr_is_flagged():
     # The near miss: build output is never a tracked file.
     ('include_bytes!(concat!(env!("OUT_DIR"), "/stub.bin"));\n', []),
     ('include_bytes!(concat!(env!("OUT_DIR"), "/a", "/b.bin",));\n', []),
+    ('include!["a/b.rs"];\n', [("include", "a/b.rs")]),
+    ('mod m { include!{"a/b.rs"} }\n', [("include", "a/b.rs")]),
+    ('include_str![concat!(env!("CARGO_MANIFEST_DIR"), "/x")];\n', [("include_str", None)]),
+    ('include!("a/b.rs",);\n', [("include", "a/b.rs")]),
+    ('include!("tests\\\\common.rs");\n', [("include", None)]),
+    ('include!("tests/common\\x2ers");\n', [("include", None)]),
+    ('include!("../x/../tests/common.rs");\n', [("include", "../x/../tests/common.rs")]),
+    ('include!(concat!(env!("OUT_DIR"), "/../../src/x.rs"));\n', [("include", None)]),
+    ('include!(concat!(env!("OUT_DIR"), "/a\\\\b.rs"));\n', [("include", None)]),
 ], ids=["manifest-dir-concat", "macro-arg", "literal", "multi-line-literal", "out-dir",
-        "out-dir-several"])
+        "out-dir-several", "brackets", "braces", "brackets-unfollowable", "trailing-comma",
+        "backslash", "escape", "dot-dot-followed", "out-dir-dot-dot", "out-dir-backslash"])
 def test_an_include_the_guard_cannot_follow_is_reported(text, expected):
     assert [(m, lit) for m, lit, _, _ in code.includes(text)] == expected
 
@@ -735,5 +761,36 @@ def test_a_mod_named_by_a_macro_metavariable_is_reported():
     assert code.metavariable_mods("mod real;\nmacro_rules! m { () => { mod fixed; } }\n") == []
 
 
-def test_the_language_check_knows_every_code_extension():
-    assert {".mjs", ".cjs", ".jsx", ".mts", ".cts", ".html", ".vue"} <= set(CODE_SUFFIXES)
+@pytest.mark.parametrize("ext", [".mjs", ".cjs", ".jsx", ".mts", ".cts", ".html", ".vue", ".py"])
+def test_the_language_check_flags_another_languages_file_under_a_rust_glob(ext):
+    glob = next(g for g in _globs() if g.glob == "rust/*/tests/**")
+    paths = [f"rust/shim/tests/fixtures/x{ext}", "rust/shim/tests/a.rs",
+             "rust/shim/tests/fixtures/data.json"]       # data, the near miss
+    assert _strays(glob, paths) == [f"rust/shim/tests/fixtures/x{ext}"]
+
+
+
+@pytest.mark.parametrize("text, expected", [
+    ('include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/mod.rs"));\n',
+     "include! with an argument the guard cannot follow"),
+    ("macro_rules! m {\n    ($n:ident) => {\n        mod $n;\n    };\n}\n", "mod $..."),
+    ('include!["missing.rs"];\n', "include! of rust/c/src/missing.rs, which is not a tracked file"),
+    ("mod gone;\n", "mod gone"),
+    ('#[cfg_attr(unix, path = "u")]\nmod outer {\n    mod inner;\n}\n',
+     "mod inner (an inline module around it picks its path by cfg_attr"),
+    ("m! {\n    mod hidden;\n}\n", "mod hidden (inside macro input"),
+], ids=["unfollowable-include", "metavariable-mod", "untracked-include", "unresolved-mod",
+        "inline-cfg-attr", "in-macro"])
+def test_an_edge_the_walk_cannot_follow_is_reported(text, expected):
+    unresolved: set[str] = set()
+    code_edges = _file_edges("rust/c/src/lib.rs", text, {"rust/c/src/lib.rs"}, False, True,
+                             unresolved)
+    assert code_edges == []
+    assert len(unresolved) == 1 and expected in next(iter(unresolved))
+
+
+def test_a_followable_include_is_an_edge_not_a_report():
+    unresolved: set[str] = set()
+    edges = _file_edges("rust/c/src/lib.rs", 'include!("../tests/common.rs");\n',
+                        {"rust/c/src/lib.rs", "rust/c/tests/common.rs"}, False, True, unresolved)
+    assert edges == [("rust/c/tests/common.rs", False, True)] and unresolved == set()

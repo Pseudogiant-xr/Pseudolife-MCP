@@ -689,8 +689,10 @@ _INCLUDE = frozenset({"include", "include_str", "include_bytes"})
 
 def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
     """(macro, literal path, line, compiled only for tests) of each
-    `include!`/`include_str!`/`include_bytes!`. The path is None when the
-    argument is not one string literal, so the caller cannot follow it; an
+    `include!`/`include_str!`/`include_bytes!`, with any of the three macro
+    delimiters. The path is None when the argument is not one plain string
+    literal (one with a backslash may hold an escape or a Windows separator
+    this reader does not resolve), so the caller cannot follow it; an
     argument built on `env!("OUT_DIR")` names build output, never a tracked
     file, and is left out."""
     tokens = lex(text)
@@ -698,11 +700,13 @@ def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
     found = []
     for k, t in enumerate(tokens[:-3]):
         if t.kind == "ident" and t.text in _INCLUDE and tokens[k + 1].text == "!" \
-                and tokens[k + 2].text == "(":
+                and tokens[k + 2].text in _OPEN:
             close = _matching(tokens, k + 2)
             inside = tokens[k + 3:close] if close is not None else []
-            if len(inside) == 1 and _string_value(inside[0]) is not None:
-                value = _string_value(inside[0])
+            if len(inside) == 2 and inside[1].text == ",":
+                inside = inside[:1]          # a trailing comma after the one argument
+            if len(inside) == 1 and _plain_path(inside[0]) is not None:
+                value = _plain_path(inside[0])
             elif _out_dir_concat(inside):
                 continue
             else:
@@ -711,9 +715,16 @@ def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
     return found
 
 
+def _plain_path(token: Token) -> str | None:
+    """A string literal's value when it holds no backslash, else None."""
+    value = _string_value(token)
+    return None if value is None or "\\" in value else value
+
+
 def _out_dir_concat(inside: list[Token]) -> bool:
     """`concat!(env!("OUT_DIR"), "<literal>", ...)`: a path into cargo's
-    build output for this crate."""
+    build output for this crate, whose literals hold no backslash and no
+    `..` segment that could climb back into the tree."""
     texts = [x.text for x in inside]
     if texts[:7] != ["concat", "!", "(", "env", "!", "(", '"OUT_DIR"'] or texts[7:8] != [")"]:
         return False
@@ -723,7 +734,8 @@ def _out_dir_concat(inside: list[Token]) -> bool:
     args = rest[:-1]
     # `, "lit"` pairs, with an optional trailing comma.
     while args:
-        if args[0].text != "," or (len(args) > 1 and _string_value(args[1]) is None):
+        if args[0].text != "," or (len(args) > 1 and (
+                _plain_path(args[1]) is None or ".." in _plain_path(args[1]).split("/"))):
             return False
         args = args[2:]
     return True
