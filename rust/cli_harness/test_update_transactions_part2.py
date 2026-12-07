@@ -18,6 +18,8 @@ import sys
 import threading
 import time
 
+import signal
+
 import pytest
 
 from .update_transactions_support import (
@@ -33,6 +35,8 @@ from .update_transactions_support import (
     _labels,
     _accepted,
     _rust_host,
+    _postgres_differs,
+    pg_stages,
 )
 
 
@@ -2410,3 +2414,328 @@ def test_a_host_on_a_checkout_engine_gets_no_full_hand_off(tmp_path):
         assert result.returncode == 2, result.stdout + result.stderr
         assert "this host selected a checkout engine" in result.stdout, result.stdout
         assert _native_requests(env) == [] and _child_runs(env) == []
+
+
+# The PostgreSQL step (issue #2170): a release whose PostgreSQL definition
+# differs recreates that one service after the backup and before the daemon.
+
+@contextmanager
+def _pg_host(tmp_path, **state_changes):
+    if not _native_binary():
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state.update(state_changes)
+        state_path.write_text(json.dumps(state))
+        yield repo, env, state_path
+
+
+def _edit(state_path, change):
+    state = json.loads(state_path.read_text())
+    change(state)
+    state_path.write_text(json.dumps(state))
+    return state
+
+
+RELEASE = ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"]
+
+
+def test_release_recreates_postgres_after_the_backup_and_before_the_daemon(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "pg-tag", "pg-up", "daemon-up"], pg_stages(state)
+        up = next(a for a in state["calls"] if a[:1] == ["compose"] and "up" in a and a[-1] == "pseudolife-pg")
+        assert up[-9:] == ["up", "-d", "--no-deps", "--no-build", "--timeout", "120", "--pull", "never",
+                           "pseudolife-pg"], up
+        assert report["postgres"]["state"] == "recreated", report
+        assert "--pull never --force-recreate pseudolife-pg" in report["rollback"]["postgres"]["restore"]
+        assert any("PostgreSQL was brought in line above" in s for s in report["steps"]), report["steps"]
+        # Never down, never a volume removed, never a chown.
+        assert not any(a[:2] == ["compose", "down"] or "down" in a or a[:2] == ["volume", "rm"] for a in state["calls"])
+        # (The documents step's own chown of the documents folder is not PostgreSQL's.)
+        assert not any("chown" in " ".join(a) and ("pseudolife-mcp-postgres" in a or "pseudolife-pg" in a)
+                       for a in state["calls"])
+        # A rerun on the host now in line changes nothing in PostgreSQL and says so.
+        rerun = run_arm(repo, env, _native_binary(), RELEASE)
+        assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+        steps = json.loads(rerun.stdout)["steps"]
+        assert "PostgreSQL container already matches this release's definition; nothing to change" in steps, steps
+
+
+def test_release_with_postgres_in_line_says_so_once_and_moves_only_the_daemon(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        assert report["postgres"] == {"state": "current"}, report
+        assert [s for s in report["steps"] if "PostgreSQL" in s] == [
+            "PostgreSQL container already matches this release's definition; nothing to change"]
+        assert pg_stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "daemon-up"]
+
+
+def test_release_leaves_another_projects_postgres_alone_with_its_line(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        def other(state):
+            _postgres_differs(state)
+            state["postgres"]["Config"]["Labels"]["com.docker.compose.project"] = "someone-else"
+        _edit(state_path, other)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        assert report["postgres"]["state"] == "left", report
+        assert any(s.startswith("PostgreSQL container left as it is: it belongs to Compose project \"someone-else\"")
+                   for s in report["steps"]), report["steps"]
+        assert pg_stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "daemon-up"]
+
+
+def test_release_restores_postgres_that_never_becomes_healthy_and_keeps_the_daemon(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _postgres_differs(state, "unhealthy"))
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 1, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "pg-tag", "pg-up", "pg-restore"], pg_stages(state)
+        assert report["postgres"]["state"] == "restored", report
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"], "the daemon was recreated"
+        assert "its healthcheck reports unhealthy" in result.stdout
+
+
+def test_unattended_reads_the_board_again_after_postgres_and_a_rerun_finishes(tmp_path):
+    with _pg_host(tmp_path, board_peer_after_pg=True) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, _postgres_differs)
+        held = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        assert held.returncode == 4, held.stdout + held.stderr
+        state = json.loads(state_path.read_text())
+        # The first re-read is before the PostgreSQL recreate, the second
+        # before the daemon's: the peer that arrived in between holds it.
+        assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "pg-tag", "pg-up"], pg_stages(state)
+        assert not state["deployed"]
+        assert "PostgreSQL is on this release's definition already and the daemon reports healthy on it; the daemon was not moved" in held.stdout
+        assert "--pull never --force-recreate pseudolife-pg" in held.stdout
+        # PostgreSQL restarted under the held daemon: it was checked again.
+        assert "the daemon reports healthy on the PostgreSQL container" in held.stdout
+        assert "To roll back" not in held.stdout
+        _edit(state_path, lambda state: state.update(no_board_peer=True, calls=[]))
+        rerun = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+        state = json.loads(state_path.read_text())
+        assert state["deployed"]
+        assert pg_stages(state) == ["pull", "backup", "tag", "daemon-up"], pg_stages(state)
+        assert "--force-rollback-tag" not in " ".join(" ".join(a) for a in state["calls"])
+
+
+def test_unattended_with_the_daemon_current_never_reads_postgres(tmp_path):
+    with _pg_host(tmp_path, running_version="0.21.1") as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json"])
+        assert result.returncode == 3, result.stdout + result.stderr
+        calls = json.loads(state_path.read_text())["calls"]
+        assert not any("pseudolife-mcp-postgres" in a or "--hash" in a for a in calls), calls
+
+
+def test_attended_update_with_the_daemon_current_still_brings_postgres_in_line(tmp_path):
+    with _pg_host(tmp_path, running_version="0.21.1") as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        assert "already runs 0.21.1" in report["steps"][0], report["steps"]
+        state = json.loads(state_path.read_text())
+        assert pg_stages(state) == ["pg-pull", "backup", "pg-tag", "pg-up"], pg_stages(state)
+        assert not state["deployed"]
+        assert report["postgres"]["state"] == "recreated"
+        assert "daemon reports healthy" in " ".join(report["steps"])
+
+
+def test_release_without_a_backup_leaves_a_differing_postgres_alone(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), [*RELEASE, "--no-backup"])
+        report = json.loads(result.stdout)
+        assert report["postgres"]["state"] == "left", report
+        assert "--no-backup" in report["postgres"]["detail"]
+        state = json.loads(state_path.read_text())
+        assert "pg-up" not in pg_stages(state) and "pg-pull" not in pg_stages(state), pg_stages(state)
+
+
+
+def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
+    with _pg_host(tmp_path, no_board_peer=True) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, lambda state: _postgres_differs(state, "unhealthy"))
+        result = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        assert result.returncode == 1, result.stdout + result.stderr
+        state = json.loads(state_path.read_text())
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+        assert "its previous container is running again and healthy, and the daemon was not changed" in result.stdout
+        # The daemon never moved: its rollback commands would only mislead.
+        assert "To roll back" not in result.stdout, result.stdout
+
+
+def test_postgres_alone_is_put_back_when_the_daemon_does_not_recover_on_it(tmp_path):
+    with _pg_host(tmp_path, running_version="0.21.1", daemon_down_on_new_pg=True) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 1, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert report["postgres"]["state"] == "restored", report
+        assert "so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again" in result.stdout
+        assert not state["deployed"]
+
+
+def test_postgres_alone_changes_nothing_when_the_daemon_was_down_before_it(tmp_path):
+    # Without a healthy daemon first, a daemon failing on the new PostgreSQL
+    # could not be told from one already down: PostgreSQL is left as it is.
+    with _pg_host(tmp_path, running_version="0.21.1", daemon_down=True) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        assert report["postgres"]["state"] == "left", report
+        assert "/health before anything changed" in report["postgres"]["detail"], report
+        assert "--daemon-url" in report["postgres"]["detail"], report
+        state = json.loads(state_path.read_text())
+        assert pg_stages(state) == [], pg_stages(state)
+        assert not state.get("pg_ups"), state.get("pg_ups")
+
+
+def test_unattended_hold_puts_postgres_back_when_the_daemon_fails_on_it(tmp_path):
+    with _pg_host(tmp_path, board_peer_after_pg=True, daemon_down_on_new_pg=True) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, _postgres_differs)
+        held = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        assert held.returncode == 4, held.stdout + held.stderr
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+        assert ("PostgreSQL moved to this release's definition, but the daemon did not report healthy on it, so"
+                " PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it"
+                " again; the daemon was not moved") in held.stdout, held.stdout
+        assert "To roll back" not in held.stdout
+        report = json.loads(held.stdout)
+        assert report["postgres"]["state"] == "restored" and report["postgres"]["daemon"] == "healthy", report
+
+
+def _held(tmp_path, **state_changes):
+    return _pg_host(tmp_path, board_peer_after_pg=True, daemon_down_on_new_pg=True, **state_changes)
+
+
+HELD = ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"]
+
+
+def test_unattended_hold_says_when_the_daemon_is_still_down_after_the_put_back(tmp_path):
+    with _held(tmp_path, daemon_down_after_put_back=True) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, _postgres_differs)
+        held = run_arm(repo, env, _native_binary(), HELD)
+        assert held.returncode == 4, held.stdout + held.stderr
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+        assert ("so PostgreSQL's previous container is restored (same cluster) and the daemon still does not"
+                " report healthy") in held.stdout, held.stdout
+        report = json.loads(held.stdout)
+        assert report["postgres"]["state"] == "restored" and report["postgres"]["daemon"] == "unhealthy", report
+
+
+def test_unattended_hold_names_the_way_back_when_the_put_back_fails(tmp_path):
+    with _held(tmp_path, pg_restore_fails=True) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, _postgres_differs)
+        held = run_arm(repo, env, _native_binary(), HELD)
+        assert held.returncode == 4, held.stdout + held.stderr
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-new"
+        assert not state["deployed"]
+        report = json.loads(held.stdout)
+        assert "and restoring PostgreSQL's previous container failed too" in held.stdout, held.stdout
+        assert "To bring PostgreSQL's previous container back by hand, run:" in held.stdout, held.stdout
+        assert "--force-recreate pseudolife-pg" in held.stdout, held.stdout
+        assert "fixture-restore-failed" not in held.stdout + held.stderr
+        assert report["postgres"]["state"] == "restore_failed" and report["postgres"]["daemon"] == "unhealthy", report
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix signals; Windows Ctrl+C is #2175")
+def test_sigint_during_the_put_back_runs_it_once_more_and_reports_the_outcome(tmp_path):
+    # A real SIGINT while the previous PostgreSQL container is being put back
+    # under a daemon that failed on the new one: the cut-short put-back runs
+    # once more, and the run reports that outcome before it exits 128 + SIGINT.
+    with _pg_host(tmp_path, running_version="0.21.1", daemon_down_on_new_pg=True,
+                  pg_restore_slow=True) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        with subprocess.Popen([_native_binary(), "update", *RELEASE], cwd=repo, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                _await_file(state_path.with_name("pg-restore-started"), child)
+                child.send_signal(signal.SIGINT)
+                out, err = child.communicate(timeout=60)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate(timeout=15)
+        assert child.returncode == 128 + signal.SIGINT, out + err
+        report = json.loads(out)
+        assert report["postgres"]["state"] == "restored" and report["postgres"]["daemon"] == "healthy", report
+        assert "running it once more" in out, out
+        assert "so PostgreSQL's previous container is restored (same cluster)" in out, out
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix signals; Windows Ctrl+C is #2175")
+def test_sigint_during_the_postgres_wait_restores_it_and_reports_the_outcome(tmp_path):
+    # A real SIGINT to the running update: the recreate's wait stops, the
+    # previous container is restored, and the run still reports the outcome
+    # before it exits 128 + SIGINT.
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _postgres_differs(state, "starting"))
+        args = ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "100", "--health-delay-ms", "100"]
+        with subprocess.Popen([_native_binary(), "update", *args], cwd=repo, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                _await_file(state_path.with_name("pg-up-requested"), child)
+                child.send_signal(signal.SIGINT)
+                out, err = child.communicate(timeout=60)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate(timeout=15)
+        assert child.returncode == 128 + signal.SIGINT, out + err
+        report = json.loads(out)
+        assert report["postgres"]["state"] == "restored", report
+        assert "the update was interrupted" in report["postgres"]["detail"], report
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release", "restore"], state["pg_ups"]
+        assert state["postgres"]["Id"] == "pg-restored"
+        assert not state["deployed"]
+
+
+def test_a_terminal_run_keeps_compose_output_off_the_screen(tmp_path):
+    # Without --json the steps print as they happen, but Compose's own output
+    # for the PostgreSQL recreate (which can carry interpolated values) does not.
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, _postgres_differs)
+        result = run_arm(repo, env, _native_binary(), ["--tag", "0.21.1", "--daemon-only", "--health-retries", "1"])
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "PostgreSQL is healthy on this release's definition (same cluster)" in result.stdout, result.stdout
+        state = json.loads(state_path.read_text())
+        assert state["pg_ups"] == ["release"], state["pg_ups"]
+        assert "fixture-compose-up" not in result.stdout + result.stderr, result.stdout + result.stderr

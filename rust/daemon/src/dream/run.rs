@@ -106,6 +106,38 @@ impl RunState {
     }
 }
 
+/// A dream pass counted in the stall tracker from `begin` until it is
+/// dropped, however `run_auto` returns or is dropped mid-flight (the sweep
+/// drops its pass at shutdown).
+struct InFlight<'a>(&'a Mutex<StallTracker>);
+
+impl<'a> InFlight<'a> {
+    fn begin(stall: &'a Mutex<StallTracker>) -> Self {
+        stall.lock().expect("stall tracker").pass_started();
+        InFlight(stall)
+    }
+
+    /// Records the pass and ends its count under one tracker lock. The
+    /// record goes through the guard, so a pass cannot be recorded after
+    /// its guard was dropped or never taken.
+    fn record(self, record: impl FnOnce(&mut StallTracker)) {
+        let stall = self.0;
+        // The count ends below, under the same lock as the record.
+        std::mem::forget(self);
+        let mut tracker = stall.lock().expect("stall tracker");
+        record(&mut tracker);
+        tracker.pass_ended();
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut tracker) = self.0.lock() {
+            tracker.pass_ended();
+        }
+    }
+}
+
 /// Releases the single-flight guard however the pass ends.
 struct Flight<'a>(&'a AtomicBool);
 
@@ -157,10 +189,47 @@ pub struct StallTracker {
     /// `fallback`, so only the fallback was dialled, and its settings are
     /// the ones to fix.
     fallback_endpoint: bool,
+    /// Whether `cause` came from a probe of the primary's `/health` (or
+    /// `/models`) rather than from the extract call, so a later healthy
+    /// probe of the same endpoint disproves it.
+    cause_from_probe: bool,
+    /// When the latest counted failure was recorded: a healthy probe that
+    /// began before it says nothing about that failure.
+    last_failure_at: Option<f64>,
+    /// The extract call's transport failure struck after it connected
+    /// (`extractor_error.connected`): the endpoint was there, so a healthy
+    /// probe does not disprove it.
+    connected: bool,
+    /// Dream passes begun and not yet recorded: a probe never closes a
+    /// stall while one runs, since its record is the better witness and
+    /// may be a failure the probe could not see.
+    in_flight: u32,
+    /// The overdue rule opened the stall: no pass recorded why dreams
+    /// stopped, and any cause it carries is an earlier failure's, so only
+    /// a dream closes it.
+    overdue_opened: bool,
 }
 
 /// `DreamStallTracker.OVERDUE_SWEEPS`.
 const OVERDUE_SWEEPS: f64 = 3.0;
+
+/// The extract call's causes a healthy probe of the same endpoint
+/// disproves: the endpoint was not there to answer, so only when the
+/// failure struck before a connection (`connected` false; a refused
+/// connection and an unresolved host always do). An answer the endpoint
+/// gave (a model it does not serve, an error, a reply that is not one, a
+/// refused key), or a timeout or reset after connecting, says nothing a
+/// keyless `/health` read can contradict.
+const TRANSPORT_CAUSES: [&str; 4] = [
+    super::stall_text::cause::CONNECTION_REFUSED,
+    super::stall_text::cause::TIMEOUT,
+    super::stall_text::cause::UNRESOLVED,
+    super::stall_text::cause::UNREACHABLE,
+];
+
+/// Who closed a stall: a dream that extracted, or a healthy probe.
+pub(crate) const RECOVERED_BY_DREAM: &str = "dream";
+pub(crate) const RECOVERED_BY_PROBE: &str = "probe";
 
 pub(crate) use super::stall_text::{stall_line, stall_notice_text};
 #[cfg(test)]
@@ -356,11 +425,15 @@ impl StallTracker {
             }
         }
         self.failures += 1;
+        self.last_failure_at = Some(now);
         if self.first_failure_at.is_none() {
             self.first_failure_at = Some(now);
         }
         self.reason = Some(reason);
         self.last_error = Some(error);
+        // A pass recorded this stall's cause, so the overdue rule no longer
+        // owns it.
+        self.overdue_opened = false;
         // The cause comes from where the failure was classified: the
         // primary's probe whenever the fallback served (its own failure
         // included), else the extract call's error.
@@ -372,6 +445,8 @@ impl StallTracker {
                 self.detail = p.detail.clone();
                 self.model = None;
                 self.fallback_endpoint = false;
+                self.cause_from_probe = true;
+                self.connected = false;
             }
             None if served_by_fallback => {
                 // No probe named the primary's cause.
@@ -380,6 +455,8 @@ impl StallTracker {
                 self.detail = None;
                 self.model = None;
                 self.fallback_endpoint = false;
+                self.cause_from_probe = false;
+                self.connected = false;
             }
             None => {
                 self.cause = owned(field("cause"));
@@ -387,6 +464,8 @@ impl StallTracker {
                 self.detail = owned(field("detail"));
                 self.model = owned(field("model"));
                 self.fallback_endpoint = fallback_only;
+                self.cause_from_probe = false;
+                self.connected = truthy(field("connected"));
             }
         }
         let signed_out = primary_probe.filter(|p| {
@@ -400,6 +479,8 @@ impl StallTracker {
             // call first met the refusal.
             self.cause = Some(super::stall_text::cause::SIGNED_OUT.into());
             self.endpoint = p.url.clone().or(self.endpoint.take());
+            self.cause_from_probe = true;
+            self.connected = false;
         }
         if self.stall.is_some() || self.failures >= 2 {
             let since = self
@@ -415,6 +496,13 @@ impl StallTracker {
 
     fn succeed(&mut self, now: f64) {
         self.last_success_at = Some(now);
+        self.close(now, RECOVERED_BY_DREAM);
+    }
+
+    /// Ends the incident (if any) and forgets the failure that opened it:
+    /// a dream that extracted, or a healthy probe that disproved the cause.
+    /// A recovery notice is owed only for an incident that was announced.
+    fn close(&mut self, now: f64, by: &str) {
         self.failures = 0;
         self.first_failure_at = None;
         self.reason = None;
@@ -427,15 +515,90 @@ impl StallTracker {
         self.detail = None;
         self.model = None;
         self.fallback_endpoint = false;
+        self.cause_from_probe = false;
+        self.last_failure_at = None;
+        self.connected = false;
+        self.overdue_opened = false;
         self.due_since = None;
         if let Some(mut stall) = self.stall.take() {
             stall.insert("recovered_at".into(), json!(now));
+            stall.insert("recovered_by".into(), json!(by));
             if self.notice_at.is_some() {
                 self.clear_owed = Some(stall.clone());
             }
             self.last_stall = Some(stall);
             self.notice_at = None;
         }
+    }
+
+    /// Whether a healthy probe of `probed` (the primary's URL) could close
+    /// the open stall: always one where the fallback serves; a hard one only
+    /// when nothing is due (a due pass is the better witness, and it runs
+    /// next), the stall names that endpoint, and its cause is one a healthy
+    /// `/health` answer disproves (anything a probe classified, or the
+    /// extract call not reaching the endpoint).
+    pub fn probe_could_close(&self, pass_due: bool, probed: &str) -> bool {
+        let Some(stall) = &self.stall else {
+            return false;
+        };
+        if self.in_flight > 0 || self.overdue_opened {
+            return false;
+        }
+        if !Self::hard(stall) {
+            return true;
+        }
+        // A record about the fallback alone (`extractor_mode` `fallback`)
+        // says nothing the primary's answer could disprove.
+        if pass_due || self.fallback_endpoint {
+            return false;
+        }
+        let same_endpoint =
+            self.endpoint.is_some() && self.endpoint == super::stall_text::safe_url(probed);
+        let disproved = self.cause_from_probe
+            || (!self.connected
+                && self
+                    .cause
+                    .as_deref()
+                    .is_some_and(|c| TRANSPORT_CAUSES.contains(&c)));
+        same_endpoint && disproved
+    }
+
+    /// The primary at `probed` answered its health check (HTTP 200) on a
+    /// probe that began at `probe_started`. Closes the stall when
+    /// [`Self::probe_could_close`] allows it and no failure was recorded
+    /// after the probe began; answers whether it closed. A failed probe is
+    /// never passed here: it neither opens nor clears anything.
+    pub fn primary_answers(&mut self, probe_started: f64, pass_due: bool, probed: &str) -> bool {
+        self.primary_answers_at(probe_started, pass_due, probed, now())
+    }
+
+    fn primary_answers_at(
+        &mut self,
+        probe_started: f64,
+        pass_due: bool,
+        probed: &str,
+        now: f64,
+    ) -> bool {
+        if self
+            .last_failure_at
+            .is_some_and(|failed| failed >= probe_started)
+        {
+            return false;
+        }
+        if !self.probe_could_close(pass_due, probed) {
+            return false;
+        }
+        self.close(now, RECOVERED_BY_PROBE);
+        true
+    }
+
+    /// A dream pass began; [`Self::pass_ended`] follows its record.
+    pub fn pass_started(&mut self) {
+        self.in_flight += 1;
+    }
+
+    pub fn pass_ended(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
     }
 
     /// The sweep's interval, which arms the overdue rule in `dream_status`.
@@ -476,6 +639,7 @@ impl StallTracker {
             if self.last_error.is_none() {
                 self.last_error = Some("no dream succeeded while the backlog was due".into());
             }
+            self.overdue_opened = true;
             self.open(due);
         }
     }
@@ -518,9 +682,29 @@ impl StallTracker {
         self.clear_owed.clone().map(|c| ("clear", c))
     }
 
-    /// `mark_noticed(kind)`.
-    pub fn mark_noticed(&mut self, kind: &str) {
-        self.mark_noticed_at(kind, now());
+    /// `mark_noticed(kind)` for the notice `sent`, delivered just now. An
+    /// incident a probe or a dream closed while its first notice was on
+    /// the way was announced after all, so its recovery notice is owed.
+    pub fn mark_noticed(&mut self, kind: &str, sent: &Map<String, Value>) {
+        self.mark_noticed_sent_at(kind, sent, now());
+    }
+
+    fn mark_noticed_sent_at(&mut self, kind: &str, sent: &Map<String, Value>, now: f64) {
+        let since = |m: &Map<String, Value>| m.get("since").and_then(Value::as_f64);
+        let closed_meanwhile = kind != "clear"
+            && self.stall.is_none()
+            && self.clear_owed.is_none()
+            && self
+                .last_stall
+                .as_ref()
+                .is_some_and(|last| since(last).is_some() && since(last) == since(sent));
+        if closed_meanwhile {
+            self.announced_hard = Some(Self::hard(sent));
+            self.last_notice_at = Some(now);
+            self.clear_owed = self.last_stall.clone();
+            return;
+        }
+        self.mark_noticed_at(kind, now);
     }
 
     fn mark_noticed_at(&mut self, kind: &str, now: f64) {
@@ -537,6 +721,57 @@ impl StallTracker {
     pub fn snapshot(&self) -> (Value, Value) {
         let v = |m: &Option<Map<String, Value>>| m.clone().map_or(Value::Null, Value::Object);
         (v(&self.stall), v(&self.last_stall))
+    }
+
+    /// `dream_status`' `(stall, last_stall)`: the answer of the probe its
+    /// extractor fields made (`primary_healthy`, begun at `probe_started`)
+    /// is applied first, and only when healthy (`true`; a failed or absent
+    /// probe changes nothing), so `primary_healthy` and the stall are one
+    /// view; then the overdue rule once a sweep set its interval; then the
+    /// snapshot. A pass is due for the answer when `would_fire` says so or
+    /// `newly_due` says one may have become due since the status read it;
+    /// `newly_due` reads the bank, so it runs only for a healthy answer and
+    /// before the tracker is locked.
+    pub fn status_view(
+        stall: &Mutex<Self>,
+        primary_healthy: Option<&Value>,
+        primary_url: Option<&str>,
+        probe_started: f64,
+        newly_due: impl FnOnce() -> bool,
+        overdue: (i64, i64, bool),
+    ) -> (Value, Value) {
+        Self::status_view_at(
+            stall,
+            primary_healthy,
+            primary_url,
+            probe_started,
+            newly_due,
+            overdue,
+            now(),
+        )
+    }
+
+    fn status_view_at(
+        stall: &Mutex<Self>,
+        primary_healthy: Option<&Value>,
+        primary_url: Option<&str>,
+        probe_started: f64,
+        newly_due: impl FnOnce() -> bool,
+        (backlog, min_batch, would_fire): (i64, i64, bool),
+        now: f64,
+    ) -> (Value, Value) {
+        let healthy = match (primary_healthy, primary_url) {
+            (Some(Value::Bool(true)), Some(url)) => Some((url, would_fire || newly_due())),
+            _ => None,
+        };
+        let mut tracker = stall.lock().expect("stall tracker");
+        if let Some((url, pass_due)) = healthy {
+            tracker.primary_answers_at(probe_started, pass_due, url, now);
+        }
+        if let Some(interval) = tracker.sweep_interval() {
+            tracker.check_overdue_at(backlog, min_batch, would_fire, interval, now);
+        }
+        tracker.snapshot()
     }
 }
 
@@ -1213,6 +1448,7 @@ struct Failure {
     cause: &'static str,
     detail: Option<String>,
     model: Option<String>,
+    connected: bool,
 }
 
 impl Failure {
@@ -1226,6 +1462,10 @@ impl Failure {
         }
         if let Some(model) = &self.model {
             m.insert("model".into(), json!(model));
+        }
+        // Only when true, so every other failure keeps its keys.
+        if self.connected {
+            m.insert("connected".into(), json!(true));
         }
         Value::Object(m)
     }
@@ -1241,6 +1481,7 @@ fn classify(e: &ExtractFailure) -> Failure {
         cause,
         detail,
         model,
+        connected: super::extractor::failure_connected(e),
     }
 }
 
@@ -1927,6 +2168,9 @@ pub async fn run_auto(
     limit: Option<i64>,
 ) -> Result<Value, ToolError> {
     let cfg = &svc.config.dream;
+    // Counted until the pass is recorded, so no probe closes the stall
+    // under a pass whose record may be a failure.
+    let in_flight = InFlight::begin(&ready.dream_run.stall);
     let (extractor, which, probe) = match super::extractor::build_extractor_with_fallback(cfg).await
     {
         Ok(x) => x,
@@ -1948,14 +2192,16 @@ pub async fn run_auto(
         other => other,
     };
     let mode = super::extractor::resolve_endpoints(cfg).mode;
-    record_auto_pass(
-        &mut ready.dream_run.stall.lock().expect("stall tracker"),
-        &mode,
-        &result,
-        which,
-        probe.as_ref(),
-        base_url.as_deref(),
-    );
+    in_flight.record(|tracker| {
+        record_auto_pass(
+            tracker,
+            &mode,
+            &result,
+            which,
+            probe.as_ref(),
+            base_url.as_deref(),
+        )
+    });
     super::ticks::stall_notify(svc, &ready).await;
     Ok(Value::Object(result))
 }
@@ -2573,6 +2819,10 @@ mod tests {
 #[cfg(test)]
 #[path = "stall_tests.rs"]
 mod stall_tests;
+
+#[cfg(test)]
+#[path = "stall_probe_tests.rs"]
+mod stall_probe_tests;
 
 #[cfg(test)]
 #[path = "preimage_tests.rs"]

@@ -1581,7 +1581,10 @@ def test_release_already_imported_bank_updates_once_and_rerun_is_a_noop(tmp_path
         result = run_arm(repo, env, binary, args)
         report = json.loads(result.stdout)
         assert result.returncode == 0, report
-        assert len(report["steps"]) == 1 and "already runs 0.25.0" in report["steps"][0], report
+        # The daemon is current; the PostgreSQL step still compares the
+        # container with the release's definition (issue #2170): one line.
+        assert len(report["steps"]) == 2 and "already runs 0.25.0" in report["steps"][0], report
+        assert report["steps"][1] == "PostgreSQL container already matches this release's definition; nothing to change", report
         assert stages(json.loads(state_path.read_text())) == []
 
 

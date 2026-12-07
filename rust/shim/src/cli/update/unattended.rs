@@ -623,7 +623,7 @@ fn recheck(board: std::result::Result<Activity, String>, latest: &str) -> Result
     let why = match board {
         Ok(board) if board.active.is_empty() => return Ok(()),
         Ok(board) => format!(
-            "{} session(s) became active during the backup: {}",
+            "{} session(s) became active since this update first read the board: {}",
             board.active.len(),
             describe(&board.active)
         ),

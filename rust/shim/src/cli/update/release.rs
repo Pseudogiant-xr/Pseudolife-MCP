@@ -25,7 +25,7 @@ const IMPORT_IMAGE: &str = concat!(
     "ghcr.io/pseudogiant-xr/pseudolife-daemon@sha256:",
     "1613e1bd0cb563e9119f0444ca97dea659fa143a16931f4c512f4959243fdcc8"
 );
-const COMPOSE_FILES: [&str; 6] = [
+pub(crate) const COMPOSE_FILES: [&str; 6] = [
     "docker-compose.yml",
     "docker-compose.ghcr.yml",
     "docker-compose.rust-daemon.yml",
@@ -158,6 +158,8 @@ struct Context {
     /// daemon leaves Rust: the target project plus the Rust overlay, whose
     /// models volume the switch drops on purpose.
     identity_args: Option<Vec<String>>,
+    /// The verified release Compose bundle (`compose_root()/<target>`).
+    archive: PathBuf,
 }
 
 struct PreparedRelease {
@@ -616,7 +618,7 @@ fn model_provision_diagnostic(stderr_tail: &str) -> Option<&'static str> {
 /// or a checkout's `ops/` (the installers' layout).
 /// Recognised by shape as well as by today's roots, so an archive or copy
 /// written under another home or data directory still counts.
-fn packaged_compose(path: &Path) -> bool {
+pub(crate) fn packaged_compose(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
@@ -656,7 +658,7 @@ fn checkout_of(project_dir: &Path) -> Option<PathBuf> {
 /// directory: a user's override elsewhere is kept whatever it is called)
 /// and the release's engine overlays: never a project's settings, so never
 /// kept from the labels.
-fn engine_overlay(path: &Path) -> bool {
+pub(crate) fn engine_overlay(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -972,6 +974,7 @@ impl Update {
             running,
             running_rust,
             identity_args,
+            archive: directory,
         })
     }
     pub(super) fn active_import(&self) -> Result<Option<ImportRecovery>> {
@@ -1215,6 +1218,15 @@ impl Update {
         let activating = self.o.engine.is_some() || choice == "rust";
         if current.as_deref() == Some(&target) && !self.o.reinstall && choice == selected {
             self.step(format!("the daemon already runs {target}; nothing to do (--reinstall to recreate it anyway, --clients-only for the shim and plugin)"));
+            // The PostgreSQL definition can differ with no newer release (an
+            // earlier update predates the step, or refused it for a reason
+            // since fixed). An unattended run never gets here: it stops when
+            // the daemon is current, and a PostgreSQL change reaches its host
+            // with the next release.
+            if !self.o.unattended {
+                let healthy = before.as_ref().is_some_and(|h| h["status"] == "ok");
+                self.postgres_alone(&target, selected, healthy)?;
+            }
             return Ok(());
         }
         if !self.o.daemon_only {
@@ -1452,6 +1464,21 @@ impl Update {
         if choice == "rust" {
             model_volumes(&prepared.config)?;
         }
+        // Read-only, before anything changes: a PostgreSQL definition that
+        // cannot start on this bank refuses the update here.
+        let postgres_plan = {
+            let project =
+                prepared.context.running["Config"]["Labels"]["com.docker.compose.project"]
+                    .as_str()
+                    .unwrap_or("pseudolife-mcp")
+                    .to_owned();
+            self.postgres_plan(&postgres::Inputs {
+                project: &project,
+                env_files: &prepared.context.env_files,
+                env: &prepared.env,
+                archive: &prepared.context.archive,
+            })?
+        };
         let repository = if choice == "rust" {
             RUST_IMAGE
         } else {
@@ -1460,6 +1487,11 @@ impl Update {
         let image = format!("{repository}:{target}");
         let pg = self.release_disk(&prepared)?;
         self.pull_release_image(&image, choice, target)?;
+        if let Some(plan) = &postgres_plan {
+            // Beside the daemon's pull, before the backup: nothing slow sits
+            // between the board re-read after the backup and the recreate.
+            self.postgres_pull(plan)?;
+        }
         let schema = activating
             .then(|| self.release_image_schema(&image, choice))
             .transpose()?;
@@ -1482,8 +1514,136 @@ impl Update {
             schema,
             pg,
             before_recreate,
+            postgres_plan.as_ref(),
         )?;
         Ok(())
+    }
+
+    /// The daemon already runs the target release: still bring PostgreSQL
+    /// in line, backing the bank up first when it differs. Attended only.
+    /// `healthy_before` is whether the daemon reported healthy before this
+    /// run changed anything: without that, a daemon that fails on the new
+    /// PostgreSQL cannot be told from one that was already down.
+    fn postgres_alone(&mut self, target: &str, engine: &str, healthy_before: bool) -> Result<()> {
+        let context =
+            match self.release_context(target, engine) {
+                Ok(context) => context,
+                Err(error) => {
+                    self.postgres_leave(format!(
+                    "this update could not read the daemon's Compose project to compare it ({})",
+                    error.message.lines().next().unwrap_or("").trim_end_matches('.')
+                ));
+                    return Ok(());
+                }
+            };
+        let env = compose_environment(
+            &context.env_files,
+            &[("PSEUDOLIFE_IMAGE_TAG".into(), target.to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let project = context.running["Config"]["Labels"]["com.docker.compose.project"]
+            .as_str()
+            .unwrap_or("pseudolife-mcp")
+            .to_owned();
+        let Some(plan) = self.postgres_plan(&postgres::Inputs {
+            project: &project,
+            env_files: &context.env_files,
+            env: &env,
+            archive: &context.archive,
+        })?
+        else {
+            return Ok(());
+        };
+        if !healthy_before {
+            let url = self.o.daemon_url.trim_end_matches('/').to_owned();
+            self.postgres_leave(format!(
+                "the daemon did not report healthy at {url}/health before anything changed, so this update could not tell whether it recovers on a recreated PostgreSQL; start the daemon, or point --daemon-url (PSEUDOLIFE_MCP_DAEMON_URL) at where it answers, then rerun pseudolife-mcp update"
+            ));
+            return Ok(());
+        }
+        let config = engine::compose_config(
+            self,
+            &context.args,
+            &env,
+            "cannot resolve the Compose project; check its files and env file, then retry; nothing was changed",
+        )?;
+        let daemon = context.running["Id"]
+            .as_str()
+            .unwrap_or(DAEMON_CONTAINER)
+            .to_owned();
+        disk::host(&data_dir())?;
+        let pg = engine::container(self, &context.args, Some(&env), postgres::PG_SERVICE)?;
+        self.postgres_pull(&plan)?;
+        self.ordinary_backup(context.checkout.as_deref(), &config, &pg, &daemon)?;
+        let restore = self.postgres_apply(&plan, &daemon)?;
+        // Only PostgreSQL moved, so its restore command is this run's whole
+        // rollback: shown when the daemon does not recover, and kept in the
+        // report either way.
+        self.rollback_lines = vec![
+            "      PostgreSQL's previous container, if it is wanted back:".into(),
+            format!("      {restore}"),
+        ];
+        // The daemon was not changed, so if it does not recover the new
+        // PostgreSQL definition is what it cannot run on: the previous
+        // container goes back.
+        let settled = self.postgres_settle(&plan, &daemon, false);
+        if !settled.kept || settled.signal != 0 {
+            let mut message = if settled.kept {
+                format!(
+                    "the update was interrupted after PostgreSQL moved to this release's definition, and {}.{}",
+                    settled.outcome,
+                    settled.by_hand_line()
+                )
+            } else {
+                format!(
+                    "PostgreSQL moved to this release's definition, but {}.{}",
+                    settled.outcome,
+                    settled.by_hand_line()
+                )
+            };
+            if settled.restored {
+                message.push_str(" Report this at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning pseudolife-mcp update");
+            }
+            self.rollback_lines.clear();
+            let mut error = UpdateError::new(message);
+            if settled.signal != 0 {
+                error.exit_code = u8::try_from(128 + settled.signal).unwrap_or(130);
+            }
+            return Err(error);
+        }
+        if !self.o.as_json {
+            let _ = output("    Rolled-back PostgreSQL if ever needed:\n", false);
+            for line in &self.rollback_lines {
+                let _ = output(&format!("{line}\n"), false);
+            }
+            let _ = std::io::stdout().flush();
+        }
+        Ok(())
+    }
+
+    /// An ordinary release update's backup of the bank and state: the
+    /// checkout's own backup script when the project runs from one, else the
+    /// built-in backup into the data directory.
+    fn ordinary_backup(
+        &mut self,
+        checkout: Option<&Path>,
+        config: &Value,
+        pg: &str,
+        daemon: &str,
+    ) -> Result<Value> {
+        if let Some(repo) = checkout.filter(|repo| self.checkout_script(repo, "backup").is_some()) {
+            let pg_env = &config["services"]["pseudolife-pg"]["environment"];
+            let user = pg_env["POSTGRES_USER"]
+                .as_str()
+                .ok_or_else(|| UpdateError::usage("cannot resolve PostgreSQL user"))?;
+            let db = pg_env["POSTGRES_DB"]
+                .as_str()
+                .ok_or_else(|| UpdateError::usage("cannot resolve PostgreSQL database"))?;
+            self.project_backup(repo, pg, daemon, user, db)
+        } else {
+            self.builtin_backup(pg, daemon, &data_dir().join("backups"))
+        }
     }
 
     fn release_disk(&mut self, prepared: &PreparedRelease) -> Result<Option<String>> {
@@ -1618,6 +1778,7 @@ impl Update {
                 Some(IMPORT_SCHEMA),
                 pg,
                 before_recreate,
+                None,
             )
             .map_err(|error| {
                 import_stage_error(error, import.progress.get(), &self.rollback_lines, None)
@@ -1644,6 +1805,7 @@ impl Update {
                 &rust_image,
                 Some(rust_schema),
                 pg,
+                None,
                 None,
             )?;
             Ok(())
@@ -1744,6 +1906,7 @@ impl Update {
                 Some(schema),
                 pg,
                 before_recreate,
+                None,
             )?;
             Ok(())
         })();
@@ -1844,8 +2007,12 @@ impl Update {
         image: &str,
         schema: Option<i64>,
         pg: Option<String>,
-        before_recreate: Option<&mut dyn FnMut() -> Result<()>>,
+        mut before_recreate: Option<&mut dyn FnMut() -> Result<()>>,
+        postgres: Option<&postgres::Plan>,
     ) -> Result<Value> {
+        if !matches!(stage, ReleaseStage::Ordinary) && self.report.postgres.is_none() {
+            self.postgres_leave("this update finishes a legacy bank import first; the next pseudolife-mcp update applies this release's definition to it");
+        }
         let PreparedRelease {
             context,
             env,
@@ -1865,19 +2032,8 @@ impl Update {
                 return Ok(json!({}));
             }
             let pg = pg.as_deref().expect("backup discovery returns PostgreSQL");
-            if matches!(stage, ReleaseStage::Ordinary)
-                && let Some(repo) = checkout
-                    .as_deref()
-                    .filter(|repo| u.checkout_script(repo, "backup").is_some())
-            {
-                let pg_env = &config["services"]["pseudolife-pg"]["environment"];
-                let user = pg_env["POSTGRES_USER"]
-                    .as_str()
-                    .ok_or_else(|| UpdateError::usage("cannot resolve PostgreSQL user"))?;
-                let db = pg_env["POSTGRES_DB"]
-                    .as_str()
-                    .ok_or_else(|| UpdateError::usage("cannot resolve PostgreSQL database"))?;
-                u.project_backup(repo, pg, daemon, user, db)
+            if matches!(stage, ReleaseStage::Ordinary) {
+                u.ordinary_backup(checkout.as_deref(), &config, pg, daemon)
             } else {
                 let mut directory = data_dir().join("backups");
                 if matches!(stage, ReleaseStage::Import(_)) {
@@ -1924,7 +2080,7 @@ impl Update {
         // A backup changes nothing on the host: a refused one still counts
         // as a move that refused before it started.
         self.release_started = true;
-        if let Some(callback) = before_recreate {
+        if let Some(callback) = before_recreate.as_mut() {
             callback()?;
         }
         let (running_id, _) = self.running_image();
@@ -2020,6 +2176,57 @@ impl Update {
         self.report.rollback = json!({"tag":rollback,"image_id":running_id,"state":"tagged","overlay":rollback_file,"backup":backups});
         self.prune_rollbacks(PYTHON_IMAGE);
         self.prune_rollbacks(RUST_IMAGE);
+        // After every refusal the daemon's rollback tag can raise (those say
+        // nothing was deployed, which must stay true), before the daemon: the
+        // new daemon starts against the PostgreSQL it will run with.
+        let postgres_moved = match postgres {
+            Some(plan) => {
+                // On an error the daemon was not moved: none of its rollback
+                // lines apply (an unattended notice would print them).
+                let restore = self.postgres_apply(plan, daemon).inspect_err(|_| {
+                    self.rollback_lines.clear();
+                })?;
+                self.rollback_lines.extend([
+                    "      PostgreSQL's previous container, if it is wanted back too:".into(),
+                    format!("      {restore}"),
+                ]);
+                // The PostgreSQL wait can take minutes: an unattended run reads
+                // the board again before the daemon is recreated.
+                if let Some(callback) = before_recreate.as_mut()
+                    && let Err(mut error) = callback()
+                {
+                    // PostgreSQL restarted under the daemon this run now holds
+                    // off recreating: it must answer again before the run ends,
+                    // or the previous PostgreSQL container goes back.
+                    let settled = self.postgres_settle(plan, daemon, false);
+                    error.message = if settled.kept {
+                        format!(
+                            "{}\nPostgreSQL is on this release's definition already and {}; the daemon was not moved.{}",
+                            error.message,
+                            settled.outcome,
+                            settled.by_hand_line()
+                        )
+                    } else {
+                        format!(
+                            "{}\nPostgreSQL moved to this release's definition, but {}; the daemon was not moved.{}",
+                            error.message,
+                            settled.outcome,
+                            settled.by_hand_line()
+                        )
+                    };
+                    if settled.signal != 0 {
+                        error
+                            .message
+                            .push_str("\nThe update was interrupted meanwhile; it stopped here.");
+                        error.exit_code = u8::try_from(128 + settled.signal).unwrap_or(130);
+                    }
+                    self.rollback_lines.clear();
+                    return Err(error);
+                }
+                true
+            }
+            None => false,
+        };
         let activation = uuid::Uuid::new_v4().simple().to_string();
         let mut service = json!({"image":image});
         if token.is_some() {
@@ -2052,7 +2259,12 @@ impl Update {
             }
             args.push(DAEMON_SERVICE.into());
             self.step(format!(
-                "recreating the daemon container on {image} (Postgres + extractor untouched)..."
+                "recreating the daemon container on {image} ({})...",
+                if postgres_moved {
+                    "the extractor untouched; PostgreSQL was brought in line above"
+                } else {
+                    "Postgres + extractor untouched"
+                }
             ));
             match stage {
                 ReleaseStage::Import(import) => import.progress.set(ImportProgress::ApplyingBridge),

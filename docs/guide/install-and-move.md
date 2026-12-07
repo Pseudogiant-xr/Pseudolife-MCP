@@ -163,8 +163,13 @@ a terminal to resume it.
 **Reruns.** A rerun keeps the engine already installed, also after `docker
 compose down`. A Rust daemon stays on the release it was installed or last
 updated to: move it with `pseudolife-mcp update`, not by pulling the
-checkout and rerunning. The installer switches no engine: on a host still on
-the Python daemon it refuses, `--engine rust` included, and names
+checkout and rerunning. That update also brings the PostgreSQL container the
+installer created in line with the release's definition, after the backup
+and before the daemon, and restores the previous container if the new one
+fails its health check
+([Docker runtime account](configuration.md#docker-runtime-account)). The
+installer switches no engine: on a host still on the Python daemon it
+refuses, `--engine rust` included, and names
 `pseudolife-mcp update`, which backs up the bank, tags a rollback, and
 accepts the Rust daemon only after it passes its health check; if it fails,
 it prints the commands that restore the previous one. A Rust daemon selected

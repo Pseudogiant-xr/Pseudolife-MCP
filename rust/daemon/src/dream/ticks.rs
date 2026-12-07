@@ -13,10 +13,13 @@
 //! the link, junk, curation and candidate judges run (`queue_judges.rs`,
 //! `curation_judge.rs`, `candidates.rs`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
+use super::run::StallTracker;
+use crate::bank::Entry;
+use crate::config::DreamConfig;
 use crate::episodes::Caller;
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -144,10 +147,13 @@ pub async fn sweep(
     if *stop.borrow() {
         return Ok(());
     }
+    // Taken before the status reads whether a pass is due, so a store in
+    // between still counts as one for the stall probe.
+    let due_mark = DueMark::take(ready, &svc.config.dream);
     let status = super::service::status(ready, &svc.config)
         .await
         .map_err(|e| error_text(&e))?;
-    stall_tick(svc, ready, &status).await;
+    stall_tick(svc, ready, &status, due_mark).await;
     if status.get("would_fire").and_then(Value::as_bool) != Some(true)
         || crate::mutants::active("mcp-sweep-no-auto-dream")
     {
@@ -208,21 +214,119 @@ fn background_writer() -> String {
 
 /// `dream_stall_tick(status)` (`service_dream.py:2958-2971`): arm and apply
 /// the overdue rule with the sweep's interval, then post a notice that is
-/// due.
-pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value) {
+/// due. Without a fallback, `dream_status` does not probe the primary, so
+/// the tick does: once, while a stall a healthy answer would close is open
+/// and no pass is due.
+pub async fn stall_tick(svc: &Service, ready: &Ready, status: &Value, due_mark: DueMark) {
     let cfg = &svc.config.dream;
+    let would_fire = status.get("would_fire").and_then(Value::as_bool) == Some(true);
+    if let Some(url) = primary_to_probe(status) {
+        probe_for_stall(
+            &ready.dream_run.stall,
+            url,
+            || super::extractor::probe_endpoint(url, PRIMARY_ONLY_PROBE_SECONDS),
+            || due_mark.passed(ready, cfg),
+        )
+        .await;
+    }
     {
         let mut tracker = ready.dream_run.stall.lock().expect("stall tracker");
         tracker.set_sweep_interval(cfg.sweep_interval_seconds);
         tracker.check_overdue(
             status.get("backlog").and_then(Value::as_i64).unwrap_or(0),
             cfg.min_batch,
-            status.get("would_fire").and_then(Value::as_bool) == Some(true),
+            would_fire,
             cfg.sweep_interval_seconds,
         );
     }
     stall_notify(svc, ready).await;
 }
+
+/// The primary the sweep's tick probes for the stall, from its `dream_status`:
+/// only when the status made no probe (no fallback beside the primary),
+/// nothing is due, and a primary URL is set.
+pub(super) fn primary_to_probe(status: &Value) -> Option<&str> {
+    let would_fire = status.get("would_fire").and_then(Value::as_bool) == Some(true);
+    let unprobed = status.get("primary_healthy").is_none_or(Value::is_null);
+    let primary = status
+        .get("primary_url")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty());
+    primary.filter(|_| unprobed && !would_fire)
+}
+
+/// What tells whether a pass may have become due after a moment: the
+/// moment, and how many residents waited for a dream then. Taken before
+/// `dream_status` reads whether a pass is due.
+#[derive(Debug, Clone, Copy)]
+pub struct DueMark {
+    at: f64,
+    pending: usize,
+}
+
+impl DueMark {
+    pub fn take(ready: &Ready, cfg: &DreamConfig) -> Self {
+        let at = crate::episodes::now();
+        Self::of(&ready.bank.read().expect("bank lock").entries, cfg, at)
+    }
+
+    pub(super) fn of(entries: &[Entry], cfg: &DreamConfig, at: f64) -> Self {
+        DueMark {
+            at,
+            pending: waiting(entries, cfg),
+        }
+    }
+
+    pub fn passed(&self, ready: &Ready, cfg: &DreamConfig) -> bool {
+        self.passed_over(&ready.bank.read().expect("bank lock").entries, cfg)
+    }
+
+    /// Whether a pass may have become due since the mark: a memory stored
+    /// at or after it (a store's time is its arrival), or a change in how
+    /// many wait for a dream (a reinstated memory keeps its old time).
+    pub(super) fn passed_over(&self, entries: &[Entry], cfg: &DreamConfig) -> bool {
+        entries.iter().any(|e| e.ts >= self.at) || waiting(entries, cfg) != self.pending
+    }
+}
+
+/// How many residents wait for a dream (`service::dream_pending`).
+fn waiting(entries: &[Entry], cfg: &DreamConfig) -> usize {
+    entries
+        .iter()
+        .filter(|e| super::service::dream_pending(e, cfg))
+        .count()
+}
+
+/// The primary-only probe for the stall: only when its answer could close
+/// it, with no lock held across `probe`, and only a healthy answer applied
+/// (a failed one neither opens nor clears a stall), with `due` read after
+/// the answer. Answers whether it closed the stall.
+pub(super) async fn probe_for_stall<F: std::future::Future<Output = bool>>(
+    stall: &Mutex<StallTracker>,
+    url: &str,
+    probe: impl FnOnce() -> F,
+    due: impl FnOnce() -> bool,
+) -> bool {
+    if !stall
+        .lock()
+        .expect("stall tracker")
+        .probe_could_close(false, url)
+    {
+        return false;
+    }
+    let started = crate::episodes::now();
+    if !probe().await {
+        return false;
+    }
+    let due = due();
+    stall
+        .lock()
+        .expect("stall tracker")
+        .primary_answers(started, due, url)
+}
+
+/// The primary-only probe's timeout: the auto-mode routing probe's 3 s.
+const PRIMARY_ONLY_PROBE_SECONDS: f64 = 3.0;
 
 /// `dream_stall_notify` (`service_dream.py:2973-3011`): post the board
 /// notice a stall owes, one notifier at a time; a notice nobody received
@@ -250,7 +354,7 @@ pub async fn stall_notify(svc: &Service, ready: &Ready) -> Option<i64> {
             .stall
             .lock()
             .expect("stall tracker")
-            .mark_noticed(kind);
+            .mark_noticed(kind, &record);
     }
     sent
 }

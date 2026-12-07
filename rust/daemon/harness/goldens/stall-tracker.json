@@ -272,7 +272,8 @@
       "consecutive_failures": 3,
       "last_error": "connection refused",
       "last_success_at": 1000.0,
-      "recovered_at": 31000.0
+      "recovered_at": 31000.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -290,7 +291,8 @@
       "consecutive_failures": 3,
       "last_error": "connection refused",
       "last_success_at": 1000.0,
-      "recovered_at": 31000.0
+      "recovered_at": 31000.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -301,7 +303,8 @@
       "consecutive_failures": 3,
       "last_error": "connection refused",
       "last_success_at": 1000.0,
-      "recovered_at": 31000.0
+      "recovered_at": 31000.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -320,7 +323,8 @@
       "consecutive_failures": 3,
       "last_error": "connection refused",
       "last_success_at": 1000.0,
-      "recovered_at": 31000.0
+      "recovered_at": 31000.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -339,7 +343,8 @@
       "consecutive_failures": 3,
       "last_error": "connection refused",
       "last_success_at": 1000.0,
-      "recovered_at": 31000.0
+      "recovered_at": 31000.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -481,7 +486,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -499,7 +505,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -510,7 +517,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -537,7 +545,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -570,7 +579,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -595,7 +605,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -629,7 +640,8 @@
       "consecutive_failures": 2,
       "last_error": "401",
       "last_success_at": null,
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -798,7 +810,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -817,7 +830,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -829,7 +843,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -852,7 +867,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -875,7 +891,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -894,7 +911,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -906,7 +924,8 @@
       "last_error": "no dream succeeded while the backlog was due",
       "last_success_at": null,
       "cause": "overdue",
-      "recovered_at": 400.0
+      "recovered_at": 400.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -1131,7 +1150,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1149,7 +1169,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -1160,7 +1181,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1179,7 +1201,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1206,7 +1229,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1239,7 +1263,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1264,7 +1289,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1298,7 +1324,8 @@
       "consecutive_failures": 2,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 20.0
+      "recovered_at": 20.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -1512,7 +1539,8 @@
       "consecutive_failures": 4,
       "last_error": "primary /health HTTP 503 (login_required); fallback every pulled memory failed extraction",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1530,7 +1558,8 @@
       "consecutive_failures": 4,
       "last_error": "primary /health HTTP 503 (login_required); fallback every pulled memory failed extraction",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -1541,7 +1570,8 @@
       "consecutive_failures": 4,
       "last_error": "primary /health HTTP 503 (login_required); fallback every pulled memory failed extraction",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -1765,7 +1795,8 @@
       "consecutive_failures": 4,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1783,7 +1814,8 @@
       "consecutive_failures": 4,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     ],
     "snapshot": {
@@ -1794,7 +1826,8 @@
       "consecutive_failures": 4,
       "last_error": "connection refused",
       "last_success_at": null,
-      "recovered_at": 40.0
+      "recovered_at": 40.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -1937,7 +1970,8 @@
       "consecutive_failures": 3,
       "last_error": "primary connection refused; fallback does not resolve",
       "last_success_at": null,
-      "recovered_at": 30.0
+      "recovered_at": 30.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -1956,7 +1990,8 @@
       "consecutive_failures": 3,
       "last_error": "primary connection refused; fallback does not resolve",
       "last_success_at": null,
-      "recovered_at": 30.0
+      "recovered_at": 30.0,
+      "recovered_by": "dream"
      }
     }
    }
@@ -2163,7 +2198,8 @@
       "consecutive_failures": 3,
       "last_error": "every pulled memory failed extraction",
       "last_success_at": null,
-      "recovered_at": 8.0
+      "recovered_at": 8.0,
+      "recovered_by": "dream"
      }
     }
    },
@@ -2182,7 +2218,8 @@
       "consecutive_failures": 3,
       "last_error": "every pulled memory failed extraction",
       "last_success_at": null,
-      "recovered_at": 8.0
+      "recovered_at": 8.0,
+      "recovered_by": "dream"
      }
     }
    }

@@ -231,6 +231,7 @@ fn raised_here(message: &str) -> ExtractorError {
         model_unserved: None,
         // The extractor's own checks of the model's reply.
         read: Some(super::extractor::ReadPart::Content),
+        connected: false,
     }
 }
 
