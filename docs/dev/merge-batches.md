@@ -806,7 +806,9 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
    The fixture job may invoke the schema wrapper only in build-only mode.
    The scope/pool jobs have explicitly classified routing helpers, and the
    Rust job's other Python helpers generate/check metadata or replay selected
-   PR goldens. The daemon-image job's explicitly classified image tests and
+   PR goldens. The Rust and candidate build jobs (and their stress copies)
+   run `ops/codeql_depinfo.py`, classified only as a rerun of a cargo check
+   or build. The daemon-image job's explicitly classified image tests and
    probes stay in that hosted image lane. Stress jobs have explicitly
    classified manual-dispatch drivers, not another fixed batch selection.
    Other jobs cannot introduce a Rust test command without a classification:

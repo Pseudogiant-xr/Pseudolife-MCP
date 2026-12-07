@@ -880,8 +880,8 @@ jobs:
       # it reruns the same command, all fresh, in about a second). Linux and
       # Windows run it in rust.yml.
       - name: Check no test-only file is compiled into non-test code
-        working-directory: rust
-        run: python ../ops/codeql_depinfo.py --expect pseudolife-stdio -- cargo build --locked -p pseudolife-stdio -j 4
+        working-directory: .
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio -- cargo build --locked -p pseudolife-stdio -j 4
 
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,

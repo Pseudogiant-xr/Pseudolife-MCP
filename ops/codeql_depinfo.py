@@ -8,9 +8,10 @@ source as text. A text reader cannot see every way a file gets compiled
 asks the compiler instead: rustc writes dep-info (a `.d` file) listing
 every source file a compilation unit read, whatever produced the edge.
 
-Run it with the exact cargo command a CI step has just run:
+Run it from the repository root with the exact cargo command a CI step has
+just run, and that step's working directory as `--cwd`:
 
-    python ops/codeql_depinfo.py --expect pseudolife-stdio,pseudolife-daemon \\
+    python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-daemon \\
         -- cargo check --locked --all-targets -j 4
 
 It reruns that command with `--message-format=json` and refuses unless
@@ -588,6 +589,10 @@ def _git(args: list[str], cwd: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--cwd", default=".",
+                        help="the compile step's working directory, where cargo and rustc run "
+                             "(so the rerun sees its toolchain file and is fresh); the check's "
+                             "own step runs from the repository root, as the batch harness reader requires")
     parser.add_argument("--expect", required=True,
                         help="comma-separated packages the command must build a non-test lib or bin of")
     parser.add_argument("command", nargs=argparse.REMAINDER,
@@ -606,17 +611,17 @@ def main(argv: list[str] | None = None) -> int:
         elif a.startswith("--manifest-path="):
             manifest = [a]
     try:
-        run = subprocess.run([*command, "--message-format=json"], stdout=subprocess.PIPE)
+        run = subprocess.run([*command, "--message-format=json"], stdout=subprocess.PIPE, cwd=args.cwd)
         if run.returncode != 0:
             raise Refusal(f"`{' '.join(command)}` exited {run.returncode}")
         messages = [json.loads(line) for line in run.stdout.decode("utf-8").splitlines() if line.strip()]
         metadata = json.loads(subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked", *manifest],
-            stdout=subprocess.PIPE, check=True).stdout)
+            stdout=subprocess.PIPE, check=True, cwd=args.cwd).stdout)
         odd = [m for m in messages if not isinstance(m, dict)]
         if odd or not isinstance(metadata, dict):
             raise Refusal(f"cargo printed JSON that is not an object: {(odd or [metadata])[0]!r:.200}")
-        repo_root = _git(["rev-parse", "--show-toplevel"], os.getcwd()).strip()
+        repo_root = _git(["rev-parse", "--show-toplevel"], args.cwd).strip()
         tracked = [p for p in _git(["ls-files", "-z"], repo_root).split("\0") if p]
         definition = Path(repo_root, reader.DEFINITION).read_text(encoding="utf-8")
         globs = reader.load_definition(definition)
@@ -624,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
         # The only places outside the repository a local unit may read from.
         cargo_home = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
         sysroot = subprocess.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE,
-                                 check=True).stdout.decode("utf-8").strip()
+                                 check=True, cwd=args.cwd).stdout.decode("utf-8").strip()
         roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
         report = check(messages, metadata=metadata, repo_root=repo_root, tracked=tracked,
                        globs=globs, expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())

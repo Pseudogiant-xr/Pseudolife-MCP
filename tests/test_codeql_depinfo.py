@@ -517,9 +517,11 @@ class _Run:
         self.stdout, self.returncode = stdout, returncode
 
 
-def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls):
+def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls, cwds=None):
     def run(cmd, **kw):
         calls.append(cmd)
+        if cwds is not None:
+            cwds.append((cmd[0], kw.get("cwd")))
         if cmd[:2] == ["git", "rev-parse"]:
             return _Run(f"{repo}\n".encode())
         if cmd[:2] == ["git", "ls-files"]:
@@ -574,6 +576,18 @@ def test_the_command_line_reruns_the_steps_command_and_judges_it(tmp_path, monke
     assert ("rust/shim/src/a_tests.rs" in err) == (code == 1)
 
 
+@pytest.mark.parametrize("argv, cwd", [(["--cwd", "rust"], "rust"), ([], ".")], ids=["cwd", "default"])
+def test_cargo_rustc_and_git_run_in_the_compile_steps_directory(tmp_path, monkeypatch, argv, cwd):
+    # rustup picks the toolchain from the working directory's rust-toolchain.toml,
+    # so a rerun from elsewhere would be a different build.
+    repo, messages, metadata, tracked = _real_tree(tmp_path)
+    cwds = []
+    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [], cwds)
+    assert dep.main([*argv, "--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 0
+    assert {tool for tool, _ in cwds} == {"cargo", "rustc", "git"}
+    assert all(where == cwd for tool, where in cwds if tool != "git" or where != repo.as_posix()), cwds
+
+
 def test_the_command_line_refuses_a_definition_it_cannot_load(tmp_path, monkeypatch, capsys):
     repo, messages, metadata, tracked = _real_tree(tmp_path, definition='{"schema": 2}')
     _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
@@ -601,7 +615,10 @@ def _jobs(workflow):
     return yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))["jobs"]
 
 
-PREFIX = "python ../ops/codeql_depinfo.py --expect "
+# From the repository root, as the batch harness reader (ops/harness_selection.py)
+# requires of a Python script step; --cwd runs cargo where the compile ran, so
+# the rerun sees the same rust-toolchain.toml and stays fresh.
+PREFIX = "python ops/codeql_depinfo.py --cwd rust --expect "
 
 # Every compile a batch runs, by job and step, the literal command, and the
 # check step that reruns it.
@@ -759,13 +776,16 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
     # either side (the checker also refuses any unit its rerun rebuilds).
     assert "env" not in compile_step and "env" not in check_step
     if workflow == "ci.yml":
-        assert check_step.get("working-directory") == "rust"
+        assert compile_step.get("working-directory") == "rust"
     elif workflow == "release.yml":
-        assert "defaults" not in _jobs(workflow)[job_name] and "working-directory" not in check_step
+        # The release build runs from the root with --manifest-path, so its
+        # rerun does too, without --cwd.
+        assert "defaults" not in _jobs(workflow)[job_name]
         assert "working-directory" not in compile_step
     else:
         assert _jobs(workflow)[job_name]["defaults"]["run"]["working-directory"] == "rust"
-        assert "working-directory" not in check_step
+        assert "working-directory" not in compile_step
+    assert check_step.get("working-directory") == "."
     if step_id:
         assert check_step["if"] == f"${{{{ !cancelled() && steps.{step_id}.outcome == 'success' }}}}"
     else:
@@ -929,7 +949,7 @@ def test_a_job_that_runs_the_check_sets_up_python_before_it(key):
     workflow, job_name, _ = key
     steps = _jobs(workflow)[job_name]["steps"]
     first = next(i for i, s in enumerate(steps)
-                 if re.match(r"python (?:\.\./)?ops/codeql_depinfo\.py ", s.get("run", "").strip()))
+                 if re.match(r"python ops/codeql_depinfo\.py ", s.get("run", "").strip()))
     setups = [s for s in steps[:first] if str(s.get("uses", "")).startswith("actions/setup-python@")]
     assert setups and all("if" not in s for s in setups), key
 

@@ -3,6 +3,6 @@
   "workflow": "ci.yml",
   "job": "test-lite-macos",
   "before": "7da8b2a5c05af529",
-  "fingerprint": "2305b1b70eb84412",
-  "reason": "2026-12-08 (W191): adds a step after the macOS debug client build that reruns the same cargo command with --message-format=json and reads its dep-info (0.37 s on a Linux dev box, 2.2 s on the Windows dev VM), and tests/test_codeql_depinfo.py to the pytest step (about 170 fixture tests, 1.6 s), so the job's minutes and limit hold"
+  "fingerprint": "425c12fa3dee12a9",
+  "reason": "2026-12-08 (W191): adds a step after the macOS debug client build that reruns the same cargo command with --message-format=json and reads its dep-info (0.37 s on a Linux dev box, 2.2 s on the Windows dev VM), and tests/test_codeql_depinfo.py to the pytest step (about 170 fixture tests, 1.6 s), so the job's minutes and limit hold; the check steps then moved to an explicit repository-root step (working-directory: .) with --cwd rust, so cargo still runs where the compile ran and the cost is unchanged"
 }
