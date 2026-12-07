@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate",
+  "before": "421725623d71fa2e",
+  "fingerprint": "d61ffed379f8b9b3",
+  "reason": "2026-12-08 (W191): adds a step after each compile that reruns the same cargo command with --message-format=json, every unit fresh, and reads its dep-info (ops/codeql_depinfo.py); measured 0.37 s end to end on a Linux dev box and 2.2 s on the Windows dev VM per configuration, so the job's minutes and limit hold; one step after the release build"
+}
