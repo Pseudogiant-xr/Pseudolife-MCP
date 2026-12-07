@@ -3083,18 +3083,41 @@ def _dismissal_comment(rule: str, path: str, line: int, reason: str, pr: int) ->
     return comment[:CODE_SCANNING_COMMENT_LIMIT]
 
 
+# What decides test code: a batch changing any of these is not judged by
+# them, and `merge` dismisses none of its alerts.
+CODE_SCANNING_DECIDERS = (".github/codeql/test-only-paths.json", ".github/codeql/codeql-config.yml",
+                          "ops/codeql_test_code.py", "tests/test_codeql_test_code.py")
+# Line terminators other than LF and CRLF: a file holding one may number its
+# lines differently from code scanning, so it is never test code.
+_ODD_LINE_BREAKS = re.compile("\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _blob_text(rev: str, path: str) -> str | None:
+    """A file's text at `rev` with LF line ends, or None when it is absent,
+    not UTF-8, or holds a line break other than LF or CRLF."""
+    proc = subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], capture_output=True)
+    if proc.returncode != 0:
+        return None
+    try:
+        text = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if _ODD_LINE_BREAKS.search(text) else text.replace("\r\n", "\n")
+
+
 def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str]]:
     """([(alert, reason)] in test code, [alert line, why not] elsewhere),
-    judged on the batch head's own files and test-only definition."""
+    judged on the batch head's files with the test-only definition of the
+    batch's base, which no member of the batch could have changed."""
     reader = _test_code()
     ref = f"refs/pull/{plan.pr}/merge"
-    shown = git("show", f"{plan.head}:{reader.DEFINITION}", check=False)
+    shown = _blob_text(plan.base_sha, reader.DEFINITION)
     try:
-        globs = reader.load_definition(shown.stdout) if shown.returncode == 0 else []
+        globs = reader.load_definition(shown) if shown is not None else []
     except ValueError as exc:
-        raise Refusal(f"{reader.DEFINITION} at {plan.head[:12]} does not read ({exc}); nothing "
-                      "was dismissed or merged. Fix it in a pull request, close the batch and "
-                      "build again") from None
+        raise Refusal(f"{reader.DEFINITION} at {plan.base_sha[:12]} does not read ({exc}); "
+                      "nothing was dismissed or merged. Fix it in a pull request; the maintainer "
+                      "triages this batch's alerts") from None
     head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
     trees: dict[str, str] = {}
     texts: dict[str, str | None] = {}
@@ -3124,8 +3147,7 @@ def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str
                        f"the batch head {plan.head[:12]}'s")
         if why is None:
             if path not in texts:
-                shown = git("show", f"{plan.head}:{path}", check=False)
-                texts[path] = shown.stdout if shown.returncode == 0 else None
+                texts[path] = _blob_text(plan.head, path)
             reason = reader.test_code_reason(globs, path, start, end, texts[path])
             if reason is not None:
                 test.append((alert, reason))
@@ -3142,6 +3164,13 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
     dismisses nothing, when any alert is elsewhere."""
     n = plan.pr
     ref = f"refs/pull/{n}/merge"
+    changed = set(_out("diff", "--no-renames", "--name-only", plan.base_sha, plan.head).splitlines())
+    deciders = sorted(changed.intersection(CODE_SCANNING_DECIDERS))
+    if deciders:
+        raise Refusal(f"code scanning's CodeQL result is red on #{n}, and the batch changes what "
+                      f"counts as test code ({', '.join(deciders)}), so `merge` dismisses none of "
+                      "its alerts; nothing was dismissed or merged. The maintainer triages the "
+                      f"open alerts on {ref}; rerun `merge` once the result is green")
     alerts = _open_alerts(n)
     if not alerts:
         raise Refusal(f"code scanning's CodeQL result is red on #{n}, but it lists no open "

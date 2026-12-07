@@ -417,16 +417,55 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
     return None
 
 
+# Built-in attributes that change nothing about whether or what an item
+# compiles to, so a test-only `cfg` after them still decides. Any other
+# attribute before it (an attribute macro, `cfg_attr`) could rewrite the item
+# before the `cfg` is read, and the item then never counts as test-only.
+INERT_ATTRIBUTES = frozenset({"allow", "warn", "deny", "forbid", "expect", "doc", "cfg",
+                              "path", "must_use", "inline", "cold", "rustfmt"})
+
+
+def _macro_spans(tokens: list[Token]) -> list[tuple[int, int]]:
+    """Token index ranges of every macro invocation's delimited input and
+    every `macro_rules!` body: what a macro emits is not what its tokens
+    read as, so an attribute inside one decides nothing."""
+    spans = []
+    for k in range(len(tokens) - 2):
+        if tokens[k].kind != "ident" or tokens[k + 1].text != "!":
+            continue
+        open_ = k + 2
+        if tokens[k].text == "macro_rules" and open_ < len(tokens) and tokens[open_].kind == "ident":
+            open_ += 1
+        if open_ < len(tokens) and tokens[open_].text in _OPEN:
+            close = _matching(tokens, open_)
+            spans.append((open_, len(tokens) if close is None else close))
+    return spans
+
+
+def _run_is_test_only(attrs: list[list[Token]]) -> bool:
+    for attr in attrs:
+        if attribute_is_test_only(attr):
+            return True
+        if not attr or attr[0].text not in INERT_ATTRIBUTES:
+            return False
+    return False
+
+
 def items(tokens: list[Token]) -> list[Item]:
-    """Every recognised item that carries outer attributes, at any depth."""
+    """Every recognised item that carries outer attributes, at any depth
+    outside macro input. An item counts as test-only when a test-only `cfg`
+    comes before any attribute but the inert built-ins."""
     found = []
+    macros = _macro_spans(tokens)
     for start, attrs, after in _attribute_runs(tokens):
+        if any(a < start < b for a, b in macros):
+            continue
         item = _item_at(tokens, after)
         if item is None:
             continue
         keyword, name, first, last, body = item
         found.append(Item(keyword, name, tokens[start].line, tokens[last].end,
-                          any(attribute_is_test_only(a) for a in attrs),
+                          _run_is_test_only(attrs),
                           tuple(tuple(a) for a in attrs), first, last, body))
     return found
 

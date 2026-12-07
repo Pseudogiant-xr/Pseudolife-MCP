@@ -9532,8 +9532,8 @@ def _codeql(conclusion: str | None = "FAILURE", **kw) -> dict:
 def _scanned(world, capsys, files: dict[str, str] | None = None) -> tuple[str, dict]:
     """A published batch whose member carries the test-only definition and
     `files`, green but for a red `CodeQL` result: (its head, its PR)."""
-    files = {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
-             "rust/shim/src/cli/update/documents.rs": SCANNED_PRODUCTION,
+    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION})
+    files = {"rust/shim/src/cli/update/documents.rs": SCANNED_PRODUCTION,
              "rust/shim/src/cli/update/postgres_tests.rs": "fn t() {}\n" * 40,
              "rust/shim/src/cli/test_login/scram.rs": "fn prod() {}\n" * 40,
              "rust/shim/tests/board_policy.rs": "fn t() {}\n" * 40,
@@ -9632,7 +9632,6 @@ def test_merge_dismisses_nothing_in_a_test_looking_production_file(world, capsys
 
 @pytest.mark.parametrize("change, why", [
     ({"tool": {"name": "Semgrep"}}, "raised by Semgrep, not CodeQL"),
-    ({"state": "dismissed"}, "its state is dismissed, not open"),
     ({"most_recent_instance": {"ref": "refs/heads/master", "commit_sha": MERGE_SHA,
                                "location": {"path": "rust/shim/tests/board_policy.rs",
                                             "start_line": 3, "end_line": 3}},
@@ -9642,19 +9641,11 @@ def test_merge_dismisses_nothing_in_a_test_looking_production_file(world, capsys
                                "location": {"path": "rust/shim/tests/board_policy.rs",
                                             "start_line": 3, "end_line": 3}}},
      "whose tree is not the batch head"),
-], ids=["another-tool", "not-open", "another-ref", "another-tree"])
+], ids=["another-tool", "another-ref", "another-tree"])
 def test_merge_dismisses_nothing_it_cannot_tie_to_the_batch_head(world, capsys, change, why):
     _scanned(world, capsys)
-    alert = {**_alert(105, "rust/shim/tests/board_policy.rs", 3), **change}
-    world.gh.alerts = [alert]
-    if change.get("state") == "dismissed":
-        alert["state"] = "open"                    # listed open, reads dismissed
-        alert["listed_state"] = "dismissed"
-        world.gh.alerts = [dict(alert, state="dismissed", listed_on="refs/pull/900/merge")]
-        world.gh._code_scanning_listing_ignores_state = True
+    world.gh.alerts = [{**_alert(105, "rust/shim/tests/board_policy.rs", 3), **change}]
 
-    if change.get("state") == "dismissed":
-        pytest.skip("GitHub's listing filters by state; covered by the verdict test below")
     assert integrate.main(["merge"]) == 2
     assert why in capsys.readouterr().err
     assert _dismissals(world) == [] and _merge_calls(world) == []
@@ -9710,7 +9701,7 @@ def test_merge_reads_every_page_of_alerts(world, capsys, monkeypatch):
 def test_the_dismissal_comment_fits_the_280_character_limit(pad):
     rule, reason = "rust/cleartext-logging", "test-only file (**/*_tests.rs)"
     base = integrate._dismissal_comment(rule, "a_tests.rs", 7, reason, 900)
-    path = "d" * (280 - len(base) + pad) + "/a_tests.rs"
+    path = "d" * (280 - len(base) + pad - 1) + "/a_tests.rs"
     comment = integrate._dismissal_comment(rule, path, 7, reason, 900)
     if pad == 0:                                   # exactly 280: kept whole
         assert len(comment) == 280 and path in comment
@@ -9837,19 +9828,19 @@ def test_read_only_commands_never_touch_code_scanning(world, capsys):
     world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
 
     assert integrate.main(["status"]) == 0, capsys.readouterr()
-    world.gh.ready = []
     integrate.main(["build", "--dry-run"])
     assert world.gh.scanning_calls() == [] and _dismissals(world) == []
 
     batch["state"] = "MERGED"                      # a rerun after the merge went through
     batch["mergeCommit"] = {"oid": _master(world)}
+    world.gh.pr(10)["state"] = "MERGED"
     integrate.main(["merge"])
     assert world.gh.scanning_calls() == [] and _dismissals(world) == []
 
 
 def test_after_drop_merge_dismisses_alerts_in_test_code(world, capsys):
-    files = {10: {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
-                  "rust/shim/tests/board_policy.rs": "fn t() {}\n" * 10},
+    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION})
+    files = {10: {"rust/shim/tests/board_policy.rs": "fn t() {}\n" * 10},
              11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
     old_codeql = _codeql()
     head = _after_drop_opened(world, capsys, [
@@ -9873,8 +9864,8 @@ def test_after_drop_merge_dismisses_alerts_in_test_code(world, capsys):
 
 
 def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
-    files = {10: {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
-                  "rust/shim/src/lib_code.rs": "fn p() {}\n" * 10},
+    world.advance_master({".github/codeql/test-only-paths.json": SCANNING_DEFINITION})
+    files = {10: {"rust/shim/src/lib_code.rs": "fn p() {}\n" * 10},
              11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
     head = _after_drop_opened(world, capsys, [
         _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
@@ -9886,3 +9877,59 @@ def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
     assert integrate.main(["merge"]) == 2
     assert "not test code" in capsys.readouterr().err
     assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("decider", [".github/codeql/test-only-paths.json",
+                                     ".github/codeql/codeql-config.yml",
+                                     "ops/codeql_test_code.py", "tests/test_codeql_test_code.py"])
+def test_merge_dismisses_nothing_when_the_batch_changes_what_counts_as_test_code(
+        world, capsys, decider):
+    # A member could widen the definition (or its reader or guard) to cover
+    # production code: the batch's own alerts are then the maintainer's.
+    _scanned(world, capsys, {decider: '{"schema": 1, "globs": []}\n'})
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "changes what counts as test code" in err and decider in err
+    assert world.gh.scanning_calls() == [] and _merge_calls(world) == []
+
+
+def test_merge_judges_with_the_definition_on_master_not_the_batchs(world, capsys):
+    # Master's definition has no glob for the member's file, so its alert is
+    # production code whatever the member would have the definition say.
+    world.advance_master({".github/codeql/test-only-paths.json": json.dumps(
+        {"schema": 1, "globs": [{"glob": "**/test_*.py", "language": "python", "why": "t"}]})})
+    world.gh.add(10, world.pr(10, {"rust/shim/src/a_tests.rs": "fn t() {}\n" * 5}))
+    assert _publish(world) == 0, capsys.readouterr()
+    capsys.readouterr()
+    head = _git(world.work, "rev-parse", "HEAD")
+    world.gh.pr(900)["statusCheckRollup"] = _green(_codeql())
+    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
+    world.gh.alerts = [_alert(105, "rust/shim/src/a_tests.rs", 2)]
+
+    assert integrate.main(["merge"]) == 2
+    assert "#105" in capsys.readouterr().err and _dismissals(world) == []
+
+
+@pytest.mark.parametrize("odd", ["\r", "\x0c", " "], ids=["bare-cr", "form-feed", "u2028"])
+def test_merge_never_judges_a_file_whose_lines_code_scanning_may_number_otherwise(
+        world, capsys, odd):
+    text = SCANNED_PRODUCTION.replace("pub fn run(password: &str) {",
+                                      f"pub fn run(password: &str) {{ // a{odd}b")
+    _scanned(world, capsys, {"rust/shim/src/cli/update/documents.rs": text})
+    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
+
+    assert integrate.main(["merge"]) == 2
+    assert "#106" in capsys.readouterr().err and _dismissals(world) == []
+
+
+def test_merge_reads_crlf_files_by_their_lines(world, capsys):
+    # The near miss: CRLF line ends number lines as LF ones do.
+    _scanned(world, capsys, {"rust/shim/src/cli/update/documents.rs":
+                             SCANNED_PRODUCTION.replace("\n", "\r\n")})
+    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert len(_dismissals(world)) == 1

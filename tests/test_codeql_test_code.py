@@ -451,3 +451,32 @@ def test_module_declarations_and_their_paths():
     assert code.resolve_mod("a/b.rs", decls["x"], False) == ["a/x_tests.rs"]
     assert code.resolve_mod("a/b.rs", decls["inner"], False) == ["a/b/outer/inner.rs",
                                                                  "a/b/outer/inner/mod.rs"]
+
+
+def test_cfg_test_inside_a_macro_is_not_test_code():
+    # A macro decides what it emits; its input's attributes decide nothing.
+    text = ("some_macro! {\n    #[cfg(test)]\n    mod t {\n        fn f() {}\n    }\n}\n"
+            "macro_rules! m {\n    () => {\n        #[cfg(test)]\n        mod u {\n"
+            "            fn g() {}\n        }\n    };\n}\n")
+    assert all(_reason(text, line) is None for line in range(1, 15))
+
+
+@pytest.mark.parametrize("before, counts", [
+    ("#[my_crate::rewrite]", False),
+    ('#[cfg_attr(unix, path = "x.rs")]', False),
+    ("#[allow(dead_code)]", True),
+    ("/// docs\n#[doc(hidden)]", True),
+    ("#[rustfmt::skip]", True),
+])
+def test_only_inert_attributes_may_come_before_the_cfg(before, counts):
+    text = f"{before}\n#[cfg(test)]\nmod t {{\n    fn f() {{}}\n}}\n"
+    line = text.count("\n", 0, text.index("fn f")) + 1
+    assert (_reason(text, line) is not None) is counts
+
+
+def test_nothing_sets_the_test_cfg_outside_cargo_test():
+    # Every reading of #[cfg(test)] above assumes only a test build sets it.
+    markers = ("rustc-cfg=" + "test", "--cfg " + "test", "--cfg=" + "test")
+    hits = [p for p in _tracked() if p.endswith((".rs", ".toml", ".yml", ".yaml", ".sh", ".ps1"))
+            and any(marker in _text(p) for marker in markers)]
+    assert hits == []
