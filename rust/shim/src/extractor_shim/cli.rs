@@ -166,6 +166,63 @@ fn codex_reply(out: &str) -> Result<String, ReplyError> {
     Ok(strip_fence(reply.as_str().unwrap_or("")))
 }
 
+/// Flags that keep each `claude -p` call apart from the user's own Claude
+/// Code setup. `--safe-mode` loads none of their hooks, installed plugins
+/// (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills,
+/// while sign-in (subscription login, API key, `apiKeyHelper`) works as
+/// usual; `--no-session-persistence` keeps the calls out of the user's
+/// session transcripts. The Codex arguments isolate the same way.
+pub(super) const CLAUDE_ISOLATION: [&str; 2] = ["--safe-mode", "--no-session-persistence"];
+
+/// The isolation flag a Claude CLI too old to know it refused, read from
+/// commander's exact `unknown option '<flag>'` error on stderr.
+pub(super) fn refused_isolation_flag(stderr: &str) -> Option<&'static str> {
+    CLAUDE_ISOLATION
+        .into_iter()
+        .find(|flag| stderr.contains(&format!("unknown option '{flag}'")))
+}
+
+/// The one log line for a refused isolation flag: what it costs and the fix.
+pub(super) fn isolation_notice(flag: &str, retry_after: std::time::Duration) -> String {
+    let cost = if flag == "--safe-mode" {
+        "extractor calls run with the user's Claude Code hooks, installed plugins and CLAUDE.md files"
+    } else {
+        "each extractor call leaves a session transcript under ~/.claude/projects"
+    };
+    let secs = (retry_after.as_secs_f64() * 1000.0).round() / 1000.0;
+    format!(
+        "claude shim: this Claude CLI does not accept {flag}, so {cost}; update the Claude CLI on the shim host (`claude update`). The shim offers {flag} again every {secs} seconds, so no restart is needed"
+    )
+}
+
+/// What one shim's serialized calls carry from call to call.
+#[derive(Default)]
+pub(super) struct Calls {
+    instructions: Option<Instructions>,
+    /// Isolation flags this CLI refused, and when. A refused flag is left out
+    /// until the health interval has passed, then offered again, so a CLI
+    /// updated under a running shim regains isolation without a restart.
+    refused: std::collections::BTreeMap<&'static str, std::time::Instant>,
+    /// Flags already reported in the log, so the notice is one line each.
+    reported: std::collections::BTreeSet<&'static str>,
+}
+
+impl Calls {
+    /// The isolation flags to pass on this call.
+    pub(super) fn isolation(&mut self, retry_after: std::time::Duration) -> Vec<&'static str> {
+        self.refused.retain(|_, at| at.elapsed() < retry_after);
+        CLAUDE_ISOLATION
+            .into_iter()
+            .filter(|flag| !self.refused.contains_key(flag))
+            .collect()
+    }
+    /// Records a refused flag; true when it has not been reported before.
+    pub(super) fn refuse(&mut self, flag: &'static str) -> bool {
+        self.refused.insert(flag, std::time::Instant::now());
+        self.reported.insert(flag)
+    }
+}
+
 pub(super) struct Instructions(PathBuf);
 impl Instructions {
     pub fn new() -> Result<Self, std::io::Error> {
@@ -188,117 +245,17 @@ impl Drop for Instructions {
     }
 }
 
-pub(super) async fn call(
+/// Runs the CLI once with `args`, writing `payload` to its stdin.
+async fn run(
     c: &Config,
-    instructions: &mut Option<Instructions>,
-    system: &str,
-    user: &str,
-    model: &str,
-    effort: Option<&str>,
-) -> Result<String, Failure> {
-    let shipped = include_str!("../../../../evals/prompts/assistant_facts_provenance.txt")
-        .replace("\r\n", "\n");
-    let system = match c.system.as_deref().filter(|s| !s.is_empty()) {
-        Some(override_) if system.starts_with(&shipped) => {
-            format!("{override_}{}", &system[shipped.len()..])
-        }
-        _ => system.into(),
-    };
-    let mut payload = user.to_owned();
-    let mut args: Vec<String> = if c.kind == Kind::Claude {
-        [
-            "-p",
-            "--model",
-            model,
-            "--output-format",
-            "json",
-            "--strict-mcp-config",
-            "--mcp-config",
-            "{\"mcpServers\":{}}",
-            "--tools",
-            "",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    } else {
-        [
-            "exec",
-            "--model",
-            model,
-            "--json",
-            "--sandbox",
-            "read-only",
-            "--ephemeral",
-            "--ignore-user-config",
-            "--skip-git-repo-check",
-            "-c",
-            "features.hooks=false",
-            "-c",
-            "web_search=disabled",
-            "-c",
-            "features.shell_tool=false",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    };
-    if let Some(effort) = effort.or(c.effort.as_deref()).filter(|s| !s.is_empty()) {
-        if c.kind == Kind::Claude {
-            args.extend(["--effort".into(), effort.into()]);
-        } else {
-            args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
-        }
-    }
-    let mut claude_prompt = None;
-    if c.kind == Kind::Claude {
-        let batch = cfg!(windows)
-            && c.cli.extension().is_some_and(|s| {
-                matches!(
-                    s.to_string_lossy().to_ascii_lowercase().as_str(),
-                    "cmd" | "bat"
-                )
-            });
-        if !system.is_empty() && batch {
-            let file = Instructions::new()?;
-            fs::write(&file.0, system.as_bytes())?;
-            args.extend([
-                "--system-prompt-file".into(),
-                file.0.to_string_lossy().into_owned(),
-            ]);
-            claude_prompt = Some(file);
-        } else if !system.is_empty() && system.chars().count() <= 24000 {
-            args.extend(["--system-prompt".into(), system]);
-        } else if !system.is_empty() {
-            payload = format!("{system}\n\n{payload}");
-        }
-    } else {
-        if !system.is_empty() {
-            if instructions.is_none() {
-                *instructions = Some(Instructions::new()?);
-            }
-            let path = &instructions.as_ref().expect("instructions").0;
-            // Match Path.write_text's native newline translation.
-            fs::write(
-                path,
-                if cfg!(windows) {
-                    system.replace('\n', "\r\n")
-                } else {
-                    system
-                },
-            )?;
-            args.extend([
-                "-c".into(),
-                format!("model_instructions_file={}", path.display()),
-            ]);
-        }
-        args.push("-".into());
-    }
+    args: &[String],
+    payload: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), Failure> {
     let mut command = CommandWrap::with_new(&c.cli, |cmd| {
         if let Some(cwd) = &c.cwd {
             cmd.current_dir(cwd);
         }
-        cmd.args(&args)
+        cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -358,7 +315,7 @@ pub(super) async fn call(
                 return Err(e.into());
             }
             let argv = std::iter::once(c.cli.to_string_lossy().into_owned())
-                .chain(args)
+                .chain(args.iter().cloned())
                 .map(|s| json::repr(&s))
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -368,6 +325,140 @@ pub(super) async fn call(
             )
             .into());
         }
+    };
+    Ok((status, out, err))
+}
+
+pub(super) async fn call(
+    c: &Config,
+    calls: &mut Calls,
+    system: &str,
+    user: &str,
+    model: &str,
+    effort: Option<&str>,
+) -> Result<String, Failure> {
+    let shipped = include_str!("../../../../evals/prompts/assistant_facts_provenance.txt")
+        .replace("\r\n", "\n");
+    let system = match c.system.as_deref().filter(|s| !s.is_empty()) {
+        Some(override_) if system.starts_with(&shipped) => {
+            format!("{override_}{}", &system[shipped.len()..])
+        }
+        _ => system.into(),
+    };
+    let mut payload = user.to_owned();
+    let mut args: Vec<String> = if c.kind == Kind::Claude {
+        [
+            "-p",
+            "--model",
+            model,
+            "--output-format",
+            "json",
+            "--strict-mcp-config",
+            "--mcp-config",
+            "{\"mcpServers\":{}}",
+            "--tools",
+            "",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    } else {
+        [
+            "exec",
+            "--model",
+            model,
+            "--json",
+            "--sandbox",
+            "read-only",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--skip-git-repo-check",
+            "-c",
+            "features.hooks=false",
+            "-c",
+            "web_search=disabled",
+            "-c",
+            "features.shell_tool=false",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    };
+    // The isolation flags go here, decided per attempt (see `Calls`).
+    let isolation_at = args.len();
+    if let Some(effort) = effort.or(c.effort.as_deref()).filter(|s| !s.is_empty()) {
+        if c.kind == Kind::Claude {
+            args.extend(["--effort".into(), effort.into()]);
+        } else {
+            args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
+        }
+    }
+    let mut claude_prompt = None;
+    if c.kind == Kind::Claude {
+        let batch = cfg!(windows)
+            && c.cli.extension().is_some_and(|s| {
+                matches!(
+                    s.to_string_lossy().to_ascii_lowercase().as_str(),
+                    "cmd" | "bat"
+                )
+            });
+        if !system.is_empty() && batch {
+            let file = Instructions::new()?;
+            fs::write(&file.0, system.as_bytes())?;
+            args.extend([
+                "--system-prompt-file".into(),
+                file.0.to_string_lossy().into_owned(),
+            ]);
+            claude_prompt = Some(file);
+        } else if !system.is_empty() && system.chars().count() <= 24000 {
+            args.extend(["--system-prompt".into(), system]);
+        } else if !system.is_empty() {
+            payload = format!("{system}\n\n{payload}");
+        }
+    } else {
+        if !system.is_empty() {
+            if calls.instructions.is_none() {
+                calls.instructions = Some(Instructions::new()?);
+            }
+            let path = &calls.instructions.as_ref().expect("instructions").0;
+            // Match Path.write_text's native newline translation.
+            fs::write(
+                path,
+                if cfg!(windows) {
+                    system.replace('\n', "\r\n")
+                } else {
+                    system
+                },
+            )?;
+            args.extend([
+                "-c".into(),
+                format!("model_instructions_file={}", path.display()),
+            ]);
+        }
+        args.push("-".into());
+    }
+    let (status, out, err) = loop {
+        let isolation = if c.kind == Kind::Claude {
+            calls.isolation(c.ttl)
+        } else {
+            vec![]
+        };
+        let mut argv = args.clone();
+        argv.splice(
+            isolation_at..isolation_at,
+            isolation.iter().map(|flag| (*flag).to_owned()),
+        );
+        let (status, out, err) = run(c, &argv, &payload).await?;
+        if !status.success()
+            && let Some(flag) = refused_isolation_flag(&String::from_utf8_lossy(&err))
+                .filter(|flag| isolation.contains(flag))
+        {
+            if calls.refuse(flag) {
+                log(c, &isolation_notice(flag, c.ttl));
+            }
+            continue;
+        }
+        break (status, out, err);
     };
     let out = String::from_utf8_lossy(&out);
     drop(claude_prompt);
@@ -446,5 +537,178 @@ pub(super) fn log(c: &Config, line: &str) {
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_refused_isolation_flag_is_read_from_the_exact_cli_error() {
+        assert_eq!(
+            refused_isolation_flag("error: unknown option '--safe-mode'\n"),
+            Some("--safe-mode")
+        );
+        assert_eq!(
+            refused_isolation_flag("error: unknown option '--no-session-persistence'"),
+            Some("--no-session-persistence")
+        );
+        // Near misses: another unknown option, a longer flag that starts with
+        // ours, and the flag named in an unrelated failure.
+        for stderr in [
+            "error: unknown option '--verbose'",
+            "error: unknown option '--safe-modes'",
+            "error: option '--safe-mode' cannot be used with '--bare'",
+            "API Error: 500 while running with --safe-mode",
+            "",
+        ] {
+            assert_eq!(refused_isolation_flag(stderr), None, "{stderr}");
+        }
+    }
+
+    #[test]
+    fn a_refused_flag_is_left_out_until_the_retry_interval_passes() {
+        let mut calls = Calls::default();
+        let hour = Duration::from_secs(3600);
+        assert_eq!(calls.isolation(hour), CLAUDE_ISOLATION);
+        assert!(calls.refuse("--safe-mode"), "the first refusal is reported");
+        assert_eq!(calls.isolation(hour), ["--no-session-persistence"]);
+        // Offered again once the interval has passed (an updated CLI), and a
+        // second refusal is not reported again.
+        assert_eq!(calls.isolation(Duration::ZERO), CLAUDE_ISOLATION);
+        assert!(!calls.refuse("--safe-mode"));
+    }
+
+    #[test]
+    fn the_notice_names_the_cost_and_the_fix() {
+        let notice = isolation_notice("--safe-mode", Duration::from_secs(300));
+        assert!(notice.contains("hooks, installed plugins and CLAUDE.md files"), "{notice}");
+        assert!(notice.contains("`claude update`"), "{notice}");
+        assert!(notice.contains("every 300 seconds"), "{notice}");
+        let notice = isolation_notice("--no-session-persistence", Duration::from_millis(2500));
+        assert!(notice.contains("session transcript"), "{notice}");
+        assert!(notice.contains("every 2.5 seconds"), "{notice}");
+    }
+
+    /// A fake `claude` that journals its argv and refuses the named flags the
+    /// way the real CLI's option parser does.
+    #[cfg(unix)]
+    struct FakeClaude {
+        dir: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl FakeClaude {
+        fn new(refuse: &[&str], fail_with: Option<&str>) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("claude-isolation-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&dir).unwrap();
+            let journal = dir.join("journal");
+            let mut script = format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done >> '{}'\necho >> '{}'\n",
+                journal.display(),
+                journal.display()
+            );
+            for flag in refuse {
+                script += &format!(
+                    "for a in \"$@\"; do [ \"$a\" = '{flag}' ] && {{ echo \"error: unknown option '{flag}'\" >&2; exit 1; }}; done\n"
+                );
+            }
+            if let Some(stderr) = fail_with {
+                script += &format!("echo \"{stderr}\" >&2\nexit 1\n");
+            }
+            script += "printf '{\"result\":\"OK\"}'\n";
+            let cli = dir.join("claude");
+            fs::write(&cli, script).unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+            Self { dir }
+        }
+        fn config(&self) -> Config {
+            super::super::config::parse(vec![
+                "claude".into(),
+                "--cli".into(),
+                self.dir.join("claude").into_os_string(),
+                "--model".into(),
+                "fixture".into(),
+            ])
+            .unwrap()
+            .unwrap()
+        }
+        fn argvs(&self) -> Vec<String> {
+            fs::read_to_string(self.dir.join("journal"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for FakeClaude {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[cfg(unix)]
+    const ISOLATED: &str = "[-p][--model][fixture][--output-format][json][--strict-mcp-config][--mcp-config][{\"mcpServers\":{}}][--tools][][--safe-mode][--no-session-persistence]";
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_claude_call_passes_the_isolation_flags() {
+        let fake = FakeClaude::new(&[], None);
+        let c = fake.config();
+        let mut calls = Calls::default();
+        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        assert_eq!(
+            call(&c, &mut calls, "sys", "hi", "fixture", Some("low")).await.unwrap(),
+            "OK"
+        );
+        assert_eq!(
+            fake.argvs(),
+            [
+                ISOLATED.to_owned(),
+                format!("{ISOLATED}[--effort][low][--system-prompt][sys]")
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_that_refuses_a_flag_is_called_again_without_it() {
+        let fake = FakeClaude::new(&["--safe-mode"], None);
+        let c = fake.config();
+        let mut calls = Calls::default();
+        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        // Later calls skip the refused flag straight away.
+        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        let without = ISOLATED.replace("[--safe-mode]", "");
+        assert_eq!(fake.argvs(), [ISOLATED.to_owned(), without.clone(), without]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_that_refuses_both_flags_still_answers() {
+        let fake = FakeClaude::new(&["--safe-mode", "--no-session-persistence"], None);
+        let c = fake.config();
+        let mut calls = Calls::default();
+        assert_eq!(call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap(), "OK");
+        let argvs = fake.argvs();
+        assert_eq!(argvs.len(), 3, "{argvs:?}");
+        assert!(!argvs[2].contains("[--safe-mode]") && !argvs[2].contains("[--no-session"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_unknown_option_is_an_ordinary_failure() {
+        let fake = FakeClaude::new(&[], Some("error: unknown option '--verbose'"));
+        let c = fake.config();
+        let mut calls = Calls::default();
+        let error = call(&c, &mut calls, "", "hi", "fixture", None).await.unwrap_err();
+        assert!(error.message.contains("unknown option '--verbose'"), "{}", error.message);
+        assert_eq!(fake.argvs(), [ISOLATED]);
+        assert_eq!(calls.isolation(Duration::from_secs(3600)), CLAUDE_ISOLATION);
     }
 }
