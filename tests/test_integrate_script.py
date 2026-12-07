@@ -13,6 +13,7 @@ import dataclasses
 import getpass
 import importlib.util
 import json
+import urllib.parse
 import os
 import re
 import shutil
@@ -91,10 +92,10 @@ class FakeGh:
         self.alerts: list[dict] = []
         self.trees: dict[str, str] = {}
         self.fail_dismiss: set[int] = set()
-        # Extra instances of an alert on other refs, and the blob id of
-        # (path, commit) that the contents API reports for them.
+        # Extra instances of an alert on other refs, and the text of
+        # (path, commit) that the contents API serves for them.
         self.instances: dict[int, list[dict]] = {}
-        self.blobs: dict[tuple[str, str], str] = {}
+        self.remote: dict[tuple[str, str], str] = {}
         self.green_on_dismiss: int | None = None
 
     def add(self, number: int, sha: str, *, title: str | None = None,
@@ -176,7 +177,7 @@ class FakeGh:
             sha = self._merge(number, head)
             return json.dumps({"merged": True, "sha": sha})
         if args[0] == "api" and (any("code-scanning" in a or "/git/commits/" in a for a in args)
-                                 or args[-2:] == ["--jq", ".sha"]):
+                                 or args[-2:] == ["--jq", ".content"]):
             return self._code_scanning(args)
         if args[0] == "api" and "/check-runs/" in args[1]:
             # Every page: a timeout annotation can follow 30 others.
@@ -254,12 +255,15 @@ class FakeGh:
         if "/git/commits/" in args[1]:
             assert args[2:] == ["--jq", ".tree.sha"], args
             return self.trees.get(args[1].rsplit("/", 1)[1], "0" * 40) + "\n"
-        if args[-2:] == ["--jq", ".sha"]:
+        if args[-2:] == ["--jq", ".content"]:
             assert len(args) == 4 and args[1].startswith(prefix + "contents/"), args
-            path, ref = args[1].removeprefix(prefix + "contents/").split("?ref=")
-            if (path, ref) not in self.blobs:
+            quoted, ref = args[1].removeprefix(prefix + "contents/").split("?ref=")
+            assert "#" not in quoted and " " not in quoted, args     # percent-encoded
+            path = urllib.parse.unquote(quoted)
+            if (path, ref) not in self.remote:
                 raise integrate.Refusal("`gh api` failed (1): HTTP 404")
-            return self.blobs[(path, ref)] + "\n"
+            # As GitHub serves it: base64 in lines of 60 characters.
+            return base64.encodebytes(self.remote[(path, ref)].encode()).decode() + "\n"
         assert len(args) == 2, args
         path, query = args[1].removeprefix(prefix).split("?")
         params = dict(q.split("=", 1) for q in query.split("&"))
@@ -9966,19 +9970,23 @@ def _elsewhere_instance(path: str = DOCS, line: int = 9, *, state: str = "open",
             "location": {"path": path, "start_line": line, "end_line": line}}
 
 
-@pytest.mark.parametrize("instance, blob, why", [
-    (_elsewhere_instance(line=30), None, "elsewhere than in this batch"),
-    (_elsewhere_instance(), "f" * 40, "file differs"),
-    (_elsewhere_instance(), None, "file differs"),
-], ids=["another-place", "another-file-content", "unreadable-content"])
-def test_merge_dismisses_nothing_open_elsewhere_in_other_code(world, capsys, instance, blob, why):
+@pytest.mark.parametrize("instance, text, why", [
+    (_elsewhere_instance(line=13), SCANNED_PRODUCTION, "not test code there"),
+    (_elsewhere_instance(), "fn prod() {}\n" * 20, "not test code there"),
+    (_elsewhere_instance(), None, "could not be read there"),
+    (_elsewhere_instance("rust/shim/src/../src/cli/update/documents.rs"), SCANNED_PRODUCTION,
+     "no readable file and line"),
+    ({**_elsewhere_instance(), "location": {}}, SCANNED_PRODUCTION, "no readable file and line"),
+], ids=["production-line-there", "production-file-there", "unreadable-there", "dot-dot-path",
+        "no-location"])
+def test_merge_dismisses_nothing_open_elsewhere_in_other_code(world, capsys, instance, text, why):
     # A dismissal applies on every branch: an instance on master in code that
-    # is not this batch's test code must stay open.
+    # is not test code there must stay open.
     _scanned(world, capsys)
     world.gh.alerts = [_alert(106, DOCS, 9)]
     world.gh.instances[106] = [instance]
-    if blob:
-        world.gh.blobs[(DOCS, ELSEWHERE)] = blob
+    if text is not None:
+        world.gh.remote[(instance["location"].get("path", DOCS), ELSEWHERE)] = text
 
     assert integrate.main(["merge"]) == 2
 
@@ -9987,16 +9995,33 @@ def test_merge_dismisses_nothing_open_elsewhere_in_other_code(world, capsys, ins
     assert _dismissals(world) == [] and _merge_calls(world) == []
 
 
-@pytest.mark.parametrize("instance", [
-    _elsewhere_instance(),
-    _elsewhere_instance(line=30, state="fixed"),
-], ids=["same-file-content", "fixed-elsewhere"])
-def test_merge_dismisses_an_alert_whose_other_instances_are_the_same_test_code(
-        world, capsys, instance):
-    head, _ = _scanned(world, capsys)
+@pytest.mark.parametrize("instance, text", [
+    (_elsewhere_instance(), SCANNED_PRODUCTION),
+    # Opus's case: the file moved on, so the alert sits three lines lower
+    # there, still inside the #[cfg(test)] module.
+    (_elsewhere_instance(line=12), "\n\n\n" + SCANNED_PRODUCTION),
+    (_elsewhere_instance(line=13, state="fixed"), None),
+    (_elsewhere_instance(ref="refs/pull/850/merge"), SCANNED_PRODUCTION.replace("\n", "\r\n")),
+], ids=["same-file", "test-code-at-other-lines", "fixed-elsewhere", "closed-batch-crlf"])
+def test_merge_dismisses_an_alert_whose_other_instances_are_test_code_there(
+        world, capsys, instance, text):
+    _scanned(world, capsys)
     world.gh.alerts = [_alert(106, DOCS, 9)]
     world.gh.instances[106] = [instance]
-    world.gh.blobs[(DOCS, ELSEWHERE)] = _git(world.work, "rev-parse", f"{head}:{DOCS}")
+    if text is not None:
+        world.gh.remote[(DOCS, ELSEWHERE)] = text
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert len(_dismissals(world)) == 1
+
+
+def test_merge_reads_another_refs_file_by_its_encoded_path(world, capsys):
+    # The near miss for the encoding: a legal file name holding `#` and a space.
+    odd = "rust/shim/src/cli/update/a b#c.rs"
+    _scanned(world, capsys, {odd: SCANNED_PRODUCTION})
+    world.gh.alerts = [_alert(106, odd, 9)]
+    world.gh.instances[106] = [_elsewhere_instance(odd)]
+    world.gh.remote[(odd, ELSEWHERE)] = SCANNED_PRODUCTION
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert len(_dismissals(world)) == 1
@@ -10005,11 +10030,11 @@ def test_merge_dismisses_an_alert_whose_other_instances_are_the_same_test_code(
 def test_merge_never_reads_contents_for_a_test_only_file_elsewhere(world, capsys):
     _scanned(world, capsys)
     world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
-    world.gh.instances[107] = [_elsewhere_instance("rust/shim/tests/board_policy.rs", 3)]
+    world.gh.instances[107] = [_elsewhere_instance("rust/shim/tests/board_policy.rs", 30)]
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert len(_dismissals(world)) == 1
-    assert not [a for a, _ in world.gh.calls if a[-2:] == ["--jq", ".sha"]]
+    assert not [a for a, _ in world.gh.calls if a[-2:] == ["--jq", ".content"]]
 
 
 def test_merge_refuses_when_an_alerts_instances_may_be_cut_off(world, capsys, monkeypatch):
@@ -10041,6 +10066,29 @@ def test_merge_checks_the_gates_again_just_before_the_first_dismissal(world, cap
 
     assert integrate.main(["merge"]) == 2
     assert "test-lite-windows" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+def test_merge_judges_the_alerts_again_just_before_the_first_dismissal(world, capsys):
+    # An instance found on another ref while the alerts were judged stops it.
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, DOCS, 9)]
+    world.gh.remote[(DOCS, ELSEWHERE)] = "fn prod() {}\n" * 20
+    real = world.gh._code_scanning
+
+    def found_elsewhere(args):
+        listed = real(args)
+        if args[1].endswith("/instances?per_page=100&page=1"):
+            # The first judgement saw only the batch's instance; master's
+            # analysis lands right after it.
+            world.gh.instances[106] = [_elsewhere_instance()]
+        return listed
+
+    world.gh._code_scanning = found_elsewhere
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "changed while `merge` judged them" in err and "#106" in err
     assert _dismissals(world) == [] and _merge_calls(world) == []
 
 

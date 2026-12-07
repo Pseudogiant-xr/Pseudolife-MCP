@@ -349,6 +349,7 @@ class Item:
     first: int           # index of its keyword token
     last: int            # index of its last token
     body: int | None     # index of its body's `{`, when it has one
+    alone: bool = True   # no other code shares its first or last line
 
 
 def _attribute_runs(tokens: list[Token]):
@@ -399,13 +400,23 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
     if after < n and tokens[after].kind == "ident":
         name = tokens[after].text
     depth = 0
-    for k in range(i + 1, n):
+    k = i + 1
+    while k < n:
         t = tokens[k]
+        k += 1
         if t.kind != "punct":
             continue
+        if t.text == "{" and depth == 0 and tokens[k - 2].text in ("<", ",", "="):
+            # A const-generic or initialiser block in the header (`S<{ N }>`,
+            # `= { .. };`), not the body: step over it.
+            close = _matching(tokens, k - 1)
+            if close is None:
+                return None
+            k = close + 1
+            continue
         if t.text == "{" and depth == 0:
-            close = _matching(tokens, k)
-            return None if close is None else (keyword, name, first, close, k)
+            close = _matching(tokens, k - 1)
+            return None if close is None else (keyword, name, first, close, k - 1)
         if t.text in _OPEN:
             depth += 1
         elif t.text in _CLOSE:
@@ -413,7 +424,7 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
             if depth < 0:
                 return None          # the enclosing block closed first
         elif t.text == ";" and depth == 0:
-            return keyword, name, first, k, None
+            return keyword, name, first, k - 1, None
     return None
 
 
@@ -427,12 +438,15 @@ def _item_at(tokens: list[Token], i: int) -> tuple[str, str, int, int, int | Non
 INERT_ATTRIBUTES = frozenset({"allow", "warn", "deny", "forbid", "expect", "doc", "cfg",
                               "path", "must_use", "inline", "cold"})
 INERT_TOOLS = frozenset({"rustfmt", "clippy"})
-# Built-ins that do not rewrite the item they sit on, so items inside it are
-# read as written; any other attribute (an attribute macro) may re-emit its
-# item's body, and nothing inside such an item counts as test-only.
-_NOT_REWRITING = INERT_ATTRIBUTES | {"derive", "test", "ignore", "should_panic", "repr",
-                                     "non_exhaustive", "automatically_derived", "deprecated",
-                                     "track_caller", "no_mangle", "used", "link", "export_name"}
+# Built-in attributes that do not rewrite the item they sit on, so items
+# inside it are read as written; any other attribute (an attribute macro) may
+# re-emit its item's body, and nothing inside such an item counts as
+# test-only. Prelude macros (`test`, `derive`, `bench`) are left out because
+# an import can shadow them (`use tokio::test;`); built-in attributes cannot
+# be shadowed.
+_NOT_REWRITING = INERT_ATTRIBUTES | {"ignore", "should_panic", "repr", "non_exhaustive",
+                                     "automatically_derived", "deprecated", "track_caller",
+                                     "no_mangle", "used", "link", "export_name"}
 
 
 def _attribute_name(attr) -> str | None:
@@ -515,20 +529,21 @@ def items(tokens: list[Token]) -> list[Item]:
         alone = ((start == 0 or tokens[start - 1].end < tokens[start].line)
                  and (last + 1 >= n or tokens[last + 1].line > tokens[last].end))
         found.append(Item(keyword, name, tokens[start].line, tokens[last].end,
-                          alone and _run_is_test_only(attrs),
-                          tuple(tuple(a) for a in attrs), first, last, body))
+                          _run_is_test_only(attrs), tuple(tuple(a) for a in attrs),
+                          first, last, body, alone))
     rewriting = [(it.first, it.last) for it in found if any(_rewrites(a) for a in it.attrs)]
     return [it if not it.test_only or not any(a < it.first <= b for a, b in rewriting)
             else Item(it.keyword, it.name, it.start, it.end, False, it.attrs, it.first,
-                      it.last, it.body)
+                      it.last, it.body, it.alone)
             for it in found]
 
 
 def test_only_spans(text: str) -> list[tuple[int, int]]:
     """(first line, last line) of each item an outer attribute of its own
-    compiles only for tests; [] for a file this lexer cannot read."""
+    compiles only for tests and that shares no line with other code (an alert
+    names lines); [] for a file this lexer cannot read."""
     try:
-        return [(it.start, it.end) for it in items(lex(text)) if it.test_only]
+        return [(it.start, it.end) for it in items(lex(text)) if it.test_only and it.alone]
     except LexError:
         return []
 
@@ -563,6 +578,8 @@ class ModDecl:
     test_only: bool           # it, or an inline module or item around it, is test-only
     line: int
     cfg_paths: tuple = ()     # paths a `#[cfg_attr(..., path = "...")]` may select
+    inline_rooted: bool = False   # the outermost inline module has its own `#[path]`
+    inline_cfg: bool = False      # an inline module around it picks a path by cfg_attr
 
 
 def _string_value(token: Token) -> str | None:
@@ -581,16 +598,20 @@ def mod_declarations(text: str) -> list[ModDecl]:
     tokens = lex(text)
     attributed = {it.first: it for it in items(tokens)}
     spans = [(it.first, it.last) for it in attributed.values() if it.test_only]
-    inline_spans = []           # (body open, body close, segment) of inline modules
+    macros = _macro_spans(tokens)
+    # (body open, body close, segment, from its own #[path], picks one by cfg_attr)
+    inline_spans = []
     for k, t in enumerate(tokens):
         if t.kind == "ident" and t.text == "mod" and k + 2 < len(tokens) \
                 and tokens[k + 1].kind == "ident" and tokens[k + 2].text == "{":
             close = _matching(tokens, k + 2)
             if close is not None:
-                own = attributed.get(k)
-                segment = next((p for p in (_path_value(a) for a in (own.attrs if own else ()))
-                                if p is not None), tokens[k + 1].text.removeprefix("r#"))
-                inline_spans.append((k + 2, close, segment))
+                attrs = attributed[k].attrs if k in attributed else ()
+                own = next((p for p in (_path_value(a) for a in attrs) if p is not None), None)
+                by_cfg = any(a and a[0].text == "cfg_attr" and any(x.text == "path" for x in a)
+                             for a in attrs)
+                inline_spans.append((k + 2, close, own or tokens[k + 1].text.removeprefix("r#"),
+                                     own is not None, by_cfg))
     decls = []
     for k, t in enumerate(tokens):
         if not (t.kind == "ident" and t.text == "mod" and k + 2 < len(tokens)
@@ -598,6 +619,8 @@ def mod_declarations(text: str) -> list[ModDecl]:
             continue
         if k > 0 and tokens[k - 1].kind == "ident" and tokens[k - 1].text not in _QUALIFIERS:
             continue
+        if any(a < k < b for a, b in macros):
+            continue                 # macro input: what it emits is the macro's choice
         item = attributed.get(k)
         attrs = item.attrs if item else ()
         path_attr = next((p for p in (_path_value(a) for a in attrs) if p is not None), None)
@@ -605,10 +628,11 @@ def mod_declarations(text: str) -> list[ModDecl]:
                           for i in range(len(a) - 2)
                           if a[i].text == "path" and a[i + 1].text == "="
                           and _string_value(a[i + 2]) is not None)
-        inline = tuple(seg for open_, close, seg in sorted(inline_spans) if open_ < k < close)
+        around = [s for s in sorted(inline_spans) if s[0] < k < s[1]]
         test_only = any(first <= k <= last for first, last in spans)
-        decls.append(ModDecl(tokens[k + 1].text.removeprefix("r#"), path_attr, inline,
-                             test_only, t.line, cfg_paths))
+        decls.append(ModDecl(tokens[k + 1].text.removeprefix("r#"), path_attr,
+                             tuple(s[2] for s in around), test_only, t.line, cfg_paths,
+                             bool(around) and around[0][3], any(s[4] for s in around)))
     return decls
 
 
@@ -626,7 +650,9 @@ def resolve_mod(file: str, decl: ModDecl, mod_rs: bool) -> list[str]:
     whose children sit beside it rather than under its own name."""
     folder = posixpath.dirname(file)
     stem = posixpath.splitext(posixpath.basename(file))[0]
-    base = folder if mod_rs else posixpath.join(folder, stem)
+    # rustc joins an outermost inline module's own `#[path]` to the file's
+    # folder even in a non-mod-rs file (checked with rustc, 7 December 2026).
+    base = folder if mod_rs or decl.inline_rooted else posixpath.join(folder, stem)
     if decl.path_attr is not None:
         if not decl.inline:
             return [posixpath.normpath(posixpath.join(folder, decl.path_attr))]
@@ -638,8 +664,9 @@ def resolve_mod(file: str, decl: ModDecl, mod_rs: bool) -> list[str]:
 def cfg_path_alternatives(file: str, decl: ModDecl, mod_rs: bool) -> list[str]:
     """The files a `#[cfg_attr(..., path = "...")]` on the declaration may
     load instead, resolved as a `#[path]` would be."""
-    return [resolve_mod(file, ModDecl(decl.name, path, decl.inline, decl.test_only, decl.line),
-                        mod_rs)[0] for path in decl.cfg_paths]
+    return [resolve_mod(file, ModDecl(decl.name, path, decl.inline, decl.test_only, decl.line,
+                                      inline_rooted=decl.inline_rooted), mod_rs)[0]
+            for path in decl.cfg_paths]
 
 
 _INCLUDE = frozenset({"include", "include_str", "include_bytes"})

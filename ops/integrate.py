@@ -71,6 +71,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -3054,36 +3055,59 @@ def _open_alerts(number: int) -> list[dict]:
 def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
     """Why the alert may not be dismissed because of where else it is open,
     or None. A dismissal applies on every branch, so each instance not yet
-    fixed on another ref must sit in the same place in the same file: a file
-    the test-only definition matches, or one whose content there is the
-    batch head's (`git` blob ids equal), so the same verdict holds."""
+    fixed, on any ref, must be test code where it sits: in a file the
+    test-only definition matches (the guard holds that on every batch that
+    can reach master), or inside a #[cfg(test)] item of that file as it is
+    at the instance's own commit."""
     reader = _test_code()
     ref = f"refs/pull/{plan.pr}/merge"
     here = (alert.get("most_recent_instance") or {}).get("location") or {}
     # No `ref`: the listing then covers every ref (an empty `ref=` lists none).
     for inst in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{alert['number']}"
                        "/instances", f"alert #{alert['number']}'s instances"):
-        if inst.get("ref") == ref or inst.get("state") == "fixed":
+        if inst.get("state") == "fixed":
             continue
         loc = inst.get("location") or {}
-        where = f"{inst.get('ref') or 'an unknown ref'} ({loc.get('path', '?')}:{loc.get('start_line', '?')})"
-        if (loc.get("path"), loc.get("start_line"), loc.get("end_line")) != (
-                here.get("path"), here.get("start_line"), here.get("end_line")):
-            return f"it is also open on {where}, elsewhere than in this batch"
-        if reader.matching_glob(globs, loc["path"]) is not None:
+        path, start = loc.get("path") or "", loc.get("start_line")
+        end = loc.get("end_line") or start
+        if inst.get("ref") == ref and (path, start, end) == (
+                here.get("path"), here.get("start_line"), here.get("end_line") or here.get("start_line")):
+            continue                 # the instance already judged at the batch head
+        where = f"{inst.get('ref') or 'an unknown ref'} ({path or '?'}:{start or '?'})"
+        if not _safe_repo_path(path) or not isinstance(start, int) or not isinstance(end, int):
+            return f"it is also open on {where}, with no readable file and line"
+        if reader.matching_glob(globs, path) is not None:
             continue
         sha = inst.get("commit_sha") or ""
-        theirs = ""
-        if re.fullmatch(r"[0-9a-f]{40}", sha):
-            try:
-                theirs = gh("api", f"repos/{{owner}}/{{repo}}/contents/{loc['path']}?ref={sha}",
-                            "--jq", ".sha").strip()
-            except Refusal:
-                pass                 # unreadable there: not shown to be the same file
-        ours = git("rev-parse", f"{plan.head}:{loc['path']}", check=False).stdout.strip()
-        if not theirs or theirs != ours:
-            return f"it is also open on {where}, where the file differs from this batch's"
+        text = _remote_text(path, sha) if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+        if text is None:
+            return f"it is also open on {where}, whose file could not be read there"
+        if reader.test_code_reason(globs, path, start, end, text) is None:
+            return f"it is also open on {where}, which is not test code there"
     return None
+
+
+def _safe_repo_path(path: str) -> bool:
+    """A repository-relative path that names one file and nothing else in a
+    URL: no empty, `.` or `..` segment, and no control character."""
+    return bool(path) and not re.search(r"[\x00-\x1f\x7f\\]", path) and all(
+        seg not in ("", ".", "..") for seg in path.split("/"))
+
+
+def _remote_text(path: str, sha: str) -> str | None:
+    """A file's text at a commit GitHub holds (another ref's analysed
+    commit), read as _blob_text reads a local one; None when unreadable."""
+    try:
+        content = gh("api", f"repos/{{owner}}/{{repo}}/contents/"
+                            f"{urllib.parse.quote(path, safe='/')}?ref={sha}", "--jq", ".content")
+    except Refusal:
+        return None
+    if not content.strip():
+        return None                  # over the contents API's size limit
+    try:
+        return _source_text(base64.b64decode(content))
+    except ValueError:
+        return None
 
 
 def _paged(path: str, what: str) -> list[dict]:
@@ -3140,10 +3164,12 @@ def _blob_text(rev: str, path: str) -> str | None:
     """A file's text at `rev` with LF line ends, or None when it is absent,
     not UTF-8, or holds a line break other than LF or CRLF."""
     proc = subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], capture_output=True)
-    if proc.returncode != 0:
-        return None
+    return _source_text(proc.stdout) if proc.returncode == 0 else None
+
+
+def _source_text(data: bytes) -> str | None:
     try:
-        text = proc.stdout.decode("utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
     return None if _ODD_LINE_BREAKS.search(text) else text.replace("\r\n", "\n")
@@ -3248,6 +3274,13 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
         pass
     else:
         return view                  # the result turned green meanwhile
+    # And the alerts: one raised, or an instance found on another ref, since
+    # they were judged stops it too.
+    again, other = _test_alert_verdicts(plan, _open_alerts(n))
+    if other or sorted(a["number"] for a, _ in again) != sorted(a["number"] for a, _ in test):
+        raise Refusal(f"the open code-scanning alerts on {ref} changed while `merge` judged them"
+                      f"{': ' + '; '.join(other) if other else ''}. Nothing was dismissed or "
+                      "merged; rerun `merge`")
     done: list[str] = []
 
     def report(failure: str | None = None) -> None:

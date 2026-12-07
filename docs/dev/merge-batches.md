@@ -172,11 +172,11 @@ Each change waits for hosted CI once, on its batch:
   Rust line inside an item that an outer `#[cfg(test)]` or
   `#[cfg(all(test, ...))]` attribute compiles only for tests, with no other
   code on the item's first or last line. A dismissal holds on every branch,
-  so each instance of the alert still open on another ref must sit at the
-  same lines of the same file. Then `merge` checks every gate again,
-  dismisses each alert as "used in tests" with a comment naming its rule
-  and file, lists them in one comment on the batch, waits for the result to
-  turn green and merges. It dismisses nothing and refuses when an alert
+  so each instance of the alert still open on another ref must be test code
+  there too, judged on that ref's own copy of the file. Then `merge` checks
+  every gate and judges the alerts once more, dismisses each alert as "used
+  in tests" with a comment naming its rule and file, lists them in one
+  comment on the batch, waits for the result to turn green and merges. It dismisses nothing and refuses when an alert
   sits anywhere else (naming those alerts), when an `Analyze` job or any
   other check is red, when the batch changes the globs, their reader or
   their guard, or when an alert or instance listing may be cut off; those

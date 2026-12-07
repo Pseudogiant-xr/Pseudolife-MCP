@@ -148,7 +148,11 @@ def _rust_reach() -> dict[str, set[bool]]:
         for decl in code.mod_declarations(text):
             candidates = [c for c in code.resolve_mod(path, decl, mod_rs) if c in tracked]
             alternatives = [c for c in code.cfg_path_alternatives(path, decl, mod_rs) if c in tracked]
-            if not candidates and not alternatives:
+            if decl.inline_cfg:
+                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name} (an inline module around "
+                                "it picks its path by cfg_attr, which the resolver does not "
+                                "follow: extend resolve_mod)")
+            elif not candidates and not alternatives:
                 _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name}")
             for child in candidates[:1]:
                 queue.append((child, test or decl.test_only,
@@ -493,14 +497,15 @@ def test_only_inert_attributes_may_come_before_the_cfg(before, counts):
 # A build that sets the `test` cfg itself, in any of the forms cargo, rustc
 # and their config files accept (built by concatenation, so this file does
 # not match itself).
-CFG_TEST = re.compile("rustc-cfg=" + "test" + r"\b|--cfg[ =]" + "test" + r"\b"
-                      + r'|"--cfg"\s*,\s*"' + "test" + '"')
+CFG_TEST = re.compile("rustc-cfg=" + "test" + r"\b|--cfg[ =]+" + "test" + r"\b"
+                      + r"""|["']--cfg["']\s*,\s*["']""" + "test" + """["']""")
 
 
 def test_nothing_sets_the_test_cfg_outside_cargo_test():
     # Every reading of #[cfg(test)] above assumes only a test build sets it.
-    hits = [p for p in _tracked() if p.endswith((".rs", ".toml", ".yml", ".yaml", ".sh", ".ps1"))
-            and CFG_TEST.search(_text(p))]
+    hits = [p for p in _tracked()
+            if p.endswith((".rs", ".toml", ".yml", ".yaml", ".sh", ".ps1", ".py"))
+            and p != "tests/test_codeql_test_code.py" and CFG_TEST.search(_text(p))]
     assert hits == []
 
 
@@ -518,14 +523,19 @@ def test_no_product_code_names_a_test_only_python_file():
     reach = _rust_reach()
     wrong = []
     for path in _tracked():
-        if not PRODUCT.match(path) or path.endswith((".md", ".json", ".test.ts")) or reach.get(path) == {True}:
+        if not PRODUCT.match(path) or path.endswith((".md", ".test.ts")) or reach.get(path) == {True}:
+            continue
+        if path.endswith(".json") and not path.startswith("plugin/"):
+            # Data, not a launcher; the plugin's JSON (hooks.json) holds commands.
             continue
         try:
             text = _text(path)
         except UnicodeDecodeError:
             continue                  # an image or other binary asset
         for number, line in enumerate(text.splitlines(), 1):
-            code_part = re.split(r"(^|\s)(#|//|--|/\*|REM\b)|^\s*\*", line, maxsplit=1)[0]
+            block = path.endswith((".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".css"))
+            code_part = re.split(r"(^|\s)(#|//|/\*|REM\b)" + (r"|^\s*\*" if block else ""),
+                                 line, maxsplit=1)[0]
             if pattern.search(code_part):
                 wrong.append(f"{path}:{number}")
     assert wrong == []
@@ -604,8 +614,52 @@ def test_the_import_reader_sees_every_loader():
     ('rustflags = ["--cfg", "test"]', True),
     ("RUSTFLAGS='--cfg test'", True),
     ("cargo:rustc-cfg=test", True),
+    ("rustflags = ['--cfg', 'test']", True),
+    ("RUSTFLAGS='--cfg  test'", True),
     ('rustflags = ["--cfg", "testing"]', False),
     ("--cfg tests_enabled", False),
 ])
 def test_the_cfg_marker_reads_every_form(text, hit):
     assert bool(CFG_TEST.search(text)) is hit
+
+
+def test_an_attribute_macros_item_with_a_const_generic_header_covers_its_body():
+    # `<{ N }>` in the header is not the body, so the macro's item still
+    # covers `helper`, which it may re-emit without its cfg.
+    text = ("#[my_macro]\nimpl Trait for S<{ N }> {\n    #[cfg(test)]\n    fn helper() {\n"
+            "        secret();\n    }\n}\n")
+    assert code.test_only_spans(text) == []
+    plain = text.replace("#[my_macro]\n", "")
+    assert code.test_only_spans(plain) == [(2, 5)]
+
+
+@pytest.mark.parametrize("outer", ["#[test]\nfn t() {", "#[derive(Debug)]\nmod outer {"])
+def test_a_shadowable_prelude_attribute_may_rewrite_its_item(outer):
+    # `use tokio::test;` makes `#[test]` an attribute macro.
+    text = f"{outer}\n    #[cfg(test)]\n    mod t {{\n        fn f() {{}}\n    }}\n}}\n"
+    assert code.test_only_spans(text) == []
+
+
+def test_a_cfg_test_declaration_sharing_a_line_is_still_test_only_for_reach():
+    # Line sharing rules out an alert's lines, not what the module compiles to.
+    decls = {d.name: d for d in code.mod_declarations("mod a; #[cfg(test)] mod t;\n")}
+    assert decls["t"].test_only and not decls["a"].test_only
+
+
+def test_a_mod_inside_macro_input_is_no_declaration():
+    text = "macro_rules! m {\n    (mod $x:ident;) => {};\n}\nm!(mod example;);\nmod real;\n"
+    assert [d.name for d in code.mod_declarations(text)] == ["real"]
+
+
+def test_an_outermost_inline_modules_path_is_relative_to_the_files_folder():
+    # rustc loads p/z.rs from a.rs for this (checked by hand, 7 December 2026).
+    text = '#[path = "p"]\nmod m {\n    mod z;\n}\nmod plain {\n    mod y;\n}\n'
+    decls = {d.name: d for d in code.mod_declarations(text)}
+    assert code.resolve_mod("src/a.rs", decls["z"], False)[0] == "src/p/z.rs"
+    assert code.resolve_mod("src/a.rs", decls["y"], False)[0] == "src/a/plain/y.rs"
+
+
+def test_an_inline_module_choosing_its_path_by_cfg_attr_is_flagged():
+    text = '#[cfg_attr(windows, path = "w")]\nmod m {\n    mod z;\n}\n'
+    (decl,) = code.mod_declarations(text)
+    assert decl.inline_cfg
