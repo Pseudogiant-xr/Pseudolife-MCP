@@ -28,6 +28,7 @@ live test_claude_shim_windows_prompt.py
 live test_client_environment.py
 live test_client_install_ux.py
 live test_client_install_ux_native.py
+live test_codeql_depinfo.py
 live test_codeql_test_code.py
 live test_codex_hook_launcher.py
 live test_codex_hooks.py

@@ -870,6 +870,15 @@ jobs:
           "PSEUDOLIFE_NATIVE_TEST_BINARY=$binary" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      # The only CI compile of the macOS cfg branches: the compiler's dep-info
+      # for every non-test unit of the build above names no file
+      # .github/codeql/test-only-paths.json matches (ops/codeql_depinfo.py;
+      # it reruns the same command, all fresh, in about a second). Linux and
+      # Windows run it in rust.yml.
+      - name: Check no test-only file is compiled into non-test code
+        working-directory: rust
+        run: python ../ops/codeql_depinfo.py --expect pseudolife-stdio -- cargo build --locked -p pseudolife-stdio -j 4
+
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,
         # ps -o lstart=) execute only here. No Postgres is started, so the
