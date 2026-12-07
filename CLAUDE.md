@@ -460,6 +460,15 @@ prove are yours.
   because two pairs on one fix round only duplicate each other; a
   scope-widening or self-initiated change still gets the opener's fresh
   review as above.
+- **A guard that acts for the maintainer or marks a security boundary is
+  briefed with its threat model** (what must never happen, which gaps are
+  accepted) before code, its reviewers get the same brief, and it refuses
+  whatever it does not positively recognise, because a list of known-bad
+  forms is never complete.
+- **A review finding names the class of problem, not only its instances:**
+  the fix closes the class and lists the forms it considered, and the next
+  round checks the class, because a fix scoped to the named examples leaves
+  the next example for the next round.
 - **Perf, cache and index changes get an independent review before
   commit** (`/code-review` medium or a reviewer subagent).
 - **Codex approves hooks by their `plugin/hooks/hooks.json` definition**
