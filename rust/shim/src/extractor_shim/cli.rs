@@ -174,6 +174,16 @@ fn codex_reply(out: &str) -> Result<String, ReplyError> {
 /// session transcripts. The Codex arguments isolate the same way.
 pub(super) const CLAUDE_ISOLATION: [&str; 2] = ["--safe-mode", "--no-session-persistence"];
 
+/// Environment every `claude -p` call runs with, set after the managed-mode
+/// scrub so it always applies. Prompt caching is off: each extraction prompt
+/// ends in its own batch's notes and known facts, so a call's cache entry is
+/// almost never read back, and on a Claude subscription the CLI writes it at
+/// the one-hour rate (twice the input price). Measured on 7 December 2026
+/// (Claude CLI 2.1.337, claude-opus-5-5, five claims calls per setting):
+/// $0.243 with the default cache, $0.166 with a five-minute one, $0.165 with
+/// caching off. A CLI that predates the variable ignores it.
+pub(super) const CLAUDE_CHILD_ENV: [(&str, &str); 1] = [("DISABLE_PROMPT_CACHING", "1")];
+
 /// The isolation flag a Claude CLI too old to know it refused: a stderr line
 /// that is exactly its option parser's `error: unknown option '<flag>'`, so
 /// the same words quoted inside another failure never count.
@@ -271,6 +281,9 @@ async fn run(
                     cmd.env_remove(k);
                 }
             }
+        }
+        if c.kind == Kind::Claude {
+            cmd.envs(CLAUDE_CHILD_ENV);
         }
     });
     command.wrap(KillOnDrop);
@@ -618,9 +631,10 @@ mod tests {
             fs::create_dir_all(&dir).unwrap();
             let journal = dir.join("journal");
             let mut script = format!(
-                "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done >> '{}'\necho >> '{}'\n",
+                "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done >> '{}'\necho >> '{}'\nprintf '%s\\n' \"${{DISABLE_PROMPT_CACHING-unset}}\" >> '{}'\n",
                 journal.display(),
-                journal.display()
+                journal.display(),
+                dir.join("caching").display()
             );
             for flag in refuse {
                 script += &format!(
@@ -652,6 +666,14 @@ mod tests {
         }
         fn argvs(&self) -> Vec<String> {
             fs::read_to_string(self.dir.join("journal"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+        /// `DISABLE_PROMPT_CACHING` as each CLI run saw it (`unset` when absent).
+        fn caching(&self) -> Vec<String> {
+            fs::read_to_string(self.dir.join("caching"))
                 .unwrap_or_default()
                 .lines()
                 .map(str::to_owned)
@@ -774,5 +796,75 @@ mod tests {
         );
         assert_eq!(fake.argvs(), [ISOLATED]);
         assert_eq!(calls.isolation(Duration::from_secs(3600)), CLAUDE_ISOLATION);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_claude_call_runs_with_prompt_caching_off() {
+        let fake = FakeClaude::new(&[], None);
+        let c = fake.config();
+        let mut calls = Calls::default();
+        call(&c, &mut calls, "sys", "hi", "fixture", None)
+            .await
+            .unwrap();
+        assert_eq!(fake.caching(), ["1"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_managed_shim_keeps_prompt_caching_off_after_its_environment_scrub() {
+        let fake = FakeClaude::new(&[], None);
+        let settings = fake.dir.join("shims.env");
+        fs::write(&settings, "").unwrap();
+        let (settings, log, receipts) = (
+            settings.display().to_string(),
+            fake.dir.join("shim.log").display().to_string(),
+            fake.dir.join("receipts").display().to_string(),
+        );
+        let c = fake.config_with(&[
+            "--env-file",
+            &settings,
+            "--log",
+            &log,
+            "--receipt-dir",
+            &receipts,
+        ]);
+        assert!(c.managed);
+        let mut calls = Calls::default();
+        call(&c, &mut calls, "", "hi", "fixture", None)
+            .await
+            .unwrap();
+        assert_eq!(fake.caching(), ["1"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_retry_without_a_refused_flag_also_runs_with_prompt_caching_off() {
+        let fake = FakeClaude::new(&["--safe-mode"], None);
+        let c = fake.config();
+        let mut calls = Calls::default();
+        call(&c, &mut calls, "", "hi", "fixture", None)
+            .await
+            .unwrap();
+        assert_eq!(fake.caching(), ["1", "1"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_codex_call_is_left_alone() {
+        let fake = FakeClaude::new(&[], None);
+        let c = super::super::config::parse(vec![
+            "codex".into(),
+            "--cli".into(),
+            fake.dir.join("claude").into_os_string(),
+            "--model".into(),
+            "fixture".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        let mut calls = Calls::default();
+        let _ = call(&c, &mut calls, "", "hi", "fixture", None).await;
+        let inherited = std::env::var("DISABLE_PROMPT_CACHING").unwrap_or_else(|_| "unset".into());
+        assert_eq!(fake.caching(), [inherited]);
     }
 }
