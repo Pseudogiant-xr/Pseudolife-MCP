@@ -177,11 +177,11 @@ Each change waits for hosted CI once, on its batch:
   - no alert or instance listing may be cut off.
 
   Each alert is dismissed as "used in tests" and listed in one comment on
-  the batch. Before merging any batch, `merge` also finds each copy, at the
-  batch head, of every line dismissed as "used in tests" (by it or by hand)
-  in that line's file. If one is not test code by the same rule, or cannot
-  be judged, `merge` refuses and changes no alert; the maintainer reopens
-  the alert or dismisses it under another reason.
+  the batch. Before any dismissal or merge, `merge` also finds each copy, at
+  the batch head, of every line dismissed as "used in tests" (by it or by
+  hand) in that line's file. If one is not test code by the same rule, or
+  cannot be judged, `merge` refuses and changes no alert; the maintainer
+  reopens the alert, then fixes it or dismisses it under another reason.
 
 ## Docs-only pull requests
 
