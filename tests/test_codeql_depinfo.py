@@ -901,3 +901,15 @@ def test_the_command_line_refuses_json_that_is_not_an_object(tmp_path, monkeypat
     monkeypatch.setattr(dep.subprocess, "run", run)
     assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 2
     assert "not an object" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", sorted(CHECKED))
+def test_a_job_that_runs_the_check_sets_up_python_before_it(key):
+    # The check runs as `python`, which a runner provides only after
+    # actions/setup-python (ubuntu images ship python3 alone).
+    workflow, job_name, _ = key
+    steps = _jobs(workflow)[job_name]["steps"]
+    first = next(i for i, s in enumerate(steps)
+                 if re.match(r"python (?:\.\./)?ops/codeql_depinfo\.py ", s.get("run", "").strip()))
+    setups = [s for s in steps[:first] if str(s.get("uses", "")).startswith("actions/setup-python@")]
+    assert setups and all("if" not in s for s in setups), key

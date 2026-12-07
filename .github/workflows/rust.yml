@@ -749,6 +749,10 @@ jobs:
     # stress-candidate runs these steps on inputs.os (test_stress.py pins them equal).
     steps:
       - uses: actions/checkout@v4
+      # The dep-info check after the build runs as `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
@@ -849,6 +853,10 @@ jobs:
     # stress-candidate-harness runs these steps on inputs.os (test_stress.py pins them equal).
     steps:
       - uses: actions/checkout@v4
+      # The dep-info check after the build runs as `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
@@ -1933,6 +1941,10 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+      # The dep-info check after the build runs as `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
@@ -2014,6 +2026,10 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+      # The dep-info check after the build runs as `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
