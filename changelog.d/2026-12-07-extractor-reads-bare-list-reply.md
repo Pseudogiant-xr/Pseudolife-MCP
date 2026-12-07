@@ -13,10 +13,11 @@
   holds a `}`, such as a fenced object and then a sentence quoting
   `{"events": []}`. The same cut ended inside that sentence and failed
   with `Extra data: line 2 column 1 ...`. The first complete JSON object in
-  the reply is now read, unless a later object would also give the pass
-  something: a reply that echoes an example from the prompt and then
-  answers is ambiguous, and still fails as before rather than writing the
-  example.
+  the reply is now read, unless another answer may follow it: a later line
+  that begins with `{` or `[` (even an empty answer), a later object that
+  would also give the pass something, or more than 16 `{` after it. A
+  reply that echoes an example from the prompt and then answers is
+  ambiguous, and still fails as before rather than writing the example.
 - Every reply that gave claims, events or relations before gives the same
   ones: an object carrying the pass's key (`claims` or `events` for the
   claims pass) is still used first. A list is read only when it is the
