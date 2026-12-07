@@ -3278,6 +3278,16 @@ mod tests {
     //! 35b8f5d2 (load_config + the reference write + the MCP overlay).
     use super::*;
 
+    /// `memory_search` serves 1,200 code points of entry text by default;
+    /// a config file that sets its own `entry_text_chars` keeps that value.
+    #[test]
+    fn search_entry_text_cap_defaults_to_1200_and_an_explicit_value_wins() {
+        assert_eq!(cfg("").memory.mcp.entry_text_chars, 1200);
+        assert_eq!(cfg("memory:\n  top_k: 8\n").memory.mcp.entry_text_chars, 1200);
+        let explicit = cfg("memory:\n  mcp:\n    entry_text_chars: 600\n");
+        assert_eq!(explicit.memory.mcp.entry_text_chars, 600);
+    }
+
     #[test]
     fn relative_age_is_read_by_python_truthiness() {
         assert!(cfg("").time.relative_age);
