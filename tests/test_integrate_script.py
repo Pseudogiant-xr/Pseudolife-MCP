@@ -308,12 +308,14 @@ class FakeGh:
             ref = params["ref"]
             if ref in self.analyses:
                 rows = self.analyses[ref]
+                if not isinstance(rows, list):
+                    return json.dumps(rows)     # an error body, as GitHub sends one
             elif ref == "refs/heads/master":
                 rows = _analyses(_git(self.origin, "rev-parse", "master"))
             else:
                 number = int(ref.removeprefix("refs/pull/").removesuffix("/merge"))
                 rows = _analyses("a1a1" + format(number, "036x"))
-            self.analysed.update(r.get("commit_sha", "") for r in rows)
+            self.analysed.update(r.get("commit_sha", "") for r in rows if isinstance(r, dict))
             size, page = int(params["per_page"]), int(params["page"])
             return json.dumps(rows[(page - 1) * size:page * size])
         assert path == "code-scanning/alerts", args
@@ -568,10 +570,13 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
 
     w.cargo_calls, w.ssh_calls, w.configure_remote = cargo_calls, ssh_calls, configure_remote
 
-    def pr(number: int, files: dict[str, str], *, base: str = "origin/master") -> str:
+    def pr(number: int, files: dict[str, str | None], *, base: str = "origin/master") -> str:
         _git(seed, "fetch", "-q", "origin")
         _git(seed, "switch", "-q", "-C", f"pr-{number}", base)
         for name, text in files.items():
+            if text is None:                 # deleted by the change
+                (seed / name).unlink()
+                continue
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
             # LF, as repository blobs are (and as the census is written).
             (seed / name).write_text(text, encoding="utf-8", newline="\n")
@@ -9796,10 +9801,14 @@ def test_the_dismissal_comment_fits_the_280_character_limit(pad):
     assert rule in comment and "standing permission" in comment
 
 
-def test_merge_sends_a_short_comment_for_a_very_long_path(world, capsys):
+def test_merge_sends_a_short_comment_for_a_very_long_path(world, capsys, monkeypatch):
     deep = "rust/shim/tests/" + "/".join(["nested_directory_name"] * 12) + "/fixture.rs"
     _scanned(world, capsys, {deep: "fn t() {}\n"})
     world.gh.alerts = [_alert(105, deep, 1)]
+    # A Windows checkout without core.longpaths leaves this path out of the
+    # batch head, and the re-check of dismissals (#2201) then refuses a line
+    # it cannot read; this test is about the comment alone.
+    monkeypatch.setattr(integrate, "_refuse_outlived_test_dismissals", lambda *a, **k: None)
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
@@ -10365,14 +10374,16 @@ def test_merge_judges_a_dismissed_alert_the_batch_analysis_found_elsewhere(world
 
 def test_merge_reads_a_stale_rows_file_from_github(world, capsys):
     # A row at a commit that is neither local nor the head's tree is read
-    # through the contents API; unreadable there, it refuses.
+    # through the contents API; a failed read there refuses with a rerun.
     stale = "cd" * 20
     base, _ = _rechecked(world, capsys, {HELPER: HELPER_SHIFTED})
     world.gh.dismissed["refs/pull/900/merge"] = [
         _dismissed(98, HELPER, 6, stale, ref="refs/pull/900/merge")]
 
     assert integrate.main(["merge"]) == 2
-    assert "its line could not be read where code scanning saw it" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"reading its line where code scanning saw it ({HELPER}:6 on refs/pull/900/merge) failed: GitHub did not return {HELPER} at cdcdcdcdcdcd" in err
+    assert "A read from GitHub failed for each, which a rerun may get past: rerun `merge`" in err
     _refused_untouched(world)
 
     world.gh.calls.clear()
@@ -10381,9 +10392,9 @@ def test_merge_reads_a_stale_rows_file_from_github(world, capsys):
 
 
 @pytest.mark.parametrize("location, why", [
-    ({"path": "", "start_line": 6, "end_line": 6}, "no readable file, line and commit"),
-    ({"path": HELPER, "start_line": None, "end_line": None}, "no readable file, line and commit"),
-    ({"path": "../" + HELPER, "start_line": 6, "end_line": 6}, "no readable file, line and commit"),
+    ({"path": "", "start_line": 6, "end_line": 6}, "no readable number, file, line and commit"),
+    ({"path": HELPER, "start_line": None, "end_line": None}, "no readable number, file, line and commit"),
+    ({"path": "../" + HELPER, "start_line": 6, "end_line": 6}, "no readable number, file, line and commit"),
     ({"path": HELPER, "start_line": 60, "end_line": 60}, "its line could not be read"),
     # A blank line is hashed by its line feed and what follows it: judged.
     ({"path": HELPER, "start_line": 2, "end_line": 2}, f"its line is at {HELPER}:2 "),
@@ -10400,12 +10411,36 @@ def test_merge_refuses_a_dismissal_it_cannot_judge(world, capsys, location, why)
     _refused_untouched(world)
 
 
-def test_merge_refuses_a_head_file_it_cannot_read(world, capsys):
-    base, _ = _rechecked(world, capsys, {HELPER: HELPER_IN_TESTS.replace("run", "rén") + "\x0c\n"})
+def test_merge_refuses_a_copy_in_a_head_file_it_cannot_judge(world, capsys):
+    # The copy's window is the line's, but a form feed further down means
+    # the judge cannot number the file's lines as code scanning does.
+    padded = HELPER_IN_TESTS + "//" + "y" * 100 + "\n"
+    base, head = _rechecked(world, capsys, {HELPER: padded + "\x0c\n"}, master={HELPER: padded})
     world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
 
     assert integrate.main(["merge"]) == 2
-    assert f"{HELPER} at the batch head could not be read" in capsys.readouterr().err
+    assert (f"its line is at {HELPER}:6 at the batch head {head[:12]}, which cannot be judged: "
+            f"{HELPER} is not UTF-8, or holds a line break other than LF or CRLF"
+            in capsys.readouterr().err)
+    _refused_untouched(world)
+
+
+def test_merge_takes_a_head_file_whose_unreadable_text_holds_no_copy(world, capsys):
+    # A file the judge cannot read but that holds no copy of the line is no
+    # concern: the form feed changes the line's window, and so its hash.
+    base, _ = _rechecked(world, capsys, {HELPER: HELPER_IN_TESTS + "\x0c\n"})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+
+def test_merge_refuses_a_head_path_it_cannot_read(world, capsys):
+    # The dismissed file's path is a directory at the head: no blob to search.
+    base, _ = _rechecked(world, capsys, {HELPER: None, HELPER + "/inner.rs": "fn x() {}\n"})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 2
+    assert f"{HELPER} at the batch head could not be read (seen at {HELPER}:6 on refs/heads/master)" in capsys.readouterr().err
     _refused_untouched(world)
 
 
@@ -10608,7 +10643,8 @@ def test_merge_judges_the_alerts_it_dismissed_again_before_the_click(world, caps
 
 def test_merge_judges_by_the_base_definition_only_once_master_has_one(world, capsys):
     # The batch that brings the test-only definition is judged by its own.
-    world.advance_master({HELPER: HELPER_IN_TESTS})
+    world.advance_master({HELPER: HELPER_IN_TESTS,
+                          "rust/shim/tests/board_policy.rs": "fn t() {}\n" * 50})
     base = _git(world.work, "rev-parse", "HEAD")
     world.gh.add(10, world.pr(10, {".github/codeql/test-only-paths.json": SCANNING_DEFINITION}))
     assert _publish(world) == 0, capsys.readouterr()
@@ -10677,7 +10713,9 @@ def test_merge_refuses_a_row_whose_commit_github_no_longer_holds(world, capsys):
         _dismissed(98, HELPER, 6, gone, ref="refs/pull/900/merge")]
 
     assert integrate.main(["merge"]) == 2
-    assert "its line could not be read where code scanning saw it" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "failed: GitHub did not return commit cdcdcdcdcdcd" in err
+    assert "If it fails the same way again, GitHub no longer serves that file" in err
     _refused_untouched(world)
 
 
@@ -10697,3 +10735,214 @@ def test_merge_reads_every_check_again_after_the_audit(world, capsys):
     assert integrate.main(["merge"]) == 2
     assert "test-lite-windows" in capsys.readouterr().err
     _refused_untouched(world)
+
+
+# A dismissed line reaches production code in another file: the re-check
+# also searches every file the batch adds or changes, a rename's new path
+# among them, whatever the batch's own analysis reports.
+RENAMED = "rust/shim/src/cli/update/renamed.rs"
+
+
+@pytest.mark.parametrize("member, line", [
+    ({HELPER: None, RENAMED: HELPER_UNGATED}, 6),    # git mv, #[cfg(test)] dropped
+    ({RENAMED: HELPER_UNGATED}, 6),                  # copied into a new file
+    ({RENAMED: "pub fn other() {}\n\n" + HELPER_UNGATED}, 8),
+], ids=["renamed", "copied", "copied-shifted"])
+def test_merge_refuses_a_dismissed_line_in_production_code_of_another_file(world, capsys,
+                                                                          member, line):
+    base, head = _rechecked(world, capsys, member)
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert (f"#98 rust/cleartext-logging (seen at {HELPER}:6 on refs/heads/master, its line is "
+            f"at {RENAMED}:{line} at the batch head {head[:12]}, which is not test code)") in err
+    _refused_untouched(world)
+
+
+def test_merge_takes_a_dismissed_line_renamed_with_its_test_module(world, capsys):
+    base, _ = _rechecked(world, capsys, {HELPER: None, RENAMED: HELPER_IN_TESTS})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+
+PLAIN = 'fn helper(password: &str) {\n    println!("{}", password);\n}\n'
+TESTS_FILE = "rust/shim/src/cli/update/helper_tests.rs"     # test-only by its glob
+
+
+@pytest.mark.parametrize("to, code", [
+    ("rust/shim/src/cli/update/helper_prod.rs", 2),
+    ("rust/shim/tests/helper.rs", 0),                # another test-only path
+], ids=["to-production", "to-tests"])
+def test_merge_judges_a_test_only_file_renamed(world, capsys, to, code):
+    base, head = _rechecked(world, capsys, {TESTS_FILE: None, to: PLAIN},
+                            master={TESTS_FILE: PLAIN})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(23, TESTS_FILE, 2, base)]
+
+    assert integrate.main(["merge"]) == code, capsys.readouterr()
+    if code:
+        assert f"its line is at {to}:2 at the batch head {head[:12]}, which is not test code" in capsys.readouterr().err
+        _refused_untouched(world)
+
+
+def test_merge_refuses_when_the_batch_files_cannot_be_listed(world, capsys, monkeypatch):
+    base, _ = _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+    real = integrate.git
+
+    def broken(*args, check=True):
+        if "--diff-filter=d" in args:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: bad object")
+        return real(*args, check=check)
+
+    monkeypatch.setattr(integrate, "git", broken)
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "`git diff` could not list the files #900 adds or changes (fatal: bad object)" in err
+    assert "nothing was dismissed or merged" in err
+    _refused_untouched(world)
+
+
+def test_merge_takes_two_copies_of_a_dismissed_line_both_in_test_code(world, capsys):
+    # Near miss for the copy rule: an equal window elsewhere that is itself
+    # test code is no concern.
+    second = TWIN_TESTS.replace("mod tests", "mod more_tests")
+    base, _ = _rechecked(world, capsys, {HELPER: TWIN_TESTS + "\n" + second},
+                         master={HELPER: TWIN_TESTS})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 4, base)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+
+def test_merge_refuses_a_copy_whose_alert_runs_past_the_end_of_the_file(world, capsys):
+    # The window matches, but the alert's lines run past the copy's file end.
+    span = "rust/shim/src/cli/update/span.rs"
+    tail = "a\nL\n" + "y" * 120 + "\n"
+    base, head = _rechecked(world, capsys, {span: tail}, master={span: tail + "z\n" * 10})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, span, 2, base, end=12)]
+
+    assert integrate.main(["merge"]) == 2
+    assert (f"its line is at {span}:2 at the batch head {head[:12]}, and the alert's lines run "
+            "past the end of that file") in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+@pytest.mark.parametrize("row", [
+    "not an alert",
+    {"number": 98, "state": "dismissed", "dismissed_reason": None},
+    {"number": 98, "state": "dismissed", "dismissed_reason": "spam"},
+    {"number": 98, "state": "open", "dismissed_reason": "used in tests"},
+], ids=["not-a-dict", "no-reason", "unknown-reason", "not-dismissed"])
+@pytest.mark.parametrize("ref", ["refs/heads/master", "refs/pull/900/merge"])
+def test_merge_refuses_a_dismissed_row_it_does_not_recognise(world, capsys, row, ref):
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.dismissed[ref] = [row]
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert f"the dismissed alerts on {ref} holds a row `merge` does not recognise" in err
+    assert "CODE_SCANNING_DISMISSAL_REASONS" in err
+    _refused_untouched(world)
+
+
+@pytest.mark.parametrize("definition, why", [
+    (SCANNING_DEFINITION + "\x0c\n", "it is not UTF-8 text with LF or CRLF line ends"),
+    ("{not json\n", ""),
+], ids=["unreadable-text", "not-json"])
+def test_merge_refuses_a_base_definition_that_does_not_read(world, capsys, definition, why):
+    # There but unreadable is not absent: the batch's own copy does not
+    # decide alone.
+    _rechecked(world, capsys, {".github/codeql/test-only-paths.json": SCANNING_DEFINITION},
+               master={".github/codeql/test-only-paths.json": definition})
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert ".github/codeql/test-only-paths.json at " in err and "does not read (" + why in err
+    assert "cannot tell which files are test-only; nothing was dismissed or merged" in err
+    _refused_untouched(world)
+
+
+def test_merge_refuses_a_merge_ref_analysis_commit_github_does_not_return(world, capsys):
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.analyses["refs/pull/900/merge"] = _analyses("cd" * 20)
+    world.gh.missing_commits.add("cd" * 20)
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "is of cdcdcdcdcdcd, which GitHub did not return (" in err
+    assert "Rerun `merge`; if it fails the same way, rerun the CodeQL workflow on #900 first" in err
+    _refused_untouched(world)
+
+
+@pytest.mark.parametrize("rows, why", [
+    ({"message": "Bad credentials"}, "is not a list"),
+    (["not an analysis"], "holds a row `merge` does not recognise as an analysis"),
+], ids=["not-a-list", "not-a-row"])
+@pytest.mark.parametrize("ref", ["refs/heads/master", "refs/pull/900/merge"])
+def test_merge_refuses_an_analyses_listing_it_does_not_recognise(world, capsys, ref, rows, why):
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.analyses[ref] = rows
+
+    assert integrate.main(["merge"]) == 2
+    assert why in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+def test_merge_refuses_a_master_analysis_off_the_base_line(world, capsys):
+    # A known commit that is neither at or past the base nor behind it.
+    base, _ = _rechecked(world, capsys, {"b.txt": "b\n"})
+    side = _git(world.work, "commit-tree", f"{base}^{{tree}}", "-p", f"{base}~1", "-m", "side")
+    world.gh.analyses["refs/heads/master"] = _analyses(side)
+
+    assert integrate.main(["merge"]) == 2
+    assert f"is of {side[:12]}, which code since then separates from the batch's base" in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+@pytest.mark.parametrize("trigger, why", [
+    ("dismissal", "#98 rust/cleartext-logging (seen at"),
+    ("analysis", "no finished analysis of refs/heads/master"),
+], ids=["outlived-dismissal", "failed-analysis"])
+def test_merge_names_what_it_dismissed_when_it_refuses_afterwards(world, capsys, trigger, why):
+    # The re-check before the click refuses after `merge` dismissed #106:
+    # the refusal says so instead of "nothing was dismissed".
+    world.advance_master({HELPER: HELPER_IN_TESTS})
+    base = _git(world.work, "rev-parse", "HEAD")
+    _scanned(world, capsys, {HELPER: HELPER_MOVED})
+    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
+    real = world.gh._code_scanning
+
+    def after_the_dismissal(args):
+        if any(a["state"] == "dismissed" for a in world.gh.alerts):
+            if trigger == "dismissal":    # dismissed by hand meanwhile
+                world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+            else:
+                world.gh.analyses["refs/heads/master"] = _analyses(base, error="upload failed")
+        return real(args)
+
+    world.gh._code_scanning = after_the_dismissal
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert why in err
+    assert "nothing was dismissed" not in err.lower()
+    assert "othing was merged" in err
+    assert ("Before this refusal, this run dismissed #106 on refs/pull/900/merge as "
+            "\"used in tests\" (listed in its comment on #900); they stay dismissed") in err
+    assert len(_dismissals(world)) == 1 and _merge_calls(world) == []
+
+
+def test_merge_rechecks_before_the_last_gate_read(world, capsys):
+    # The re-check's calls come before the gates' last read and the first
+    # dismissal, so nothing comes between that read and the dismissal.
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    calls = [args for args, _ in world.gh.calls]
+    first_patch = next(i for i, a in enumerate(calls) if a[:3] == ["api", "--method", "PATCH"])
+    last_view = max(i for i, a in enumerate(calls[:first_patch]) if a[:2] == ["pr", "view"])
+    rechecks = [i for i, a in enumerate(calls[:first_patch]) if a in world.gh.recheck_calls()]
+    assert rechecks and max(rechecks) < last_view

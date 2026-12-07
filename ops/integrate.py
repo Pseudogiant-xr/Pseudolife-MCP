@@ -3116,23 +3116,29 @@ def _remote_text(path: str, sha: str) -> str | None:
         return None
 
 
-def _paged(path: str, what: str) -> list[dict]:
+def _paged(path: str, what: str, done: str = "nothing was dismissed or merged") -> list[dict]:
     """Every row of a paginated code-scanning listing (`path` with any query
-    but paging); one that fills its last page refuses."""
+    but paging); one that fills its last page refuses. `done` says what this
+    run has done so far."""
     rows: list[dict] = []
     sep = "&" if "?" in path else "?"
     for page in range(1, CODE_SCANNING_PAGES + 1):
-        got = json.loads(gh("api", f"{path}{sep}per_page={CODE_SCANNING_PAGE}&page={page}") or "[]")
+        try:
+            got = json.loads(gh("api", f"{path}{sep}per_page={CODE_SCANNING_PAGE}&page={page}")
+                             or "[]")
+        except (Refusal, ValueError) as exc:
+            raise Refusal(f"reading code scanning's listing of {what} failed ({exc}); {done}. "
+                          "Rerun `merge`") from None
         if not isinstance(got, list):
-            raise Refusal(f"code scanning's listing of {what} is not a list; nothing was "
-                          "dismissed or merged. Rerun `merge`")
+            raise Refusal(f"code scanning's listing of {what} is not a list; {done}. "
+                          "Rerun `merge`")
         rows += got
         if len(got) < CODE_SCANNING_PAGE:
             return rows
     raise Refusal(f"code scanning's listing of {what} fills all {CODE_SCANNING_PAGES} pages of "
                   f"{CODE_SCANNING_PAGE}, so it may be cut off and an alert outside test code "
-                  "could be missing; nothing was dismissed or merged. Triage the alerts on "
-                  "GitHub (Security, Code scanning) and rerun `merge`")
+                  f"could be missing; {done}. Triage the alerts on GitHub (Security, Code "
+                  "scanning) and rerun `merge`")
 
 
 def _alert_line(alert: dict) -> str:
@@ -3237,11 +3243,12 @@ def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str
     return test, other
 
 
-def _dismiss_test_alerts(plan: Plan) -> dict:
+def _dismiss_test_alerts(plan: Plan) -> tuple[dict, list[str]]:
     """Dismiss every open alert on the batch's merge ref as used in tests
     when all of them are test code, report them on the batch, and wait for
-    the `CodeQL` result to pass; the fresh pull request view. Refuses, and
-    dismisses nothing, when any alert is elsewhere."""
+    the `CodeQL` result to pass; the fresh pull request view and the alerts
+    dismissed ("#n"). Refuses, and dismisses nothing, when any alert is
+    elsewhere."""
     n = plan.pr
     ref = f"refs/pull/{n}/merge"
     changed = set(_out("diff", "--no-renames", "--name-only", plan.base_sha, plan.head).splitlines())
@@ -3273,6 +3280,11 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
                                      loc["path"], loc["start_line"], reason, n)
         assert len(comment) <= CODE_SCANNING_COMMENT_LIMIT
         comments[alert["number"]] = comment
+    # No earlier dismissal as used in tests, and none of these, may have a
+    # copy of its line outside test code (#2201), so `merge` never dismisses
+    # and then refuses; judged before the gates' last read below, so the
+    # calls it makes do not come between that read and the first dismissal.
+    _refuse_outlived_test_dismissals(plan, [a for a, _ in test])
     # Every gate once more just before the first dismissal: a push, a rerun
     # or a red check since the first read stops it here, with nothing done.
     view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
@@ -3281,7 +3293,7 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
     except CodeScanningRed:
         pass
     else:
-        return view                  # the result turned green meanwhile
+        return view, []              # the result turned green meanwhile
     # And the alerts: one raised, or an instance found on another ref, since
     # they were judged stops it too.
     again, other = _test_alert_verdicts(plan, _open_alerts(n))
@@ -3289,10 +3301,6 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
         raise Refusal(f"the open code-scanning alerts on {ref} changed while `merge` judged them"
                       f"{': ' + '; '.join(other) if other else ''}. Nothing was dismissed or "
                       "merged; rerun `merge`")
-    # Before the first dismissal: no earlier dismissal as used in tests, and
-    # none of these, may have a copy of its line outside test code (#2201),
-    # so `merge` never dismisses and then refuses.
-    _refuse_outlived_test_dismissals(plan, [a for a, _ in test])
     done: list[str] = []
 
     def report(failure: str | None = None) -> None:
@@ -3327,7 +3335,7 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
         rollup = view.get("statusCheckRollup")
         result = [c for c in _latest_checks(rollup) if _code_scanning_result(_check_key(c))]
         if result and not _unfinished(result[0]) and _check_state(result[0]) in PASSING:
-            return view
+            return view, [f"#{alert['number']}" for alert, _ in test]
         if _clock() >= deadline:
             raise Refusal(f"{len(done)} test-code alert(s) on {ref} were dismissed, but code "
                           f"scanning's CodeQL result on #{n} is still "
@@ -3341,20 +3349,26 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
 # Dismissals that outlive their test code (issue #2201; docs/dev/merge-batches.md,
 # "CodeQL"). Code scanning keeps an alert's dismissal and ties the alert to
 # its rule, file and a hash of its line's text, not to the #[cfg(test)] around
-# it, so a change that moves a dismissed test line into production code of the
-# same file stays dismissed. Before it merges a batch, `merge` finds every
-# alert dismissed as "used in tests", whoever dismissed it, and requires each
-# copy of its line in that file at the batch head to be test code.
+# it, so a change that moves a dismissed test line into production code stays
+# dismissed. Before it merges a batch, `merge` takes every alert dismissed as
+# "used in tests" that code scanning lists on master or on the batch's merge
+# ref, whoever dismissed it, and requires each copy of its line at the batch
+# head, in its own file and in every file the batch adds or changes, to be
+# test code.
 #
 # A batch's own analysis cannot be relied on to show the alert: on a pull
 # request CodeQL reports only results whose flow touches the diff (measured
 # 7 December 2026: 0 Rust results on most batch merge refs, against 18-25 on
-# master), so removing a `#[cfg(test)]` line can leave the alert unreported
-# there. The line is therefore found again by the text code scanning hashes
-# (CODE_SCANNING_WINDOW) from every location it last saw it: on master, whose
-# analyses must have caught up with the batch's base, and on the batch's merge
-# ref. The open alerts `merge` is about to dismiss are judged the same way
-# first, so it never dismisses and then refuses.
+# master), so removing a `#[cfg(test)]` line, or renaming the file, can leave
+# the alert unreported there. The line is therefore found again by the text
+# code scanning hashes (CODE_SCANNING_WINDOW) from every location it last saw
+# it: on master, whose analyses must have caught up with the batch's base, and
+# on the batch's merge ref. The open alerts `merge` is about to dismiss are
+# judged the same way first, so it never dismisses and then refuses on them.
+#
+# The check refuses what it does not recognise: a row or reason it does not
+# know, a definition, file or line it cannot read, and a listing that may be
+# cut off.
 #
 # The analyses .github/workflows/codeql.yml runs, by category; a batch's merge
 # ref and master must each hold every one.
@@ -3365,6 +3379,16 @@ CODE_SCANNING_CATEGORIES = ("/language:actions", "/language:javascript-typescrip
 # which may not fill it.
 CODE_SCANNING_ANALYSES = 100
 MASTER_REF = f"refs/heads/{BASE}"
+# Every reason code scanning gives a dismissal; a row with any other refuses.
+CODE_SCANNING_DISMISSAL_REASONS = ("false positive", "won't fix", CODE_SCANNING_REASON)
+
+
+class _GitHubReadFailed(Exception):
+    """A read from GitHub failed, which a rerun may get past."""
+
+
+def _sentence(clause: str) -> str:
+    return clause[:1].upper() + clause[1:]
 
 
 def _commit_tree(sha: str, trees: dict[str, str]) -> str:
@@ -3381,56 +3405,75 @@ def _commit_tree(sha: str, trees: dict[str, str]) -> str:
     return trees[sha]
 
 
-def _newest_analyses(rows: list, what: str) -> dict[str, dict]:
+def _analyses_of(ref: str, what: str, done: str) -> list:
+    """One page of code scanning's analyses of `ref`, newest first."""
+    try:
+        return json.loads(gh("api", f"repos/{{owner}}/{{repo}}/code-scanning/analyses?ref={ref}"
+                                    f"&per_page={CODE_SCANNING_ANALYSES}&page=1") or "[]")
+    except (Refusal, ValueError) as exc:
+        raise Refusal(f"reading code scanning's analyses of {what} failed ({exc}); {done}. "
+                      "Rerun `merge`") from None
+
+
+def _newest_analyses(rows: list, what: str, done: str) -> dict[str, dict]:
     """The newest analysis of each category in CODE_SCANNING_CATEGORIES among
-    `rows`; refuses when one is missing or failed."""
+    `rows`; refuses when one is missing or failed, or a row is not one."""
     if not isinstance(rows, list):
-        raise Refusal(f"code scanning's listing of {what} is not a list; nothing was "
-                      "dismissed or merged. Rerun `merge`")
+        raise Refusal(f"code scanning's listing of {what} is not a list; {done}. Rerun `merge`")
     newest: dict[str, dict] = {}
     for row in rows:
         category = row.get("category") if isinstance(row, dict) else None
+        if not isinstance(row, dict) or (category in CODE_SCANNING_CATEGORIES
+                                         and not isinstance(row.get("created_at"), str)):
+            raise Refusal(f"code scanning's listing of {what} holds a row `merge` does not "
+                          f"recognise as an analysis ({str(row)[:120]}); {done}. Rerun `merge`")
         if category in CODE_SCANNING_CATEGORIES and (
-                category not in newest
-                or (row.get("created_at") or "") > (newest[category].get("created_at") or "")):
+                category not in newest or row["created_at"] > newest[category]["created_at"]):
             newest[category] = row
     missing = [c for c in CODE_SCANNING_CATEGORIES if c not in newest]
     failed = [c for c, row in newest.items() if row.get("error")]
     if missing or failed:
         raise Refusal(f"code scanning holds no finished analysis of {what} for "
                       f"{', '.join(missing + failed)}, so `merge` cannot tell whether an alert "
-                      "dismissed as \"used in tests\" has left test code; nothing was "
-                      "dismissed or merged. Wait for the CodeQL workflow there to finish, or "
-                      "rerun it, then rerun `merge`")
+                      f"dismissed as \"{CODE_SCANNING_REASON}\" has left test code; {done}. Wait "
+                      "for the CodeQL workflow there to finish, or rerun it, then rerun `merge`")
     return newest
 
 
-def _refuse_unanalysed(plan: Plan, trees: dict[str, str]) -> None:
+def _refuse_unanalysed(plan: Plan, trees: dict[str, str], done: str) -> None:
     """Refuse unless code scanning analysed the batch head's tree on its merge
     ref, and master's analyses have caught up with the batch's base (only
     Markdown, which no analysis reads, may separate them), for every
     category: the two listings `merge` reads are then current."""
     ref = f"refs/pull/{plan.pr}/merge"
     head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
-    rows = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/code-scanning/analyses?ref={ref}"
-                                f"&per_page={CODE_SCANNING_ANALYSES}&page=1") or "[]")
+    rows = _analyses_of(ref, f"#{plan.pr}'s merge ref {ref}", done)
     if isinstance(rows, list) and len(rows) >= CODE_SCANNING_ANALYSES:
         raise Refusal(f"code scanning lists {len(rows)} or more analyses of {ref}, so the "
-                      "listing may be cut off; nothing was dismissed or merged. Close the "
-                      "batch and build again")
-    batch = _newest_analyses(rows, f"#{plan.pr}'s merge ref {ref}")
-    stale = sorted(c for c, row in batch.items()
-                   if _commit_tree(row.get("commit_sha") or "", trees) != head_tree)
+                      f"listing may be cut off; {done}. Close the batch and build again")
+    batch = _newest_analyses(rows, f"#{plan.pr}'s merge ref {ref}", done)
+    stale = []
+    for category, row in sorted(batch.items()):
+        sha = row.get("commit_sha") or ""
+        try:
+            tree = _commit_tree(sha, trees)
+        except Refusal as exc:
+            raise Refusal(f"code scanning's newest analysis of {ref} for {category} is of "
+                          f"{sha[:12]}, which GitHub did not return ({exc}), so `merge` cannot "
+                          f"tell whether it is of the batch head; {done}. Rerun `merge`; if it "
+                          f"fails the same way, rerun the CodeQL workflow on #{plan.pr} first"
+                          ) from None
+        if tree != head_tree:
+            stale.append(category)
     if stale:
         raise Refusal(f"code scanning's newest analysis of {ref} for {', '.join(stale)} is not "
                       f"of the batch head {plan.head[:12]}'s tree, so `merge` cannot tell "
-                      "whether an alert dismissed as \"used in tests\" has left test code "
-                      "there; nothing was dismissed or merged. Rerun the CodeQL workflow on "
-                      f"#{plan.pr}, then rerun `merge` once its result is in")
-    master = _newest_analyses(json.loads(gh(
-        "api", f"repos/{{owner}}/{{repo}}/code-scanning/analyses?ref={MASTER_REF}"
-               f"&per_page={CODE_SCANNING_ANALYSES}&page=1") or "[]"),
-        f"{MASTER_REF} among its newest {CODE_SCANNING_ANALYSES}")
+                      f"whether an alert dismissed as \"{CODE_SCANNING_REASON}\" has left test "
+                      f"code there; {done}. Rerun the CodeQL workflow on #{plan.pr}, then rerun "
+                      "`merge` once its result is in")
+    master = _newest_analyses(
+        _analyses_of(MASTER_REF, MASTER_REF, done),
+        f"{MASTER_REF} among its newest {CODE_SCANNING_ANALYSES}", done)
     for category, row in sorted(master.items()):
         sha = row.get("commit_sha") or ""
         known = _local_commit(sha)
@@ -3444,25 +3487,28 @@ def _refuse_unanalysed(plan: Plan, trees: dict[str, str]) -> None:
             raise Refusal(f"code scanning's newest analysis of {BASE} for {category} is of "
                           f"{sha[:12] or 'an unknown commit'}, which code since then separates "
                           f"from the batch's base {plan.base_sha[:12]}, so an alert a batch "
-                          "merged since may be missing from master's listing; nothing was "
-                          f"dismissed or merged. Wait for the CodeQL workflow on {BASE} to "
-                          f"finish (rerun it if it failed; `git fetch` if {sha[:12]} is not "
-                          "here), then rerun `merge`")
+                          f"merged since may be missing from master's listing; {done}. Wait for "
+                          f"the CodeQL workflow on {BASE} to finish (rerun it if it failed; "
+                          f"`git fetch` if {sha[:12]} is not here), then rerun `merge`")
 
 
 # How code scanning finds a result's line again (codeql-action v4,
-# src/fingerprints.ts, read 8 December 2026): a line's hash covers this many
-# bytes of the file from the line's first byte, skipping spaces and tabs,
-# keeping line feeds, and padded with NULs past the end; an alert follows the
-# result whose line hash matches. That hash also counts earlier equal hashes
-# in the file, which is left out here, so every equal window is a copy.
+# src/fingerprints.ts, read 8 December 2026): a line's hash covers the next
+# 100 UTF-16 code units of the file from the line's start, skipping spaces and
+# tabs, keeping line feeds (a CR, or a CR LF pair, counts as one), then an end
+# marker and padding; an alert follows the result whose line hash matches.
+# The window here is 100 UTF-8 bytes, never more characters than code
+# scanning's, so every pair of lines it hashes alike is alike here too: this
+# finds a superset of its copies, which can only refuse more, never miss one.
+# That hash also counts earlier equal hashes in the file, which is left out
+# here, so every equal window is a copy.
 CODE_SCANNING_WINDOW = 100
 
 
-def _line_windows(text: str) -> list[bytes | None]:
+def _byte_windows(data: bytes) -> list[bytes | None]:
     """Each line's hashed window (index 0 is line 1); None for a last line
     of only spaces and tabs with no line feed, which the hash numbers not."""
-    parts = text.encode("utf-8").split(b"\n")
+    parts = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
     starts, pieces, size = [], [], 0
     for i, part in enumerate(parts):
         kept = part.replace(b" ", b"").replace(b"\t", b"") + (b"\n" if i < len(parts) - 1 else b"")
@@ -3473,24 +3519,10 @@ def _line_windows(text: str) -> list[bytes | None]:
     return [None if at is None else stream[at:at + CODE_SCANNING_WINDOW] for at in starts]
 
 
-def _commit_text(path: str, sha: str, head_tree: str,
-                 trees: dict[str, str], texts: dict) -> str | None:
-    """A file's text at a commit code scanning analysed: the batch head's
-    when that commit has its tree, else the local object, else GitHub's
-    copy; None when unreadable."""
-    key = (path, sha)
-    if key not in texts:
-        try:
-            same = _commit_tree(sha, trees) == head_tree
-        except Refusal:
-            same = False             # GitHub no longer holds it: read below fails too
-        if same:
-            texts[key] = texts[(path, None)] or None
-        elif _local_commit(sha):
-            texts[key] = _blob_text(sha, path)
-        else:
-            texts[key] = _remote_text(path, sha)
-    return texts[key]
+def _blob_bytes(rev: str, path: str) -> bytes | None:
+    """A file's bytes at `rev`, or None when no blob is there."""
+    proc = subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], capture_output=True)
+    return proc.stdout if proc.returncode == 0 else None
 
 
 def _local_commit(sha: str) -> bool:
@@ -3498,99 +3530,229 @@ def _local_commit(sha: str) -> bool:
         "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
 
 
-def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = ()) -> list[str]:
+def _commit_bytes(plan: Plan, path: str, sha: str, head_tree: str,
+                  trees: dict[str, str]) -> bytes | None:
+    """A file's bytes at a commit code scanning analysed: the local object,
+    else the batch head's when that commit has its tree, else GitHub's copy;
+    None when it holds no such file or GitHub serves no content. Raises
+    _GitHubReadFailed when GitHub does not answer."""
+    if _local_commit(sha):
+        return _blob_bytes(sha, path)
+    try:
+        tree = _commit_tree(sha, trees)
+    except Refusal as exc:
+        raise _GitHubReadFailed(f"GitHub did not return commit {sha[:12]} ({exc})") from None
+    if tree == head_tree:
+        return _blob_bytes(plan.head, path)
+    try:
+        content = gh("api", f"repos/{{owner}}/{{repo}}/contents/"
+                            f"{urllib.parse.quote(path, safe='/')}?ref={sha}", "--jq", ".content")
+    except Refusal as exc:
+        raise _GitHubReadFailed(f"GitHub did not return {path} at {sha[:12]} ({exc})") from None
+    if not content.strip():
+        return None                  # over the contents API's size limit
+    try:
+        return base64.b64decode(content)
+    except ValueError:
+        return None
+
+
+def _recheck_definitions(plan: Plan, reader, done: str) -> list:
+    """The test-only definition at the batch's base and at its head; a base
+    without one (the batch that brings it) is judged by the head's alone.
+    Refuses a definition that is there but does not read."""
+    definitions = []
+    for rev in dict.fromkeys((plan.base_sha, plan.head)):
+        if git("cat-file", "-e", f"{rev}:{reader.DEFINITION}", check=False).returncode != 0:
+            if rev == plan.head:
+                definitions.append([])   # no file is test-only by its globs
+            continue
+        shown = _blob_text(rev, reader.DEFINITION)
+        try:
+            if shown is None:
+                raise ValueError("it is not UTF-8 text with LF or CRLF line ends")
+            definitions.append(reader.load_definition(shown))
+        except ValueError as exc:
+            raise Refusal(f"{reader.DEFINITION} at {rev[:12]} does not read ({exc}), so `merge` "
+                          f"cannot tell which files are test-only; {done}. Fix it in a pull "
+                          "request, then rerun `merge`") from None
+    return definitions
+
+
+def _batch_files(plan: Plan, done: str) -> list[str]:
+    """Every file at the batch head that differs from the base: added,
+    changed, or the new path of a rename (listed without rename detection,
+    so every rename is an added file whatever its similarity)."""
+    proc = git("-c", "core.quotePath=false", "diff", "--no-renames", "--name-only",
+               "--diff-filter=d", "-z", plan.base_sha, plan.head, check=False)
+    if proc.returncode != 0:
+        raise Refusal(f"`git diff` could not list the files #{plan.pr} adds or changes "
+                      f"({proc.stderr.strip()}), so `merge` cannot search them for dismissed "
+                      f"lines; {done}. Fetch {plan.base_sha[:12]} and {plan.head[:12]} into "
+                      "the batch checkout, then rerun `merge`")
+    return [p for p in proc.stdout.split("\0") if p]
+
+
+def _dismissed_rows(where: str, done: str) -> list[dict]:
+    """The alerts code scanning lists as dismissed as used in tests on
+    `where`; refuses a row or reason it does not recognise."""
+    rows = []
+    for row in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={where}&state=dismissed",
+                      f"the dismissed alerts on {where}", done):
+        reason = row.get("dismissed_reason") if isinstance(row, dict) else None
+        if not isinstance(row, dict) or row.get("state") != "dismissed" \
+                or reason not in CODE_SCANNING_DISMISSAL_REASONS:
+            raise Refusal(f"code scanning's listing of the dismissed alerts on {where} holds a "
+                          f"row `merge` does not recognise ({str(row)[:160]}), so it cannot tell "
+                          f"whether that alert was dismissed as \"{CODE_SCANNING_REASON}\"; "
+                          f"{done}. Rerun `merge`; if it refuses the same row again, teach "
+                          "`ops/integrate.py` that state or reason "
+                          "(CODE_SCANNING_DISMISSAL_REASONS) in a pull request")
+        if reason == CODE_SCANNING_REASON:
+            rows.append(row)
+    return rows
+
+
+def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
+                              done: str = "nothing was dismissed or merged"
+                              ) -> tuple[list[str], str]:
     """The alerts dismissed as "used in tests", and the `proposed` open ones
     `merge` is about to dismiss, whose line, wherever code scanning last saw
-    it (on master or on the batch's merge ref), has a copy in that file at
-    the batch head that is not test code, or that cannot be judged; one line
-    each."""
+    it (on master or on the batch's merge ref), has a copy at the batch head
+    that is not test code or cannot be judged, one line each; and how many
+    of them are there because a read from GitHub failed: "none", "some" or
+    "all"."""
     reader = _test_code()
     ref = f"refs/pull/{plan.pr}/merge"
     trees: dict[str, str] = {}
-    _refuse_unanalysed(plan, trees)
-    definitions = []
-    for rev in dict.fromkeys((plan.base_sha, plan.head)):
-        shown = _blob_text(rev, reader.DEFINITION)
-        if shown is None and rev != plan.head:
-            continue                 # the batch that brings the definition is judged by it
-        try:
-            definitions.append(reader.load_definition(shown) if shown is not None else [])
-        except ValueError as exc:
-            raise Refusal(f"{reader.DEFINITION} at {rev[:12]} does not read ({exc}); nothing "
-                          "was dismissed or merged. Fix it in a pull request") from None
+    _refuse_unanalysed(plan, trees, done)
+    definitions = _recheck_definitions(plan, reader, done)
+    changed = _batch_files(plan, done)
     head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
     rows = [(ref, alert) for alert in proposed]
     for where in (MASTER_REF, ref):
-        rows += [(where, row) for row in _paged(
-            f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={where}&state=dismissed",
-            f"the dismissed alerts on {where}")
-            if isinstance(row, dict) and row.get("dismissed_reason") == CODE_SCANNING_REASON]
-    texts: dict = {}
-    found: dict[int, list[str]] = {}
+        rows += [(where, row) for row in _dismissed_rows(where, done)]
+    olds: dict[tuple[str, str], bytes | None | _GitHubReadFailed] = {}
+    heads: dict[str, tuple | None] = {}
+
+    def test_only(path: str) -> bool:
+        return all(reader.matching_glob(globs, path) is not None for globs in definitions)
+
+    def head_copies(path: str) -> tuple | None:
+        """(text or None, {window: [line]}, lines) of `path` at the head;
+        None when it is not there; ("unreadable",) when it is but no blob."""
+        if path not in heads:
+            if git("cat-file", "-e", f"{plan.head}:{path}", check=False).returncode != 0:
+                heads[path] = None
+            elif (data := _blob_bytes(plan.head, path)) is None:
+                heads[path] = ("unreadable",)
+            else:
+                index: dict[bytes, list[int]] = {}
+                windows = _byte_windows(data)
+                for i, window in enumerate(windows):
+                    if window is not None:
+                        index.setdefault(window, []).append(i + 1)
+                heads[path] = (_source_text(data), index, len(windows))
+        return heads[path]
+
+    found: dict[object, list[str]] = {}
+    judged = unread = False          # an alert found for another reason; for a failed read
     for where, alert in rows:
+        number = alert.get("number")
         instance = alert.get("most_recent_instance") or {}
         loc = instance.get("location") or {}
         path, start = loc.get("path") or "", loc.get("start_line")
         end = loc.get("end_line") or start
         sha = instance.get("commit_sha") or ""
         seen = f"{path or '?'}:{start or '?'} on {where}"
-        why = None
-        if not _safe_repo_path(path) or not isinstance(start, int) or not isinstance(end, int) \
+        why, read_failed = None, False
+        searched = [p for p in dict.fromkeys((path, *changed)) if not test_only(p)]
+        if not isinstance(number, int) or not _safe_repo_path(path) \
+                or not isinstance(start, int) or not isinstance(end, int) \
                 or not 1 <= start <= end or not re.fullmatch(r"[0-9a-f]{40}", sha):
-            why = f"code scanning gives no readable file, line and commit for it ({seen})"
-        elif all(reader.matching_glob(globs, path) is not None for globs in definitions):
-            continue                 # a test-only file wherever its lines sit
+            why = f"code scanning gives no readable number, file, line and commit for it ({seen})"
+        elif not searched:
+            pass                     # every file it could be in is test-only
         else:
-            if (path, None) not in texts:
-                exists = git("cat-file", "-e", f"{plan.head}:{path}", check=False).returncode == 0
-                texts[(path, None)] = _blob_text(plan.head, path) if exists else ""
-            now = texts[(path, None)]
-            old = _commit_text(path, sha, head_tree, trees, texts) if now is not None else None
-            windows = _line_windows(old) if old is not None else []
+            key = (path, sha)
+            if key not in olds:
+                try:
+                    olds[key] = _commit_bytes(plan, path, sha, head_tree, trees)
+                except _GitHubReadFailed as exc:
+                    olds[key] = exc
+            old = olds[key]
+            windows = _byte_windows(old) if isinstance(old, bytes) else []
             wanted = windows[start - 1] if end <= len(windows) else None
-            if now is None:
-                why = f"{path} at the batch head could not be read ({seen})"
+            if isinstance(old, _GitHubReadFailed):
+                read_failed = True
+                why = f"reading its line where code scanning saw it ({seen}) failed: {old}"
             elif wanted is None:
                 why = f"its line could not be read where code scanning saw it ({seen})"
-            else:
-                copies = _line_windows(now)
-                for i, window in enumerate(copies):
-                    if window != wanted:
-                        continue
-                    first, last = i + 1, i + 1 + end - start
-                    if last > len(copies) or not all(
-                            reader.test_code_reason(globs, path, first, last, now)
-                            for globs in definitions):
-                        unchanged = (_out("rev-parse", f"{plan.base_sha}:{path}")
-                                     == _out("rev-parse", f"{plan.head}:{path}")
-                                     if git("cat-file", "-e", f"{plan.base_sha}:{path}",
-                                            check=False).returncode == 0 else False)
-                        why = (f"seen at {seen}, its line is at {path}:{first} at the batch "
-                               f"head {plan.head[:12]}, which is not test code"
+            for name in searched if why is None else ():
+                copies = head_copies(name)
+                if copies is None:
+                    continue             # gone at the head: no copy there
+                if copies == ("unreadable",):
+                    why = f"{name} at the batch head could not be read (seen at {seen})"
+                    break
+                text, index, lines = copies
+                for first in index.get(wanted, []):
+                    last = first + end - start
+                    at = (f"seen at {seen}, its line is at {name}:{first} at the batch head "
+                          f"{plan.head[:12]}")
+                    if last > lines:
+                        why = f"{at}, and the alert's lines run past the end of that file"
+                    elif text is None:
+                        why = (f"{at}, which cannot be judged: {name} is not UTF-8, or holds a "
+                               "line break other than LF or CRLF")
+                    elif not all(reader.test_code_reason(globs, name, first, last, text)
+                                 for globs in definitions):
+                        unchanged = name == path and (
+                            git("cat-file", "-e", f"{plan.base_sha}:{path}",
+                                check=False).returncode == 0
+                            and _out("rev-parse", f"{plan.base_sha}:{path}")
+                            == _out("rev-parse", f"{plan.head}:{path}"))
+                        why = (f"{at}, which is not test code"
                                + ("; the batch leaves that file unchanged, so it was not "
                                   "test code before either" if unchanged else ""))
+                    if why:
                         break
+                if why:
+                    break
         if why:
-            number = alert.get("number")
+            judged, unread = judged or not read_failed, unread or read_failed
             rule = (alert.get("rule") or {}).get("id") or "?"
             found.setdefault(number, []).append(f"#{number} {rule} ({why})")
-    return [line for lines in found.values() for line in dict.fromkeys(lines)]
+    lines = [line for lines in found.values() for line in dict.fromkeys(lines)]
+    return lines, ("none" if not unread else "some" if judged else "all")
 
 
-def _refuse_outlived_test_dismissals(plan: Plan, proposed: list[dict] = ()) -> None:
+def _refuse_outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
+                                     done: str = "nothing was dismissed or merged") -> None:
     """Refuse, changing no alert, while any dismissal as "used in tests" (or
     one `merge` proposes) has a line at the batch head that is not test code
-    (_outlived_test_dismissals)."""
-    found = _outlived_test_dismissals(plan, proposed)
-    if found:
-        raise Refusal(f"these alerts, dismissed as \"{CODE_SCANNING_REASON}\" or about to be, "
-                      f"have a line at #{plan.pr}'s head that is not test code, or that cannot "
-                      f"be judged: {'; '.join(found)}. Nothing was dismissed or merged. The "
-                      "maintainer triages each on GitHub (Security, Code scanning): a real "
-                      "finding is fixed, or the member that moved it dropped (a dismissed one "
-                      "reopened first); one that is still not a concern is reopened and "
-                      f"dismissed again under a reason other than \"{CODE_SCANNING_REASON}\". "
-                      "Then rerun `merge`")
+    or cannot be judged (_outlived_test_dismissals). `done` says what this
+    run has done so far."""
+    found, unread = _outlived_test_dismissals(plan, proposed, done)
+    if not found:
+        return
+    triage = ("a real finding is fixed, or the member that moved it dropped (a dismissed one "
+              "reopened first); one that is still not a concern is reopened and dismissed "
+              f"again under a reason other than \"{CODE_SCANNING_REASON}\"")
+    text = (f"these alerts, dismissed as \"{CODE_SCANNING_REASON}\" or about to be, have a line "
+            f"at #{plan.pr}'s head that is not test code, or that cannot be judged: "
+            f"{'; '.join(found)}. {_sentence(done)}.")
+    if unread == "all":
+        text += (" A read from GitHub failed for each, which a rerun may get past: rerun "
+                 "`merge`. If it fails the same way again, GitHub no longer serves that file, "
+                 "and the maintainer triages the alert on GitHub (Security, Code scanning): "
+                 f"{triage}")
+    else:
+        text += (" The maintainer triages each on GitHub (Security, Code scanning): "
+                 f"{triage}. Then rerun `merge`"
+                 + ("; where a read from GitHub failed, a rerun may get past it"
+                    if unread == "some" else ""))
+    raise Refusal(text)
 
 
 def _after_drop_generated(path: str) -> bool:
@@ -5524,6 +5686,53 @@ def _confirm_members(plan: Plan, commit: str) -> list[tuple[Member, str, str]]:
     return unconfirmed
 
 
+def _merge_checked(plan: Plan, view: dict, report: list[str] | None,
+                   dismissed: list[str]) -> None:
+    """The last checks before the click, and the click: `report` is
+    _refuse_unmergeable's reading of `view` (None when the dismissals just
+    made need it read again), `dismissed` what this run dismissed."""
+    n = plan.pr
+    if report is None:
+        report = _refuse_unmergeable(plan, view)
+    frozen = _batch_freeze_refusal(plan)
+    if frozen:
+        raise Refusal(frozen)
+    # Every alert dismissed as used in tests, by `merge` or by hand, must
+    # still be test code at the batch head (issue #2201).
+    _refuse_outlived_test_dismissals(
+        plan, done="nothing was merged" if dismissed else "nothing was dismissed or merged")
+    if not report:
+        # The audit took several calls: every check read again before the
+        # click (the report path below reads them again itself).
+        view = json.loads(gh("pr", "view", str(n), "--json",
+                             "headRefName,headRefOid,baseRefName,state,"
+                             "isCrossRepository,statusCheckRollup"))
+        _refuse_unmergeable(plan, view)
+    if report:
+        # Every check read again just before the comment and the click,
+        # which pins the head; the comment says what this read found.
+        view = json.loads(gh("pr", "view", str(n), "--json",
+                             "headRefName,headRefOid,baseRefName,state,"
+                             "isCrossRepository,statusCheckRollup"))
+        report = _refuse_unmergeable(plan, view)
+        text = "\n".join(report)
+        print(text)
+        gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
+        # And once more after the comment, just before the click: a check
+        # that turned red while it was posted refuses the merge.
+        view = json.loads(gh("pr", "view", str(n), "--json",
+                             "headRefName,headRefOid,baseRefName,state,"
+                             "isCrossRepository,statusCheckRollup"))
+        _refuse_unmergeable(plan, view)
+    try:
+        gh("pr", "merge", str(n), "--merge", "--admin",
+           "--match-head-commit", plan.head)
+    except Refusal as exc:
+        raise Refusal(f"{exc}\nIf #{n} still reads open, nothing was merged: fix the "
+                      "cause and rerun `merge`; if it merged, rerun `merge` to "
+                      "confirm its members") from None
+
+
 def merge(args: argparse.Namespace) -> int:
     plan = _merge_plan()
     n = plan.pr
@@ -5534,6 +5743,7 @@ def merge(args: argparse.Namespace) -> int:
         # A rerun after the merge went through: only the confirmation is left.
         print(f"#{n} is already merged; confirming its members")
     else:
+        dismissed: list[str] = []
         try:
             report = _refuse_unmergeable(plan, view, defer_scanning=True)
         except CodeScanningRed as red:
@@ -5543,44 +5753,19 @@ def merge(args: argparse.Namespace) -> int:
             if frozen:
                 raise Refusal(frozen) from None
             print(f"{red}; judging its open alerts")
-            view = _dismiss_test_alerts(plan)
-            report = _refuse_unmergeable(plan, view)
-        frozen = _batch_freeze_refusal(plan)
-        if frozen:
-            raise Refusal(frozen)
-        # Every alert dismissed as used in tests, by `merge` or by hand, must
-        # still be test code at the batch head (issue #2201).
-        _refuse_outlived_test_dismissals(plan)
-        if not report:
-            # The audit took several calls: every check read again before the
-            # click (the report path below reads them again itself).
-            view = json.loads(gh("pr", "view", str(n), "--json",
-                                 "headRefName,headRefOid,baseRefName,state,"
-                                 "isCrossRepository,statusCheckRollup"))
-            _refuse_unmergeable(plan, view)
-        if report:
-            # Every check read again just before the comment and the click,
-            # which pins the head; the comment says what this read found.
-            view = json.loads(gh("pr", "view", str(n), "--json",
-                                 "headRefName,headRefOid,baseRefName,state,"
-                                 "isCrossRepository,statusCheckRollup"))
-            report = _refuse_unmergeable(plan, view)
-            text = "\n".join(report)
-            print(text)
-            gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
-            # And once more after the comment, just before the click: a check
-            # that turned red while it was posted refuses the merge.
-            view = json.loads(gh("pr", "view", str(n), "--json",
-                                 "headRefName,headRefOid,baseRefName,state,"
-                                 "isCrossRepository,statusCheckRollup"))
-            _refuse_unmergeable(plan, view)
+            view, dismissed = _dismiss_test_alerts(plan)
+            report = None
         try:
-            gh("pr", "merge", str(n), "--merge", "--admin",
-               "--match-head-commit", plan.head)
+            _merge_checked(plan, view, report, dismissed)
         except Refusal as exc:
-            raise Refusal(f"{exc}\nIf #{n} still reads open, nothing was merged: fix the "
-                          "cause and rerun `merge`; if it merged, rerun `merge` to "
-                          "confirm its members") from None
+            if not dismissed:
+                raise
+            # Every refusal after a dismissal says so: those alerts stay
+            # dismissed, and the batch's comment lists them.
+            raise Refusal(f"{exc}\nBefore this refusal, this run dismissed "
+                          f"{', '.join(dismissed)} on refs/pull/{n}/merge as "
+                          f"\"{CODE_SCANNING_REASON}\" (listed in its comment on #{n}); they "
+                          "stay dismissed") from None
     after = json.loads(gh("pr", "view", str(n), "--json", "state,mergeCommit"))
     if after.get("state") != "MERGED":
         print(f"integrate: `gh pr merge` returned, but #{n} reads "
