@@ -1235,7 +1235,7 @@
   "memory.retrieval_log.retention_days": 365,
   "memory.retrieval_log.use_window_seconds": 3600,
   "memory.mcp.compact_payloads": true,
-  "memory.mcp.entry_text_chars": 600,
+  "memory.mcp.entry_text_chars": 1200,
   "memory.cortex.search_first": true,
   "memory.cortex.guard_min_score": 0.2,
   "memory.cortex.protect_provenance": true,
@@ -1951,13 +1951,13 @@
         "path": "memory.mcp.entry_text_chars",
         "label": "Search entry text cap",
         "type": "int",
-        "default": 600,
+        "default": 1200,
         "min": 80,
         "max": 10000,
         "step": 20,
         "restart": false,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
-        "value": 600
+        "value": 1200
        }
       ]
      },
@@ -3062,13 +3062,13 @@
         "path": "memory.mcp.entry_text_chars",
         "label": "Search entry text cap",
         "type": "int",
-        "default": 600,
+        "default": 1200,
         "min": 80,
         "max": 10000,
         "step": 20,
         "restart": false,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
-        "value": 600
+        "value": 1200
        }
       ]
      },
@@ -4173,13 +4173,13 @@
         "path": "memory.mcp.entry_text_chars",
         "label": "Search entry text cap",
         "type": "int",
-        "default": 600,
+        "default": 1200,
         "min": 80,
         "max": 10000,
         "step": 20,
         "restart": false,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
-        "value": 600
+        "value": 1200
        }
       ]
      },
@@ -5283,13 +5283,13 @@
         "path": "memory.mcp.entry_text_chars",
         "label": "Search entry text cap",
         "type": "int",
-        "default": 600,
+        "default": 1200,
         "min": 80,
         "max": 10000,
         "step": 20,
         "restart": false,
         "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
-        "value": 600
+        "value": 1200
        }
       ]
      },
