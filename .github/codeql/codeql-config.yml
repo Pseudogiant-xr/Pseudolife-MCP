@@ -1,0 +1,10 @@
+# The CodeQL analyses' configuration (.github/workflows/codeql.yml).
+# paths-ignore lists the test-only globs of .github/codeql/test-only-paths.json
+# whose language's analysis honours it, so test code raises no alerts;
+# rust/ci/test_codeql_test_paths.py keeps the two in step.
+paths-ignore:
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "rust/*/tests/**"
+  - "**/test_*.py"
+  - "**/conftest.py"

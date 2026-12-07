@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "about": "Files that are compiled or run only as tests. The CodeQL config (.github/codeql/codeql-config.yml) ignores the globs of the languages whose analysis honours paths-ignore, and `ops/integrate.py merge` counts a code-scanning alert in any of them as test code (docs/dev/merge-batches.md, \"CodeQL\"). rust/ci/test_codeql_test_paths.py keeps every glob matching test-only files. Glob grammar: `*` matches within one path segment, `**/` at the start any leading directories, `/**` at the end everything below.",
+  "globs": [
+    {"glob": "**/*_tests.rs", "language": "rust",
+     "why": "a module declared only under #[cfg(test)]"},
+    {"glob": "**/tests.rs", "language": "rust",
+     "why": "a module declared only under #[cfg(test)]"},
+    {"glob": "rust/*/tests/**", "language": "rust",
+     "why": "a crate's integration tests and their fixtures, which cargo builds only as test targets"},
+    {"glob": "**/test_*.py", "language": "python",
+     "why": "a pytest module, which only pytest and other test modules load"},
+    {"glob": "**/conftest.py", "language": "python",
+     "why": "pytest's own fixture file, which only pytest loads"}
+  ]
+}
