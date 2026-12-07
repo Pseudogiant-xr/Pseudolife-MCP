@@ -534,7 +534,11 @@ impl Default for McpConfig {
     fn default() -> Self {
         McpConfig {
             compact_payloads: true,
-            entry_text_chars: 600,
+            // 1,200 code points (about 300 tokens), raised from 600 on
+            // 7 December 2026 by the maintainer's decision: in long entries
+            // such as assistant replies the answer often sits past the first
+            // 600, and an agent that never calls memory_get misses it.
+            entry_text_chars: 1200,
         }
     }
 }

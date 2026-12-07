@@ -5626,6 +5626,12 @@ to act on it, with `memory_get` for the rest. `memory_recall` has capped its
 supporting texts at 200 since 2026-07-10 for the same reason; search entries
 are the primary answer rather than walk evidence, so they get the wider cap.
 
+The default moved from 600 to 1,200 on 7 December 2026 (maintainer
+decision): in long entries such as assistant replies the answer often
+sits past the first 600, and an agent that does not follow `truncated:
+true` with `memory_get` never sees it. The figures above describe the
+600 cut this ledger measured; a rerun prices the new default.
+
 ## `memory_recall` is the expensive one
 
 A 3-hop `memory_recall` issues **35 `service.search` calls on average** and

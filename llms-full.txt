@@ -9893,7 +9893,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   flipping the default.
 
 - **Compact MCP payloads on** (`memory.mcp.compact_payloads = true`,
-  `memory.mcp.entry_text_chars = 600`) — the payload an MCP client reads
+  `memory.mcp.entry_text_chars = 1200`) — the payload an MCP client reads
   *back* from a tool call, shaped for its context window:
 
   - A `memory_search` hit's `text` is truncated to `entry_text_chars` and
@@ -9920,7 +9920,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   Measured on the 2026-09-04 agent token ledger
   (`evals/agent_token_ledger.py`, r3, since deleted): a default `top_k=8`
-  search fell from 14,745 to 9,951 chars mean, `memory_fact_get` from
+  search fell from 14,745 to 9,951 chars mean at the 600 cut then in force, `memory_fact_get` from
   2,175 to 1,296. These are PROJECTIONS above the service layer: ranking,
   `min_score` and every benchmark number are unaffected.
 
@@ -9929,8 +9929,12 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `replaced_by` pointer; `memory_get` also serves that pointer for a
   superseded entry; `memory_episode_summary` still compacts its
   `recent_entries` like `memory_recent`; and every compact entry keeps its
-  write `date` (2026-09-25). Raise `entry_text_chars` for long-form corpora
-  where the tail of a note carries the answer.
+  write `date` (2026-09-25). The default entry cut was 600 until 7 December
+  2026 and is 1,200 since (about 300 tokens per entry): in long entries such
+  as assistant replies the answer often sat past the first 600. Lower
+  `entry_text_chars` to spend fewer tokens per search (600 restores the old
+  cut), or raise it for long-form corpora where the tail of a note carries
+  the answer. A config that already sets `entry_text_chars` keeps its value.
 
 ## Toolset tiers
 

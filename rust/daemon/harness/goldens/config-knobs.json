@@ -198,12 +198,12 @@
     "path": "memory.mcp.entry_text_chars",
     "label": "Search entry text cap",
     "type": "int",
-    "default": 600,
+    "default": 1200,
     "min": 80,
     "max": 10000,
     "step": 20,
     "restart": false,
-    "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 600 (~150 tokens) clipped 88% of hits on the 2026-09-04 ledger bank and halved the served entry text; raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars."
+    "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars."
    }
   },
   {
@@ -1956,7 +1956,7 @@
         "max": 10000,
         "step": 20,
         "restart": false,
-        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 600 (~150 tokens) clipped 88% of hits on the 2026-09-04 ledger bank and halved the served entry text; raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
+        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 600
        }
       ]
@@ -3067,7 +3067,7 @@
         "max": 10000,
         "step": 20,
         "restart": false,
-        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 600 (~150 tokens) clipped 88% of hits on the 2026-09-04 ledger bank and halved the served entry text; raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
+        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 600
        }
       ]
@@ -4178,7 +4178,7 @@
         "max": 10000,
         "step": 20,
         "restart": false,
-        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 600 (~150 tokens) clipped 88% of hits on the 2026-09-04 ledger bank and halved the served entry text; raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
+        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 600
        }
       ]
@@ -5288,7 +5288,7 @@
         "max": 10000,
         "step": 20,
         "restart": false,
-        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 600 (~150 tokens) clipped 88% of hits on the 2026-09-04 ledger bank and halved the served entry text; raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
+        "help": "Chars of a search hit's text served before truncation (marked truncated: true; memory_get returns it whole). Ignored when compact payloads are off. 1200 (~300 tokens) since 2026-12-07, up from 600, because the answer in a long entry such as an assistant reply often sits past the first 600; lower it to spend fewer tokens per search, raise it for long-form notes whose tail carries the answer. Does not size a superseded hit's replaced_by preview, which is fixed at 120 chars.",
         "value": 600
        }
       ]
