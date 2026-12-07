@@ -66,7 +66,9 @@ def test_the_analyses_keep_default_setups_languages_build_mode_and_categories():
     assert init["uses"] == "github/codeql-action/init@v4" and analyze["uses"] == "github/codeql-action/analyze@v4"
     assert init["with"]["languages"] == "${{ matrix.language }}"
     assert init["with"]["build-mode"] == "none"
-    # No paths-ignore: the frozen package it left out is deleted.
+    # The config's paths-ignore drops test-only files (.github/codeql/test-only-paths.json;
+    # tests/test_codeql_test_code.py keeps the two in step); no inline config beside it.
+    assert init["with"]["config-file"] == "./.github/codeql/codeql-config.yml"
     assert "config" not in init["with"]
     assert analyze["with"] == {"category": "/language:${{ matrix.language }}"}
 

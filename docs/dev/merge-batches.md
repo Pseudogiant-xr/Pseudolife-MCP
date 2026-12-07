@@ -159,8 +159,24 @@ Each change waits for hosted CI once, on its batch:
   batch's pull request, the master push that merges one (a Markdown-only
   push is skipped), weekly on master and by hand. An ordinary pull request
   shows one skipped `Analyze` check, so a new alert first appears on the
-  batch. It is not a required check, but `merge` refuses it red like any
-  other.
+  batch. The analyses skip the test-only files in
+  `.github/codeql/test-only-paths.json`. It is not a required check, and
+  `merge` refuses it red like any other, except that, under the
+  maintainer's standing permission (7 December 2026), it dismisses alerts
+  that are all in test code and then merges. It does so only when all of
+  these hold, and otherwise dismisses nothing and refuses:
+  - code scanning's `CodeQL` result is the batch's only blocker: no
+    `Analyze` job or other check is red;
+  - every open alert on the merge ref, and each instance still open on
+    another ref (judged on that ref's copy of the file), is in test code:
+    a file master's globs match, or an item an outer `#[cfg(test)]`
+    compiles only for tests, with no other code on its first or last line
+    (`ops/codeql_test_code.py`);
+  - the batch leaves the globs, their reader and their guard unchanged;
+  - no alert or instance listing may be cut off.
+
+  Each alert is dismissed as "used in tests" and listed in one comment on
+  the batch.
 
 ## Docs-only pull requests
 
@@ -966,7 +982,9 @@ below). A job still running on the new head is not waited for when it
 concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
 (its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
 scanning posts): the analysis reads the whole tree, which lost the dropped
-members' code, so they must pass on the new head. One not reported there
+members' code, so they must pass on the new head (a red `CodeQL` result
+whose open alerts are all test code is dismissed as under "CodeQL" above,
+and then passes there). One not reported there
 yet is waited for, and so is the `CodeQL` result whenever the CodeQL
 workflow ran on either head, since code scanning posts it after the runs
 end; an `Analyze` job still missing once every run on the new head has

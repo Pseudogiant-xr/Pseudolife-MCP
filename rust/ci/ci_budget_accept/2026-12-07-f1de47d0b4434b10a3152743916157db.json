@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "codeql.yml",
+  "job": "analyze",
+  "before": "69df153203c7db30",
+  "fingerprint": "c6ee1dcf849c7ed3",
+  "reason": "2026-12-07 (W189): the init step reads .github/codeql/codeql-config.yml, whose paths-ignore drops test-only files from the analyses; no step, job or runner added. The analysis reads fewer files: dispatched run 47771044864 on the branch took python 1.5, javascript-typescript 0.9, rust 10.0 and actions 0.7 minutes against 3.2, 1.1, 8.7 and 0.9 on master's run 47769103373 at the merge-base, all inside the existing limits (rust 17)"
+}
