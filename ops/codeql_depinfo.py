@@ -25,15 +25,24 @@ classify, a unit with no dep-info it can prove is that unit's, a dep-info
 line it cannot parse, a listed file that does not exist, a file inside the
 repository that is neither tracked nor in one of the run's build-script
 output directories, a failed build, or an expected package with no
-non-test unit. Outside the repository it accepts only the cargo registry
-and git checkouts, the toolchain, and this run's build-script output
-directories (which must lie in cargo's target directory).
+non-test unit. A file a unit read must be tracked, lie in one of this run's
+build-script output directories (which must resolve inside cargo's target
+directory), or lie under the cargo registry, cargo's git checkouts or the
+toolchain. A listed folder (cargo lists the folders a build script watches)
+fails when it holds a tracked test-only file, the repository itself or a
+folder above it included; any other folder holds no tracked file and passes.
 
 What it cannot see: configurations no CI step runs it on; a build script
 that copies a test-only file into its output directory without declaring
-it (the dep-info then names the copy); a procedural macro that reads a
-file with `std::fs` rather than emitting `include!`; and values a build
-script passes through `cargo:rustc-env` or `cargo:rustc-cfg`. Standard library only;
+it (the dep-info then names the copy); what a build script's own compiler
+run reads beyond the files it declares (the extractor fixtures' build
+script compiles `../stub.rs` and `../launcher.rs`, so only those two are
+judged); a procedural macro that reads a file with `std::fs` rather than
+emitting `include!`; and values a build script passes through
+`cargo:rustc-env` or `cargo:rustc-cfg`. A build script's declarations are
+judged where they name a test-only file or a folder holding one; one that
+names an untracked or missing path is not refused, since a script may
+watch a file it creates. Standard library only;
 the unit tests (`tests/test_codeql_depinfo.py`) feed it recorded and
 synthetic dep-info and spawn nothing.
 """
@@ -219,7 +228,6 @@ def parse_depinfo(text: str) -> DepInfo:
 LIB_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})
 ARTIFACT_SUFFIXES = (".exe", ".pdb", ".rlib", ".rmeta", ".so", ".dylib", ".dll", ".lib",
                      ".exp", ".a", ".wasm", ".js")
-_HASH = re.compile(r"[0-9a-f]{16}")
 
 
 @dataclass
@@ -428,15 +436,22 @@ class _Judge:
         if self._flagged(why, rel, listed):
             return
         if fs.is_dir(real):
-            # Cargo lists a build script's watched folder; refuse one that
-            # holds a test-only file, since the script may read it.
+            # Cargo lists a build script's watched folder; one that holds a
+            # test-only file fails, since the script may read it. A folder
+            # outside the repository that does not contain it holds no
+            # tracked file.
             if rel is not None:
                 prefix = fl.fold(rel.rstrip("/") + "/")
                 inside = [p for p in self.test_only if fl.fold(p).startswith(prefix)]
-                if inside:
-                    self.report.problems.append(
-                        f"{why} watches the folder {rel} (listed as {listed}), which holds "
-                        f"test-only files such as {inside[0]}; watch the files it reads")
+            elif (fl.fold(real) == fl.fold(self.repo_root)
+                  or fl.within(real, self.repo_root) is not None):
+                rel, inside = "holding the repository", self.test_only
+            else:
+                inside = []
+            if inside:
+                self.report.problems.append(
+                    f"{why} watches the folder {rel} (listed as {listed}), which holds "
+                    f"test-only files such as {inside[0]}; watch the files it reads")
             return
         if not fs.is_file(real):
             if declared:
@@ -587,6 +602,9 @@ def main(argv: list[str] | None = None) -> int:
         metadata = json.loads(subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked", *manifest],
             stdout=subprocess.PIPE, check=True).stdout)
+        odd = [m for m in messages if not isinstance(m, dict)]
+        if odd or not isinstance(metadata, dict):
+            raise Refusal(f"cargo printed JSON that is not an object: {(odd or [metadata])[0]!r:.200}")
         repo_root = _git(["rev-parse", "--show-toplevel"], os.getcwd()).strip()
         tracked = [p for p in _git(["ls-files", "-z"], repo_root).split("\0") if p]
         definition = Path(repo_root, reader.DEFINITION).read_text(encoding="utf-8")

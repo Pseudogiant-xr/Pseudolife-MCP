@@ -862,3 +862,42 @@ def test_a_listed_spelling_is_judged_by_the_tracked_name_codeql_sees(fl):
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws("SHIM/TESTS/DATA/BLOB.JSON")])
     problems = w.run().problems
     assert len(problems) == 1 and "rust/shim/tests/data/blob.json" in problems[0]
+
+
+@FLAVOURS
+@pytest.mark.parametrize("watched", ["../..", "../../.."], ids=["repository", "above-it"])
+def test_a_build_script_watching_the_repository_or_a_folder_above_it_fails(fl, watched):
+    w = World(fl)
+    w.dirs |= {w.repo, fl.mod.dirname(w.repo)}
+    w.build_script(output=f"cargo:rerun-if-changed={watched}\n")
+    w.unit()
+    problems = w.run().problems
+    assert len(problems) == 1 and "holding the repository" in problems[0]
+
+
+@FLAVOURS
+def test_a_watched_folder_outside_the_repository_holds_no_tracked_file(fl):
+    w = World(fl)
+    outside = "C:\\sdk\\include" if fl.windows else "/opt/sdk/include"
+    w.dirs.add(outside)
+    w.build_script(output=f"cargo:rerun-if-changed={outside}\n")
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), outside])
+    assert w.run().problems == []
+
+
+@pytest.mark.parametrize("stdout, metadata", [("[1, 2]\n", {}), ("", [1])], ids=["message", "metadata"])
+def test_the_command_line_refuses_json_that_is_not_an_object(tmp_path, monkeypatch, capsys, stdout, metadata):
+    repo, messages, good_metadata, tracked = _real_tree(tmp_path)
+    def run(cmd, **kw):
+        if cmd[:2] == ["cargo", "metadata"]:
+            return _Run(json.dumps(metadata or good_metadata).encode())
+        if cmd[:2] == ["git", "rev-parse"]:
+            return _Run(f"{repo.as_posix()}\n".encode())
+        if cmd[:2] == ["git", "ls-files"]:
+            return _Run("\0".join(tracked).encode())
+        if cmd == ["rustc", "--print", "sysroot"]:
+            return _Run(b"/toolchain\n")
+        return _Run((stdout or "\n".join(json.dumps(m) for m in messages)).encode())
+    monkeypatch.setattr(dep.subprocess, "run", run)
+    assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 2
+    assert "not an object" in capsys.readouterr().err

@@ -4,5 +4,5 @@
   "job": "guards",
   "before": "d1aaca00018daf37",
   "fingerprint": "3504772f1b785234",
-  "reason": "2026-12-08 (W191): the Rust-only step 'Live tests that read rust/ files' also runs tests/test_codeql_depinfo.py (tests/test_suite_classes.py requires it there, since it reads rust.yml); synthetic dep-info and workflow reads only, no build or database, 105 tests in 1.5 s locally"
+  "reason": "2026-12-08 (W191): the Rust-only step 'Live tests that read rust/ files' also runs tests/test_codeql_depinfo.py (tests/test_suite_classes.py requires it there, since it reads rust.yml); synthetic dep-info and workflow reads only, no build or database, about 170 tests in 1.5 s locally"
 }

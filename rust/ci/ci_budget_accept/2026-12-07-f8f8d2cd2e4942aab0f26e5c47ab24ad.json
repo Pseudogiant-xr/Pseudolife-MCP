@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "workflow": "ci.yml",
-  "job": "test-lite-macos",
-  "before": "7da8b2a5c05af529",
-  "fingerprint": "d8e4c5ff4b463c90",
-  "reason": "2026-12-08 (W191): adds a step after each compile that reruns the same cargo command with --message-format=json, every unit fresh, and reads its dep-info (ops/codeql_depinfo.py); measured 0.37 s end to end on a Linux dev box and 2.2 s on the Windows dev VM per configuration, so the job's minutes and limit hold; one step after the macOS debug client build, the only CI compile of the macOS cfg branches"
-}
