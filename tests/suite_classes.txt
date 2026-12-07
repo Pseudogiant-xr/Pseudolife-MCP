@@ -23,6 +23,7 @@ live test_ci_push_passed.py
 live test_ci_windows_lanes.py
 live test_claude_md_citations.py
 live test_claude_shim_health.py
+live test_claude_shim_isolation.py
 live test_claude_shim_tools.py
 live test_claude_shim_windows_prompt.py
 live test_client_environment.py
