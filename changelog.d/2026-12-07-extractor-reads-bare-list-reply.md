@@ -15,8 +15,9 @@
   with `Extra data: line 2 column 1 ...`. The complete JSON object at the
   reply's first `{` is now read, unless the text after it may hold another
   answer: a list (other than cited note numbers such as `[1, 2]`), an
-  object with anything in it but empty lists or objects, a truncated list
-  or object, or even an empty object on a line of its own. Prose may still
+  object with anything in it but empty lists or objects, an item the pass
+  would read, a truncated list or object, or even an empty object on a
+  line of its own. Prose may still
   quote an empty example such as `{"events": []}` mid-sentence and use
   `[Note]`, `[[links]]` or `{x}`. A reply that echoes an example from the
   prompt and then answers is ambiguous, and still fails as before rather

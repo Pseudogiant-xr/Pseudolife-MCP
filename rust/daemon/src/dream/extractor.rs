@@ -1997,7 +1997,7 @@ fn pass_reply(
         return parsed;
     }
     if let Some((items, end)) = outermost_list(content, keys)
-        && !answer_may_follow(&content[end + 1..])
+        && !answer_may_follow(&content[end + 1..], keys, &yields)
     {
         let mut m = Map::new();
         m.insert(keys[0].to_string(), Value::Array(items));
@@ -2008,7 +2008,7 @@ fn pass_reply(
     }
     if let Some((first, rest)) = first_object(content)
         && yields(&first)
-        && !answer_may_follow(rest)
+        && !answer_may_follow(rest, keys, &yields)
     {
         return Ok(first);
     }
@@ -2029,7 +2029,8 @@ fn pass_reply(
 ///   passed over one byte;
 /// - a `{` followed by `"`, `}` or nothing that does not decode as an
 ///   object (a truncated answer), or decodes as one that is not
-///   [`hollow`] (any item, readable or not, or answer with content), or
+///   [`hollow`] (an item, readable or not, or an answer with content), that
+///   the pass would read as one of its items (`{"description": []}`), or
 ///   that begins its line ([`line_lead`]; the rest of the first object's
 ///   own line counts as a line), as an empty answer on its own line does.
 ///   Any other `{` (`{x}`) is prose.
@@ -2038,7 +2039,7 @@ fn pass_reply(
 /// line's start is read only up to its first bracket, so the scan is linear
 /// in `rest`: only a `[` that fails to decode is parsed again from the next
 /// bracket, and the parser's depth cap bounds how many such parses overlap.
-fn answer_may_follow(rest: &str) -> bool {
+fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
     // Where the current line begins, and whether a bracket came before on
     // it. `met` only bounds the cost (an earlier bracket on the line already
     // keeps `line_lead` false), so no test can tell it is missing.
@@ -2075,7 +2076,7 @@ fn answer_may_follow(rest: &str) -> bool {
             let Some((object @ Value::Object(_), len)) = value_prefix(&rest[at..]) else {
                 return true;
             };
-            if leads || !hollow(&object) {
+            if leads || !hollow(&object) || is_item(&object, keys, yields) {
                 return true;
             }
             len
@@ -2105,8 +2106,8 @@ fn line_lead(text: &str) -> bool {
 }
 
 /// Whether every value of an object is an empty list or object, as in a
-/// quoted empty example (`{"events": []}`). An item, or any answer with
-/// content, is not.
+/// quoted empty example (`{"events": []}`). An answer with content is
+/// not; [`is_item`] catches an item made only of empty lists.
 fn hollow(object: &Value) -> bool {
     object.as_object().is_some_and(|m| {
         m.values().all(|v| match v {
@@ -2114,6 +2115,17 @@ fn hollow(object: &Value) -> bool {
             Value::Object(inner) => inner.is_empty(),
             _ => false,
         })
+    })
+}
+
+/// Whether the pass would read `object` as one of its items, under any of
+/// its `keys`: a hollow object can be one, since a field reads an empty
+/// list as the text `[]`.
+fn is_item(object: &Value, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
+    keys.iter().any(|k| {
+        let mut m = Map::new();
+        m.insert((*k).to_string(), Value::Array(vec![object.clone()]));
+        yields(&Value::Object(m))
     })
 }
 
@@ -4904,6 +4916,18 @@ mod tests {
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: [null, {"text": "moved"} See [Note]."#,
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item of empty lists mid-line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: {"description": []} ok"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item of empty lists mid-line",
+                "extract",
+                r#"For example `{"claims": [{"entity": "e", "attribute": "a", "value": "v"}]}`. Mine: {"entity": [], "attribute": [], "value": []} ok"#,
+                "extract failed: Extra data: line 1 column 62 (char 61)",
             ),
             (
                 "an example, then an event item mid-line",
