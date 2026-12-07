@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import ntpath
+import os
 import posixpath
 import re
 import sys
@@ -586,6 +587,20 @@ def test_cargo_rustc_and_git_run_in_the_compile_steps_directory(tmp_path, monkey
     assert dep.main([*argv, "--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 0
     assert {tool for tool, _ in cwds} == {"cargo", "rustc", "git"}
     assert all(where == cwd for tool, where in cwds if tool != "git" or where != repo.as_posix()), cwds
+
+
+def test_a_relative_cargo_home_is_resolved_where_cargo_runs(tmp_path, monkeypatch):
+    # Cargo resolves a relative CARGO_HOME against its own working directory,
+    # so the registry root the check allows must too.
+    repo, messages, metadata, tracked = _real_tree(tmp_path)
+    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
+    monkeypatch.setenv("CARGO_HOME", "cargo-home")
+    seen = []
+    real_check = dep.check
+    monkeypatch.setattr(dep, "check", lambda *a, **kw: seen.append(kw["outside_roots"]) or real_check(*a, **kw))
+    assert dep.main(["--cwd", "rust", "--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 0
+    assert seen[0][:2] == [os.path.abspath(os.path.join("rust", "cargo-home", "registry")),
+                           os.path.abspath(os.path.join("rust", "cargo-home", "git"))]
 
 
 def test_the_command_line_refuses_a_definition_it_cannot_load(tmp_path, monkeypatch, capsys):

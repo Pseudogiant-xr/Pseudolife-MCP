@@ -627,7 +627,9 @@ def main(argv: list[str] | None = None) -> int:
         globs = reader.load_definition(definition)
         fl = Flavour(windows=os.name == "nt", casefold=os.name == "nt" or sys.platform == "darwin")
         # The only places outside the repository a local unit may read from.
-        cargo_home = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+        # Cargo resolves a relative CARGO_HOME against the directory it runs in.
+        cargo_home = os.path.abspath(os.path.join(
+            args.cwd, os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")))
         sysroot = subprocess.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE,
                                  check=True, cwd=args.cwd).stdout.decode("utf-8").strip()
         roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
