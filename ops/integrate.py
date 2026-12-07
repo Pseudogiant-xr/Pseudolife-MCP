@@ -3032,7 +3032,9 @@ CODE_SCANNING_VIEW = "headRefName,headRefOid,baseRefName,state,isCrossRepository
 
 @functools.lru_cache(maxsize=1)
 def _test_code():
-    # This controller's reader, never Python from the batch head.
+    # The reader beside this script: `merge` runs on the batch checkout, so it
+    # is the batch's own copy, and CODE_SCANNING_DECIDERS refuses any batch
+    # that changes it.
     name = "_integrate_codeql_test_code"
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("codeql_test_code.py"))
     module = importlib.util.module_from_spec(spec)
@@ -3045,19 +3047,61 @@ def _open_alerts(number: int) -> list[dict]:
     """The open code-scanning alerts on the batch's merge ref, every page;
     a listing that may be cut off refuses."""
     ref = f"refs/pull/{number}/merge"
-    alerts = []
+    return _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={ref}&state=open",
+                  f"the open alerts on {ref}")
+
+
+def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
+    """Why the alert may not be dismissed because of where else it is open,
+    or None. A dismissal applies on every branch, so each instance not yet
+    fixed on another ref must sit in the same place in the same file: a file
+    the test-only definition matches, or one whose content there is the
+    batch head's (`git` blob ids equal), so the same verdict holds."""
+    reader = _test_code()
+    ref = f"refs/pull/{plan.pr}/merge"
+    here = (alert.get("most_recent_instance") or {}).get("location") or {}
+    # No `ref`: the listing then covers every ref (an empty `ref=` lists none).
+    for inst in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{alert['number']}"
+                       "/instances", f"alert #{alert['number']}'s instances"):
+        if inst.get("ref") == ref or inst.get("state") == "fixed":
+            continue
+        loc = inst.get("location") or {}
+        where = f"{inst.get('ref') or 'an unknown ref'} ({loc.get('path', '?')}:{loc.get('start_line', '?')})"
+        if (loc.get("path"), loc.get("start_line"), loc.get("end_line")) != (
+                here.get("path"), here.get("start_line"), here.get("end_line")):
+            return f"it is also open on {where}, elsewhere than in this batch"
+        if reader.matching_glob(globs, loc["path"]) is not None:
+            continue
+        sha = inst.get("commit_sha") or ""
+        theirs = ""
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            try:
+                theirs = gh("api", f"repos/{{owner}}/{{repo}}/contents/{loc['path']}?ref={sha}",
+                            "--jq", ".sha").strip()
+            except Refusal:
+                pass                 # unreadable there: not shown to be the same file
+        ours = git("rev-parse", f"{plan.head}:{loc['path']}", check=False).stdout.strip()
+        if not theirs or theirs != ours:
+            return f"it is also open on {where}, where the file differs from this batch's"
+    return None
+
+
+def _paged(path: str, what: str) -> list[dict]:
+    """Every row of a paginated code-scanning listing (`path` with any query
+    but paging); one that fills its last page refuses."""
+    rows: list[dict] = []
+    sep = "&" if "?" in path else "?"
     for page in range(1, CODE_SCANNING_PAGES + 1):
-        rows = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={ref}"
-                                    f"&state=open&per_page={CODE_SCANNING_PAGE}&page={page}") or "[]")
-        if not isinstance(rows, list):
-            raise Refusal(f"code scanning's alert listing for {ref} is not a list; nothing was "
+        got = json.loads(gh("api", f"{path}{sep}per_page={CODE_SCANNING_PAGE}&page={page}") or "[]")
+        if not isinstance(got, list):
+            raise Refusal(f"code scanning's listing of {what} is not a list; nothing was "
                           "dismissed or merged. Rerun `merge`")
-        alerts += rows
-        if len(rows) < CODE_SCANNING_PAGE:
-            return alerts
-    raise Refusal(f"the open code-scanning alerts on {ref} fill all {CODE_SCANNING_PAGES} pages "
-                  f"of {CODE_SCANNING_PAGE}, so the listing may be cut off and an alert outside "
-                  "test code could be missing; nothing was dismissed or merged. Triage them on "
+        rows += got
+        if len(got) < CODE_SCANNING_PAGE:
+            return rows
+    raise Refusal(f"code scanning's listing of {what} fills all {CODE_SCANNING_PAGES} pages of "
+                  f"{CODE_SCANNING_PAGE}, so it may be cut off and an alert outside test code "
+                  "could be missing; nothing was dismissed or merged. Triage the alerts on "
                   "GitHub (Security, Code scanning) and rerun `merge`")
 
 
@@ -3149,10 +3193,13 @@ def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str
             if path not in texts:
                 texts[path] = _blob_text(plan.head, path)
             reason = reader.test_code_reason(globs, path, start, end, texts[path])
-            if reason is not None:
-                test.append((alert, reason))
-                continue
-            why = "not in a test-only file or a #[cfg(test)] item"
+            if reason is None:
+                why = "not in a test-only file or a #[cfg(test)] item"
+            else:
+                why = _elsewhere(plan, alert, globs)
+                if why is None:
+                    test.append((alert, reason))
+                    continue
         other.append(f"{_alert_line(alert)} ({why})")
     return test, other
 
@@ -3180,17 +3227,27 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
     test, other = _test_alert_verdicts(plan, alerts)
     if other:
         raise Refusal(f"code scanning's CodeQL result is red on #{n} and these open alerts on "
-                      f"{ref} are not test code: {'; '.join(other)}. Nothing was dismissed "
-                      "(all or none) or merged: fix the code, or drop the member that brought "
-                      "the alert, then close the batch and build again; only the maintainer "
-                      "dismisses an alert outside test code")
+                      f"{ref} are not test code, or not only test code: {'; '.join(other)}. "
+                      "Nothing was dismissed (all or none) or merged: fix the code, or drop the "
+                      "member that brought the alert (an alert may also predate the batch), "
+                      "then close the batch and build again; only the maintainer dismisses an "
+                      "alert outside test code")
     comments = {}
     for alert, reason in test:
         loc = alert["most_recent_instance"]["location"]
-        comment = _dismissal_comment(alert["rule"]["id"], loc["path"], loc["start_line"],
-                                     reason, n)
+        comment = _dismissal_comment((alert.get("rule") or {}).get("id") or "an alert",
+                                     loc["path"], loc["start_line"], reason, n)
         assert len(comment) <= CODE_SCANNING_COMMENT_LIMIT
         comments[alert["number"]] = comment
+    # Every gate once more just before the first dismissal: a push, a rerun
+    # or a red check since the first read stops it here, with nothing done.
+    view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
+    try:
+        _refuse_unmergeable(plan, view, defer_scanning=True)
+    except CodeScanningRed:
+        pass
+    else:
+        return view                  # the result turned green meanwhile
     done: list[str] = []
 
     def report(failure: str | None = None) -> None:

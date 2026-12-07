@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import posixpath
+import re
 import subprocess
 import sys
 import tomllib
@@ -88,6 +89,9 @@ def test_every_glob_matches_something_and_only_its_language():
         assert not stray, f"{glob.glob} ({glob.language}) also matches {stray[:5]}"
 
 
+_UNRESOLVED: set[str] = set()
+
+
 @lru_cache(maxsize=1)
 def _rust_reach() -> dict[str, set[bool]]:
     """Every Rust file each crate compiles, with the contexts it is reached
@@ -143,9 +147,14 @@ def _rust_reach() -> dict[str, set[bool]]:
         text = _text(path)
         for decl in code.mod_declarations(text):
             candidates = [c for c in code.resolve_mod(path, decl, mod_rs) if c in tracked]
+            alternatives = [c for c in code.cfg_path_alternatives(path, decl, mod_rs) if c in tracked]
+            if not candidates and not alternatives:
+                _UNRESOLVED.add(f"{path}:{decl.line} mod {decl.name}")
             for child in candidates[:1]:
                 queue.append((child, test or decl.test_only,
                               decl.path_attr is not None or child.endswith("/mod.rs")))
+            for child in alternatives:
+                queue.append((child, test or decl.test_only, True))
         # `include!` compiles another file's text in place
         # (src/credentials.rs includes tests/auth_windows_private_state/mod.rs).
         for macro, literal, _, site_test_only in code.includes(text):
@@ -167,6 +176,13 @@ def test_every_rust_file_a_glob_matches_is_compiled_only_for_tests():
         "these files match a test-only glob but are not compiled only for tests "
         "([] = no crate reaches them, False = a non-test build compiles them); "
         "declare each with #[cfg(test)] or rename it: " + repr(wrong))
+
+
+def test_every_module_declaration_resolves_to_a_tracked_file():
+    # A declaration the resolver cannot place would drop an edge silently,
+    # and the guard above would pass on a file it never saw compiled.
+    _rust_reach()
+    assert sorted(_UNRESOLVED) == []
 
 
 def test_the_reach_finds_the_crates_and_their_tests():
@@ -209,8 +225,8 @@ def test_no_production_code_includes_a_test_only_file():
 
 # Loaders that make a file's code part of the caller (running a test file in
 # a subprocess runs it as a test, which is what the globs allow).
-_LOADERS = {"spec_from_file_location", "run_path", "import_module", "SourceFileLoader",
-            "load_source"}
+_LOADERS = {"spec_from_file_location", "run_path", "run_module", "import_module",
+            "SourceFileLoader", "load_source", "__import__"}
 
 
 def _imported(tree: ast.AST) -> list[tuple[str, int]]:
@@ -228,8 +244,8 @@ def _imported(tree: ast.AST) -> list[tuple[str, int]]:
             if called in _LOADERS:
                 for arg in ast.walk(node):
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                        stem = posixpath.basename(arg.value.replace("\\", "/"))
-                        names.append((stem.removesuffix(".py"), node.lineno))
+                        stem = posixpath.basename(arg.value.replace("\\", "/")).removesuffix(".py")
+                        names += [(part, node.lineno) for part in stem.split(".")]
     return names
 
 
@@ -474,9 +490,122 @@ def test_only_inert_attributes_may_come_before_the_cfg(before, counts):
     assert (_reason(text, line) is not None) is counts
 
 
+# A build that sets the `test` cfg itself, in any of the forms cargo, rustc
+# and their config files accept (built by concatenation, so this file does
+# not match itself).
+CFG_TEST = re.compile("rustc-cfg=" + "test" + r"\b|--cfg[ =]" + "test" + r"\b"
+                      + r'|"--cfg"\s*,\s*"' + "test" + '"')
+
+
 def test_nothing_sets_the_test_cfg_outside_cargo_test():
     # Every reading of #[cfg(test)] above assumes only a test build sets it.
-    markers = ("rustc-cfg=" + "test", "--cfg " + "test", "--cfg=" + "test")
     hits = [p for p in _tracked() if p.endswith((".rs", ".toml", ".yml", ".yaml", ".sh", ".ps1"))
-            and any(marker in _text(p) for marker in markers)]
+            and CFG_TEST.search(_text(p))]
     assert hits == []
+
+
+# Where the product lives: code that ships or runs on a user's host. None of
+# it may name a test-only Python file outside a comment, since naming one is
+# how a launcher would run it as something other than a test.
+PRODUCT = re.compile(r"(plugin/|frontend/src/|rust/(daemon|shim|shared)/src/|rust/shared/"
+                     r"|ops/install[^/]*$|ops/update[^/]*$|ops/Dockerfile)")
+
+
+def test_no_product_code_names_a_test_only_python_file():
+    globs = [g for g in _globs() if g.language == "python"]
+    names = {posixpath.basename(p) for p in _tracked() if code.matching_glob(globs, p)}
+    pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in sorted(names)) + r")\b")
+    reach = _rust_reach()
+    wrong = []
+    for path in _tracked():
+        if not PRODUCT.match(path) or path.endswith((".md", ".json", ".test.ts")) or reach.get(path) == {True}:
+            continue
+        try:
+            text = _text(path)
+        except UnicodeDecodeError:
+            continue                  # an image or other binary asset
+        for number, line in enumerate(text.splitlines(), 1):
+            code_part = re.split(r"(^|\s)(#|//|--|/\*|REM\b)|^\s*\*", line, maxsplit=1)[0]
+            if pattern.search(code_part):
+                wrong.append(f"{path}:{number}")
+    assert wrong == []
+
+
+def test_an_attribute_on_a_generic_parameter_is_not_an_item():
+    # `#[cfg(test)]` on a const generic removes the parameter, not the function.
+    text = ("pub fn prod<#[cfg(test)] const N: usize>() {\n    secret();\n}\n"
+            "impl<#[cfg(test)] T> Thing<T> {\n    fn f() {}\n}\n")
+    assert all(_reason(text, line) is None for line in range(1, 7))
+
+
+@pytest.mark.parametrize("text, line", [
+    ("let a = secret(); #[cfg(test)] mod t {\n    fn f() {}\n}\n", 1),
+    ("#[cfg(test)]\nmod t {\n    fn f() {}\n} fn prod() { secret(); }\n", 4),
+    ("#[cfg(test)]\nmod t {\n    fn f() {}\n}; fn prod() { secret(); }\n", 4),
+])
+def test_an_item_sharing_a_line_with_other_code_is_not_test_code(text, line):
+    # An alert names lines, so a line holding production code too never counts.
+    assert _reason(text, line) is None
+
+
+def test_an_item_ending_in_brace_and_semicolon_stays_test_code():
+    # The near miss: the `;` after `use a::{..}` or a struct literal is the item's own.
+    text = "#[cfg(test)]\nuse a::{\n    b,\n};\nfn prod() {}\n"
+    assert _reason(text, 3) is not None and _reason(text, 4) is not None
+    assert _reason(text, 5) is None
+
+
+@pytest.mark.parametrize("before, counts", [
+    ("#[inline::rewrite]", False),
+    ("#[doc::anything]", False),
+    ("#[clippy::too_many_lines]", True),
+    ("#[inline(always)]", True),
+    ('#[path = "t.rs"]', True),
+])
+def test_an_inert_attribute_is_the_name_alone(before, counts):
+    text = f"{before}\n#[cfg(test)]\nmod t {{\n    fn f() {{}}\n}}\n"
+    assert (_reason(text, 4) is not None) is counts
+
+
+@pytest.mark.parametrize("outer, counts", [
+    ("#[tokio::main]\nasync fn main() {", False),
+    ("#[my_macro]\nmod outer {", False),
+    ("#[allow(dead_code)]\nmod outer {", True),
+    ("mod outer {", True),
+])
+def test_an_item_inside_an_attribute_macros_item_is_not_test_code(outer, counts):
+    # An attribute macro may re-emit its item's body however it likes.
+    text = f"{outer}\n    #[cfg(test)]\n    mod t {{\n        fn f() {{}}\n    }}\n}}\n"
+    line = text.count("\n", 0, text.index("fn f")) + 1
+    assert (_reason(text, line) is not None) is counts
+
+
+def test_an_inline_modules_path_and_cfg_attr_paths_resolve():
+    text = ('#[path = "../dream"]\nmod dream {\n    pub mod cursors;\n}\n'
+            '#[cfg_attr(unix, path = "sys/unix.rs")]\n#[cfg_attr(windows, path = "sys/win.rs")]\n'
+            'mod sys;\n')
+    decls = {d.name: d for d in code.mod_declarations(text)}
+    assert decls["cursors"].inline == ("../dream",)
+    assert code.resolve_mod("rust/d/src/bin/c.rs", decls["cursors"], True) == [
+        "rust/d/src/dream/cursors.rs", "rust/d/src/dream/cursors/mod.rs"]
+    assert decls["sys"].cfg_paths == ("sys/unix.rs", "sys/win.rs")
+    assert code.cfg_path_alternatives("a/lib.rs", decls["sys"], True) == [
+        "a/sys/unix.rs", "a/sys/win.rs"]
+
+
+def test_the_import_reader_sees_every_loader():
+    tree = ast.parse("import importlib, runpy\nimportlib.import_module('tests.test_alpha')\n"
+                     "runpy.run_module('pkg.test_beta')\n__import__('test_gamma')\n")
+    names = {name for name, _ in _imported(tree)}
+    assert {"test_alpha", "test_beta", "test_gamma"} <= names
+
+
+@pytest.mark.parametrize("text, hit", [
+    ('rustflags = ["--cfg", "test"]', True),
+    ("RUSTFLAGS='--cfg test'", True),
+    ("cargo:rustc-cfg=test", True),
+    ('rustflags = ["--cfg", "testing"]', False),
+    ("--cfg tests_enabled", False),
+])
+def test_the_cfg_marker_reads_every_form(text, hit):
+    assert bool(CFG_TEST.search(text)) is hit

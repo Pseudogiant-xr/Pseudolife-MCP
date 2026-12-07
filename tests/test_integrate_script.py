@@ -91,6 +91,10 @@ class FakeGh:
         self.alerts: list[dict] = []
         self.trees: dict[str, str] = {}
         self.fail_dismiss: set[int] = set()
+        # Extra instances of an alert on other refs, and the blob id of
+        # (path, commit) that the contents API reports for them.
+        self.instances: dict[int, list[dict]] = {}
+        self.blobs: dict[tuple[str, str], str] = {}
         self.green_on_dismiss: int | None = None
 
     def add(self, number: int, sha: str, *, title: str | None = None,
@@ -171,7 +175,8 @@ class FakeGh:
                                 "-f", "merge_method=merge", "-f", f"sha={head}"]
             sha = self._merge(number, head)
             return json.dumps({"merged": True, "sha": sha})
-        if args[0] == "api" and any("code-scanning" in a or "/git/commits/" in a for a in args):
+        if args[0] == "api" and (any("code-scanning" in a or "/git/commits/" in a for a in args)
+                                 or args[-2:] == ["--jq", ".sha"]):
             return self._code_scanning(args)
         if args[0] == "api" and "/check-runs/" in args[1]:
             # Every page: a timeout annotation can follow 30 others.
@@ -249,10 +254,25 @@ class FakeGh:
         if "/git/commits/" in args[1]:
             assert args[2:] == ["--jq", ".tree.sha"], args
             return self.trees.get(args[1].rsplit("/", 1)[1], "0" * 40) + "\n"
+        if args[-2:] == ["--jq", ".sha"]:
+            assert len(args) == 4 and args[1].startswith(prefix + "contents/"), args
+            path, ref = args[1].removeprefix(prefix + "contents/").split("?ref=")
+            if (path, ref) not in self.blobs:
+                raise integrate.Refusal("`gh api` failed (1): HTTP 404")
+            return self.blobs[(path, ref)] + "\n"
         assert len(args) == 2, args
         path, query = args[1].removeprefix(prefix).split("?")
-        assert path == "code-scanning/alerts", args
         params = dict(q.split("=", 1) for q in query.split("&"))
+        if path.endswith("/instances"):
+            # Without `ref`, which is what lists every ref's instances.
+            assert set(params) == {"per_page", "page"}, params
+            number = int(path.split("/")[-2])
+            alert = next(a for a in self.alerts if a["number"] == number)
+            own = {"state": "open", **alert["most_recent_instance"]}
+            rows = [own] + self.instances.get(number, [])
+            size, page = int(params["per_page"]), int(params["page"])
+            return json.dumps(rows[(page - 1) * size:page * size])
+        assert path == "code-scanning/alerts", args
         assert params["state"] == "open", params
         size, page = int(params["per_page"]), int(params["page"])
         rows = [a for a in self.alerts if a["state"] == "open"
@@ -9933,3 +9953,102 @@ def test_merge_reads_crlf_files_by_their_lines(world, capsys):
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert len(_dismissals(world)) == 1
+
+
+
+DOCS = "rust/shim/src/cli/update/documents.rs"
+ELSEWHERE = "c" * 40
+
+
+def _elsewhere_instance(path: str = DOCS, line: int = 9, *, state: str = "open",
+                        ref: str = "refs/heads/master") -> dict:
+    return {"ref": ref, "state": state, "commit_sha": ELSEWHERE,
+            "location": {"path": path, "start_line": line, "end_line": line}}
+
+
+@pytest.mark.parametrize("instance, blob, why", [
+    (_elsewhere_instance(line=30), None, "elsewhere than in this batch"),
+    (_elsewhere_instance(), "f" * 40, "file differs"),
+    (_elsewhere_instance(), None, "file differs"),
+], ids=["another-place", "another-file-content", "unreadable-content"])
+def test_merge_dismisses_nothing_open_elsewhere_in_other_code(world, capsys, instance, blob, why):
+    # A dismissal applies on every branch: an instance on master in code that
+    # is not this batch's test code must stay open.
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, DOCS, 9)]
+    world.gh.instances[106] = [instance]
+    if blob:
+        world.gh.blobs[(DOCS, ELSEWHERE)] = blob
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "#106" in err and why in err and "refs/heads/master" in err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("instance", [
+    _elsewhere_instance(),
+    _elsewhere_instance(line=30, state="fixed"),
+], ids=["same-file-content", "fixed-elsewhere"])
+def test_merge_dismisses_an_alert_whose_other_instances_are_the_same_test_code(
+        world, capsys, instance):
+    head, _ = _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, DOCS, 9)]
+    world.gh.instances[106] = [instance]
+    world.gh.blobs[(DOCS, ELSEWHERE)] = _git(world.work, "rev-parse", f"{head}:{DOCS}")
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert len(_dismissals(world)) == 1
+
+
+def test_merge_never_reads_contents_for_a_test_only_file_elsewhere(world, capsys):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
+    world.gh.instances[107] = [_elsewhere_instance("rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert len(_dismissals(world)) == 1
+    assert not [a for a, _ in world.gh.calls if a[-2:] == ["--jq", ".sha"]]
+
+
+def test_merge_refuses_when_an_alerts_instances_may_be_cut_off(world, capsys, monkeypatch):
+    _scanned(world, capsys)
+    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
+    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGES", 2)
+    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
+    world.gh.instances[107] = [_elsewhere_instance(state="fixed") for _ in range(3)]
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "alert #107's instances" in err and "may be cut off" in err
+    assert _dismissals(world) == []
+
+
+def test_merge_checks_the_gates_again_just_before_the_first_dismissal(world, capsys):
+    # A check that turns red while the alerts are judged stops it, with nothing done.
+    _, batch = _scanned(world, capsys)
+    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
+    real = world.gh._code_scanning
+
+    def turn_red(args):
+        if args[1].endswith("/instances?per_page=100&page=1"):
+            batch["statusCheckRollup"].append(_run("test-lite-windows", "FAILURE"))
+        return real(args)
+
+    world.gh._code_scanning = turn_red
+
+    assert integrate.main(["merge"]) == 2
+    assert "test-lite-windows" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+def test_merge_dismisses_an_alert_whose_rule_is_unnamed(world, capsys):
+    _scanned(world, capsys)
+    alert = _alert(107, "rust/shim/tests/board_policy.rs", 3)
+    alert["rule"] = {}
+    world.gh.alerts = [alert]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert world.gh.alerts[0]["dismissed_comment"].startswith("an alert in ")
