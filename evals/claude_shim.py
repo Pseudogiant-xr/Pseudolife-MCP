@@ -100,11 +100,21 @@ _SIGN_IN_RE = re.compile(
 PROVIDER = "claude"
 
 
+def _when(secs: float) -> str:
+    """When a signed-out ``/health`` checks again, as the native shim says
+    it: the answer comes from the last check, and the first read ``secs``
+    after it starts a new one."""
+    unit = "second" if secs == 1 else "seconds"
+    return (f"no restart needed: the first /health read {secs:g} {unit} "
+            "after this check starts a new one, and the reads after it "
+            "finishes answer from it")
+
+
 def _sign_in_fix(user: str | None) -> str:
     who = f"as {user}" if user else "as the user the shim runs as"
-    return (f"sign in to the Claude CLI on the shim host {who}: run `claude`, "
-            "then `/login`; /health recovers within 30 seconds, no restart "
-            "needed")
+    return (f"sign in to the Claude CLI on the shim host {who}: run `claude "
+            "auth login` (or `claude`, then `/login`); "
+            + _when(ClaudeCli._HEALTH_FAILURE_TTL))
 
 
 def _shim_user() -> str | None:

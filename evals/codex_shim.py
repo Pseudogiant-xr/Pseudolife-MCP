@@ -92,11 +92,21 @@ PROVIDER = "codex"
 HEALTH_FAILURE_TTL = 30.0
 
 
-def _sign_in_fix(user: str | None) -> str:
+def _when(secs: float) -> str:
+    """When a signed-out ``/health`` checks again, as the native shim says
+    it: the answer comes from the last check, and the first read ``secs``
+    after it starts a new one."""
+    unit = "second" if secs == 1 else "seconds"
+    return (f"no restart needed: the first /health read {secs:g} {unit} "
+            "after this check starts a new one, and the reads after it "
+            "finishes answer from it")
+
+
+def _sign_in_fix(user: str | None, failure_ttl: float = HEALTH_FAILURE_TTL) -> str:
     who = f"as {user}" if user else "as the user the shim runs as"
     return (f"sign in to the Codex CLI on the shim host {who}: run `codex "
-            "login` (or `codex login --with-api-key` for an API key); /health "
-            "recovers within 30 seconds, no restart needed")
+            "login` (or `codex login --with-api-key` for an API key); "
+            + _when(failure_ttl))
 
 
 def _shim_user() -> str | None:
@@ -151,7 +161,8 @@ def _cli_output(stdout: bytes, stderr: bytes) -> tuple[str, str]:
     return detail, " ".join(text for _, text in streams)
 
 
-def health_status(detail: str, sign_in: bool | None = None) -> dict:
+def health_status(detail: str, sign_in: bool | None = None,
+                  failure_ttl: float = HEALTH_FAILURE_TTL) -> dict:
     """The 503 body for a failed health check: ``login_required`` with the
     fix when the CLI's message is a sign-in failure, else ``cli_error``.
     ``sign_in`` None decides from ``detail`` itself."""
@@ -162,7 +173,7 @@ def health_status(detail: str, sign_in: bool | None = None) -> dict:
         # as whom (the CLI's sign-in is per OS user).
         user = _shim_user()
         body = {"status": "login_required", "detail": detail,
-                "fix": _sign_in_fix(user), "provider": PROVIDER}
+                "fix": _sign_in_fix(user, failure_ttl), "provider": PROVIDER}
         if user:
             body["user"] = user
         return body
@@ -455,8 +466,9 @@ class CodexCli:
                 ok, body = True, {"status": "ok"}
             except Exception as e:  # noqa: BLE001 — any failure means unusable
                 # Room for both streams' bounded output (_cli_output).
-                ok, body = False, health_status(str(e)[:600],
-                                                getattr(e, "sign_in", None))
+                ok, body = False, health_status(
+                    str(e)[:600], getattr(e, "sign_in", None),
+                    min(self._health_ttl, HEALTH_FAILURE_TTL))
             self._health_snapshot = (ok, body)
             self._health_at = time.monotonic()
             return ok, body

@@ -643,3 +643,19 @@ def test_a_sign_in_failure_is_rechecked_sooner(monkeypatch, ttl, status, age, re
                             "start": lambda self: started.append(target)})())
     cli.health_answer()
     assert bool(started) is refreshes
+
+
+@pytest.mark.parametrize("ttl,wait", [(300.0, "30 seconds"), (10.0, "10 seconds"), (2.5, "2.5 seconds")])
+def test_the_sign_in_fix_matches_the_native_shim(ttl, wait):
+    # The native shim's wording (rust/shim/src/extractor_shim/mod.rs,
+    # sign_in_fix): a shorter --health-ttl shortens the wait, and the
+    # contract goldens record the two shims only where they agree.
+    cli = shim.CodexCli(Path("codex"), "m", 30.0, health_ttl=ttl)
+    _stub_run(cli, rc=1, stderr=b"Not logged in. Run `codex login`.")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(shim, "_shim_user", lambda: "fixture")
+        _, body = cli.health_answer()
+    assert body["fix"] == (
+        "sign in to the Codex CLI on the shim host as fixture: run `codex login` (or `codex "
+        f"login --with-api-key` for an API key); no restart needed: the first /health read {wait} "
+        "after this check starts a new one, and the reads after it finishes answer from it")
