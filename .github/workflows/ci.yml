@@ -659,6 +659,8 @@ jobs:
         # - test_scheduled_task_lock: the scheduled-task owner check and its
         #   refusals under Windows PowerShell 5.1 and PowerShell 7, and the
         #   real canonical-path call the recorded-shim proof makes.
+        # - test_codeql_depinfo: the CodeQL dep-info check's Windows path
+        #   reading (drive letters, separators, case) on the real os.path.
         env:
           PSEUDOLIFE_REQUIRE_TEST_POSTGRES: "1"
         run: >-
@@ -689,6 +691,7 @@ jobs:
           tests/test_installer_lite.py
           tests/test_installer_client_engine.py
           tests/test_installer_native_client_ps.py
+          tests/test_codeql_depinfo.py
           rust/ci/test_pr_precheck.py
           rust/ci/test_pr_precheck_run.py
           tests/test_integrate_script.py::test_the_far_half_checks_exactly_the_batch_head_in_its_gate_copy
@@ -887,9 +890,11 @@ jobs:
         # cannot pass for coverage.
         # test_prune_worktrees.py runs the retention script's `ps` process
         # listing on macOS.
+        # test_codeql_depinfo.py reads paths on a case-insensitive POSIX file
+        # system, as the dep-info check after the native build does.
         env:
           PSEUDOLIFE_SUITE_LOCK: "off"
-        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py -q -rs
+        run: python -m pytest tests/test_hooks_digest.py tests/test_stop_wake_hook.py tests/test_private_path_hooks.py tests/test_hook_glob_ranges.py tests/test_coordination_turn_digest.py tests/test_lease_cli.py tests/test_suite_lock.py tests/test_memory_changes_hook.py tests/test_client_install_ux.py tests/test_client_install_ux_native.py tests/test_codex_hooks.py tests/test_codex_hooks_native.py tests/test_subagent_board_guard.py tests/test_installer_lite.py tests/test_installer_legacy_hooks.py tests/test_installer_legacy_hooks_native.py tests/test_installer_client_update_schedule.py tests/test_installer_client_engine.py tests/test_installer_retired_daemon.py tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py tests/test_installer_no_python.py tests/test_plugin_packaging.py tests/test_shim_autostart_native_default.py tests/test_prune_worktrees.py tests/test_codeql_depinfo.py -q -rs
 
   test-windows-nightly:
     # Not a merge gate, and never run for a pull request or merge group: the

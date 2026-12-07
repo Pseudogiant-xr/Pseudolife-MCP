@@ -25,12 +25,15 @@ classify, a unit with no dep-info it can prove is that unit's, a dep-info
 line it cannot parse, a listed file that does not exist, a file inside the
 repository that is neither tracked nor in one of the run's build-script
 output directories, a failed build, or an expected package with no
-non-test unit. Files outside the repository (the registry, the toolchain)
-are not test-only files and are not checked.
+non-test unit. Outside the repository it accepts only the cargo registry
+and git checkouts, the toolchain, and this run's build-script output
+directories (which must lie in cargo's target directory).
 
-What it cannot see: configurations no CI step runs it on, and a build
-script that copies a test-only file into its output directory without
-declaring it (the dep-info then names the copy). Standard library only;
+What it cannot see: configurations no CI step runs it on; a build script
+that copies a test-only file into its output directory without declaring
+it (the dep-info then names the copy); a procedural macro that reads a
+file with `std::fs` rather than emitting `include!`; and values a build
+script passes through `cargo:rustc-env` or `cargo:rustc-cfg`. Standard library only;
 the unit tests (`tests/test_codeql_depinfo.py`) feed it recorded and
 synthetic dep-info and spawn nothing.
 """
@@ -265,7 +268,7 @@ def classify(message: dict) -> str:
     raise Refusal(f"{package_id}: target kind {kinds!r} is not one this check classifies")
 
 
-def _unit(message: dict) -> Unit:
+def _unit(message: dict, package: str) -> Unit:
     target = message["target"]
     for key in ("name", "src_path"):
         if not isinstance(target.get(key), str):
@@ -276,7 +279,6 @@ def _unit(message: dict) -> Unit:
         raise Refusal(f"{message['package_id']} {target['name']}: no artifact file names")
     if not isinstance(message.get("manifest_path"), str):
         raise Refusal(f"{message['package_id']}: manifest path unreadable")
-    package = message["package_id"].rsplit("#", 1)[-1].split("@", 1)[0]
     return Unit(message["package_id"], package, target["kind"], target["name"],
                 target["src_path"], message["manifest_path"], filenames)
 
@@ -364,11 +366,30 @@ def _place(entries: list[str], unit: Unit, workspace_root: str, fl: Flavour) -> 
 
 
 class _Judge:
+    """Places each file a non-test unit read, accepting only what it
+    recognises: a tracked file, output of one of this run's build scripts
+    (whose output directory lies in cargo's target directory), or a file under
+    a named root outside the repository (the cargo registry and git
+    checkouts, the toolchain). Every in-repository spelling of a path, as
+    listed and as resolved, is matched against the test-only globs."""
+
     def __init__(self, *, repo_root: str, tracked: list[str], globs, out_dirs: list[str],
-                 fl: Flavour, fs: FileSystem, report: Report):
+                 target_dir: str, outside_roots: list[str], fl: Flavour, fs: FileSystem,
+                 report: Report):
         self.repo_root = fs.realpath(repo_root)
         self.fl, self.fs, self.globs, self.report = fl, fs, globs, report
-        self.out_dirs = [fs.realpath(d) for d in out_dirs]
+        target = fs.realpath(target_dir)
+        self.out_dirs = []
+        for out_dir in out_dirs:
+            real = fs.realpath(out_dir)
+            if fl.within(target, real) is None:
+                raise Refusal(f"build script output directory {out_dir} resolves to {real}, "
+                              f"outside cargo's target directory {target}")
+            self.out_dirs.append(real)
+        self.outside_roots = [fs.realpath(r) for r in outside_roots]
+        if any(fl.within(self.repo_root, r) is not None or fl.fold(r) == fl.fold(self.repo_root)
+               for r in self.outside_roots):
+            raise Refusal(f"an outside root lies in the repository: {self.outside_roots}")
         self.tracked: dict[str, str] = {}
         for path in tracked:
             key = fl.fold(path)
@@ -376,38 +397,68 @@ class _Judge:
                 raise Refusal(f"tracked files {self.tracked[key]!r} and {path!r} differ only "
                               "in case, which this platform cannot tell apart")
             self.tracked[key] = path
+        self.test_only = sorted(p for p in tracked if reader.matching_glob(globs, p))
 
-    def judge(self, listed: str, path: str, why: str, *, strict: bool = True) -> None:
-        """One file a non-test unit read (or a build script declared)."""
+    def _flagged(self, why: str, rel: str | None, listed: str) -> bool:
+        """Match one in-repository spelling, and the tracked spelling it
+        names on this platform (the name CodeQL sees), against the globs."""
+        if rel is None:
+            return False
+        for spelling in (rel, self.tracked.get(self.fl.fold(rel))):
+            if spelling is not None and (glob := reader.matching_glob(self.globs, spelling)):
+                self._flag(why, spelling, listed, glob)
+                return True
+        return False
+
+    def _flag(self, why: str, rel: str, listed: str, glob) -> None:
+        self.report.problems.append(f"{why} reads {rel} (listed as {listed}), which the "
+                                    f"test-only glob {glob.glob} matches")
+
+    def _under(self, roots: list[str], real: str) -> bool:
+        return any(self.fl.within(r, real) is not None for r in roots)
+
+    def judge(self, listed: str, path: str, why: str, *, declared: bool = False) -> None:
+        """One path a non-test unit read, or (declared) one a build script
+        named in `cargo:rerun-if-changed`."""
         fl, fs = self.fl, self.fs
-        lexical = fl.within(self.repo_root, path)
-        if lexical is not None and reader.matching_glob(self.globs, lexical):
-            self.report.problems.append(f"{why} reads {lexical} (listed as {listed}), "
-                                        "which a test-only glob matches")
+        if self._flagged(why, fl.within(self.repo_root, path), listed):
             return
         real = fs.realpath(path)
-        if not fs.is_file(real):
-            if strict:
-                raise Refusal(f"{why} lists {listed}, which is not a file here")
-            return
         rel = fl.within(self.repo_root, real)
-        if rel is None:
+        if self._flagged(why, rel, listed):
+            return
+        if fs.is_dir(real):
+            # Cargo lists a build script's watched folder; refuse one that
+            # holds a test-only file, since the script may read it.
+            if rel is not None:
+                prefix = fl.fold(rel.rstrip("/") + "/")
+                inside = [p for p in self.test_only if fl.fold(p).startswith(prefix)]
+                if inside:
+                    self.report.problems.append(
+                        f"{why} watches the folder {rel} (listed as {listed}), which holds "
+                        f"test-only files such as {inside[0]}; watch the files it reads")
+            return
+        if not fs.is_file(real):
+            if declared:
+                return
+            raise Refusal(f"{why} lists {listed}, which is not a file here")
+        if rel is not None:
+            tracked = self.tracked.get(fl.fold(rel))
+            if tracked is not None:
+                self.report.repo_files.add(tracked)
+                return
+        if self._under(self.out_dirs, real):
+            self.report.build_outputs.add(real)
+            return
+        if rel is None and self._under(self.outside_roots, real):
             self.report.outside += 1
             return
-        tracked = self.tracked.get(fl.fold(rel))
-        if tracked is None:
-            if any(fl.within(d, real) is not None for d in self.out_dirs):
-                self.report.build_outputs.add(rel)
-                return
-            if strict:
-                raise Refusal(f"{why} lists {listed}, which is inside the repository but "
-                              "neither a tracked file nor build-script output of this run")
+        if declared:
             return
-        self.report.repo_files.add(tracked)
-        glob = reader.matching_glob(self.globs, tracked)
-        if glob:
-            self.report.problems.append(f"{why} reads {tracked} (listed as {listed}), which "
-                                        f"the test-only glob {glob.glob} matches")
+        where = ("inside the repository but neither a tracked file" if rel is not None
+                 else "outside the repository, neither under the cargo registry or toolchain")
+        raise Refusal(f"{why} lists {listed} ({real}), which is {where} nor output of "
+                      "one of this run's build scripts")
 
 
 def _rerun_paths(text: str) -> list[str]:
@@ -421,17 +472,19 @@ def _rerun_paths(text: str) -> list[str]:
 
 
 def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list[str], globs,
-          expect: list[str], fl: Flavour, fs: FileSystem) -> Report:
+          expect: list[str], outside_roots: list[str], fl: Flavour, fs: FileSystem) -> Report:
     """Judge one cargo run's messages. Problems land in the report;
     Refusal means no verdict."""
     report = Report()
-    workspace_root = metadata.get("workspace_root")
-    if not isinstance(workspace_root, str) or fl.absolute(workspace_root) is None:
-        raise Refusal(f"cargo metadata gave no absolute workspace root: {workspace_root!r}")
-    manifests = {p.get("id"): p.get("manifest_path") for p in metadata.get("packages", [])}
+    workspace_root, target_dir = metadata.get("workspace_root"), metadata.get("target_directory")
+    for name, value in (("workspace root", workspace_root), ("target directory", target_dir)):
+        if not isinstance(value, str) or fl.absolute(value) is None:
+            raise Refusal(f"cargo metadata gave no absolute {name}: {value!r}")
+    packages = {p.get("id"): p for p in metadata.get("packages", []) if isinstance(p, dict)}
     finished = [m for m in messages if m.get("reason") == "build-finished"]
     if len(finished) != 1 or finished[0].get("success") is not True:
         raise Refusal(f"cargo did not report one successful build ({finished!r})")
+    repo_real = fs.realpath(repo_root)
     units: list[Unit] = []
     scripts: list[dict] = []
     for message in messages:
@@ -439,11 +492,22 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
         if reason == "compiler-artifact":
             kind = classify(message)
             if kind == "third-party":
+                manifest = message.get("manifest_path")
+                if (not isinstance(manifest, str) or fl.absolute(manifest) is None
+                        or fl.within(repo_real, fs.realpath(manifest)) is not None):
+                    raise Refusal(f"{message['package_id']}: a registry or git package whose "
+                                  f"manifest {manifest!r} is not outside the repository "
+                                  "(vendored code is checked like local code: make it a path dependency)")
                 report.third_party_units += 1
-            elif kind == "local-test":
+                continue
+            package = packages.get(message["package_id"])
+            if package is None or not isinstance(package.get("name"), str):
+                raise Refusal(f"{message['package_id']}: a local package cargo metadata does "
+                              "not list as a workspace member")
+            if kind == "local-test":
                 report.test_units += 1
             else:
-                units.append(_unit(message))
+                units.append(_unit(message, package["name"]))
         elif reason == "build-script-executed":
             if not isinstance(message.get("package_id"), str):
                 raise Refusal(f"build-script-executed message without a package: {message!r}")
@@ -460,16 +524,17 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
             raise Refusal(f"{script['package_id']}: build script output directory {out_dir!r}")
         out_dirs.append(out_dir)
     judge = _Judge(repo_root=repo_root, tracked=tracked, globs=globs, out_dirs=out_dirs,
-                   fl=fl, fs=fs, report=report)
+                   target_dir=target_dir, outside_roots=outside_roots, fl=fl, fs=fs, report=report)
     for unit in units:
         report.non_test_units += 1
         for path, info in _owned_depinfo(unit, fl, fs):
             for listed, absolute in _place(info.deps, unit, workspace_root, fl):
                 judge.judge(listed, absolute, f"the non-test unit {unit.label()}")
-    # Partial: a build script that declares the file it reads. One that reads
-    # a test-only file without declaring it is out of sight (module docstring).
+    # Partial: a build script that declares what it reads. One that reads a
+    # test-only file without declaring it is out of sight (module docstring).
     for script in scripts:
-        manifest = manifests.get(script["package_id"])
+        package = packages.get(script["package_id"])
+        manifest = package.get("manifest_path") if package else None
         if not isinstance(manifest, str):
             raise Refusal(f"{script['package_id']}: cargo metadata does not list its package")
         output = fl.join(fl.mod.dirname(script["out_dir"]), "output")
@@ -480,9 +545,7 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
         for listed in _rerun_paths(text):
             absolute = fl.absolute(listed)
             path = absolute if absolute is not None else fl.join(fl.mod.dirname(manifest), listed)
-            if fs.is_dir(fs.realpath(path)):
-                continue
-            judge.judge(listed, path, f"the build script of {script['package_id']}", strict=False)
+            judge.judge(listed, path, f"the build script of {package['name']}", declared=True)
     seen = {u.package for u in units if set(u.kinds) & (LIB_KINDS | {"bin"})}
     missing = sorted(set(expect) - seen)
     if missing:
@@ -529,14 +592,20 @@ def main(argv: list[str] | None = None) -> int:
         definition = Path(repo_root, reader.DEFINITION).read_text(encoding="utf-8")
         globs = reader.load_definition(definition)
         fl = Flavour(windows=os.name == "nt", casefold=os.name == "nt" or sys.platform == "darwin")
+        # The only places outside the repository a local unit may read from.
+        cargo_home = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+        sysroot = subprocess.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE,
+                                 check=True).stdout.decode("utf-8").strip()
+        roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
         report = check(messages, metadata=metadata, repo_root=repo_root, tracked=tracked,
-                       globs=globs, expect=expect, fl=fl, fs=FileSystem())
+                       globs=globs, expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())
     except (Refusal, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"codeql_depinfo: REFUSED, no verdict: {error}", file=sys.stderr)
         return 2
     print(f"codeql_depinfo: `{' '.join(command)}`: {report.non_test_units} non-test units "
-          f"read {len(report.repo_files)} tracked files and {len(report.build_outputs)} "
-          f"build-script outputs; {report.build_scripts} build scripts' declarations read; "
+          f"read {len(report.repo_files)} tracked files, {len(report.build_outputs)} "
+          f"build-script outputs and {report.outside} registry or toolchain files; "
+          f"{report.build_scripts} build scripts' declarations read; "
           f"{report.test_units} test units and {report.third_party_units} third-party units "
           "not checked")
     if report.problems:

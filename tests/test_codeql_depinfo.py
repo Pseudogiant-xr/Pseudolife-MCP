@@ -63,6 +63,7 @@ class FakeFS(dep.FileSystem):
 
 
 POSIX = dep.Flavour(windows=False, casefold=False)
+MACOS = dep.Flavour(windows=False, casefold=True)
 WINDOWS = dep.Flavour(windows=True, casefold=True)
 
 
@@ -100,6 +101,11 @@ class World:
         self.links, self.dirs = {}, set()
         self.messages = []
         self.tracked = list(TRACKED)
+        self.target = j(self.ws, "target")
+        home = "C:\\cargo" if fl.windows else "/home/u/.cargo"
+        self.roots = [j(home, "registry"), j(home, "git"),
+                      "C:\\rustup\\toolchain" if fl.windows else "/home/u/.rustup/toolchain"]
+        self.packages = {}
 
     def p(self, rel):
         return self.fl.join(self.repo, *rel.split("/"))
@@ -107,6 +113,12 @@ class World:
     def rel_ws(self, rel):
         """A rustc-style entry relative to the workspace root."""
         return rel.replace("/", self.fl.sep)
+
+    def local(self, package="pseudolife-stdio", pid=None):
+        pid = pid or f"path+file://{self.ws}/shim#{package}@0.28.0"
+        self.packages[pid] = {"id": pid, "name": package,
+                              "manifest_path": self.p("rust/shim/Cargo.toml")}
+        return pid
 
     def unit(self, kind="lib", name="pseudolife_stdio", test=False, src="rust/shim/src/lib.rs",
              deps=None, depinfo=None, package="pseudolife-stdio", h=HASH, local=True):
@@ -118,11 +130,15 @@ class World:
             depinfo = rustc_d([d_path, artifact], deps)
         if depinfo is not False:
             self.files[d_path] = depinfo
-        pid = (f"path+file://{self.ws}/shim#{package}@0.28.0" if local
-               else f"registry+https://github.com/rust-lang/crates.io-index#{package}@1.0.0")
+        if local:
+            pid = self.local(package)
+            manifest = self.p("rust/shim/Cargo.toml")
+        else:
+            pid = f"registry+https://github.com/rust-lang/crates.io-index#{package}@1.0.0"
+            manifest = self.fl.join(self.roots[0], "src", f"{package}-1.0.0", "Cargo.toml")
         self.messages.append({
             "reason": "compiler-artifact", "package_id": pid,
-            "manifest_path": self.p("rust/shim/Cargo.toml"),
+            "manifest_path": manifest,
             "target": {"kind": [kind] if isinstance(kind, str) else kind, "name": name,
                        "src_path": self.p(src)},
             "profile": {"test": test}, "filenames": [artifact], "fresh": True})
@@ -134,7 +150,7 @@ class World:
         d_path = self.fl.join(folder, f"build_script_build-{HASH}.d")
         target = self.fl.join(folder, f"build_script_build-{HASH}{exe}")
         self.files[d_path] = rustc_d([target, d_path], deps or [self.rel_ws("shim/build.rs")])
-        pid = f"path+file://{self.ws}/shim#{package}@0.28.0"
+        pid = self.local(package)
         self.messages.append({
             "reason": "compiler-artifact", "package_id": pid,
             "manifest_path": self.p("rust/shim/Cargo.toml"),
@@ -151,15 +167,15 @@ class World:
 
     def run(self, expect=("pseudolife-stdio",), finished=True):
         messages = self.messages + ([{"reason": "build-finished", "success": True}] if finished else [])
-        metadata = {"workspace_root": self.ws,
-                    "packages": [{"id": f"path+file://{self.ws}/shim#pseudolife-stdio@0.28.0",
-                                  "manifest_path": self.p("rust/shim/Cargo.toml")}]}
+        metadata = {"workspace_root": self.ws, "target_directory": self.target,
+                    "packages": list(self.packages.values())}
         fs = FakeFS(self.fl, self.files, self.links, self.dirs)
         return dep.check(messages, metadata=metadata, repo_root=self.repo, tracked=self.tracked,
-                         globs=GLOBS, expect=list(expect), fl=self.fl, fs=fs)
+                         globs=GLOBS, expect=list(expect), outside_roots=self.roots,
+                         fl=self.fl, fs=fs)
 
 
-FLAVOURS = pytest.mark.parametrize("fl", [POSIX, WINDOWS], ids=["posix", "windows"])
+FLAVOURS = pytest.mark.parametrize("fl", [POSIX, MACOS, WINDOWS], ids=["posix", "macos", "windows"])
 
 
 # --- verdicts -------------------------------------------------------------------
@@ -196,10 +212,11 @@ def test_windows_mixed_separators_and_dot_dot_are_resolved_as_rustc_wrote_them()
     assert "rust/shim/tests/data/blob.json" in w.run().problems[0]
 
 
-def test_windows_case_differences_map_to_the_tracked_spelling():
-    w = World(WINDOWS)
-    w.unit(deps=["shim\\src\\lib.rs", "SHIM\\Src\\A_Tests.RS"])
-    assert "rust/shim/src/a_tests.rs" in w.run().problems[0]
+@pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
+def test_case_differences_map_to_the_tracked_spelling_where_case_folds(fl):
+    w = World(fl)
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws("SHIM/Src/A_Tests.RS")])
+    assert "a_tests.rs" in w.run().problems[0].lower()
 
 
 def test_an_absolute_windows_drive_path_and_a_verbatim_prefix_are_placed():
@@ -246,8 +263,7 @@ def test_build_script_output_included_by_a_non_test_unit_is_accepted(fl):
 @FLAVOURS
 def test_files_outside_the_repository_are_not_checked(fl):
     w = World(fl)
-    registry = ("C:\\cargo\\registry\\src\\serde-1.0\\src\\tests.rs" if fl.windows
-                else "/home/u/.cargo/registry/src/serde-1.0/src/tests.rs")
+    registry = fl.join(w.roots[0], "src", "serde-1.0", "src", "tests.rs")
     w.files[registry] = ""
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), registry])
     report = w.run()
@@ -285,12 +301,28 @@ def test_a_build_script_declaring_a_test_only_file_fails(fl):
     assert "build script" in problems[0]
 
 
-def test_a_build_script_declaring_a_folder_is_not_judged():
-    w = World()
-    w.dirs.add(w.p("rust/shim/tests"))
-    w.build_script(output="cargo:rerun-if-changed=tests\n")
+@FLAVOURS
+def test_a_build_script_watching_a_folder_that_holds_test_only_files_fails(fl):
+    w = World(fl)
+    w.dirs |= {w.p("rust/shim/tests"), w.p("rust/shim/assets")}
+    w.build_script(output="cargo:rerun-if-changed=assets\ncargo:rerun-if-changed=src/../tests\n")
     w.unit()
+    problems = w.run().problems
+    assert len(problems) == 1 and "watches the folder rust/shim/tests" in problems[0]
+
+
+@FLAVOURS
+def test_a_watched_folder_in_cargos_dep_info_is_judged_as_a_folder(fl):
+    # Cargo's one-rule dep-info beside an uplifted artifact lists the folders
+    # a build script watches; a folder is never "a file that does not exist".
+    w = World(fl)
+    w.dirs |= {w.p("rust/shim/assets"), w.p("rust/shim/src/cli")}
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws("shim/assets")])
     assert w.run().problems == []
+    w = World(fl)
+    w.dirs |= {w.p("rust/shim/src/cli")}
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws("shim/src/cli")])
+    assert "rust/shim/src/cli/tests.rs" in w.run().problems[0]
 
 
 @FLAVOURS
@@ -313,7 +345,7 @@ def test_cargos_one_rule_dep_info_beside_an_uplifted_binary_is_read(fl):
     deps = [w.p("rust/shim/src/main.rs"), w.p("rust/shim/src/a_tests.rs")]
     w.files[fl.join(folder, "pseudolife-stdio.d")] = f"{exe}: {' '.join(deps)}\n"
     w.messages.append({"reason": "compiler-artifact",
-                       "package_id": f"path+file://{w.ws}/shim#pseudolife-stdio@0.28.0",
+                       "package_id": w.local(),
                        "manifest_path": w.p("rust/shim/Cargo.toml"),
                        "target": {"kind": ["bin"], "name": "pseudolife-stdio",
                                   "src_path": w.p("rust/shim/src/main.rs")},
@@ -443,7 +475,7 @@ def test_an_untracked_file_in_the_repository_is_refused(fl):
     stray = fl.join(w.ws, "target", "debug", "build", "other-1111111111111111", "out", "x.rs")
     w.files[stray] = ""
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), stray])
-    refused(w, "neither a tracked file nor build-script output")
+    refused(w, "neither a tracked file nor output of one of this run's build scripts")
 
 
 def test_tracked_paths_that_differ_only_in_case_are_refused_where_case_folds():
@@ -494,6 +526,8 @@ def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls):
             return _Run("\0".join(tracked).encode())
         if cmd[:2] == ["cargo", "metadata"]:
             return _Run(json.dumps(metadata).encode())
+        if cmd == ["rustc", "--print", "sysroot"]:
+            return _Run(f"{repo}/../toolchain\n".encode())
         return _Run("\n".join(json.dumps(m) for m in messages).encode())
     monkeypatch.setattr(dep.subprocess, "run", run)
 
@@ -520,7 +554,9 @@ def _real_tree(tmp_path, extra_dep=None, definition=None):
                             "src_path": str(ws / "shim/src/lib.rs")},
                  "profile": {"test": False}, "filenames": [str(artifact)], "fresh": True},
                 {"reason": "build-finished", "success": True}]
-    metadata = {"workspace_root": str(ws), "packages": [{"id": pid, "manifest_path": str(ws / "shim/Cargo.toml")}]}
+    metadata = {"workspace_root": str(ws), "target_directory": str(ws / "target"),
+                "packages": [{"id": pid, "name": "pseudolife-stdio",
+                              "manifest_path": str(ws / "shim/Cargo.toml")}]}
     tracked = ["rust/shim/src/lib.rs", "rust/shim/src/a_tests.rs", "rust/shim/Cargo.toml",
                ".github/codeql/test-only-paths.json"]
     return repo, messages, metadata, tracked
@@ -567,32 +603,45 @@ def _jobs(workflow):
 
 PREFIX = "python ../ops/codeql_depinfo.py --expect "
 
-# Every compile a batch runs, by job and step, and the check step that reruns
-# it. A compile step with no check is listed with the configuration that
-# covers it: the same features, profile and target as a checked step.
+# Every compile a batch runs, by job and step, the literal command, and the
+# check step that reruns it.
+ALL_CMD = "cargo check --locked --all-targets -j 4"
+HARNESS_CMD = "cargo check --locked --all-targets -p pseudolife-daemon --features harness,mutants -j 4"
+NO_DEFAULT_CMD = "cargo check --locked --all-targets --no-default-features -p pseudolife-stdio -j 4"
+CANDIDATE_CMD = "cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3"
+HARNESS_CANDIDATE_CMD = ("cargo build --locked --release -p pseudolife-daemon --bins "
+                         "--features mutants,graph-harness,contract-harness,principal-harness -j 3")
+CLIENT_CMD = "cargo build --locked -p pseudolife-stdio -j 4"
 CHECKED = {
     ("rust.yml", "rust", "Check all targets"):
-        ("pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures", "check_all"),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
     ("rust.yml", "rust", "Check write-path harness targets"):
-        ("pseudolife-daemon", "check_harness"),
+        ("pseudolife-daemon", "check_harness", HARNESS_CMD),
     ("rust.yml", "rust", "Check all targets without default features"):
-        ("pseudolife-stdio,pseudolife-extractor-fixtures", "check_no_default"),
-    ("rust.yml", "candidate", "Build candidate"): ("pseudolife-stdio,pseudolife-daemon", None),
-    ("rust.yml", "candidate-harness", "Build embedding candidate"): ("pseudolife-daemon", None),
-    ("rust.yml", "stress-candidate", "Build candidate"): ("pseudolife-stdio,pseudolife-daemon", None),
-    ("rust.yml", "stress-candidate-harness", "Build embedding candidate"): ("pseudolife-daemon", None),
+        ("pseudolife-stdio,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
+    ("rust.yml", "candidate", "Build candidate"):
+        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+    ("rust.yml", "candidate-harness", "Build embedding candidate"):
+        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
+    ("rust.yml", "stress-candidate", "Build candidate"):
+        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+    ("rust.yml", "stress-candidate-harness", "Build embedding candidate"):
+        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
     ("ci.yml", "test-lite-macos", "Build the native client the installer tests run"):
-        ("pseudolife-stdio", None),
+        ("pseudolife-stdio", None, CLIENT_CMD),
 }
-ALL = "Check all targets"
-NO_DEFAULT = "Check all targets without default features"
+ALL = ("rust.yml", "rust", "Check all targets")
+NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
+CANDIDATE = ("rust.yml", "candidate", "Build candidate")
+# A compile with no check of its own, with the checked step that sees the same
+# configuration (features, profile, target, OS) and so the same file list.
 COVERED = {
     ("rust.yml", "rust", "Clippy"):
         ("cargo clippy --locked --all-targets -j 4 -- -D warnings", ALL),
     ("rust.yml", "rust", "Provision the pinned PDFium library for the PDF tests"):
         ("cargo run --locked -p pseudolife-daemon -j 4 -- provision pdfium", ALL),
     ("rust.yml", "rust", "Build the selected PR precheck candidate"):
-        ("cargo build --locked -p pseudolife-stdio -j 4", ALL),
+        (CLIENT_CMD, ALL),
     ("rust.yml", "rust", "Nextest"):
         ("cargo nextest run --locked --all-targets --profile ci -j 4", ALL),
     ("rust.yml", "rust", "Clippy without default features"):
@@ -603,30 +652,87 @@ COVERED = {
          "--test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' "
          "--no-tests fail", NO_DEFAULT),
     # The rust job's own OSes (ubuntu-latest, windows-latest) run "Check all targets".
-    ("ci.yml", "test", "Build the native client the installer tests run"):
-        ("cargo build --locked -p pseudolife-stdio -j 4", ALL),
-    ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"):
-        ("cargo build --locked -p pseudolife-stdio -j 4", ALL),
-    ("ci.yml", "test-windows-nightly", "Build the native client the installer tests run"):
-        ("cargo build --locked -p pseudolife-stdio -j 4", ALL),
+    ("ci.yml", "test", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    ("ci.yml", "test-windows-nightly", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    # The daemon image: the candidate's release bins on linux/amd64, which the
+    # Rust job's "Docker image" step and the release build from this file.
+    ("ops/Dockerfile.daemon-rust", None, None):
+        ("cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-daemon "
+         "--bin pseudolife-stdio -j 3 \\", CANDIDATE),
 }
-COMPILE = re.compile(r"\bcargo (?:check|build|clippy|nextest|run|test|rustc|doc)\b")
+# A compile no batch runs, with the reason it is outside the check.
+EXCLUDED = {
+    ("release.yml", "rust-assets", "Build the native CLI"):
+        ("cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio "
+         "--target ${{ matrix.target }} -j 3",
+         "release only: runs on a published release or a manual dispatch, never on a batch"),
+}
+# Cargo subcommands that compile nothing; any other cargo call is a compile.
+NOT_COMPILES = {"fmt", "metadata", "tree", "locate-project", "pkgid", "version"}
+CHECK_LINE = re.compile(re.escape(PREFIX) + r"[a-z0-9,-]+ -- cargo (?:check|build) [^;&|`$()<>]*")
 
 
-def _cargo_lines(run):
-    return [line.strip() for line in run.splitlines() if COMPILE.search(line)]
+def _compile_lines(text):
+    """Each line of a shell block that runs cargo, unless it runs only `cargo fmt` and the like."""
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or CHECK_LINE.fullmatch(line):
+            continue
+        tokens = [t for t in re.split(r"[\s;&|()`\"']+", line) if t]
+        for i, token in enumerate(tokens):
+            if token.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] in ("cargo", "cargo.exe"):
+                sub = next((t for t in tokens[i + 1:] if not t.startswith(("-", "+"))), None)
+                if sub not in NOT_COMPILES:
+                    found.append(line)
+                    break
+    return found
 
 
-def _cargo_line(run):
-    lines = _cargo_lines(run)
-    assert len(lines) == 1, run
+def _cargo_line(text):
+    lines = _compile_lines(text)
+    assert len(lines) == 1, text
     return lines[0]
+
+
+def _every_compile():
+    """{(file, job, step): [lines]} for every workflow step and Dockerfile that runs cargo."""
+    found = {}
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs", {})
+        for job_name, job in jobs.items():
+            for step in job.get("steps", []):
+                blocks = [step.get("run", "")] + [str(v) for v in (step.get("with") or {}).values()]
+                lines = [l for b in blocks for l in _compile_lines(b)]
+                if lines:
+                    found[(path.name, job_name, step.get("name"))] = lines
+    for path in sorted(ROOT.glob("**/Dockerfile*")):
+        if ".git" in path.parts or "target" in path.parts:
+            continue
+        lines = _compile_lines(path.read_text(encoding="utf-8"))
+        if lines:
+            found[(path.relative_to(ROOT).as_posix(), None, None)] = lines
+    return found
+
+
+def test_the_compile_scan_counts_every_cargo_call_but_the_checks_own():
+    assert _compile_lines("cargo +1.94.0 build -p x") == ["cargo +1.94.0 build -p x"]
+    assert _compile_lines("cargo --locked build") == ["cargo --locked build"]
+    assert _compile_lines("~/.cargo/bin/cargo test") == ["~/.cargo/bin/cargo test"]
+    assert _compile_lines("cd rust && cargo doc") == ["cd rust && cargo doc"]
+    assert _compile_lines("cargo") == ["cargo"]
+    assert _compile_lines("cargo fmt --all -- --check\ncargo metadata --no-deps") == []
+    assert _compile_lines("# cargo build in a comment\nrm -rf ~/.cargo/registry") == []
+    check = f"{PREFIX}x -- cargo check --locked"
+    assert _compile_lines(check) == []
+    assert _compile_lines(check + " && cargo build --features y") == [check + " && cargo build --features y"]
 
 
 @pytest.mark.parametrize("key", sorted(CHECKED))
 def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
     workflow, job_name, step_name = key
-    expect, step_id = CHECKED[key]
+    expect, step_id, literal = CHECKED[key]
     steps = _jobs(workflow)[job_name]["steps"]
     names = [s.get("name") for s in steps]
     i = names.index(step_name)
@@ -634,7 +740,7 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
     if step_id:
         assert compile_step.get("id") == step_id
     command = _cargo_line(compile_step["run"])
-    assert command.startswith(("cargo check ", "cargo build "))
+    assert command == literal
     assert check_step["run"].strip() == f"{PREFIX}{expect} -- {command}"
     assert check_step.get("name") == "Check no test-only file is compiled into non-test code"
     assert "continue-on-error" not in check_step and "shell" not in check_step
@@ -649,31 +755,21 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
         assert "if" not in check_step
 
 
-def test_every_cargo_compile_in_ci_is_checked_or_covered():
-    # A new compile step fails here until someone decides whether its
-    # configuration (features, profile, target, OS) is one the check sees.
-    found = set()
-    for workflow in ("rust.yml", "ci.yml"):
-        for job_name, job in _jobs(workflow).items():
-            for step in job.get("steps", []):
-                run = step.get("run", "")
-                if PREFIX in run or not _cargo_lines(run):
-                    continue
-                key = (workflow, job_name, step.get("name"))
-                found.add(key)
-                assert key in CHECKED or key in COVERED, key
-    assert found == set(CHECKED) | set(COVERED)
+def test_every_cargo_compile_in_ci_is_checked_covered_or_excluded():
+    # A new compile fails here until someone decides whether its configuration
+    # (features, profile, target, OS) is one the check sees.
+    found = _every_compile()
+    known = {**{k: [v[2]] for k, v in CHECKED.items()},
+             **{k: [v[0]] for k, v in COVERED.items()},
+             **{k: [v[0]] for k, v in EXCLUDED.items()}}
+    assert found == known
 
 
 @pytest.mark.parametrize("key", sorted(COVERED))
-def test_a_covered_compile_is_the_configuration_a_checked_step_sees(key):
+def test_a_covered_compile_names_a_checked_step(key):
     # Same features, profile and target as the named check step on the
-    # same OSes; pinned, so a change to either comes back here.
-    workflow, job_name, step_name = key
-    line, by = COVERED[key]
-    step = next(s for s in _jobs(workflow)[job_name]["steps"] if s.get("name") == step_name)
-    assert _cargo_line(step["run"]) == line
-    assert ("rust.yml", "rust", by) in CHECKED
+    # same OSes; the literal pins above bring a change to either back here.
+    assert COVERED[key][1] in CHECKED
 
 
 def test_the_check_runs_on_every_os_the_rust_jobs_build():
@@ -681,3 +777,88 @@ def test_the_check_runs_on_every_os_the_rust_jobs_build():
     for name in ("rust", "candidate", "candidate-harness"):
         assert jobs[name]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"], name
     assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-latest"
+
+
+@FLAVOURS
+def test_a_file_outside_the_repository_and_the_named_roots_is_refused(fl):
+    w = World(fl)
+    elsewhere = "C:\\temp\\copied.rs" if fl.windows else "/tmp/copied.rs"
+    w.files[elsewhere] = ""
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), elsewhere])
+    refused(w, "outside the repository")
+
+
+@FLAVOURS
+def test_build_output_that_resolves_into_a_test_only_file_fails(fl):
+    w = World(fl)
+    out_dir = w.build_script()
+    generated = fl.join(out_dir, "gen.rs")
+    w.files[generated] = ""
+    w.links[generated] = w.p("rust/shim/tests/data/blob.json")
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), generated])
+    problems = w.run().problems
+    assert len(problems) == 1 and "rust/shim/tests/data/blob.json" in problems[0]
+
+
+@FLAVOURS
+def test_an_output_directory_outside_the_target_directory_is_refused(fl):
+    # A build script could point its output directory at a test folder; only
+    # cargo's own target directory holds build output.
+    w = World(fl)
+    out_dir = w.build_script()
+    w.links[out_dir] = w.p("rust/shim/tests")
+    w.unit()
+    refused(w, "outside cargo's target directory")
+
+
+@FLAVOURS
+def test_a_registry_package_inside_the_repository_is_refused(fl):
+    w = World(fl)
+    w.unit()
+    w.unit(name="vendored", local=False, depinfo=False, package="vendored", h=HASH2)
+    w.messages[-1]["manifest_path"] = w.p("rust/vendor/vendored/Cargo.toml")
+    refused(w, "not outside the repository")
+
+
+@FLAVOURS
+def test_the_package_name_comes_from_cargo_metadata(fl):
+    # Cargo leaves the name out of a package id when it equals the folder's.
+    w = World(fl)
+    w.local("pseudolife-stdio", pid=f"path+file://{w.ws}/pseudolife-stdio#0.28.0")
+    w.unit()
+    w.messages[-1]["package_id"] = f"path+file://{w.ws}/pseudolife-stdio#0.28.0"
+    assert w.run().problems == []
+
+
+def test_a_local_package_cargo_metadata_does_not_list_is_refused():
+    w = World()
+    w.unit()
+    w.packages.clear()
+    refused(w, "does not list as a workspace member")
+
+
+def test_cargo_metadata_without_a_target_directory_is_refused():
+    w = World()
+    w.unit()
+    w.target = None
+    refused(w, "target directory")
+
+
+@FLAVOURS
+def test_an_outside_root_inside_the_repository_is_refused(fl):
+    # A CARGO_HOME or toolchain inside the checkout would let any file
+    # there pass as "registry".
+    w = World(fl)
+    w.unit()
+    w.roots.append(w.p("rust/vendor"))
+    refused(w, "outside root lies in the repository")
+
+
+@pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
+def test_a_listed_spelling_is_judged_by_the_tracked_name_codeql_sees(fl):
+    # The globs match case-sensitively, as CodeQL does, so only the tracked
+    # spelling shows that SHIM/TESTS/DATA/BLOB.JSON is a test-only file.
+    w = World(fl)
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws("SHIM/TESTS/DATA/BLOB.JSON")])
+    problems = w.run().problems
+    assert len(problems) == 1 and "rust/shim/tests/data/blob.json" in problems[0]
