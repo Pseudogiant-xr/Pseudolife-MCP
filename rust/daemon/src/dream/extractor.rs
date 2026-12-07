@@ -1960,9 +1960,11 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 /// - a reply whose outermost value is a list (its first `[` before any `{`,
 ///   its last `]` after any `}`) that parses as one, read as that pass's
 ///   list, `{keys[0]: list}`, unless an item carries one of `keys` (a list
-///   of wrapped replies, not of items). A model that answers `[{...},
-///   {...}]` instead of `{"events": [{...}, {...}]}` is then not cut to
-///   `{...}, {...}` (`Extra data`) or to its one item (no key, so nothing);
+///   of wrapped replies, not of items) or the text after it may hold
+///   another answer ([`answer_may_follow`], such as an answer cut off
+///   after an echoed list). A model that answers `[{...}, {...}]` instead
+///   of `{"events": [{...}, {...}]}` is then not cut to `{...}, {...}`
+///   (`Extra data`) or to its one item (no key, so nothing);
 /// - the first complete JSON value at the first `{`, when no `[` comes
 ///   before it (so never an item of a list); `yields` holds only for an
 ///   object carrying the pass's key with an item under it. A fenced object
@@ -1970,8 +1972,10 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 ///   is then not cut inside the prose (`Extra data`). It is not read when
 ///   the text after it may hold another answer ([`answer_may_follow`]):
 ///   such a reply is ambiguous (an example echoed from the prompt, then the
-///   answer, even an empty one), and reading the first would write the
-///   example. A cut that parses starts at the same `{` and is this same
+///   answer, even an empty one on its own line), and reading the first
+///   would write the example. An empty answer quoted mid-sentence cannot be
+///   told from the quoted empty example this reading exists for, so it is
+///   passed over. A cut that parses starts at the same `{` and is this same
 ///   value, so this reading changes only a cut that failed.
 ///
 /// Anything else keeps the cut's own result or error, so a reply the pass
@@ -1992,7 +1996,9 @@ fn pass_reply(
     {
         return parsed;
     }
-    if let Some(items) = outermost_list(content, keys) {
+    if let Some((items, end)) = outermost_list(content, keys)
+        && !answer_may_follow(&content[end + 1..], keys, &yields)
+    {
         let mut m = Map::new();
         m.insert(keys[0].to_string(), Value::Array(items));
         let listed = Value::Object(m);
@@ -2152,8 +2158,9 @@ fn value_prefix(text: &str) -> Option<(Value, usize)> {
     crate::mcp::py_loads::loads_reply_prefix(text, lone)
 }
 
-/// The items of `content`'s outermost list, as [`pass_reply`] reads it.
-fn outermost_list(content: &str, keys: &[&str]) -> Option<Vec<Value>> {
+/// The items of `content`'s outermost list, as [`pass_reply`] reads it,
+/// and the index of its closing `]`.
+fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
     let (start, end) = (content.find('[')?, content.rfind(']')?);
     if end <= start
         || content.find('{').is_some_and(|i| i < start)
@@ -2167,7 +2174,7 @@ fn outermost_list(content: &str, keys: &[&str]) -> Option<Vec<Value>> {
     let wrapped = items
         .iter()
         .any(|item| item.as_object().is_some_and(|m| carries(m, keys)));
-    (!wrapped).then_some(items)
+    (!wrapped).then_some((items, end))
 }
 
 fn type_name(v: &Value) -> &'static str {
@@ -4400,6 +4407,16 @@ mod tests {
             events_at(r#"[1] {"events": [{"description": "x"}]}"#),
             Ok(ev.clone())
         );
+        // A list followed by another answer cut off before it closes: the
+        // first list may be an echoed example, so the cut's own reading (one
+        // keyless item, nothing) stands.
+        for cut_off in [
+            "```json\n[{\"description\": \"adopted a kitten\"}]\n```\nMine:\n```json\n\
+             [{\"description\": \"moved to a new flat\", \"date\": \"2024-",
+            "[{\"description\": \"a\"}]\nActual answer: [{\"description\": \"started",
+        ] {
+            assert_eq!(events_at(cut_off), Ok(json!([])), "{cut_off}");
+        }
         // An object with another key holding a list stays empty.
         assert_eq!(
             events_at(r#"{"items": [{"description": "x"}]}"#),
@@ -4862,6 +4879,12 @@ mod tests {
                 "an example, then a list cut off on its line",
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x}. Mine: [null"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list of items before a later bracket",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"text": "real"}, 1, x] {x}"#,
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (
