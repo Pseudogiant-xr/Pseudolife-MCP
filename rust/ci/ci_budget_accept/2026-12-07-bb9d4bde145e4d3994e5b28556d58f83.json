@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "d1aaca00018daf37",
+  "fingerprint": "3118219300ba2d14",
+  "reason": "2026-12-07 (W189): the Rust-only step 'Live tests that read rust/ files' also runs tests/test_codeql_test_code.py, the guard that keeps CodeQL's test-only globs matching test code (tests/test_suite_classes.py requires every live test that reads rust/ there); it reads tracked files with no database or build and took 10.6 s locally across both loadfile workers' share, inside the job's existing limit"
+}

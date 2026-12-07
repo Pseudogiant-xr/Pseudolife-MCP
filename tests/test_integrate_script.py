@@ -84,6 +84,14 @@ class FakeGh:
         # `gh run list --commit <sha>`: the workflow runs on a head; every
         # run completed unless a test says otherwise.
         self.run_lists: dict[str, list[dict]] = {}
+        # Code scanning: every alert, open or dismissed; the tree of each
+        # commit an analysis ran on; alerts whose dismissal fails; and the
+        # batch whose `CodeQL` result turns green once none is open (None:
+        # it stays red).
+        self.alerts: list[dict] = []
+        self.trees: dict[str, str] = {}
+        self.fail_dismiss: set[int] = set()
+        self.green_on_dismiss: int | None = None
 
     def add(self, number: int, sha: str, *, title: str | None = None,
             labeled_at: str | None = None, **extra) -> None:
@@ -112,7 +120,12 @@ class FakeGh:
     def mutations(self) -> list[list[str]]:
         return [args for args, _ in self.calls
                 if args[:2] in (["pr", "create"], ["pr", "comment"], ["pr", "edit"],
-                                ["pr", "merge"]) or args[:3] == ["api", "--method", "PUT"]]
+                                ["pr", "merge"]) or args[:3] in (["api", "--method", "PUT"],
+                                                                 ["api", "--method", "PATCH"])]
+
+    def scanning_calls(self) -> list[list[str]]:
+        return [args for args, _ in self.calls
+                if any("code-scanning" in a or "/git/commits/" in a for a in args)]
 
     def bodies(self, verb: str) -> list[tuple[list[str], str]]:
         return [(args, body) for args, body in self.calls if args[:2] == ["pr", verb]]
@@ -158,6 +171,8 @@ class FakeGh:
                                 "-f", "merge_method=merge", "-f", f"sha={head}"]
             sha = self._merge(number, head)
             return json.dumps({"merged": True, "sha": sha})
+        if args[0] == "api" and any("code-scanning" in a or "/git/commits/" in a for a in args):
+            return self._code_scanning(args)
         if args[0] == "api" and "/check-runs/" in args[1]:
             # Every page: a timeout annotation can follow 30 others.
             assert args[1].endswith("/annotations")
@@ -212,6 +227,37 @@ class FakeGh:
         sha = _git(self.seed, "rev-parse", "HEAD")
         pr.update(state="MERGED", mergeCommit={"oid": sha})
         return sha
+
+    def _code_scanning(self, args: list[str]) -> str:
+        """The code-scanning REST calls `merge` makes for a red CodeQL result."""
+        prefix = "repos/{owner}/{repo}/"
+        if args[1:3] == ["--method", "PATCH"]:
+            number = int(args[3].removeprefix(prefix + "code-scanning/alerts/"))
+            fields = dict(a.split("=", 1) for a in args[4:] if a != "-f")
+            assert args[4::2] == ["-f"] * 3, args
+            assert fields["state"] == "dismissed", fields
+            assert fields["dismissed_reason"] == "used in tests", fields
+            if len(fields["dismissed_comment"]) > 280 or number in self.fail_dismiss:
+                raise integrate.Refusal("`gh api` failed (1): HTTP 422")
+            alert = next(a for a in self.alerts if a["number"] == number)
+            alert.update(state="dismissed", dismissed_comment=fields["dismissed_comment"])
+            if self.green_on_dismiss and not any(a["state"] == "open" for a in self.alerts):
+                for check in self.pr(self.green_on_dismiss)["statusCheckRollup"]:
+                    if check.get("name") == "CodeQL" and check.get("workflowName") == "":
+                        check["conclusion"] = "SUCCESS"
+            return "{}"
+        if "/git/commits/" in args[1]:
+            assert args[2:] == ["--jq", ".tree.sha"], args
+            return self.trees.get(args[1].rsplit("/", 1)[1], "0" * 40) + "\n"
+        assert len(args) == 2, args
+        path, query = args[1].removeprefix(prefix).split("?")
+        assert path == "code-scanning/alerts", args
+        params = dict(q.split("=", 1) for q in query.split("&"))
+        assert params["state"] == "open", params
+        size, page = int(params["per_page"]), int(params["page"])
+        rows = [a for a in self.alerts if a["state"] == "open"
+                and a.get("listed_on", a["most_recent_instance"]["ref"]) == params["ref"]]
+        return json.dumps(rows[(page - 1) * size:page * size])
 
     def _actions(self, args: list[str]) -> str:
         """The Actions REST calls that read a failed gate's run."""
@@ -9436,3 +9482,407 @@ def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
     out = capsys.readouterr().out
     assert "Running only the 5 test files" in out and _ran(results) == [CLIENT_SELECTION]
     assert f"keep the result for `build --from-stacked {branch}`" in out
+
+
+# ── `merge` and code scanning: alerts in test code (maintainer, 7 December 2026) ──
+# When code scanning's `CodeQL` result alone stands between a batch and its
+# merge, `merge` dismisses the open alerts on the batch's merge ref as "used
+# in tests" when every one sits in test code at the batch head, and none
+# otherwise. Every call to GitHub is FakeGh's.
+
+SCANNING_DEFINITION = json.dumps({"schema": 1, "globs": [
+    {"glob": "**/*_tests.rs", "language": "rust", "why": "declared under #[cfg(test)]"},
+    {"glob": "rust/*/tests/**", "language": "rust", "why": "integration tests"},
+    {"glob": "**/test_*.py", "language": "python", "why": "pytest modules"}]})
+
+SCANNED_PRODUCTION = """\
+pub fn run(password: &str) {
+    println!("{}", password);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn logs() {
+        super::run("hunter2");
+    }
+}
+pub fn after(password: &str) {
+    println!("{}", password);
+}
+
+#[cfg(not(test))]
+mod not_tests {
+    fn f(p: &str) { println!("{}", p); }
+}
+
+#[cfg(any(test, feature = "x"))]
+mod any_tests {
+    fn f(p: &str) { println!("{}", p); }
+}
+"""
+MERGE_SHA = "ab" * 20
+
+
+def _codeql(conclusion: str | None = "FAILURE", **kw) -> dict:
+    """Code scanning's result check: a CheckRun in no workflow."""
+    return _run("CodeQL", conclusion, workflow="", **kw)
+
+
+def _scanned(world, capsys, files: dict[str, str] | None = None) -> tuple[str, dict]:
+    """A published batch whose member carries the test-only definition and
+    `files`, green but for a red `CodeQL` result: (its head, its PR)."""
+    files = {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
+             "rust/shim/src/cli/update/documents.rs": SCANNED_PRODUCTION,
+             "rust/shim/src/cli/update/postgres_tests.rs": "fn t() {}\n" * 40,
+             "rust/shim/src/cli/test_login/scram.rs": "fn prod() {}\n" * 40,
+             "rust/shim/tests/board_policy.rs": "fn t() {}\n" * 40,
+             **(files or {})}
+    world.gh.add(10, world.pr(10, files))
+    assert _publish(world) == 0, capsys.readouterr()
+    capsys.readouterr()
+    head = _git(world.work, "rev-parse", "HEAD")
+    batch = world.gh.pr(900)
+    batch["statusCheckRollup"] = _green(_run("Analyze (rust)", workflow="CodeQL"), _codeql())
+    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
+    world.gh.green_on_dismiss = 900
+    return head, batch
+
+
+def _alert(number: int, path: str, line: int, end: int | None = None, *,
+           rule: str = "rust/cleartext-logging", ref: str = "refs/pull/900/merge",
+           sha: str = MERGE_SHA, tool: str = "CodeQL") -> dict:
+    return {"number": number, "state": "open", "rule": {"id": rule}, "tool": {"name": tool},
+            "most_recent_instance": {"ref": ref, "commit_sha": sha, "location": {
+                "path": path, "start_line": line, "end_line": end or line}}}
+
+
+def _dismissals(world) -> list[list[str]]:
+    return [args for args, _ in world.gh.calls if args[:3] == ["api", "--method", "PATCH"]]
+
+
+def test_merge_dismisses_alerts_in_test_code_and_merges(world, capsys):
+    head, batch = _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12),
+                       _alert(106, "rust/shim/src/cli/update/documents.rs", 9),
+                       _alert(107, "rust/shim/tests/board_policy.rs", 3,
+                              rule="rust/hard-coded-cryptographic-value")]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert [a[3] for a in _dismissals(world)] == [
+        f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{n}" for n in (105, 106, 107)]
+    comments = {a["number"]: a["dismissed_comment"] for a in world.gh.alerts}
+    assert all(len(c) <= 280 for c in comments.values())
+    assert "rust/cleartext-logging" in comments[105] and "postgres_tests.rs" in comments[105]
+    assert "#[cfg(test)] item (lines 5-11)" in comments[106]
+    assert all("ops/integrate.py merge" in c and "standing permission" in c
+               for c in comments.values())
+    (listing,) = _comments_on(world, 900)
+    for line in ("#105 rust/cleartext-logging at rust/shim/src/cli/update/postgres_tests.rs:12",
+                 "#106 rust/cleartext-logging at rust/shim/src/cli/update/documents.rs:9",
+                 "#107 rust/hard-coded-cryptographic-value at rust/shim/tests/board_policy.rs:3"):
+        assert line in listing and line in out
+    (args,) = _merge_calls(world)
+    assert args[-1] == head and batch["state"] == "MERGED"
+
+
+@pytest.mark.parametrize("line, why", [
+    (12, "one line after the #[cfg(test)] module's closing brace"),
+    (13, "production code after the module"),
+    (18, "inside #[cfg(not(test))]"),
+    (23, 'inside #[cfg(any(test, feature = "x"))]'),
+])
+def test_merge_dismisses_nothing_for_an_alert_outside_a_test_item(world, capsys, line, why):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, "rust/shim/src/cli/update/postgres_tests.rs", 12),
+                       _alert(106, "rust/shim/src/cli/update/documents.rs", line)]
+
+    assert integrate.main(["merge"]) == 2, why
+
+    err = capsys.readouterr().err
+    assert f"#106 rust/cleartext-logging at rust/shim/src/cli/update/documents.rs:{line}" in err
+    assert "#105" not in err                       # only the culprit is named
+    assert "Nothing was dismissed (all or none)" in err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+    assert _comments_on(world, 900) == []
+
+
+def test_merge_dismisses_nothing_for_an_alert_spanning_out_of_a_test_item(world, capsys):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(106, "rust/shim/src/cli/update/documents.rs", 9, 13)]
+
+    assert integrate.main(["merge"]) == 2
+    assert "not in a test-only file" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("path", ["rust/shim/src/cli/test_login/scram.rs",
+                                  "ops/testing_tools.py", "rust/shim/src/attests.rs"])
+def test_merge_dismisses_nothing_in_a_test_looking_production_file(world, capsys, path):
+    _scanned(world, capsys, {"ops/testing_tools.py": "x = 1\n" * 20,
+                             "rust/shim/src/attests.rs": "fn a() {}\n" * 20})
+    world.gh.alerts = [_alert(105, path, 3)]
+
+    assert integrate.main(["merge"]) == 2
+    assert f"#105 rust/cleartext-logging at {path}:3" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"tool": {"name": "Semgrep"}}, "raised by Semgrep, not CodeQL"),
+    ({"state": "dismissed"}, "its state is dismissed, not open"),
+    ({"most_recent_instance": {"ref": "refs/heads/master", "commit_sha": MERGE_SHA,
+                               "location": {"path": "rust/shim/tests/board_policy.rs",
+                                            "start_line": 3, "end_line": 3}},
+      "listed_on": "refs/pull/900/merge"},
+     "its latest instance is on refs/heads/master"),
+    ({"most_recent_instance": {"ref": "refs/pull/900/merge", "commit_sha": "cd" * 20,
+                               "location": {"path": "rust/shim/tests/board_policy.rs",
+                                            "start_line": 3, "end_line": 3}}},
+     "whose tree is not the batch head"),
+], ids=["another-tool", "not-open", "another-ref", "another-tree"])
+def test_merge_dismisses_nothing_it_cannot_tie_to_the_batch_head(world, capsys, change, why):
+    _scanned(world, capsys)
+    alert = {**_alert(105, "rust/shim/tests/board_policy.rs", 3), **change}
+    world.gh.alerts = [alert]
+    if change.get("state") == "dismissed":
+        alert["state"] = "open"                    # listed open, reads dismissed
+        alert["listed_state"] = "dismissed"
+        world.gh.alerts = [dict(alert, state="dismissed", listed_on="refs/pull/900/merge")]
+        world.gh._code_scanning_listing_ignores_state = True
+
+    if change.get("state") == "dismissed":
+        pytest.skip("GitHub's listing filters by state; covered by the verdict test below")
+    assert integrate.main(["merge"]) == 2
+    assert why in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+def test_alert_verdicts_refuse_a_listed_alert_that_is_not_open(world, capsys, monkeypatch):
+    head, _ = _scanned(world, capsys)
+    plan = integrate._merge_plan()
+    alert = dict(_alert(105, "rust/shim/tests/board_policy.rs", 3), state="dismissed")
+    test, other = integrate._test_alert_verdicts(plan, [alert])
+    assert test == [] and "its state is dismissed, not open" in other[0]
+
+
+def test_merge_refuses_a_red_codeql_result_with_no_open_alert(world, capsys):
+    _scanned(world, capsys)
+
+    assert integrate.main(["merge"]) == 2
+    assert "lists no open alert" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("alerts, refused", [(2, True), (1, False)],
+                         ids=["full-last-page", "short-last-page"])
+def test_merge_refuses_an_alert_listing_that_may_be_cut_off(world, capsys, monkeypatch,
+                                                            alerts, refused):
+    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
+    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGES", 1)
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105 + i, "rust/shim/tests/board_policy.rs", 3 + i)
+                       for i in range(alerts)]
+
+    assert integrate.main(["merge"]) == (2 if refused else 0)
+
+    if refused:
+        assert "may be cut off" in capsys.readouterr().err
+        assert _dismissals(world) == [] and _merge_calls(world) == []
+    else:
+        assert len(_dismissals(world)) == 1 and len(_merge_calls(world)) == 1
+
+
+def test_merge_reads_every_page_of_alerts(world, capsys, monkeypatch):
+    monkeypatch.setattr(integrate, "CODE_SCANNING_PAGE", 2)
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105 + i, "rust/shim/tests/board_policy.rs", 3 + i)
+                       for i in range(4)] + [_alert(109, "rust/shim/src/cli/test_login/scram.rs", 1)]
+
+    assert integrate.main(["merge"]) == 2          # the production alert is on page 3
+    assert "#109" in capsys.readouterr().err
+    assert _dismissals(world) == []
+
+
+@pytest.mark.parametrize("pad", [0, 1])
+def test_the_dismissal_comment_fits_the_280_character_limit(pad):
+    rule, reason = "rust/cleartext-logging", "test-only file (**/*_tests.rs)"
+    base = integrate._dismissal_comment(rule, "a_tests.rs", 7, reason, 900)
+    path = "d" * (280 - len(base) + pad) + "/a_tests.rs"
+    comment = integrate._dismissal_comment(rule, path, 7, reason, 900)
+    if pad == 0:                                   # exactly 280: kept whole
+        assert len(comment) == 280 and path in comment
+    else:                                          # 281: the path keeps its tail
+        assert len(comment) <= 280 and path not in comment
+        assert "...d" in comment and "/a_tests.rs:7" in comment
+    assert rule in comment and "standing permission" in comment
+
+
+def test_merge_sends_a_short_comment_for_a_very_long_path(world, capsys):
+    deep = "rust/shim/tests/" + "/".join(["nested_directory_name"] * 12) + "/fixture.rs"
+    _scanned(world, capsys, {deep: "fn t() {}\n"})
+    world.gh.alerts = [_alert(105, deep, 1)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    comment = world.gh.alerts[0]["dismissed_comment"]
+    assert len(comment) <= 280 and "fixture.rs:1" in comment
+
+
+def test_merge_waits_for_the_codeql_result_and_refuses_when_it_stays_red(world, capsys):
+    _scanned(world, capsys)
+    world.gh.green_on_dismiss = None
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "still failure after 300 s" in err and "gh run rerun" in err
+    assert len(_dismissals(world)) == 1 and _merge_calls(world) == []
+    (listing,) = _comments_on(world, 900)
+    assert "#105" in listing
+    reads = [a for a, _ in world.gh.calls if a[:2] == ["pr", "view"] and a[2] == "900"]
+    assert len(reads) > 10                         # it polled before giving up
+
+
+def test_merge_goes_on_once_the_codeql_result_turns_green_late(world, capsys, monkeypatch):
+    _, batch = _scanned(world, capsys)
+    world.gh.green_on_dismiss = None
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        if len(polls) == 3:
+            batch["statusCheckRollup"][-1]["conclusion"] = "SUCCESS"
+    monkeypatch.setattr(integrate, "_sleep", sleep)
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert len(polls) == 3 and len(_merge_calls(world)) == 1
+
+
+def test_merge_reports_a_partial_dismissal_and_a_rerun_finishes(world, capsys):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3),
+                       _alert(106, "rust/shim/tests/board_policy.rs", 4),
+                       _alert(107, "rust/shim/tests/board_policy.rs", 5)]
+    world.gh.fail_dismiss = {106}
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "Dismissing #106 failed after 1 other" in err and "Rerun `merge`" in err
+    (partial,) = _comments_on(world, 900)
+    assert "#105" in partial and "#107" not in partial and "It stopped there" in partial
+    assert _merge_calls(world) == []
+
+    world.gh.fail_dismiss = set()
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert [a["state"] for a in world.gh.alerts] == ["dismissed"] * 3
+    assert len(_dismissals(world)) == 1 + 1 + 2     # 105; 106 failed; then 106, 107
+    assert len(_merge_calls(world)) == 1
+
+
+@pytest.mark.parametrize("extra", [
+    _run("test-lite-windows", "FAILURE"),
+    _run("Analyze (rust)", "FAILURE", workflow="CodeQL"),
+    {"__typename": "StatusContext", "context": "CodeQL", "state": "ERROR",
+     "startedAt": "2026-10-21T10:00:00Z"},
+], ids=["another-red-check", "a-red-analysis", "a-codeql-status-context"])
+def test_merge_never_dismisses_while_another_check_is_red(world, capsys, extra):
+    _, batch = _scanned(world, capsys)
+    batch["statusCheckRollup"].append(extra)
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 2
+
+    assert "bisect" in capsys.readouterr().err
+    assert world.gh.scanning_calls() == [] and _merge_calls(world) == []
+
+
+def test_merge_never_dismisses_while_a_check_is_still_running(world, capsys):
+    _, batch = _scanned(world, capsys)
+    batch["statusCheckRollup"].append(_run("test-lite-macos", None, status="IN_PROGRESS"))
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 2
+    assert "has not finished" in capsys.readouterr().err
+    assert world.gh.scanning_calls() == []
+
+
+def test_merge_never_dismisses_when_master_moved_past_the_batch(world, capsys):
+    _scanned(world, capsys)
+    world.advance_master({"z.txt": "z\n"})
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["merge"]) == 2
+    assert "moved since" in capsys.readouterr().err
+    assert world.gh.scanning_calls() == []
+
+
+def test_merge_takes_a_neutral_codeql_result_without_reading_alerts(world, capsys):
+    # The near miss: code scanning's result passed, so nothing is judged.
+    _, batch = _scanned(world, capsys)
+    batch["statusCheckRollup"][-1]["conclusion"] = "NEUTRAL"
+    world.gh.alerts = [_alert(105, "rust/shim/src/cli/test_login/scram.rs", 3)]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert world.gh.scanning_calls() == []
+
+
+def test_read_only_commands_never_touch_code_scanning(world, capsys):
+    _, batch = _scanned(world, capsys)
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3)]
+
+    assert integrate.main(["status"]) == 0, capsys.readouterr()
+    world.gh.ready = []
+    integrate.main(["build", "--dry-run"])
+    assert world.gh.scanning_calls() == [] and _dismissals(world) == []
+
+    batch["state"] = "MERGED"                      # a rerun after the merge went through
+    batch["mergeCommit"] = {"oid": _master(world)}
+    integrate.main(["merge"])
+    assert world.gh.scanning_calls() == [] and _dismissals(world) == []
+
+
+def test_after_drop_merge_dismisses_alerts_in_test_code(world, capsys):
+    files = {10: {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
+                  "rust/shim/tests/board_policy.rs": "fn t() {}\n" * 10},
+             11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
+    old_codeql = _codeql()
+    head = _after_drop_opened(world, capsys, [
+        _linked(_run("scope"), NEW_RUN + "1"), _linked(_run("test"), NEW_RUN + "2"),
+        _run("Parity / ubuntu-latest"), _run("Parity / windows-latest"),
+        _run("Rust / windows-latest"), _run("Analyze (rust)", workflow="CodeQL"),
+        _codeql()], files=files, rollup=[
+        _run("scope"), _run("test", "FAILURE"), _run("Parity / ubuntu-latest"),
+        _run("Parity / windows-latest"), _run("Rust / windows-latest"),
+        _run("Analyze (rust)", workflow="CodeQL"), old_codeql])
+    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
+    world.gh.green_on_dismiss = 901
+    world.gh.alerts = [_alert(105, "rust/shim/tests/board_policy.rs", 3,
+                              ref="refs/pull/901/merge")]
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    assert len(_dismissals(world)) == 1 and len(_merge_calls(world)) == 1
+    listing = [c for c in _comments_on(world, 901) if "dismissed 1 code-scanning alert" in c]
+    assert listing and "#105" in listing[0]
+
+
+def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
+    files = {10: {".github/codeql/test-only-paths.json": SCANNING_DEFINITION,
+                  "rust/shim/src/lib_code.rs": "fn p() {}\n" * 10},
+             11: {"c.txt": "c\n"}, 12: {"d.txt": "d\n"}}
+    head = _after_drop_opened(world, capsys, [
+        _run("scope"), _run("test"), _run("Parity / ubuntu-latest"),
+        _run("Parity / windows-latest"), _run("Rust / windows-latest"),
+        _run("Analyze (rust)", workflow="CodeQL"), _codeql()], files=files)
+    world.gh.trees[MERGE_SHA] = _git(world.work, "rev-parse", f"{head}^{{tree}}")
+    world.gh.alerts = [_alert(105, "rust/shim/src/lib_code.rs", 3, ref="refs/pull/901/merge")]
+
+    assert integrate.main(["merge"]) == 2
+    assert "not test code" in capsys.readouterr().err
+    assert _dismissals(world) == [] and _merge_calls(world) == []

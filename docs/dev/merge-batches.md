@@ -159,8 +159,23 @@ Each change waits for hosted CI once, on its batch:
   batch's pull request, the master push that merges one (a Markdown-only
   push is skipped), weekly on master and by hand. An ordinary pull request
   shows one skipped `Analyze` check, so a new alert first appears on the
-  batch. It is not a required check, but `merge` refuses it red like any
-  other.
+  batch. The analyses skip the test-only files listed in
+  `.github/codeql/test-only-paths.json` (through
+  `.github/codeql/codeql-config.yml`; `tests/test_codeql_test_code.py`
+  keeps each glob matching only files compiled or run solely as tests). It
+  is not a required check, and `merge` refuses it red like any other, with
+  one exception, under the maintainer's standing permission (7 December
+  2026). Sometimes code scanning's `CodeQL` result is all that stands
+  between an otherwise mergeable batch and its merge, and every open alert
+  on the batch's merge ref sits in test code at the batch head: a file
+  those globs match, or a Rust line inside an item that an outer
+  `#[cfg(test)]` or `#[cfg(all(test, ...))]` attribute compiles only for
+  tests. Then `merge` dismisses each alert as "used in tests", with a
+  comment naming its rule and file. It lists them in one comment on the
+  batch, waits for the result to turn green and merges. If one alert sits
+  anywhere else, an `Analyze` job is red, or the alert listing may be cut
+  off, it dismisses nothing and refuses, naming the alerts; those stay the
+  maintainer's to triage.
 
 ## Docs-only pull requests
 
@@ -966,7 +981,9 @@ below). A job still running on the new head is not waited for when it
 concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
 (its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
 scanning posts): the analysis reads the whole tree, which lost the dropped
-members' code, so they must pass on the new head. One not reported there
+members' code, so they must pass on the new head (a red `CodeQL` result
+whose open alerts are all test code is dismissed as under "CodeQL" above,
+and then passes there). One not reported there
 yet is waited for, and so is the `CodeQL` result whenever the CodeQL
 workflow ran on either head, since code scanning posts it after the runs
 end; an `Analyze` job still missing once every run on the new head has

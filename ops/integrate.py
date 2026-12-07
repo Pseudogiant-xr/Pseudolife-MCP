@@ -2995,6 +2995,218 @@ def _code_scanning(key: tuple) -> bool:
     return key[:2] == ("check", CODE_SCANNING_WORKFLOW) or _code_scanning_result(key)
 
 
+def _code_scanning_red(rollup: list[dict] | None) -> list[dict]:
+    """The latest `CodeQL` result code scanning posted, when it finished
+    other than passing (its open alerts turned it red)."""
+    return [c for c in _latest_checks(rollup)
+            if _code_scanning_result(_check_key(c)) and not _unfinished(c)
+            and _check_state(c) not in PASSING]
+
+
+class CodeScanningRed(Refusal):
+    """Every gate of the batch passed except code scanning's `CodeQL`
+    result: `merge` may dismiss its open alerts when all are test code."""
+
+
+# Code-scanning alerts in test code (docs/dev/merge-batches.md, "CodeQL";
+# maintainer's request, 7 December 2026): `merge` dismisses a batch's open
+# alerts as "used in tests" only when code scanning's result alone stands
+# between an otherwise mergeable batch and its merge and every alert sits in
+# test code at the batch head, as ops/codeql_test_code.py decides from the
+# batch's own .github/codeql/test-only-paths.json; one alert anywhere else
+# and it dismisses none.
+CODE_SCANNING_REASON = "used in tests"
+# GitHub answers 422 to a longer dismissed_comment (7 December 2026).
+CODE_SCANNING_COMMENT_LIMIT = 280
+# The alert listing is read a page at a time; a listing that fills its last
+# page may be cut off, and is refused.
+CODE_SCANNING_PAGE = 100
+CODE_SCANNING_PAGES = 5
+# How long `merge` waits for the `CodeQL` result to turn green after its
+# dismissals, polling every CODE_SCANNING_POLL_SECONDS. On 7 December 2026
+# it turned green on dismissal, without a rerun.
+CODE_SCANNING_SETTLE_SECONDS = 300
+CODE_SCANNING_POLL_SECONDS = 15
+CODE_SCANNING_VIEW = "headRefName,headRefOid,baseRefName,state,isCrossRepository,statusCheckRollup"
+
+
+@functools.lru_cache(maxsize=1)
+def _test_code():
+    # This controller's reader, never Python from the batch head.
+    name = "_integrate_codeql_test_code"
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("codeql_test_code.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _open_alerts(number: int) -> list[dict]:
+    """The open code-scanning alerts on the batch's merge ref, every page;
+    a listing that may be cut off refuses."""
+    ref = f"refs/pull/{number}/merge"
+    alerts = []
+    for page in range(1, CODE_SCANNING_PAGES + 1):
+        rows = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/code-scanning/alerts?ref={ref}"
+                                    f"&state=open&per_page={CODE_SCANNING_PAGE}&page={page}") or "[]")
+        if not isinstance(rows, list):
+            raise Refusal(f"code scanning's alert listing for {ref} is not a list; nothing was "
+                          "dismissed or merged. Rerun `merge`")
+        alerts += rows
+        if len(rows) < CODE_SCANNING_PAGE:
+            return alerts
+    raise Refusal(f"the open code-scanning alerts on {ref} fill all {CODE_SCANNING_PAGES} pages "
+                  f"of {CODE_SCANNING_PAGE}, so the listing may be cut off and an alert outside "
+                  "test code could be missing; nothing was dismissed or merged. Triage them on "
+                  "GitHub (Security, Code scanning) and rerun `merge`")
+
+
+def _alert_line(alert: dict) -> str:
+    loc = ((alert.get("most_recent_instance") or {}).get("location") or {})
+    return (f"#{alert.get('number')} {(alert.get('rule') or {}).get('id', '?')} at "
+            f"{loc.get('path', '?')}:{loc.get('start_line', '?')}")
+
+
+def _dismissal_comment(rule: str, path: str, line: int, reason: str, pr: int) -> str:
+    """The dismissed_comment: the rule and file first, then why and by what
+    authority, within CODE_SCANNING_COMMENT_LIMIT characters. A path too
+    long keeps its tail (the file name) after `...`."""
+    def text(shown: str) -> str:
+        return (f"{rule} in {shown}:{line} is test code, {reason}. Dismissed by "
+                f"ops/integrate.py merge for batch #{pr} under the maintainer's standing "
+                "permission for code-scanning alerts in test code.")
+    comment = text(path)
+    excess = len(comment) - CODE_SCANNING_COMMENT_LIMIT
+    if excess > 0:
+        keep = max(len(path.rsplit("/", 1)[-1]), len(path) - excess - 3)
+        comment = text("..." + path[-keep:])
+    return comment[:CODE_SCANNING_COMMENT_LIMIT]
+
+
+def _test_alert_verdicts(plan: Plan, alerts: list[dict]) -> tuple[list, list[str]]:
+    """([(alert, reason)] in test code, [alert line, why not] elsewhere),
+    judged on the batch head's own files and test-only definition."""
+    reader = _test_code()
+    ref = f"refs/pull/{plan.pr}/merge"
+    shown = git("show", f"{plan.head}:{reader.DEFINITION}", check=False)
+    try:
+        globs = reader.load_definition(shown.stdout) if shown.returncode == 0 else []
+    except ValueError as exc:
+        raise Refusal(f"{reader.DEFINITION} at {plan.head[:12]} does not read ({exc}); nothing "
+                      "was dismissed or merged. Fix it in a pull request, close the batch and "
+                      "build again") from None
+    head_tree = _out("rev-parse", f"{plan.head}^{{tree}}")
+    trees: dict[str, str] = {}
+    texts: dict[str, str | None] = {}
+    test, other = [], []
+    for alert in alerts:
+        instance = alert.get("most_recent_instance") or {}
+        loc = instance.get("location") or {}
+        path, start = loc.get("path") or "", loc.get("start_line")
+        end = loc.get("end_line") or start
+        why = None
+        if (alert.get("tool") or {}).get("name") != "CodeQL":
+            why = f"raised by {(alert.get('tool') or {}).get('name') or 'an unknown tool'}, not CodeQL"
+        elif alert.get("state") != "open":
+            why = f"its state is {alert.get('state')}, not open"
+        elif instance.get("ref") != ref:
+            why = f"its latest instance is on {instance.get('ref') or 'an unknown ref'}, not {ref}"
+        elif not path or not isinstance(start, int) or not isinstance(end, int):
+            why = "code scanning gives it no file and line"
+        else:
+            sha = instance.get("commit_sha") or ""
+            if sha not in trees:
+                trees[sha] = (gh("api", f"repos/{{owner}}/{{repo}}/git/commits/{sha}",
+                                 "--jq", ".tree.sha").strip() if re.fullmatch(r"[0-9a-f]{40}", sha)
+                              else "")
+            if trees[sha] != head_tree:
+                why = (f"it was found at {sha[:12] or 'an unknown commit'}, whose tree is not "
+                       f"the batch head {plan.head[:12]}'s")
+        if why is None:
+            if path not in texts:
+                shown = git("show", f"{plan.head}:{path}", check=False)
+                texts[path] = shown.stdout if shown.returncode == 0 else None
+            reason = reader.test_code_reason(globs, path, start, end, texts[path])
+            if reason is not None:
+                test.append((alert, reason))
+                continue
+            why = "not in a test-only file or a #[cfg(test)] item"
+        other.append(f"{_alert_line(alert)} ({why})")
+    return test, other
+
+
+def _dismiss_test_alerts(plan: Plan) -> dict:
+    """Dismiss every open alert on the batch's merge ref as used in tests
+    when all of them are test code, report them on the batch, and wait for
+    the `CodeQL` result to pass; the fresh pull request view. Refuses, and
+    dismisses nothing, when any alert is elsewhere."""
+    n = plan.pr
+    ref = f"refs/pull/{n}/merge"
+    alerts = _open_alerts(n)
+    if not alerts:
+        raise Refusal(f"code scanning's CodeQL result is red on #{n}, but it lists no open "
+                      f"alert on {ref}, so nothing says why; nothing was dismissed or merged. "
+                      "Read the CodeQL check on the batch, rerun the CodeQL workflow there if "
+                      "its upload failed, then rerun `merge`")
+    test, other = _test_alert_verdicts(plan, alerts)
+    if other:
+        raise Refusal(f"code scanning's CodeQL result is red on #{n} and these open alerts on "
+                      f"{ref} are not test code: {'; '.join(other)}. Nothing was dismissed "
+                      "(all or none) or merged: fix the code, or drop the member that brought "
+                      "the alert, then close the batch and build again; only the maintainer "
+                      "dismisses an alert outside test code")
+    comments = {}
+    for alert, reason in test:
+        loc = alert["most_recent_instance"]["location"]
+        comment = _dismissal_comment(alert["rule"]["id"], loc["path"], loc["start_line"],
+                                     reason, n)
+        assert len(comment) <= CODE_SCANNING_COMMENT_LIMIT
+        comments[alert["number"]] = comment
+    done: list[str] = []
+
+    def report(failure: str | None = None) -> None:
+        lines = [f"`ops/integrate.py merge` dismissed {len(done)} code-scanning "
+                 f"alert{'s' if len(done) != 1 else ''} on `{ref}` as \"{CODE_SCANNING_REASON}\", "
+                 "every one of them in test code at the batch head "
+                 f"{plan.head[:12]}, under the maintainer's standing permission "
+                 "(docs/dev/merge-batches.md, \"CodeQL\"):", *done]
+        if failure:
+            lines.append(f"It stopped there: {failure}")
+        text = "\n".join(lines)
+        print(text)
+        gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
+
+    for alert, reason in test:
+        number = alert["number"]
+        try:
+            gh("api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{number}",
+               "-f", "state=dismissed", "-f", f"dismissed_reason={CODE_SCANNING_REASON}",
+               "-f", f"dismissed_comment={comments[number]}")
+        except Refusal as exc:
+            if done:
+                report(f"dismissing #{number} failed ({exc})")
+            raise Refusal(f"{exc}\nDismissing #{number} failed after {len(done)} other "
+                          "dismissal(s); nothing was merged. Rerun `merge`: it lists the "
+                          "alerts still open and judges them again") from None
+        done.append(f"- {_alert_line(alert)}: {reason}")
+    report()
+    deadline = _clock() + CODE_SCANNING_SETTLE_SECONDS
+    while True:
+        view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
+        rollup = view.get("statusCheckRollup")
+        result = [c for c in _latest_checks(rollup) if _code_scanning_result(_check_key(c))]
+        if result and not _unfinished(result[0]) and _check_state(result[0]) in PASSING:
+            return view
+        if _clock() >= deadline:
+            raise Refusal(f"{len(done)} test-code alert(s) on {ref} were dismissed, but code "
+                          f"scanning's CodeQL result on #{n} is still "
+                          f"{(_check_state(result[0]) if result else 'missing').lower() or 'running'} "
+                          f"after {CODE_SCANNING_SETTLE_SECONDS} s; nothing was merged. Rerun "
+                          "the CodeQL workflow on the batch (`gh run rerun <its run id>`), and "
+                          "rerun `merge` once its result is green")
+        _sleep(CODE_SCANNING_POLL_SECONDS)
+
+
 def _after_drop_generated(path: str) -> bool:
     return path in AFTER_DROP_GENERATED or path.startswith(AFTER_DROP_GENERATED_PREFIXES)
 
@@ -3365,12 +3577,14 @@ def _after_drop_summaries(new: dict, eligible: set) -> list[tuple[str, list[str]
     return found
 
 
-def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], list[str]]:
+def _after_drop_merge(plan: Plan, view: dict, *,
+                     defer_scanning: bool = False) -> tuple[list[str], list[str], list[str]]:
     """For a batch built `--after-drop`: (waiting, report, notes) on the new
     head. A job still running there is excused only when it concluded
     SUCCESS on the closed batch's head; `test` and CodeQL's checks
     (`_code_scanning`) must pass on the new head itself. Finished failures
-    are refused before this (_merge_checks)."""
+    are refused before this (_merge_checks), except a red `CodeQL` result
+    with `defer_scanning`, which `merge` judges last."""
     record = plan.after_drop
     old_view = json.loads(gh("pr", "view", str(record["batch"]), "--json",
                              "state,headRefOid,statusCheckRollup"))
@@ -3422,7 +3636,8 @@ def _after_drop_merge(plan: Plan, view: dict) -> tuple[list[str], list[str], lis
         name = _check_name(check)
         if not _unfinished(check):
             if (_check_state(check) != "SUCCESS" and key != AFTER_DROP_TEST_KEY
-                    and failed_old(key)):
+                    and failed_old(key)
+                    and not (defer_scanning and _code_scanning_result(key))):
                 refusal = _after_drop_skipped(check, new, plan)
                 if refusal:
                     raise Refusal(refusal)
@@ -4754,12 +4969,16 @@ def _when(check: dict) -> tuple[str, str]:
     return (check.get("startedAt") or "", check.get("completedAt") or "")
 
 
-def _merge_checks(rollup: list[dict] | None) -> tuple[list[str], list[str]]:
+def _merge_checks(rollup: list[dict] | None,
+                  ignore=lambda key: False) -> tuple[list[str], list[str]]:
     """(red, waiting) for a batch head: every latest check must have finished
     as SUCCESS, SKIPPED or NEUTRAL, and each required lane must be among
-    them. Any other conclusion (STALE and TIMED_OUT included) is red."""
+    them. Any other conclusion (STALE and TIMED_OUT included) is red. A
+    check whose key `ignore` accepts is left out."""
     red, waiting, names = [], [], set()
     for check in _latest_checks(rollup):
+        if ignore(_check_key(check)):
+            continue
         name = _check_name(check)
         names.add(name)
         if check.get("__typename") == "StatusContext" or "context" in check or (
@@ -4780,11 +4999,16 @@ def _merge_checks(rollup: list[dict] | None) -> tuple[list[str], list[str]]:
     return red, waiting
 
 
-def _refuse_unmergeable(plan: Plan, view: dict) -> list[str] | None:
+def _refuse_unmergeable(plan: Plan, view: dict, *,
+                        defer_scanning: bool = False) -> list[str] | None:
     """Refuse unless the pull request is this plan's batch at the built head,
     with every check finished and none failed, and master not past it. A
     batch built after a drop waits only for what it cannot carry, and its
-    report (what was carried, what passed here) is returned."""
+    report (what was carried, what passed here) is returned.
+
+    With `defer_scanning`, a red `CodeQL` result from code scanning is judged
+    last: when every other gate passes, CodeScanningRed is raised instead of
+    an ordinary refusal, so `merge` may dismiss alerts in test code."""
     n = plan.pr
     head_ref = view.get("headRefName", "")
     if (head_ref != plan.branch or not head_ref.startswith(PREFIX)
@@ -4808,8 +5032,11 @@ def _refuse_unmergeable(plan: Plan, view: dict) -> list[str] | None:
                       f"--detach {REMOTE}/{BASE}`, remove the local branch and build "
                       "again (a batch forwarded under the `merge-forward` skill is the "
                       "maintainer's to merge)")
+    scanning = _code_scanning_red(view.get("statusCheckRollup")) if defer_scanning else []
     red, waiting = _merge_checks(view.get("statusCheckRollup"))
-    if red:
+    others = (_merge_checks(view.get("statusCheckRollup"), _code_scanning_result)[0]
+              if scanning else red)
+    if others:
         raise Refusal(f"CI failed on #{n} at {plan.head[:12]}: {', '.join(red)}. Nothing "
                       "is fixed inside a batch: a Windows-only failure with a "
                       "non-deterministic signature gets one rerun on the current merge "
@@ -4823,14 +5050,15 @@ def _refuse_unmergeable(plan: Plan, view: dict) -> list[str] | None:
         # A failure whose rerun is still running stays a failure here: the
         # latest run alone would read as pending, and pending can be carried.
         standing = sorted({_check_name(c) for c in
-                           _after_drop_standing(view.get("statusCheckRollup"))})
+                           _after_drop_standing(view.get("statusCheckRollup"))
+                           if not (scanning and _code_scanning_result(_check_key(c)))})
         if standing:
             raise Refusal(f"CI failed on #{n} at {plan.head[:12]} ({', '.join(standing)}) "
                           "and no finished rerun has replaced the failure; a batch built "
                           "after a drop never carries past a failure on its own head. Wait "
                           "for the rerun to finish, then rerun `python ops/integrate.py "
                           "merge`")
-        waiting, report, notes = _after_drop_merge(plan, view)
+        waiting, report, notes = _after_drop_merge(plan, view, defer_scanning=bool(scanning))
         if waiting:
             raise Refusal(f"CI on #{n} has not finished what a batch after a drop cannot "
                           f"carry ({', '.join(waiting)}): `{AFTER_DROP_TEST}` and CodeQL's "
@@ -4854,6 +5082,10 @@ def _refuse_unmergeable(plan: Plan, view: dict) -> list[str] | None:
                       "remove the local branch and build the next batch; only the "
                       "`merge-forward` skill's exceptions let it merge instead, and that "
                       "merge is the maintainer's")
+    if scanning:
+        raise CodeScanningRed(
+            f"code scanning's CodeQL result is {_check_state(scanning[0]).lower()} on #{n} at "
+            f"{plan.head[:12]}, and every other check passed")
     return report
 
 
@@ -4916,7 +5148,17 @@ def merge(args: argparse.Namespace) -> int:
         # A rerun after the merge went through: only the confirmation is left.
         print(f"#{n} is already merged; confirming its members")
     else:
-        report = _refuse_unmergeable(plan, view)
+        try:
+            report = _refuse_unmergeable(plan, view, defer_scanning=True)
+        except CodeScanningRed as red:
+            # Only code scanning's result stands between the batch and its
+            # merge: dismiss its alerts when every one is test code.
+            frozen = _batch_freeze_refusal(plan)
+            if frozen:
+                raise Refusal(frozen) from None
+            print(f"{red}; judging its open alerts")
+            view = _dismiss_test_alerts(plan)
+            report = _refuse_unmergeable(plan, view)
         frozen = _batch_freeze_refusal(plan)
         if frozen:
             raise Refusal(frozen)
