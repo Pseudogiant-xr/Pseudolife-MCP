@@ -635,6 +635,10 @@ NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
 CANDIDATE = ("rust.yml", "candidate", "Build candidate")
 # A compile with no check of its own, with the checked step that sees the same
 # configuration (features, profile, target, OS) and so the same file list.
+# Equivalence holds while no local crate is shared between workspace packages
+# with different features: today shim and daemon share none (the only local
+# path dependency is the featureless dev-dependency extractor fixtures), so
+# `-p pseudolife-stdio` compiles each local crate as the workspace check does.
 COVERED = {
     ("rust.yml", "rust", "Clippy"):
         ("cargo clippy --locked --all-targets -j 4 -- -D warnings", ALL),
@@ -744,6 +748,9 @@ def test_each_batch_compile_is_rerun_by_the_check_right_after_it(key):
     assert check_step["run"].strip() == f"{PREFIX}{expect} -- {command}"
     assert check_step.get("name") == "Check no test-only file is compiled into non-test code"
     assert "continue-on-error" not in check_step and "shell" not in check_step
+    # The rerun must build what the step built: no step-level environment on
+    # either side (the checker also refuses any unit its rerun rebuilds).
+    assert "env" not in compile_step and "env" not in check_step
     if workflow == "ci.yml":
         assert check_step.get("working-directory") == "rust"
     else:
@@ -913,3 +920,34 @@ def test_a_job_that_runs_the_check_sets_up_python_before_it(key):
                  if re.match(r"python (?:\.\./)?ops/codeql_depinfo\.py ", s.get("run", "").strip()))
     setups = [s for s in steps[:first] if str(s.get("uses", "")).startswith("actions/setup-python@")]
     assert setups and all("if" not in s for s in setups), key
+
+
+@FLAVOURS
+@pytest.mark.parametrize("local", [True, False], ids=["local", "third-party"])
+@pytest.mark.parametrize("fresh", [False, None], ids=["rebuilt", "unreported"])
+def test_a_unit_the_rerun_rebuilt_is_refused(fl, local, fresh):
+    # The check must judge exactly what the CI step compiled. A rerun that
+    # rebuilds a unit is a different configuration (step env, $GITHUB_ENV,
+    # a toolchain change between the steps), whose dep-info proves nothing
+    # about the build CI kept.
+    w = World(fl)
+    w.unit()
+    if not local:
+        w.unit(name="serde", local=False, depinfo=False, package="serde", h=HASH2)
+    if fresh is None:
+        del w.messages[-1]["fresh"]
+    else:
+        w.messages[-1]["fresh"] = fresh
+    refused(w, "rebuilt")
+
+
+@pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
+def test_a_folded_prefix_that_changes_length_still_places_the_path(fl):
+    # 'İ'.lower() is two code points, so slicing the original path by the
+    # folded prefix's length would misplace everything under it.
+    root = fl.join("C:\\" if fl.windows else "/", "w", "\u0130x", "repo")
+    path = fl.join(root, "rust", "shim", "tests", "x.rs")
+    assert fl.within(root, path) == "rust/shim/tests/x.rs"
+    assert fl.within(root.lower(), path) == "rust/shim/tests/x.rs"
+    assert fl.within(root, root) is None
+    assert fl.within(root, fl.join(root + "2", "a.rs")) is None

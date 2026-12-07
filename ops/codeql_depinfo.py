@@ -13,8 +13,9 @@ Run it with the exact cargo command a CI step has just run:
     python ops/codeql_depinfo.py --expect pseudolife-stdio,pseudolife-daemon \\
         -- cargo check --locked --all-targets -j 4
 
-It reruns that command with `--message-format=json` (every unit is fresh,
-so this takes about a second), takes the units cargo reports, and for each
+It reruns that command with `--message-format=json` and refuses unless
+cargo reports every unit fresh, so it judges exactly the build the step
+made (and takes about a second), takes the units cargo reports, and for each
 non-test unit of a local package (a lib, bin, proc-macro or build script
 not compiled as a test) reads that unit's dep-info. It fails when any file
 listed there matches a test-only glob, and when a build script of the run
@@ -126,13 +127,15 @@ class Flavour:
         return self.mod.join(base, *parts)
 
     def within(self, root: str, path: str) -> str | None:
-        """`path` relative to `root` as a POSIX path, or None outside it."""
-        root_f, path_f = self.fold(self.normpath(root)), self.fold(self.normpath(path))
-        prefix = root_f.rstrip(self.sep) + self.sep
-        if not path_f.startswith(prefix):
+        """`path` relative to `root` as a POSIX path, or None outside it.
+        Compares whole components, since folding can change a string's
+        length ('İ'.lower() is two code points)."""
+        root_parts = [p for p in self.normpath(root).split(self.sep) if p]
+        path_parts = [p for p in self.normpath(path).split(self.sep) if p]
+        if len(path_parts) <= len(root_parts) or any(
+                self.fold(a) != self.fold(b) for a, b in zip(root_parts, path_parts)):
             return None
-        rel = self.normpath(path)[len(prefix):]
-        return rel.replace("\\", "/") if self.windows else rel
+        return "/".join(path_parts[len(root_parts):])
 
 
 class FileSystem:
@@ -505,6 +508,14 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
     for message in messages:
         reason = message.get("reason")
         if reason == "compiler-artifact":
+            if message.get("fresh") is not True:
+                target = message.get("target")
+                name = target.get("name") if isinstance(target, dict) else target
+                raise Refusal(
+                    f"cargo rebuilt {message.get('package_id')} {name!r} "
+                    "in the check's rerun, so the rerun is not the build the CI step made (an "
+                    "environment, flag or toolchain change between the two steps); run the check "
+                    "straight after its compile step, with the same command and environment")
             kind = classify(message)
             if kind == "third-party":
                 manifest = message.get("manifest_path")

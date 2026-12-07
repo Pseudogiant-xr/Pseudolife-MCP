@@ -9,8 +9,9 @@
   both release candidates, and the macOS client build) it reruns the same
   cargo command, reads the dep-info of every lib, bin, proc-macro and build
   script not compiled as a test, and fails if any of them read a test-only
-  file. It refuses rather than passes on anything it cannot read or place.
-  The rerun finds every unit fresh, so the step adds about a second.
+  file. It refuses rather than passes on anything it cannot read or place,
+  and unless cargo reports every unit of the rerun fresh, so it judges the
+  build the step made, not a rebuild; the step adds about a second.
 - **`ops/integrate.py merge` dismisses no CodeQL alert on a batch that
   changes the dep-info check** (`ops/codeql_depinfo.py`, or
   `tests/test_codeql_depinfo.py`, which pins the workflow steps that run
