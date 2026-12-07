@@ -114,3 +114,20 @@ def test_any_other_failure_is_not_retried(stderr):
     with pytest.raises(shim.CliCallFailed, match="rc=1"):
         cli.chat("", "hi")
     assert argvs == [BASE + ISOLATION]
+
+
+SEE_CACHING = ["-c", "import os, sys; sys.stdout.write(os.environ.get('DISABLE_PROMPT_CACHING', 'unset'))"]
+
+
+def test_each_call_runs_with_prompt_caching_off():
+    # A real child process: the variable must reach what the shim spawns.
+    import sys
+    cli = shim.ClaudeCli(Path("claude"), "m", 30.0)
+    assert cli._run([sys.executable, *SEE_CACHING], b"") == (0, b"1", b"")
+
+
+def test_the_shim_turns_caching_off_even_when_its_own_environment_says_otherwise(monkeypatch):
+    import sys
+    monkeypatch.setenv("DISABLE_PROMPT_CACHING", "0")
+    cli = shim.ClaudeCli(Path("claude"), "m", 30.0)
+    assert cli._run([sys.executable, *SEE_CACHING], b"")[1] == b"1"

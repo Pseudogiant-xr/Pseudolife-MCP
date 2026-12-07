@@ -155,6 +155,16 @@ def _bounded(text: str, limit: int) -> str:
 # out of their session transcripts. The native shim passes the same flags.
 _ISOLATION = ("--safe-mode", "--no-session-persistence")
 
+# Environment every ``claude -p`` call runs with. Prompt caching is off: each
+# extraction prompt ends in its own batch's notes and known facts, so a call's
+# cache entry is almost never read back, and on a Claude subscription the CLI
+# writes it at the one-hour rate (twice the input price). Measured on 7
+# December 2026 (Claude CLI 2.1.337, claude-opus-5-5, five claims calls per
+# setting): $0.243 with the default cache, $0.166 with a five-minute one,
+# $0.165 with caching off. A CLI that predates the variable ignores it. The
+# native shim sets the same variable.
+_CHILD_ENV = {"DISABLE_PROMPT_CACHING": "1"}
+
 
 def _refused_isolation_flag(stderr: bytes) -> str | None:
     """The isolation flag a Claude CLI too old to know it refused: a stderr
@@ -573,6 +583,7 @@ class ClaudeCli:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE,
+                                env={**os.environ, **_CHILD_ENV},
                                 start_new_session=(os.name != "nt"))
         try:
             out, err = proc.communicate(payload, timeout=self.call_timeout)
