@@ -1997,7 +1997,7 @@ fn pass_reply(
         return parsed;
     }
     if let Some((items, end)) = outermost_list(content, keys)
-        && !answer_may_follow(&content[end + 1..], keys, &yields)
+        && !answer_may_follow(&content[end + 1..])
     {
         let mut m = Map::new();
         m.insert(keys[0].to_string(), Value::Array(items));
@@ -2008,7 +2008,7 @@ fn pass_reply(
     }
     if let Some((first, rest)) = first_object(content)
         && yields(&first)
-        && !answer_may_follow(rest, keys, &yields)
+        && !answer_may_follow(rest)
     {
         return Ok(first);
     }
@@ -2017,7 +2017,7 @@ fn pass_reply(
 
 /// Whether the text after [`pass_reply`]'s first object may hold another
 /// answer, so reading the first could write an example instead. Prose may
-/// quote a flat object mid-sentence (the empty example `{"events": []}`)
+/// quote an empty example mid-sentence (`{"events": []}`)
 /// and cite note numbers (`[1]`); any other JSON that may start there
 /// counts as an answer. With JSON whitespace (spaces, tabs, line breaks)
 /// skipped after the bracket:
@@ -2028,17 +2028,17 @@ fn pass_reply(
 ///   (`[Note]`, `[[Daily notes]]`, a link wrapped after its `[`) is prose,
 ///   passed over one byte;
 /// - a `{` followed by `"`, `}` or nothing that does not decode as an
-///   object (a truncated answer), or decodes as one that holds a non-empty
-///   list or object, that the pass would read as one of its items, or that
-///   begins its line ([`line_lead`]; the rest of the first object's own
-///   line counts as a line), as an empty answer on its own line does. Any
-///   other `{` (`{x}`) is prose.
+///   object (a truncated answer), or decodes as one that is not
+///   [`hollow`] (any item, readable or not, or answer with content), or
+///   that begins its line ([`line_lead`]; the rest of the first object's
+///   own line counts as a line), as an empty answer on its own line does.
+///   Any other `{` (`{x}`) is prose.
 ///
-/// A decoded list of numbers or harmless object is skipped whole, and a
+/// A decoded list of numbers or hollow object is skipped whole, and a
 /// line's start is read only up to its first bracket, so the scan is linear
 /// in `rest`: only a `[` that fails to decode is parsed again from the next
 /// bracket, and the parser's depth cap bounds how many such parses overlap.
-fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
+fn answer_may_follow(rest: &str) -> bool {
     // Where the current line begins, and whether a bracket came before on
     // it. `met` only bounds the cost (an earlier bracket on the line already
     // keeps `line_lead` false), so no test can tell it is missing.
@@ -2075,7 +2075,7 @@ fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool
             let Some((object @ Value::Object(_), len)) = value_prefix(&rest[at..]) else {
                 return true;
             };
-            if leads || !flat(&object) || is_item(&object, keys, yields) {
+            if leads || !hollow(&object) {
                 return true;
             }
             len
@@ -2104,24 +2104,16 @@ fn line_lead(text: &str) -> bool {
         })
 }
 
-/// Whether every value of an object is a scalar or an empty list or object.
-fn flat(object: &Value) -> bool {
+/// Whether every value of an object is an empty list or object, as in a
+/// quoted empty example (`{"events": []}`). An item, or any answer with
+/// content, is not.
+fn hollow(object: &Value) -> bool {
     object.as_object().is_some_and(|m| {
         m.values().all(|v| match v {
             Value::Array(items) => items.is_empty(),
             Value::Object(inner) => inner.is_empty(),
-            _ => true,
+            _ => false,
         })
-    })
-}
-
-/// Whether the pass would read `object` as one of its items, under any of
-/// its `keys`.
-fn is_item(object: &Value, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
-    keys.iter().any(|k| {
-        let mut m = Map::new();
-        m.insert((*k).to_string(), Value::Array(vec![object.clone()]));
-        yields(&Value::Object(m))
     })
 }
 
@@ -4565,7 +4557,7 @@ mod tests {
         );
         let flats = format!(
             r#"{{"events": [{{"description": "a"}}]}} then {}"#,
-            r#"{"a": 1} "#.repeat(200)
+            r#"{"events": []} "#.repeat(200)
         );
         for (shape, content) in [
             (
@@ -4597,7 +4589,7 @@ mod tests {
                 "cited note numbers",
                 "{\"events\": [{\"description\": \"a\"}]}\nAs noted in [1, 2] and [3]. {x}",
             ),
-            ("many flat objects in the prose", flats.as_str()),
+            ("many empty examples in the prose", flats.as_str()),
             (
                 "a quoted example after a date",
                 "{\"events\": [{\"description\": \"a\"}]}\n2026-12-07 {\"events\": []} was \
@@ -4899,6 +4891,18 @@ mod tests {
                     r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x}. "#,
                     "Actual answer:\n{"
                 ),
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item that fails to read mid-line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: {"description": "moved", "source": 1e999} {x}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list of items before a cited note",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: [null, {"text": "moved"} See [Note]."#,
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (

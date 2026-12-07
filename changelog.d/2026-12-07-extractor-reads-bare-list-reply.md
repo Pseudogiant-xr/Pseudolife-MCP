@@ -15,15 +15,16 @@
   with `Extra data: line 2 column 1 ...`. The complete JSON object at the
   reply's first `{` is now read, unless the text after it may hold another
   answer: a list (other than cited note numbers such as `[1, 2]`), an
-  object holding a non-empty list or object, an item the pass would read, a
-  truncated list or object, or even an empty object on a line of its own.
-  Prose may still quote a flat object mid-sentence and use `[Note]`,
-  `[[links]]` or `{x}`. A reply that echoes an example from the prompt and
-  then answers is ambiguous, and still fails as before rather than writing
-  the example, unless that answer is empty and not on a line of its own
-  (quoted mid-sentence as in `Mine is {"events": []}.`, after a label,
-  or after markup that is not a list marker), which reads the example. A bare list is
-  likewise not read when the text after it may hold another answer.
+  object with anything in it but empty lists or objects, a truncated list
+  or object, or even an empty object on a line of its own. Prose may still
+  quote an empty example such as `{"events": []}` mid-sentence and use
+  `[Note]`, `[[links]]` or `{x}`. A reply that echoes an example from the
+  prompt and then answers is ambiguous, and still fails as before rather
+  than writing the example, unless that answer is empty and not on a line
+  of its own (quoted mid-sentence as in `Mine is {"events": []}.`, after a
+  label, or after markup that is not a list marker), which reads the
+  example. A bare list is likewise not read when the text after it may
+  hold another answer.
 - Every reply that gave claims, events or relations before gives the same
   ones: an object carrying the pass's key (`claims` or `events` for the
   claims pass) is still used first. A list is read only when it is the
