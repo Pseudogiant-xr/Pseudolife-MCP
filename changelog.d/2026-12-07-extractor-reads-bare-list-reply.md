@@ -20,8 +20,9 @@
   Prose may still quote a flat object mid-sentence and use `[Note]`,
   `[[links]]` or `{x}`. A reply that echoes an example from the prompt and
   then answers is ambiguous, and still fails as before rather than writing
-  the example, unless that answer is empty and quoted mid-sentence
-  (`Mine is {"events": []}.`), which reads the example. A bare list is
+  the example, unless that answer is empty and not on a line of its own
+  (quoted mid-sentence as in `Mine is {"events": []}.`, after a label,
+  or after markup that is not a list marker), which reads the example. A bare list is
   likewise not read when the text after it may hold another answer.
 - Every reply that gave claims, events or relations before gives the same
   ones: an object carrying the pass's key (`claims` or `events` for the

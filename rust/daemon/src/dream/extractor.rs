@@ -2027,12 +2027,12 @@ fn pass_reply(
 ///   by `{` or has no `]` after it (a truncated list); any other `[`
 ///   (`[Note]`, `[[Daily notes]]`, a link wrapped after its `[`) is prose,
 ///   passed over one byte;
-/// - a `{` followed by `"` or `}` that does not decode as an object (a
-///   truncated answer), or decodes as one that holds a non-empty list or
-///   object, that the pass would read as one of its items, or that begins
-///   its line ([`line_lead`]; the rest of the first object's own line
-///   counts as a line), as an empty answer on its own line does. Any other
-///   `{` (`{x}`) is prose.
+/// - a `{` followed by `"`, `}` or nothing that does not decode as an
+///   object (a truncated answer), or decodes as one that holds a non-empty
+///   list or object, that the pass would read as one of its items, or that
+///   begins its line ([`line_lead`]; the rest of the first object's own
+///   line counts as a line), as an empty answer on its own line does. Any
+///   other `{` (`{x}`) is prose.
 ///
 /// A decoded list of numbers or harmless object is skipped whole, and a
 /// line's start is read only up to its first bracket, so the scan is linear
@@ -2071,7 +2071,7 @@ fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool
                 }
                 None => 1,
             }
-        } else if matches!(next, Some('"' | '}')) {
+        } else if matches!(next, None | Some('"' | '}')) {
             let Some((object @ Value::Object(_), len)) = value_prefix(&rest[at..]) else {
                 return true;
             };
@@ -4465,11 +4465,16 @@ mod tests {
             message,
             "events pass failed: Extra data: line 1 column 13 (char 12)"
         );
-        let (message, ..) = events_at(r#"[{"description": "x"}] {"note": 1}"#).unwrap_err();
-        assert_eq!(
-            message,
-            "events pass failed: Extra data: line 1 column 21 (char 20)"
-        );
+        for after in [
+            r#"[{"description": "x"}] {"note": 1}"#,
+            r#"[{"description": "x"}] and {"y": 2}"#,
+        ] {
+            let (message, ..) = events_at(after).unwrap_err();
+            assert_eq!(
+                message, "events pass failed: Extra data: line 1 column 21 (char 20)",
+                "{after}"
+            );
+        }
         // Prose with a bracket before the list: the old error.
         let prose = format!("[note] {}", pyjson::dumps(&two_events()));
         let (message, ..) = events_at(&prose).unwrap_err();
@@ -4885,6 +4890,15 @@ mod tests {
                 "an example, then a broken list of items before a later bracket",
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"text": "real"}, 1, x] {x}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an answer cut off at its brace",
+                "events",
+                concat!(
+                    r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x}. "#,
+                    "Actual answer:\n{"
+                ),
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (
