@@ -13,7 +13,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -36,6 +38,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -60,6 +64,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -84,6 +90,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -108,6 +116,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -132,6 +142,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -156,6 +168,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--effort",
       "high",
       "--system-prompt",
@@ -182,6 +196,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -206,6 +222,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -230,6 +248,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -254,6 +274,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -277,7 +299,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -299,7 +323,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -321,7 +347,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -344,6 +372,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "Replacement prompt\nVocabulary"
      ],
@@ -367,7 +397,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -389,7 +421,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -411,7 +445,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -433,7 +469,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -455,7 +493,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -477,7 +517,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -499,7 +541,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2153,7 +2197,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<root>",
      "environment": {
@@ -2175,7 +2221,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<root>",
      "environment": {
@@ -2285,7 +2333,9 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
@@ -2308,6 +2358,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2332,6 +2384,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2356,6 +2410,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2380,6 +2436,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2404,6 +2462,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2428,6 +2488,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2452,6 +2514,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -2499,24 +2563,10 @@
   "models": "a /models body's run of the provider's listed models, exactly in the native order after the launch model, as one token",
   "prompt": "the production prompt's text as <production prompt>"
  },
- "oracle_head": "42c9642daa82fa27e557d8c8a9a3da44b623e13e",
+ "oracle_head": "62ef48ffe42d6aa8de3d481bf31b17f60b0ef23c",
  "python_sources": {
-  "evals/claude_shim.py": "66326ead3e956cc2063a8f6f6ebb2447901cae7e7d1154c796b9e68082362191",
-  "evals/codex_shim.py": "6276e27963530046a54e600d35681d6288bafdcb4380b9f91ad377ae30a61a2b",
+  "evals/claude_shim.py": "94045582e0e659bed562f942b6176d989b4f927322d78a79e8cc5264e104039e",
+  "evals/codex_shim.py": "aee076cf44d9851c90e08a278be31fd4f52d67ba2655d194a633f0cf6f5359f8",
   "ops/shim_autostart.py": "c046460aea32c80311fd9575bc55e672c3e259d10ae8d216e0d94ac1dbcfa3d4"
- },
- "recorded_from_candidate": {
-  "health/claude/Not logged in": {
-   "candidate_sha256": "f0ec4746e61c62feee7d45b85c4b8096ca834c1ca09b29d21686bd286f3edf55",
-   "commit": "28fd17e0c824089911c4da210838385931513c4b",
-   "platform": "linux",
-   "rust_tree": "modified"
-  },
-  "health/codex/Not logged in": {
-   "candidate_sha256": "f0ec4746e61c62feee7d45b85c4b8096ca834c1ca09b29d21686bd286f3edf55",
-   "commit": "28fd17e0c824089911c4da210838385931513c4b",
-   "platform": "linux",
-   "rust_tree": "modified"
-  }
  }
 }
