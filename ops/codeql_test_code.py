@@ -689,17 +689,19 @@ _INCLUDE = frozenset({"include", "include_str", "include_bytes"})
 
 def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
     """(macro, literal path, line, compiled only for tests) of each
-    `include!`/`include_str!`/`include_bytes!`, with any of the three macro
-    delimiters. The path is None when the argument is not one plain string
-    literal (one with a backslash may hold an escape or a Windows separator
-    this reader does not resolve), so the caller cannot follow it; an
-    argument built on `env!("OUT_DIR")` names build output, never a tracked
-    file, and is left out."""
+    `include!`/`include_str!`/`include_bytes!` (or its raw `r#` name), with
+    any of the three macro delimiters. The path is None when the argument is
+    not one plain string literal (one with a backslash may hold an escape or
+    a Windows separator this reader does not resolve), so the caller cannot
+    follow it; an argument built on `env!("OUT_DIR")` names build output,
+    never a tracked file, and is left out. Calls this reader cannot see by
+    name are `hidden_includes`."""
     tokens = lex(text)
     spans = [(it.first, it.last) for it in items(tokens) if it.test_only]
     found = []
     for k, t in enumerate(tokens[:-3]):
-        if t.kind == "ident" and t.text in _INCLUDE and tokens[k + 1].text == "!" \
+        name = t.text.removeprefix("r#")
+        if t.kind == "ident" and name in _INCLUDE and tokens[k + 1].text == "!" \
                 and tokens[k + 2].text in _OPEN:
             close = _matching(tokens, k + 2)
             inside = tokens[k + 3:close] if close is not None else []
@@ -711,7 +713,36 @@ def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
                 continue
             else:
                 value = None
-            found.append((t.text, value, t.line, any(a <= k <= b for a, b in spans)))
+            found.append((name, value, t.line, any(a <= k <= b for a, b in spans)))
+    return found
+
+
+def hidden_includes(text: str) -> list[tuple[int, str]]:
+    """(line, what) of each way a file may call an include macro under a
+    name `includes` does not read: a `use` that renames one (`use
+    std::include as inc;`), and a macro call named by a metavariable
+    (`$m!(...)` in a macro_rules body)."""
+    tokens = lex(text)
+    found = []
+    k = 0
+    while k < len(tokens):
+        t = tokens[k]
+        # A use declaration; `impl Trait + use<'a>` (precise capturing) is not one.
+        if t.kind == "ident" and t.text == "use" and not (k and tokens[k - 1].text in ("+", "impl")):
+            depth, j = 0, k + 1
+            while j < len(tokens) and not (depth == 0 and tokens[j].text == ";"):
+                depth += {"{": 1, "}": -1}.get(tokens[j].text, 0)
+                if tokens[j].kind == "ident" and tokens[j].text.removeprefix("r#") in _INCLUDE \
+                        and j + 1 < len(tokens) and tokens[j + 1].text == "as":
+                    found.append((tokens[j].line, f"{tokens[j].text.removeprefix('r#')} "
+                                                  "renamed by `use ... as`"))
+                j += 1
+            k = j
+        elif t.text == "$" and k + 3 < len(tokens) and tokens[k + 1].kind == "ident" \
+                and tokens[k + 2].text == "!" and tokens[k + 3].text in _OPEN:
+            found.append((t.line, f"${tokens[k + 1].text}! (a macro call named by a "
+                                  "metavariable)"))
+        k += 1
     return found
 
 
@@ -723,8 +754,8 @@ def _plain_path(token: Token) -> str | None:
 
 def _out_dir_concat(inside: list[Token]) -> bool:
     """`concat!(env!("OUT_DIR"), "<literal>", ...)`: a path into cargo's
-    build output for this crate, whose literals hold no backslash and no
-    `..` segment that could climb back into the tree."""
+    build output for this crate, whose literals hold no backslash and,
+    joined, no `..` segment that could climb back into the tree."""
     texts = [x.text for x in inside]
     if texts[:7] != ["concat", "!", "(", "env", "!", "(", '"OUT_DIR"'] or texts[7:8] != [")"]:
         return False
@@ -733,12 +764,18 @@ def _out_dir_concat(inside: list[Token]) -> bool:
         return False
     args = rest[:-1]
     # `, "lit"` pairs, with an optional trailing comma.
+    values = []
     while args:
-        if args[0].text != "," or (len(args) > 1 and (
-                _plain_path(args[1]) is None or ".." in _plain_path(args[1]).split("/"))):
+        if args[0].text != ",":
             return False
+        if len(args) > 1:
+            value = _plain_path(args[1])
+            if value is None:
+                return False
+            values.append(value)
         args = args[2:]
-    return True
+    # concat! joins its literals, so `"/."` then `"./"` still spells `/../`.
+    return ".." not in "".join(values).split("/")
 
 
 def metavariable_mods(text: str) -> list[int]:
