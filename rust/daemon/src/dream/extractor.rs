@@ -4472,6 +4472,7 @@ mod tests {
         for after in [
             r#"[{"description": "x"}] {"note": 1}"#,
             r#"[{"description": "x"}] and {"y": 2}"#,
+            r#"[{"description": "x"}] and {x}"#,
         ] {
             let (message, ..) = events_at(after).unwrap_err();
             assert_eq!(
@@ -4915,6 +4916,12 @@ mod tests {
                 "an example, then a broken list of items before a cited note",
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: [null, {"text": "moved"} See [Note]."#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list that opens with an empty example",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"events": []}, ...] and {x}"#,
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (
