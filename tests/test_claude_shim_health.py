@@ -612,3 +612,13 @@ def test_a_sign_in_failure_is_rechecked_sooner(monkeypatch, status, age, refresh
                             "start": lambda self: started.append(target)})())
     cli.health_answer()
     assert bool(started) is refreshes
+
+
+def test_the_sign_in_fix_matches_the_native_shim():
+    # The native shim's wording (rust/shim/src/extractor_shim/mod.rs,
+    # sign_in_fix): the contract goldens record the two shims only where
+    # they agree.
+    assert shim._sign_in_fix("fixture") == (
+        "sign in to the Claude CLI on the shim host as fixture: run `claude auth login` "
+        "(or `claude`, then `/login`); no restart needed: the first /health read 30 seconds "
+        "after this check starts a new one, and the reads after it finishes answer from it")

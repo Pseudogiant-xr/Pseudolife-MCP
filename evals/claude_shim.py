@@ -100,11 +100,23 @@ _SIGN_IN_RE = re.compile(
 PROVIDER = "claude"
 
 
+def _when(secs: float) -> str:
+    """When a signed-out ``/health`` checks again, as the native shim says
+    it: the answer comes from the last check, and the first read ``secs``
+    after it starts a new one."""
+    secs = round(secs * 1000) / 1000  # the native shim's millisecond rounding
+    shown = repr(secs).removesuffix(".0")  # and its shortest-form printing
+    unit = "second" if secs == 1 else "seconds"
+    return (f"no restart needed: the first /health read {shown} {unit} "
+            "after this check starts a new one, and the reads after it "
+            "finishes answer from it")
+
+
 def _sign_in_fix(user: str | None) -> str:
     who = f"as {user}" if user else "as the user the shim runs as"
-    return (f"sign in to the Claude CLI on the shim host {who}: run `claude`, "
-            "then `/login`; /health recovers within 30 seconds, no restart "
-            "needed")
+    return (f"sign in to the Claude CLI on the shim host {who}: run `claude "
+            "auth login` (or `claude`, then `/login`); "
+            + _when(ClaudeCli._HEALTH_FAILURE_TTL))
 
 
 def _shim_user() -> str | None:
@@ -133,6 +145,47 @@ def _bounded(text: str, limit: int) -> str:
         return text
     head = limit // 3
     return f"{text[:head]} ... {text[-(limit - head - 5):]}"
+
+
+# Flags that keep each ``claude -p`` call apart from the user's own Claude
+# Code setup: ``--safe-mode`` loads none of their own hooks, installed plugins
+# (the Pseudolife plugin's own hooks included), CLAUDE.md files or skills
+# (administrator-managed settings and plugins still apply), while sign-in
+# works as usual; ``--no-session-persistence`` keeps the calls
+# out of their session transcripts. The native shim passes the same flags.
+_ISOLATION = ("--safe-mode", "--no-session-persistence")
+
+# Environment every ``claude -p`` call runs with. Prompt caching is off: each
+# extraction prompt ends in its own batch's notes and known facts, so a call's
+# cache entry is almost never read back, and on a Claude subscription the CLI
+# writes it at the one-hour rate (twice the input price). Measured on 7
+# December 2026 (Claude CLI 2.1.337, claude-opus-5-5, five claims calls per
+# setting): $0.243 with the default cache, $0.166 with a five-minute one,
+# $0.165 with caching off. A CLI that predates the variable ignores it. The
+# native shim sets the same variable.
+_CHILD_ENV = {"DISABLE_PROMPT_CACHING": "1"}
+
+
+def _refused_isolation_flag(stderr: bytes) -> str | None:
+    """The isolation flag a Claude CLI too old to know it refused: a stderr
+    line that is exactly its option parser's ``error: unknown option
+    '<flag>'``, so the same words quoted inside another failure never
+    count."""
+    lines = {line.strip() for line in
+             (stderr or b"").decode("utf-8", "replace").splitlines()}
+    return next((flag for flag in _ISOLATION
+                 if f"error: unknown option '{flag}'" in lines), None)
+
+
+def _isolation_notice(flag: str, retry_after: float) -> str:
+    cost = ("extractor calls run with the user's Claude Code hooks, installed "
+            "plugins and CLAUDE.md files" if flag == "--safe-mode" else
+            "each extractor call leaves a session transcript under "
+            "~/.claude/projects")
+    return (f"claude shim: this Claude CLI does not accept {flag}, so {cost}; "
+            "update the Claude CLI on the shim host (`claude update`). The "
+            f"shim offers {flag} again every {retry_after:g} seconds, so no "
+            "restart is needed")
 
 
 def _cli_failure(prefix: str, stdout: bytes, stderr: bytes) -> CliCallFailed:
@@ -512,6 +565,11 @@ class ClaudeCli:
         # Prompt heads already reported as an override miss, so the warning
         # below is one line per distinct prompt rather than one per call.
         self._override_miss_seen: set[str] = set()
+        # Isolation flags this CLI refused, with when: left out until the
+        # health interval passes, then offered again, so a CLI updated under
+        # a running shim regains isolation without a restart.
+        self._refused: dict[str, float] = {}
+        self._refusals_reported: set[str] = set()
         self.calls = 0
         # (ok, /health body), replaced whole so a reader never pairs one
         # refresh's verdict with another's body. None until the first check.
@@ -525,6 +583,7 @@ class ClaudeCli:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE,
+                                env={**os.environ, **_CHILD_ENV},
                                 start_new_session=(os.name != "nt"))
         try:
             out, err = proc.communicate(payload, timeout=self.call_timeout)
@@ -585,6 +644,7 @@ class ClaudeCli:
                "--output-format", "json",
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--tools", ""]
+        isolation_at = len(cmd)
         if effort or self.reasoning_effort:
             # Per-request effort wins over the launch default (mirrors the
             # model precedence); unset everywhere = no flag, the CLI's own
@@ -608,10 +668,11 @@ class ClaudeCli:
                 with tempfile.TemporaryDirectory(prefix="claude-shim-", ignore_cleanup_errors=True) as tmp:
                     prompt = Path(tmp) / "system.txt"
                     prompt.write_text(system, encoding="utf-8", newline="")
-                    rc, stdout, stderr = self._run(
-                        cmd + ["--system-prompt-file", str(prompt)], user.encode("utf-8"))
+                    rc, stdout, stderr = self._isolated_run(
+                        cmd + ["--system-prompt-file", str(prompt)], isolation_at,
+                        user.encode("utf-8"))
             else:
-                rc, stdout, stderr = self._run(cmd, user.encode("utf-8"))
+                rc, stdout, stderr = self._isolated_run(cmd, isolation_at, user.encode("utf-8"))
         if rc != 0:
             raise _cli_failure(f"claude -p rc={rc}", stdout, stderr)
         out = json.loads(stdout.decode("utf-8", "replace"))
@@ -627,6 +688,27 @@ class ClaudeCli:
               f"({time.monotonic() - t0:.1f}s, {len(reply)} chars)",
               flush=True)
         return reply
+
+    def _isolated_run(self, cmd: list[str], at: int,
+                      payload: bytes) -> tuple[int, bytes, bytes]:
+        """``_run`` with the isolation flags inserted at ``at``; a flag the
+        CLI refuses is dropped and the call made again without it."""
+        now = time.monotonic()
+        self._refused = {flag: when for flag, when in self._refused.items()
+                         if now - when < self._HEALTH_TTL}
+        # Decided once per call: a flag refused during this call stays out of
+        # its retries whatever the retry interval (zero included).
+        isolation = [f for f in _ISOLATION if f not in self._refused]
+        while True:
+            rc, stdout, stderr = self._run(cmd[:at] + isolation + cmd[at:], payload)
+            flag = _refused_isolation_flag(stderr) if rc != 0 else None
+            if flag not in isolation:
+                return rc, stdout, stderr
+            isolation.remove(flag)
+            self._refused[flag] = time.monotonic()
+            if flag not in self._refusals_reported:
+                self._refusals_reported.add(flag)
+                _LOG.warning("%s", _isolation_notice(flag, self._HEALTH_TTL))
 
     _HEALTH_TTL = 300.0  # one trivial CLI call per 5 min keeps /health honest
     # While the cached verdict is a sign-in failure, re-check this often: on

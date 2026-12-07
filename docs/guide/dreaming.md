@@ -432,7 +432,32 @@ extractor and keep the bundled local sidecar as an automatic fallback. The
 installer does all of this in one go —
 `ops/install.sh --extractor claude-fallback` (or `claude-only` to skip the
 sidecar entirely; `ops\install.ps1 -Extractor ...` on Windows). The manual
-steps:
+steps are below.
+
+Each extraction is one `claude -p` call kept apart from your own Claude Code
+setup. The shim passes `--safe-mode`, so none of your own hooks, installed
+plugins (the Pseudolife plugin's own included), `CLAUDE.md` files or skills
+load into it, and `--no-session-persistence`, so the calls leave no session
+transcripts; MCP servers and tools are off too. Settings an administrator
+manages (policy settings and the hooks of organisation-managed plugins)
+still apply, as Claude Code's safe mode keeps them. Sign-in works as usual: your
+subscription login, `ANTHROPIC_API_KEY` or an `apiKeyHelper` in your
+settings. A Claude CLI too old to know one of those flags still serves: the
+shim drops the flag the CLI refused, logs one line saying what that costs,
+and offers it again every health interval (`--health-ttl`, 5 minutes by
+default), so `claude update` restores it without a restart.
+
+The shim also runs each call with prompt caching off
+(`DISABLE_PROMPT_CACHING=1`). Every extraction prompt ends in its own batch
+of notes and known facts, so a cached prompt is almost never read back, and
+on a Claude subscription the CLI writes each one at the one-hour cache rate,
+twice the price of plain input. Five measured claims calls cost $0.165
+with caching off against $0.243 with the default cache, and returned the
+same kind of replies
+(`evals/results/extractor-shim-prompt-cache-20261207.json`). Those are the
+CLI's own API-price figures; how a subscription's usage limits weigh cache
+writes was not measured. A Claude CLI that does not know the variable
+ignores it and caches as before.
 
 1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
