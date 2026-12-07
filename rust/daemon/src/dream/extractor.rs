@@ -4931,6 +4931,12 @@ mod tests {
                 "events pass failed: Extra data: line 1 column 36 (char 35)",
             ),
             (
+                "a bracket on a line before the object",
+                "events",
+                "[1] is the note it came from.\n{\"events\": [{\"description\": \"a\"}]}\nSee {x}.",
+                "events pass failed: Extra data: line 2 column 1 (char 35)",
+            ),
+            (
                 "an example, then an empty answer quoted mid-sentence",
                 "events",
                 r#"The format is `{"events": [{"description": "adopted a kitten"}]}`; mine is `{"events": []}`. See {x}."#,
