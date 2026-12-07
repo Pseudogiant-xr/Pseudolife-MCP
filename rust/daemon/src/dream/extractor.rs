@@ -1876,7 +1876,7 @@ impl Compat {
     }
 
     /// `extract` (`memory/dream.py:1286-1397`): claims, then the events the
-    /// same reply carries.
+    /// same reply carries; a bare list reply is its claims ([`pass_reply`]).
     pub async fn extract(
         &self,
         texts: &[String],
@@ -1887,40 +1887,29 @@ impl Compat {
             return Ok(Vec::new());
         };
         let n = texts.iter().filter(|t| !t.is_empty()).count();
-        let parsed = self
-            .completion(body)
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("extract", true))?;
-        let raw = match &parsed {
-            Value::Object(m) => m.get("claims").cloned().unwrap_or(Value::Array(vec![])),
-            _ => Value::Array(vec![]),
-        };
-        // `events_from_parsed` runs inside the try: its escape is an
-        // ExtractorError here.
-        let events = events_from_parsed(&parsed, n)
-            .map_err(|u| Raised::other(u.type_name, u.message).label("extract", true))?;
-        let mut out: Vec<Extracted> = parse_claims(&raw, n)?
-            .into_iter()
-            .map(Extracted::Claim)
-            .collect();
-        out.extend(events.into_iter().map(Extracted::Event));
-        Ok(out)
+        claims_reply(&content, n)
     }
 
-    /// `extract_events` (`memory/dream.py:1399-1443`).
+    /// `extract_events` (`memory/dream.py:1399-1443`); a bare list reply is
+    /// its events ([`pass_reply`]).
     pub async fn extract_events(&self, texts: &[String]) -> Result<Vec<Event>, ExtractFailure> {
         let Some(body) = self.events_body(texts) else {
             return Ok(Vec::new());
         };
         let n = texts.iter().filter(|t| !t.is_empty()).count();
-        let parsed = self
-            .completion(body)
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("events pass", false))?;
-        Ok(events_from_parsed(&parsed, n)?)
+        events_reply(&content, n)
     }
 
-    /// `extract_relations` (`memory/dream.py:1603-1659`).
+    /// `extract_relations` (`memory/dream.py:1603-1659`); a bare list reply
+    /// is its relations ([`pass_reply`]).
     pub async fn extract_relations(
         &self,
         texts: &[String],
@@ -1929,16 +1918,299 @@ impl Compat {
         let Some(body) = self.relations_body(texts, relations) else {
             return Ok(Vec::new());
         };
-        let parsed = self
-            .completion(body)
+        let content = self
+            .content(body)
             .await
             .map_err(|e| e.label("extract_relations", false))?;
-        let raw = match &parsed {
-            Value::Object(m) => m.get("relations").cloned().unwrap_or(Value::Array(vec![])),
-            _ => Value::Array(vec![]),
-        };
-        Ok(parse_relations(&raw)?)
+        relations_reply(&content)
     }
+}
+
+/// The claims pass's reading of a reply's content (`extract`'s `try`):
+/// claims, then the events the same reply carries.
+fn claims_reply(content: &str, n: usize) -> Result<Vec<Extracted>, ExtractFailure> {
+    let parsed = pass_reply(content, &["claims", "events"], |v| {
+        match (parse_claims(&v["claims"], n), events_from_parsed(v, n)) {
+            (Ok(c), Ok(e)) => !c.is_empty() || !e.is_empty(),
+            _ => false,
+        }
+    })
+    .map_err(|r| r.reading(ReadPart::Content).label("extract", true))?;
+    let raw = match &parsed {
+        Value::Object(m) => m.get("claims").cloned().unwrap_or(Value::Array(vec![])),
+        _ => Value::Array(vec![]),
+    };
+    // `events_from_parsed` runs inside the try: its escape is an
+    // ExtractorError here.
+    let events = events_from_parsed(&parsed, n)
+        .map_err(|u| Raised::other(u.type_name, u.message).label("extract", true))?;
+    let mut out: Vec<Extracted> = parse_claims(&raw, n)?
+        .into_iter()
+        .map(Extracted::Claim)
+        .collect();
+    out.extend(events.into_iter().map(Extracted::Event));
+    Ok(out)
+}
+
+/// The events pass's reading of a reply's content.
+fn events_reply(content: &str, n: usize) -> Result<Vec<Event>, ExtractFailure> {
+    let parsed = pass_reply(content, &["events"], |v| {
+        events_from_parsed(v, n).is_ok_and(|e| !e.is_empty())
+    })
+    .map_err(|r| r.reading(ReadPart::Content).label("events pass", false))?;
+    Ok(events_from_parsed(&parsed, n)?)
+}
+
+/// The relations pass's reading of a reply's content.
+fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> {
+    let parsed = pass_reply(content, &["relations"], |v| {
+        parse_relations(&v["relations"]).is_ok_and(|r| !r.is_empty())
+    })
+    .map_err(|r| {
+        r.reading(ReadPart::Content)
+            .label("extract_relations", false)
+    })?;
+    let raw = match &parsed {
+        Value::Object(m) => m.get("relations").cloned().unwrap_or(Value::Array(vec![])),
+        _ => Value::Array(vec![]),
+    };
+    Ok(parse_relations(&raw)?)
+}
+
+/// The reply of an extraction pass whose list sits under `keys[0]` (the
+/// claims pass also reads `events`): the content cut from the first `{` to
+/// the last `}` and parsed, exactly as [`Compat::completion`] reads it,
+/// unless that is not an object carrying one of `keys`. Then two more
+/// readings are tried, each taken only when `yields` says the pass's own
+/// item parsing gets at least one item from it without failing:
+///
+/// - a reply whose outermost value is a list (its first `[` before any `{`,
+///   its last `]` after any `}`) that parses as one, read as that pass's
+///   list, `{keys[0]: list}`, unless an item carries one of `keys` (a list
+///   of wrapped replies, not of items) or the text after it may hold
+///   another answer ([`answer_may_follow`], such as an answer cut off
+///   after an echoed list). A model that answers `[{...}, {...}]` instead
+///   of `{"events": [{...}, {...}]}` is then not cut to `{...}, {...}`
+///   (`Extra data`) or to its one item (no key, so nothing);
+/// - the first complete JSON value at the first `{`, when no `[` comes
+///   before it (so never an item of a list) and it begins its line (after
+///   only indentation, backticks and list or quote markers, as a fenced
+///   answer does: an object quoted mid-sentence may be an echoed example,
+///   and a wrong read writes an invented item where a refusal only keeps
+///   today's error); `yields` holds only for an object carrying the pass's
+///   key with an item under it. A fenced object followed by prose that
+///   itself holds a `}` (a quoted `{"events": []}`) is then not cut inside
+///   the prose (`Extra data`). It is not read when the text after it may
+///   hold another answer ([`answer_may_follow`]): such a reply is ambiguous
+///   (an example echoed from the prompt, then the answer, even an empty one
+///   on its own line), and reading the first would write the example. An
+///   empty answer quoted mid-sentence after an example on its own line
+///   cannot be told from the quoted empty example this reading exists for,
+///   so it is passed over. A cut that parses starts at the same `{` and is
+///   this same value, so this reading changes only a cut that failed.
+///
+/// Anything else keeps the cut's own result or error, so a reply the pass
+/// gets nothing from fails the pass as before (the claims pass holding its
+/// batch for a retry) instead of succeeding with nothing.
+fn pass_reply(
+    content: &str,
+    keys: &[&str],
+    yields: impl Fn(&Value) -> bool,
+) -> Result<Value, Raised> {
+    let cut = match (content.find('{'), content.rfind('}')) {
+        (Some(s), Some(e)) if e > s => &content[s..=e],
+        _ => content,
+    };
+    let parsed = loads(cut);
+    if let Ok(Value::Object(m)) = &parsed
+        && carries(m, keys)
+    {
+        return parsed;
+    }
+    if let Some((items, end)) = outermost_list(content, keys)
+        && !answer_may_follow(&content[end + 1..], keys, &yields)
+    {
+        let mut m = Map::new();
+        m.insert(keys[0].to_string(), Value::Array(items));
+        let listed = Value::Object(m);
+        if yields(&listed) {
+            return Ok(listed);
+        }
+    }
+    if let Some((first, rest)) = first_object(content)
+        && yields(&first)
+        && !answer_may_follow(rest, keys, &yields)
+    {
+        return Ok(first);
+    }
+    parsed
+}
+
+/// Whether the text after [`pass_reply`]'s first object may hold another
+/// answer, so reading the first could write an example instead. Prose may
+/// quote an empty example mid-sentence (`{"events": []}`)
+/// and cite note numbers (`[1]`); any other JSON that may start there
+/// counts as an answer. With JSON whitespace (spaces, tabs, line breaks)
+/// skipped after the bracket:
+///
+/// - a `[` that decodes as a list that is not a non-empty list of numbers
+///   (`[]`, `[null]`, `[{...}]`), or that does not decode and is followed
+///   by `{` or has no `]` after it (a truncated list); any other `[`
+///   (`[Note]`, `[[Daily notes]]`, a link wrapped after its `[`) is prose,
+///   passed over one byte;
+/// - a `{` followed by `"`, `}` or nothing that does not decode as an
+///   object (a truncated answer), or decodes as one that is not
+///   [`hollow`] (an item, readable or not, or an answer with content), that
+///   the pass would read as one of its items (`{"description": []}`), or
+///   that begins its line ([`line_lead`]; the rest of the first object's
+///   own line counts as a line), as an empty answer on its own line does.
+///   Any other `{` (`{x}`) is prose.
+///
+/// A decoded list of numbers or hollow object is skipped whole, and a
+/// line's start is read only up to its first bracket, so the scan is linear
+/// in `rest`: only a `[` that fails to decode is parsed again from the next
+/// bracket, and the parser's depth cap bounds how many such parses overlap.
+fn answer_may_follow(rest: &str, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
+    // Where the current line begins, and whether a bracket came before on
+    // it. `met` only bounds the cost (an earlier bracket on the line already
+    // keeps `line_lead` false), so no test can tell it is missing.
+    let mut line = 0;
+    let mut met = false;
+    // A list that does not decode and has no `]` after it is cut off.
+    let last_close = rest.rfind(']');
+    let mut i = 0;
+    while let Some(off) = rest[i..].find(['{', '[']) {
+        let at = i + off;
+        if let Some(n) = rest[i..at].rfind('\n') {
+            line = i + n + 1;
+            met = false;
+        }
+        let leads = !met && line_lead(&rest[line..at]);
+        let next = rest[at + 1..]
+            .trim_start_matches([' ', '\t', '\n', '\r'])
+            .chars()
+            .next();
+        let len = if rest[at..].starts_with('[') {
+            match value_prefix(&rest[at..]) {
+                Some((Value::Array(items), len))
+                    if !items.is_empty() && items.iter().all(Value::is_number) =>
+                {
+                    len
+                }
+                Some(_) => return true,
+                None if next == Some('{') || last_close.is_none_or(|c| c < at) => {
+                    return true;
+                }
+                None => 1,
+            }
+        } else if matches!(next, None | Some('"' | '}')) {
+            let Some((object @ Value::Object(_), len)) = value_prefix(&rest[at..]) else {
+                return true;
+            };
+            if leads || !hollow(&object) || is_item(&object, keys, yields) {
+                return true;
+            }
+            len
+        } else {
+            1
+        };
+        met = true;
+        i = at + len;
+    }
+    false
+}
+
+/// Whether `text`, a line's start before a bracket, leaves the bracket
+/// beginning its line: once indentation and code-span backticks are
+/// trimmed, nothing but list markers and quote marks (`-`, `*`, `+`, `>`,
+/// `1.`, `1)`), each its own word, as nested lists leave them (`1. - `). A
+/// date or a number (`2026-12-07`, `1.5`) is prose.
+fn line_lead(text: &str) -> bool {
+    text.trim_matches([' ', '\t', '\r', '`'])
+        .split_whitespace()
+        .all(|word| {
+            matches!(word, "-" | "*" | "+" | ">")
+                || word
+                    .strip_suffix(['.', ')'])
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+/// Whether every value of an object is an empty list or object, as in a
+/// quoted empty example (`{"events": []}`). An answer with content is
+/// not; [`is_item`] catches an item made only of empty lists.
+fn hollow(object: &Value) -> bool {
+    object.as_object().is_some_and(|m| {
+        m.values().all(|v| match v {
+            Value::Array(items) => items.is_empty(),
+            Value::Object(inner) => inner.is_empty(),
+            _ => false,
+        })
+    })
+}
+
+/// Whether the pass would read `object` as one of its items, under any of
+/// its `keys`: a hollow object can be one, since a field reads an empty
+/// list as the text `[]`.
+fn is_item(object: &Value, keys: &[&str], yields: &impl Fn(&Value) -> bool) -> bool {
+    keys.iter().any(|k| {
+        let mut m = Map::new();
+        m.insert((*k).to_string(), Value::Array(vec![object.clone()]));
+        yields(&Value::Object(m))
+    })
+}
+
+/// Whether a reply object carries one of the pass's `keys`.
+fn carries(m: &Map<String, Value>, keys: &[&str]) -> bool {
+    keys.iter().any(|k| m.contains_key(*k))
+}
+
+/// The first complete JSON value at `content`'s first `{`, as
+/// [`pass_reply`] reads it (an object with no `[` before it, that begins
+/// its line as [`line_lead`] has it), and the text after it.
+fn first_object(content: &str) -> Option<(Value, &str)> {
+    let start = content.find('{')?;
+    let line = content[..start].rfind('\n').map_or(0, |n| n + 1);
+    if content.find('[').is_some_and(|i| i < start) || !line_lead(&content[line..start]) {
+        return None;
+    }
+    let (value, len) = object_prefix(&content[start..])?;
+    Some((value, &content[start + len..]))
+}
+
+/// The object `text` starts with, as the reply's `json.loads` reads it, and
+/// its byte length.
+fn object_prefix(text: &str) -> Option<(Value, usize)> {
+    match value_prefix(text)? {
+        (object @ Value::Object(_), len) => Some((object, len)),
+        _ => None,
+    }
+}
+
+/// The JSON value `text` starts with, as the reply's `json.loads` reads it,
+/// and its byte length.
+fn value_prefix(text: &str) -> Option<(Value, usize)> {
+    let lone = !crate::mutants::active("mcp-dream-extractor-strict-surrogates");
+    crate::mcp::py_loads::loads_reply_prefix(text, lone)
+}
+
+/// The items of `content`'s outermost list, as [`pass_reply`] reads it,
+/// and the index of its closing `]`.
+fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
+    let (start, end) = (content.find('[')?, content.rfind(']')?);
+    if end <= start
+        || content.find('{').is_some_and(|i| i < start)
+        || content.rfind('}').is_some_and(|i| i > end)
+    {
+        return None;
+    }
+    let Ok(Value::Array(items)) = loads(&content[start..=end]) else {
+        return None;
+    };
+    let wrapped = items
+        .iter()
+        .any(|item| item.as_object().is_some_and(|m| carries(m, keys)));
+    (!wrapped).then_some((items, end))
 }
 
 fn type_name(v: &Value) -> &'static str {
@@ -3983,5 +4255,794 @@ mod tests {
                 .unwrap_or_else(|| panic!("{source}: no signed-out probe"));
             assert_eq!(probe.detail.as_deref(), Some(want), "{source} signed out");
         }
+    }
+
+    // ---- A reply whose outermost JSON value is a list ----------------------
+
+    // The three passes' readings of a reply's content, as each `extract*`
+    // method applies them once the reply's envelope is read: no server.
+
+    fn events_at(content: &str) -> Result<Value, (String, String, String)> {
+        events_reply(content, 3)
+            .map(|v| Value::Array(v.iter().map(Event::to_json).collect()))
+            .map_err(failure_parts)
+    }
+
+    fn extract_at(content: &str) -> Result<Value, (String, String, String)> {
+        claims_reply(content, 3)
+            .map(|v| Value::Array(v.iter().map(Extracted::to_json).collect()))
+            .map_err(failure_parts)
+    }
+
+    fn relations_at(content: &str) -> Result<Value, (String, String, String)> {
+        relations_reply(content)
+            .map(|v| Value::Array(v.iter().map(RelationClaim::to_json).collect()))
+            .map_err(failure_parts)
+    }
+
+    /// The failure's message, then its stall reason and error class.
+    fn failure_parts(e: ExtractFailure) -> (String, String, String) {
+        let ExtractFailure::Extractor(x) = &e else {
+            panic!("uncaught: {e:?}")
+        };
+        let (reason, error) = classify_failure(&e);
+        (x.message.clone(), reason.to_string(), error)
+    }
+
+    /// Pretty-printed JSON as a model writes it: two-space indent.
+    fn pretty(v: &Value) -> String {
+        let mut out = Vec::new();
+        let fmt = serde_json::ser::PrettyFormatter::with_indent(b"  ");
+        let mut ser = serde_json::Serializer::with_formatter(&mut out, fmt);
+        serde::Serialize::serialize(v, &mut ser).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn two_events() -> Value {
+        json!([
+            {"description": "moved to a new flat", "actor": "user",
+             "date": "2024-03-01", "date_phrase": "in March", "source": 1},
+            {"description": "started a pottery class", "actor": "user",
+             "date": "2024-04-02", "date_phrase": "in April", "source": 2}
+        ])
+    }
+
+    fn two_events_parsed() -> Value {
+        json!([
+            {"kind": "event", "description": "moved to a new flat", "actor": "user",
+             "date": "2024-03-01", "date_phrase": "in March", "source": 0},
+            {"kind": "event", "description": "started a pottery class", "actor": "user",
+             "date": "2024-04-02", "date_phrase": "in April", "source": 1}
+        ])
+    }
+
+    fn two_claims() -> Value {
+        json!([
+            {"entity": "deploy target", "attribute": "environment", "value": "prod-eu",
+             "confidence": 0.9, "source": 1},
+            {"entity": "build cache", "attribute": "size", "value": "40 GB",
+             "confidence": 0.8, "source": 2}
+        ])
+    }
+
+    fn two_claims_parsed() -> Value {
+        json!([
+            {"entity": "deploy target", "attribute": "environment", "value": "prod-eu",
+             "confidence": 0.9, "origin": "agent", "source": 0},
+            {"entity": "build cache", "attribute": "size", "value": "40 GB",
+             "confidence": 0.8, "origin": "agent", "source": 1}
+        ])
+    }
+
+    fn two_relations() -> Value {
+        json!([
+            {"src": "api server", "relation": "uses", "dst": "job queue", "confidence": 0.9},
+            {"src": "worker", "relation": "uses", "dst": "object store", "confidence": 0.7}
+        ])
+    }
+
+    fn two_relations_parsed() -> Value {
+        json!([
+            {"src": "api server", "relation": "uses", "dst": "job queue", "confidence": 0.9},
+            {"src": "worker", "relation": "uses", "dst": "object store", "confidence": 0.7}
+        ])
+    }
+
+    #[test]
+    fn a_pretty_printed_list_cut_from_its_first_brace_is_extra_data_at_line_7() {
+        // The signature the bare-list reply leaves when only its outermost
+        // object span is parsed: the first item ends on line 7, and the
+        // comma after it is extra data.
+        let content = pretty(&two_events());
+        let cut = &content[content.find('{').unwrap()..=content.rfind('}').unwrap()];
+        let Err(err) = loads(cut) else {
+            panic!("the cut is not one JSON value");
+        };
+        assert!(
+            err.text.starts_with("Extra data: line 7 column 4 "),
+            "{}",
+            err.text
+        );
+    }
+
+    /// Each pass's reply under `content`, as `pass` reads it.
+    fn pass_at(pass: &str, content: &str) -> Result<Value, (String, String, String)> {
+        match pass {
+            "events" => events_at(content),
+            "extract" => extract_at(content),
+            _ => relations_at(content),
+        }
+    }
+
+    /// Every (pass, shape) whose reply did not read as `want`, so one run
+    /// names every pass and shape that fails, not only the first.
+    fn bare_list_misses(shape: &str, render: impl Fn(&Value) -> String) -> Vec<String> {
+        let mut misses = Vec::new();
+        for (pass, items, want) in [
+            ("events", two_events(), two_events_parsed()),
+            ("extract", two_claims(), two_claims_parsed()),
+            ("relations", two_relations(), two_relations_parsed()),
+        ] {
+            let got = pass_at(pass, &render(&items));
+            if got != Ok(want.clone()) {
+                misses.push(format!("{pass} {shape}: {got:?}"));
+            }
+        }
+        misses
+    }
+
+    #[test]
+    fn a_bare_list_reply_is_each_pass_s_list() {
+        let mut misses = bare_list_misses("pretty-printed", pretty);
+        misses.extend(bare_list_misses("one-line", pyjson::dumps));
+        misses.extend(bare_list_misses("fenced after prose", |v| {
+            format!("Here they are:\n```json\n{}\n```", pretty(v))
+        }));
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_bare_list_reply_skips_its_non_items_as_the_object_did() {
+        let content = r#"[{"description": "x"}, 3, {"what": "y"}]"#;
+        assert_eq!(
+            events_at(content),
+            Ok(
+                json!([{"kind": "event", "description": "x", "actor": "user",
+                       "date": null, "date_phrase": null}])
+            )
+        );
+    }
+
+    #[test]
+    fn a_one_item_bare_list_reply_is_that_item() {
+        let mut misses = Vec::new();
+        for (pass, items, want) in [
+            ("events", two_events(), two_events_parsed()),
+            ("extract", two_claims(), two_claims_parsed()),
+            ("relations", two_relations(), two_relations_parsed()),
+        ] {
+            let content = pyjson::dumps(&json!([items[0]]));
+            let got = pass_at(pass, &content);
+            if got != Ok(json!([want[0]])) {
+                misses.push(format!("{pass}: {got:?}"));
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn replies_the_bare_list_reading_does_not_touch() {
+        let ev = json!([{"kind": "event", "description": "x", "actor": "user",
+                         "date": null, "date_phrase": null}]);
+        // A list wrapping the asked-for object: the object is read, as before.
+        let wrapped = r#"[{"events": [{"description": "x"}]}]"#;
+        assert_eq!(events_at(wrapped), Ok(ev.clone()));
+        // The claims pass reads the events that ride its reply the same way.
+        assert_eq!(extract_at(wrapped), Ok(ev.clone()));
+        // The object is read first: a list before it is never reached.
+        assert_eq!(
+            events_at(r#"[1] {"events": [{"description": "x"}]}"#),
+            Ok(ev.clone())
+        );
+        // A list followed by another answer cut off before it closes: the
+        // first list may be an echoed example, so the cut's own reading (one
+        // keyless item, nothing) stands.
+        for cut_off in [
+            "```json\n[{\"description\": \"adopted a kitten\"}]\n```\nMine:\n```json\n\
+             [{\"description\": \"moved to a new flat\", \"date\": \"2024-",
+            "[{\"description\": \"a\"}]\nActual answer: [{\"description\": \"started",
+        ] {
+            assert_eq!(events_at(cut_off), Ok(json!([])), "{cut_off}");
+        }
+        // An object with another key holding a list stays empty.
+        assert_eq!(
+            events_at(r#"{"items": [{"description": "x"}]}"#),
+            Ok(json!([]))
+        );
+        assert_eq!(
+            extract_at(r#"{"facts": [{"entity": "e", "attribute": "a", "value": "v"}]}"#),
+            Ok(json!([]))
+        );
+        // Several wrapped objects are not a list of items: the old error.
+        let several = r#"[{"events": [{"description": "x"}]}, {"events": []}]"#;
+        let (message, reason, error) = events_at(several).unwrap_err();
+        assert!(
+            message.starts_with("events pass failed: Extra data: line 1 column 35 "),
+            "{message}"
+        );
+        assert_eq!(
+            (reason.as_str(), error.as_str()),
+            ("extractor_error", "JSONDecodeError")
+        );
+        // An item carrying the key marks a wrapped reply even when it would
+        // also read as an item: the old error.
+        let marked = r#"[{"events": [], "description": "x"}, {"events": []}]"#;
+        let (message, ..) = events_at(marked).unwrap_err();
+        assert!(
+            message.starts_with("events pass failed: Extra data: "),
+            "{message}"
+        );
+        // A list of other objects gives the pass nothing to read, so the
+        // reply keeps its error and the batch is held, not committed empty.
+        let facts = r#"[{"facts": [{"entity": "e"}]}, {"facts": []}]"#;
+        let (message, reason, error) = extract_at(facts).unwrap_err();
+        assert_eq!(
+            message,
+            "extract failed: Extra data: line 1 column 29 (char 28)"
+        );
+        assert_eq!(
+            (reason.as_str(), error.as_str()),
+            ("extractor_error", "JSONDecodeError")
+        );
+        // ... and one such object still reads as nothing, as before.
+        assert_eq!(events_at(r#"[{"what": "x"}]"#), Ok(json!([])));
+        // An object before the list, or after it: not the outermost value.
+        let (message, ..) = events_at(r#"{"note": 1} [{"description": "x"}]"#).unwrap_err();
+        assert_eq!(
+            message,
+            "events pass failed: Extra data: line 1 column 13 (char 12)"
+        );
+        for after in [
+            r#"[{"description": "x"}] {"note": 1}"#,
+            r#"[{"description": "x"}] and {"y": 2}"#,
+            r#"[{"description": "x"}] and {x}"#,
+        ] {
+            let (message, ..) = events_at(after).unwrap_err();
+            assert_eq!(
+                message, "events pass failed: Extra data: line 1 column 21 (char 20)",
+                "{after}"
+            );
+        }
+        // Prose with a bracket before the list: the old error.
+        let prose = format!("[note] {}", pyjson::dumps(&two_events()));
+        let (message, ..) = events_at(&prose).unwrap_err();
+        assert!(
+            message.starts_with("events pass failed: Extra data: "),
+            "{message}"
+        );
+        // The goldens' near misses, unchanged.
+        assert_eq!(
+            extract_at(r#"{"claims": {"a": 1}, "events": "x"}"#),
+            Ok(json!([]))
+        );
+        let (message, reason, error) = extract_at(r#"{"claims": [1 2]}"#).unwrap_err();
+        assert_eq!(
+            message,
+            "extract failed: Expecting ',' delimiter: line 1 column 15 (char 14)"
+        );
+        assert_eq!(
+            (reason.as_str(), error.as_str()),
+            ("extractor_error", "JSONDecodeError")
+        );
+        let mixed = concat!(
+            "prose ```json\n{\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", ",
+            "\"value\": \"v\"}]}\n``` [trailing]"
+        );
+        assert_eq!(
+            extract_at(mixed),
+            Ok(json!([{"entity": "e", "attribute": "a", "value": "v",
+                       "confidence": 0.7, "origin": "agent"}]))
+        );
+        // A list with no object span at all reads as before: nothing.
+        assert_eq!(extract_at("[1, 2]"), Ok(json!([])));
+    }
+
+    // ---- An object reply followed by more text ----------------------------
+
+    /// A fenced object, then prose that quotes an empty example: a chatty
+    /// model's answer.
+    fn chatty(key: &str, object: &Value) -> String {
+        format!(
+            "```json\n{}\n```\n\nI found one item. If nothing had qualified I would \
+             have answered `{{\"{key}\": []}}` instead.",
+            pyjson::dumps(object)
+        )
+    }
+
+    #[test]
+    fn a_fenced_object_cut_to_the_prose_after_it_is_extra_data_at_line_2() {
+        // The signature such a reply leaves when cut to its last `}`: the
+        // object ends on the cut's first line, and the fence after it is
+        // extra data.
+        let content = chatty("events", &json!({"events": [two_events()[0].clone()]}));
+        let cut = &content[content.find('{').unwrap()..=content.rfind('}').unwrap()];
+        let Err(err) = loads(cut) else {
+            panic!("the cut is not one JSON value");
+        };
+        assert!(
+            err.text.starts_with("Extra data: line 2 column 1 "),
+            "{}",
+            err.text
+        );
+    }
+
+    #[test]
+    fn an_object_reply_followed_by_prose_is_read() {
+        let mut misses = Vec::new();
+        for (pass, key, items, want) in [
+            ("events", "events", two_events(), two_events_parsed()),
+            ("extract", "claims", two_claims(), two_claims_parsed()),
+            (
+                "relations",
+                "relations",
+                two_relations(),
+                two_relations_parsed(),
+            ),
+        ] {
+            let content = chatty(key, &json!({key: [items[0].clone()]}));
+            let got = pass_at(pass, &content);
+            if got != Ok(json!([want[0]])) {
+                misses.push(format!("{pass} fenced then prose: {got:?}"));
+            }
+        }
+        let a = json!([{"kind": "event", "description": "a", "actor": "user",
+                        "date": null, "date_phrase": null}]);
+        let many = format!(
+            r#"{{"events": [{{"description": "a"}}]}} then {}"#,
+            "{x}".repeat(17)
+        );
+        let flats = format!(
+            r#"{{"events": [{{"description": "a"}}]}} then {}"#,
+            r#"{"events": []} "#.repeat(200)
+        );
+        for (shape, content) in [
+            (
+                "an answer on its own line after a label line",
+                "Here you go:\n{\"events\": [{\"description\": \"a\"}]}\nLet me know if {you} \
+                 need more.",
+            ),
+            (
+                "a bracketed note on its own line",
+                "{\"events\": [{\"description\": \"a\"}]}\n[Note] If nothing qualified I \
+                 would use {\"events\": []}.",
+            ),
+            (
+                "a cited note number on its own line",
+                "{\"events\": [{\"description\": \"a\"}]}\n[1] is the note it came from. \
+                 See {x}.",
+            ),
+            (
+                "CRLF lines",
+                "```json\r\n{\"events\": [{\"description\": \"a\"}]}\r\n```\r\n\r\nIf \
+                 nothing had qualified I would have answered `{\"events\": []}`.",
+            ),
+            ("many braces in the prose", many.as_str()),
+            (
+                "a wiki link before a quoted example",
+                "{\"events\": [{\"description\": \"a\"}]}\nSee [[Daily notes]]. I would use \
+                 {\"events\": []} if empty.",
+            ),
+            (
+                "cited note numbers",
+                "{\"events\": [{\"description\": \"a\"}]}\nAs noted in [1, 2] and [3]. {x}",
+            ),
+            ("many empty examples in the prose", flats.as_str()),
+            (
+                "a quoted example after a date",
+                "{\"events\": [{\"description\": \"a\"}]}\n2026-12-07 {\"events\": []} was \
+                 the empty example.",
+            ),
+            (
+                "a quoted example after a cited note on its line",
+                "{\"events\": [{\"description\": \"a\"}]}\n[1] {\"events\": []} is the empty \
+                 example.",
+            ),
+            (
+                "a link wrapped after its bracket",
+                "{\"events\": [{\"description\": \"a\"}]}\nSee [\nDaily notes](notes.md). I \
+                 would use {\"events\": []} if empty.",
+            ),
+            (
+                "a quoted example after a word and a dash",
+                "{\"events\": [{\"description\": \"a\"}]}\nNote - {\"events\": []} is the empty \
+                 example.",
+            ),
+            (
+                "a quoted example after a full stop",
+                r#"{"events": [{"description": "a"}]}. {"events": []} would be empty."#,
+            ),
+            (
+                "a quoted example after a number",
+                "{\"events\": [{\"description\": \"a\"}]}\n1.5 {\"events\": []} is a quote.",
+            ),
+        ] {
+            let got = events_at(content);
+            if got != Ok(a.clone()) {
+                misses.push(format!("events {shape}: {got:?}"));
+            }
+        }
+        // The claims pass reads the events its object carries, with no claim.
+        let got = extract_at(
+            "{\"claims\": [], \"events\": [{\"description\": \"a\"}]}\nEmpty would be {\"claims\": []}.",
+        );
+        if got != Ok(a.clone()) {
+            misses.push(format!("extract events only: {got:?}"));
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn object_replies_with_more_text_that_keep_their_error() {
+        let mut misses = Vec::new();
+        for (shape, pass, content, want) in [
+            (
+                "truncated",
+                "events",
+                r#"{"events": [{"description": "a"}"#,
+                "events pass failed: Expecting ',' delimiter: line 1 column 33 (char 32)",
+            ),
+            (
+                "a first object without the key",
+                "events",
+                "{\"note\": 1}\n{\"events\": [{\"description\": \"a\"}]}",
+                "events pass failed: Extra data: line 2 column 1 (char 12)",
+            ),
+            (
+                "a quoted empty example first",
+                "events",
+                "For example `{\"events\": []}` means none. Here:\n```json\n\
+                 {\"events\": [{\"description\": \"a\"}]}\n```",
+                "events pass failed: Extra data: line 1 column 15 (char 14)",
+            ),
+            (
+                "a quoted empty example first",
+                "extract",
+                "For example `{\"claims\": []}` means none. Here:\n```json\n\
+                 {\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", \"value\": \"v\"}]}\n```",
+                "extract failed: Extra data: line 1 column 15 (char 14)",
+            ),
+            (
+                "a list before the object",
+                "events",
+                r#"[1] {"events": [{"description": "a"}]} see {"y": 2}"#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "braces in the prose before the object",
+                "events",
+                r#"Use {braces} here: {"events": [{"description": "a"}]} done {"y": 2}"#,
+                "events pass failed: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+            ),
+            (
+                "two objects that both give items",
+                "events",
+                "{\"events\": [{\"description\": \"a\"}]}\n{\"events\": [{\"description\": \"b\"}]}",
+                "events pass failed: Extra data: line 2 column 1 (char 35)",
+            ),
+            (
+                "an example echoed before the answer",
+                "events",
+                "Following the format `{\"events\": [{\"description\": \"adopted a kitten\"}]}`, \
+                 here:\n```json\n{\"events\": [{\"description\": \"a\"}]}\n```",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer on its own line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a fenced empty answer",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`. \
+                 Mine:\n```json\n{\"events\": []}\n```",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a bare list answer on its own line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`, \
+                 but here:\n[{\"description\": \"real\"}]",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer on its own line",
+                "extract",
+                "For example `{\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", \
+                 \"value\": \"v\"}]}`.\n{\"claims\": []}",
+                "extract failed: Extra data: line 1 column 62 (char 61)",
+            ),
+            (
+                "an empty object right after the first",
+                "events",
+                r#"{"events": [{"description": "a"}]} {"events": []}"#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "an example, then a list answer mid-line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`, \
+                 but mine: [{\"description\": \"real\"}]",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item mid-line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`, \
+                 but mine: {\"description\": \"real\"}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a truncated answer mid-line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`. \
+                 Mine: {\"events\": [{\"description\": \"real\"}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an answer with no readable item mid-line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`. \
+                 Mine: {\"events\": [{\"text\": \"real\"}]}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer in code on its own line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 `{\"events\": []}`",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty list over two lines",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 [\n]\nSee {x}.",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty list mid-line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`; \
+                 mine is [] (not {x}).",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "a second object mid-line that gives items",
+                "events",
+                r#"{"events": [{"description": "a"}]} or maybe {"events": [{"description": "b"}]}"#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "an example, then a pretty-printed item on its own lines",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`. \
+                 Mine:\n{\n  \"description\": \"real\"\n}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty object over two lines",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 {\n}\nSee {x}.",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty object on its own line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 {}\nSee {x}.",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list of null",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 [null]\nSee {x}.",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a truncated list mid-line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"text": "real"}, {"text""#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an object that does not decode",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: {"description": "real", "x": {y}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a list marker",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 - {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off at its bracket",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x} ["#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off after its line",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}` and \
+                 {x}.\n[\nnull",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off before its first item",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, see {x}, mine: [{"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a numbered marker",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 1. {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a parenthesised marker",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 1) {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer in a quote",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 > {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after nested markers",
+                "events",
+                "For example `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 1. - {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a list cut off on its line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x}. Mine: [null"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list of items before a later bracket",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"text": "real"}, 1, x] {x}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an answer cut off at its brace",
+                "events",
+                concat!(
+                    r#"For example `{"events": [{"description": "adopted a kitten"}]}` and {x}. "#,
+                    "Actual answer:\n{"
+                ),
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item that fails to read mid-line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: {"description": "moved", "source": 1e999} {x}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list of items before a cited note",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: [null, {"text": "moved"} See [Note]."#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an answer that does not begin its line",
+                "events",
+                r#"Sure, here you go: {"events": [{"description": "a"}]} Let me know if {you} need more."#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "a bracket on a line before the object",
+                "events",
+                "[1] is the note it came from.\n{\"events\": [{\"description\": \"a\"}]}\nSee {x}.",
+                "events pass failed: Extra data: line 2 column 1 (char 35)",
+            ),
+            (
+                "an example, then an empty answer quoted mid-sentence",
+                "events",
+                r#"The format is `{"events": [{"description": "adopted a kitten"}]}`; mine is `{"events": []}`. See {x}."#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a label",
+                "events",
+                "The format is `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 Actual answer: {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer in bold",
+                "events",
+                "The format is `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 **{\"events\": []}**",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then a broken list that opens with an empty example",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"events": []}, ...] and {x}"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item of empty lists mid-line",
+                "events",
+                r#"For example `{"events": [{"description": "adopted a kitten"}]}`. Mine: {"description": []} ok"#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an item of empty lists mid-line",
+                "extract",
+                r#"For example `{"claims": [{"entity": "e", "attribute": "a", "value": "v"}]}`. Mine: {"entity": [], "attribute": [], "value": []} ok"#,
+                "extract failed: Extra data: line 1 column 62 (char 61)",
+            ),
+            (
+                "an example, then an event item mid-line",
+                "extract",
+                r#"For example `{"claims": [{"entity": "e", "attribute": "a", "value": "v"}]}`, but mine: {"description": "real"}"#,
+                "extract failed: Extra data: line 1 column 62 (char 61)",
+            ),
+            (
+                "an item that fails beside one that reads",
+                "extract",
+                "{\"claims\": [{\"entity\": \"e\", \"attribute\": \"a\", \"value\": \"v\", \
+                 \"source\": 1e999}], \"events\": [{\"description\": \"x\"}]}\n\
+                 Empty would be {\"claims\": []}.",
+                "extract failed: Extra data: line 2 column 1 (char 113)",
+            ),
+            (
+                "a listed item that fails beside one that reads",
+                "events",
+                r#"[{"description": "a", "source": 1e999}, {"description": "b"}]"#,
+                "events pass failed: Extra data: line 1 column 38 (char 37)",
+            ),
+            (
+                "a list of other objects",
+                "relations",
+                r#"[{"src": "a"}, {"dst": "b"}]"#,
+                "extract_relations failed: Extra data: line 1 column 13 (char 12)",
+            ),
+        ] {
+            // An example quoted mid-sentence is refused by its place alone,
+            // so each such row is also checked with the example beginning
+            // its line, where only the text after it can refuse the reply.
+            let own_line = content.replacen("For example `", "For example:\n`", 1);
+            for (place, content) in [("", content), (" (own line)", own_line.as_str())] {
+                match pass_at(pass, content) {
+                    Err((message, reason, error))
+                        if message == want
+                            && reason == "extractor_error"
+                            && error == "JSONDecodeError" => {}
+                    got => misses.push(format!("{pass} {shape}{place}: {got:?}")),
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
     }
 }
