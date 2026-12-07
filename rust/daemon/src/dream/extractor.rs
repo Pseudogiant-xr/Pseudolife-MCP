@@ -1966,17 +1966,21 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 ///   of `{"events": [{...}, {...}]}` is then not cut to `{...}, {...}`
 ///   (`Extra data`) or to its one item (no key, so nothing);
 /// - the first complete JSON value at the first `{`, when no `[` comes
-///   before it (so never an item of a list); `yields` holds only for an
-///   object carrying the pass's key with an item under it. A fenced object
-///   followed by prose that itself holds a `}` (a quoted `{"events": []}`)
-///   is then not cut inside the prose (`Extra data`). It is not read when
-///   the text after it may hold another answer ([`answer_may_follow`]):
-///   such a reply is ambiguous (an example echoed from the prompt, then the
-///   answer, even an empty one on its own line), and reading the first
-///   would write the example. An empty answer quoted mid-sentence cannot be
-///   told from the quoted empty example this reading exists for, so it is
-///   passed over. A cut that parses starts at the same `{` and is this same
-///   value, so this reading changes only a cut that failed.
+///   before it (so never an item of a list) and it begins its line (after
+///   only indentation, backticks and list or quote markers, as a fenced
+///   answer does: an object quoted mid-sentence may be an echoed example,
+///   and a wrong read writes an invented item where a refusal only keeps
+///   today's error); `yields` holds only for an object carrying the pass's
+///   key with an item under it. A fenced object followed by prose that
+///   itself holds a `}` (a quoted `{"events": []}`) is then not cut inside
+///   the prose (`Extra data`). It is not read when the text after it may
+///   hold another answer ([`answer_may_follow`]): such a reply is ambiguous
+///   (an example echoed from the prompt, then the answer, even an empty one
+///   on its own line), and reading the first would write the example. An
+///   empty answer quoted mid-sentence after an example on its own line
+///   cannot be told from the quoted empty example this reading exists for,
+///   so it is passed over. A cut that parses starts at the same `{` and is
+///   this same value, so this reading changes only a cut that failed.
 ///
 /// Anything else keeps the cut's own result or error, so a reply the pass
 /// gets nothing from fails the pass as before (the claims pass holding its
@@ -2135,11 +2139,12 @@ fn carries(m: &Map<String, Value>, keys: &[&str]) -> bool {
 }
 
 /// The first complete JSON value at `content`'s first `{`, as
-/// [`pass_reply`] reads it (an object with no `[` before it), and the text
-/// after it.
+/// [`pass_reply`] reads it (an object with no `[` before it, that begins
+/// its line as [`line_lead`] has it), and the text after it.
 fn first_object(content: &str) -> Option<(Value, &str)> {
     let start = content.find('{')?;
-    if content.find('[').is_some_and(|i| i < start) {
+    let line = content[..start].rfind('\n').map_or(0, |n| n + 1);
+    if content.find('[').is_some_and(|i| i < start) || !line_lead(&content[line..start]) {
         return None;
     }
     let (value, len) = object_prefix(&content[start..])?;
@@ -4574,8 +4579,9 @@ mod tests {
         );
         for (shape, content) in [
             (
-                "prose around it",
-                r#"Sure, here you go: {"events": [{"description": "a"}]} Let me know if {you} need more."#,
+                "an answer on its own line after a label line",
+                "Here you go:\n{\"events\": [{\"description\": \"a\"}]}\nLet me know if {you} \
+                 need more.",
             ),
             (
                 "a bracketed note on its own line",
@@ -4919,6 +4925,32 @@ mod tests {
                 "events pass failed: Extra data: line 1 column 50 (char 49)",
             ),
             (
+                "an answer that does not begin its line",
+                "events",
+                r#"Sure, here you go: {"events": [{"description": "a"}]} Let me know if {you} need more."#,
+                "events pass failed: Extra data: line 1 column 36 (char 35)",
+            ),
+            (
+                "an example, then an empty answer quoted mid-sentence",
+                "events",
+                r#"The format is `{"events": [{"description": "adopted a kitten"}]}`; mine is `{"events": []}`. See {x}."#,
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer after a label",
+                "events",
+                "The format is `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 Actual answer: {\"events\": []}",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
+                "an example, then an empty answer in bold",
+                "events",
+                "The format is `{\"events\": [{\"description\": \"adopted a kitten\"}]}`.\n\
+                 **{\"events\": []}**",
+                "events pass failed: Extra data: line 1 column 50 (char 49)",
+            ),
+            (
                 "an example, then a broken list that opens with an empty example",
                 "events",
                 r#"For example `{"events": [{"description": "adopted a kitten"}]}`, mine: [{"events": []}, ...] and {x}"#,
@@ -4963,12 +4995,18 @@ mod tests {
                 "extract_relations failed: Extra data: line 1 column 13 (char 12)",
             ),
         ] {
-            match pass_at(pass, content) {
-                Err((message, reason, error))
-                    if message == want
-                        && reason == "extractor_error"
-                        && error == "JSONDecodeError" => {}
-                got => misses.push(format!("{pass} {shape}: {got:?}")),
+            // An example quoted mid-sentence is refused by its place alone,
+            // so each such row is also checked with the example beginning
+            // its line, where only the text after it can refuse the reply.
+            let own_line = content.replacen("For example `", "For example:\n`", 1);
+            for (place, content) in [("", content), (" (own line)", own_line.as_str())] {
+                match pass_at(pass, content) {
+                    Err((message, reason, error))
+                        if message == want
+                            && reason == "extractor_error"
+                            && error == "JSONDecodeError" => {}
+                    got => misses.push(format!("{pass} {shape}{place}: {got:?}")),
+                }
             }
         }
         assert!(misses.is_empty(), "{misses:#?}");

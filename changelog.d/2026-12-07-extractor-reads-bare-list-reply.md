@@ -13,25 +13,27 @@
   holds a `}`, such as a fenced object and then a sentence quoting
   `{"events": []}`. The same cut ended inside that sentence and failed
   with `Extra data: line 2 column 1 ...`. The complete JSON object at the
-  reply's first `{` is now read, unless the text after it may hold another
+  reply's first `{` is now read when it begins its line (after only
+  indentation, backticks or a list or quote marker), so an
+  object quoted mid-sentence, which may be an echoed example, keeps the
+  old error; nor is it read when the text after it may hold another
   answer: a list (other than cited note numbers such as `[1, 2]`), an
   object with anything in it but empty lists or objects, an item the pass
   would read, a truncated list or object, or even an empty object on a
-  line of its own. Prose may still
-  quote an empty example such as `{"events": []}` mid-sentence and use
-  `[Note]`, `[[links]]` or `{x}`. A reply that echoes an example from the
+  line of its own. Prose may still quote an empty example such as
+  `{"events": []}` mid-sentence and use `[Note]`, `[[links]]` or `{x}`. A reply that echoes an example from the
   prompt and then answers is ambiguous, and still fails as before rather
-  than writing the example, unless that answer is empty and not on a line
-  of its own (quoted mid-sentence as in `Mine is {"events": []}.`, after a
-  label, or after markup that is not a list marker), which reads the
+  than writing the example, unless the example begins its own line and the
+  answer after it is empty and not on a line of its own (quoted
+  mid-sentence as in `Mine is {"events": []}.`), which reads the
   example. A bare list is likewise not read when the text after it may
   hold another answer.
 - Every reply that gave claims, events or relations before gives the same
   ones: an object carrying the pass's key (`claims` or `events` for the
   claims pass) is still used first. A list is read only when it is the
   reply's outermost value and none of its items carries that key; a first
-  object is read only when the whole cut failed and no `[` comes before it;
-  and either is read only when the pass gets at least one claim, event or
+  object is read only when the whole cut failed, no `[` comes before it and
+  it begins its line; and either is read only when the pass gets at least one claim, event or
   relation from it and none of its items fails to read. Any other reply
   keeps its old result or error message, so a reply the pass gets nothing
   from still fails the pass as before (the claims pass holding its batch
