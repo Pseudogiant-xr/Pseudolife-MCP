@@ -96,6 +96,8 @@ class FakeGh:
         # (path, commit) that the contents API serves for them.
         self.instances: dict[int, list[dict]] = {}
         self.remote: dict[tuple[str, str], str] = {}
+        # Alerts whose instance listing leaves out their own merge-ref instance.
+        self.bare_instances: set[int] = set()
         self.green_on_dismiss: int | None = None
 
     def add(self, number: int, sha: str, *, title: str | None = None,
@@ -273,7 +275,7 @@ class FakeGh:
             number = int(path.split("/")[-2])
             alert = next(a for a in self.alerts if a["number"] == number)
             own = {"state": "open", **alert["most_recent_instance"]}
-            rows = [own] + self.instances.get(number, [])
+            rows = ([] if number in self.bare_instances else [own]) + self.instances.get(number, [])
             size, page = int(params["per_page"]), int(params["page"])
             return json.dumps(rows[(page - 1) * size:page * size])
         assert path == "code-scanning/alerts", args
@@ -9905,7 +9907,8 @@ def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
 
 @pytest.mark.parametrize("decider", [".github/codeql/test-only-paths.json",
                                      ".github/codeql/codeql-config.yml",
-                                     "ops/codeql_test_code.py", "tests/test_codeql_test_code.py"])
+                                     "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
+                                     "ops/integrate.py"])
 def test_merge_dismisses_nothing_when_the_batch_changes_what_counts_as_test_code(
         world, capsys, decider):
     # A member could widen the definition (or its reader or guard) to cover
@@ -10100,3 +10103,20 @@ def test_merge_dismisses_an_alert_whose_rule_is_unnamed(world, capsys):
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert world.gh.alerts[0]["dismissed_comment"].startswith("an alert in ")
+
+
+
+@pytest.mark.parametrize("others", [[], [_elsewhere_instance(ref="refs/pull/900/merge", line=12)]],
+                         ids=["empty", "own-ref-elsewhere-only"])
+def test_merge_refuses_an_instance_listing_without_the_instance_it_judged(world, capsys, others):
+    # An empty or partial listing could hide an instance in production code.
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(107, "rust/shim/tests/board_policy.rs", 3)]
+    world.gh.bare_instances.add(107)
+    world.gh.instances[107] = others
+
+    assert integrate.main(["merge"]) == 2
+
+    err = capsys.readouterr().err
+    assert "#107" in err and "may be incomplete" in err
+    assert _dismissals(world) == [] and _merge_calls(world) == []

@@ -159,29 +159,24 @@ Each change waits for hosted CI once, on its batch:
   batch's pull request, the master push that merges one (a Markdown-only
   push is skipped), weekly on master and by hand. An ordinary pull request
   shows one skipped `Analyze` check, so a new alert first appears on the
-  batch. The analyses skip the test-only files listed in
-  `.github/codeql/test-only-paths.json` (through
-  `.github/codeql/codeql-config.yml`; `tests/test_codeql_test_code.py`
-  keeps each glob matching only files compiled or run solely as tests). It
-  is not a required check, and `merge` refuses it red like any other, with
-  one exception, under the maintainer's standing permission (7 December
-  2026). The exception applies when code scanning's `CodeQL` result is all
-  that stands between an otherwise mergeable batch and its merge, and every
-  open alert on the batch's merge ref sits in test code at the batch head.
-  Test code here is a file that master's copy of those globs matches, or a
-  Rust line inside an item that an outer `#[cfg(test)]` or
-  `#[cfg(all(test, ...))]` attribute compiles only for tests, with no other
-  code on the item's first or last line. A dismissal holds on every branch,
-  so each instance of the alert still open on another ref must be test code
-  there too, judged on that ref's own copy of the file. Then `merge` checks
-  every gate and judges the alerts once more, dismisses each alert as "used
-  in tests" with a comment naming its rule and file, lists them in one
-  comment on the batch, waits for the result to turn green and merges. It
-  dismisses nothing and refuses when an alert sits anywhere else (naming
-  those alerts), when an `Analyze` job or any
-  other check is red, when the batch changes the globs, their reader or
-  their guard, or when an alert or instance listing may be cut off; those
-  alerts stay the maintainer's to triage.
+  batch. The analyses skip the test-only files in
+  `.github/codeql/test-only-paths.json`. It is not a required check, and
+  `merge` refuses it red like any other, except that, under the
+  maintainer's standing permission (7 December 2026), it dismisses alerts
+  that are all in test code and then merges. It does so only when all of
+  these hold, and otherwise dismisses nothing and refuses:
+  - code scanning's `CodeQL` result is the batch's only blocker: no
+    `Analyze` job or other check is red;
+  - every open alert on the merge ref, and each instance still open on
+    another ref (judged on that ref's copy of the file), is in test code:
+    a file master's globs match, or an item an outer `#[cfg(test)]`
+    compiles only for tests, with no other code on its first or last line
+    (`ops/codeql_test_code.py`);
+  - the batch leaves the globs, their reader and their guard unchanged;
+  - no alert or instance listing may be cut off.
+
+  Each alert is dismissed as "used in tests" and listed in one comment on
+  the batch.
 
 ## Docs-only pull requests
 

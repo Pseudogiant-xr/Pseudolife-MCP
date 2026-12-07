@@ -3,7 +3,8 @@
 Two kinds of test here:
 
 * the guard: every glob of `.github/codeql/test-only-paths.json` matches
-  only files compiled or run solely as tests, checked over the whole
+  only files compiled or run solely as tests (apart from the reviewed CI
+  tooling imports in CI_TOOLING_IMPORTS), checked over the whole
   tracked tree, so a production file that later takes a test-looking name
   fails here before CodeQL stops reading it or `integrate.py merge`
   dismisses an alert in it; and the CodeQL config ignores exactly the
@@ -78,13 +79,20 @@ def test_the_workflow_reads_the_config():
     assert init["with"]["config-file"] == "./" + code.CODEQL_CONFIG
 
 
+# Every extension a CodeQL analysis of this repository reads (actions,
+# javascript-typescript, python, rust), plus the other languages CodeQL
+# knows, so a glob never quietly covers another language's code.
+CODE_SUFFIXES = (".rs", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",
+                 ".html", ".htm", ".vue", ".yml", ".yaml", ".go", ".java", ".kt", ".cs",
+                 ".rb", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp")
+
+
 def test_every_glob_matches_something_and_only_its_language():
     suffix = {"rust": (".rs",), "python": (".py",)}
     for glob in _globs():
         matched = [p for p in _tracked() if glob.regex.fullmatch(p)]
         assert matched, f"{glob.glob} matches no tracked file"
-        code_files = [p for p in matched if p.endswith((".rs", ".py", ".js", ".ts", ".tsx",
-                                                         ".yml", ".yaml"))]
+        code_files = [p for p in matched if p.endswith(CODE_SUFFIXES)]
         stray = [p for p in code_files if not p.endswith(suffix[glob.language])]
         assert not stray, f"{glob.glob} ({glob.language}) also matches {stray[:5]}"
 
@@ -164,7 +172,14 @@ def _rust_reach() -> dict[str, set[bool]]:
                 queue.append((child, test or decl.test_only, True))
         # `include!` compiles another file's text in place
         # (src/credentials.rs includes tests/auth_windows_private_state/mod.rs).
-        for macro, literal, _, site_test_only in code.includes(text):
+        for line in code.metavariable_mods(text):
+            _UNRESOLVED.add(f"{path}:{line} mod $... (a macro builds the module name, which "
+                            "the guard cannot follow: declare the module by name)")
+        for macro, literal, line, site_test_only in code.includes(text):
+            if literal is None:
+                _UNRESOLVED.add(f"{path}:{line} {macro}! with an argument the guard cannot "
+                                "follow: give it one string literal")
+                continue
             target = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
             if macro == "include" and target in tracked:
                 queue.append((target, test or site_test_only, mod_rs))
@@ -225,6 +240,8 @@ def test_no_production_code_includes_a_test_only_file():
         if reach.get(path) == {True} or code.matching_glob(globs, path):
             continue
         for _, literal, line, test_only in code.includes(_text(path)):
+            if literal is None:
+                continue             # unfollowable: the reach test reports it
             target = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
             assert test_only or not code.matching_glob(globs, target), (
                 f"{path}:{line} includes test-only {target} outside a #[cfg(test)] item")
@@ -694,3 +711,29 @@ def test_an_inline_module_choosing_its_path_by_cfg_attr_is_flagged():
     text = '#[cfg_attr(windows, path = "w")]\nmod m {\n    mod z;\n}\n'
     (decl,) = code.mod_declarations(text)
     assert decl.inline_cfg
+
+
+@pytest.mark.parametrize("text, expected", [
+    ('include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/mod.rs"));\n',
+     [("include", None)]),
+    ("include_str!(some_path!());\n", [("include_str", None)]),
+    ('include!("a/b.rs");\n', [("include", "a/b.rs")]),
+    ('include_str!(\n    "fixtures/x.json"\n);\n', [("include_str", "fixtures/x.json")]),
+    # The near miss: build output is never a tracked file.
+    ('include_bytes!(concat!(env!("OUT_DIR"), "/stub.bin"));\n', []),
+    ('include_bytes!(concat!(env!("OUT_DIR"), "/a", "/b.bin",));\n', []),
+], ids=["manifest-dir-concat", "macro-arg", "literal", "multi-line-literal", "out-dir",
+        "out-dir-several"])
+def test_an_include_the_guard_cannot_follow_is_reported(text, expected):
+    assert [(m, lit) for m, lit, _, _ in code.includes(text)] == expected
+
+
+def test_a_mod_named_by_a_macro_metavariable_is_reported():
+    text = ("macro_rules! m {\n    ($n:ident) => {\n        mod $n;\n    };\n}\n"
+            "m!(foo_tests);\nmod real;\n")
+    assert code.metavariable_mods(text) == [3]
+    assert code.metavariable_mods("mod real;\nmacro_rules! m { () => { mod fixed; } }\n") == []
+
+
+def test_the_language_check_knows_every_code_extension():
+    assert {".mjs", ".cjs", ".jsx", ".mts", ".cts", ".html", ".vue"} <= set(CODE_SUFFIXES)

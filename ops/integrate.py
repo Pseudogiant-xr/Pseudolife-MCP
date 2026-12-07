@@ -3013,9 +3013,9 @@ class CodeScanningRed(Refusal):
 # maintainer's request, 7 December 2026): `merge` dismisses a batch's open
 # alerts as "used in tests" only when code scanning's result alone stands
 # between an otherwise mergeable batch and its merge and every alert sits in
-# test code at the batch head, as ops/codeql_test_code.py decides from the
-# batch's own .github/codeql/test-only-paths.json; one alert anywhere else
-# and it dismisses none.
+# test code at the batch head, as ops/codeql_test_code.py decides with
+# master's (the batch base's) .github/codeql/test-only-paths.json; one alert
+# anywhere else and it dismisses none.
 CODE_SCANNING_REASON = "used in tests"
 # GitHub answers 422 to a longer dismissed_comment (7 December 2026).
 CODE_SCANNING_COMMENT_LIMIT = 280
@@ -3062,6 +3062,8 @@ def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
     reader = _test_code()
     ref = f"refs/pull/{plan.pr}/merge"
     here = (alert.get("most_recent_instance") or {}).get("location") or {}
+    own = (here.get("path"), here.get("start_line"), here.get("end_line") or here.get("start_line"))
+    seen_own = False
     # No `ref`: the listing then covers every ref (an empty `ref=` lists none).
     for inst in _paged(f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{alert['number']}"
                        "/instances", f"alert #{alert['number']}'s instances"):
@@ -3070,8 +3072,8 @@ def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
         loc = inst.get("location") or {}
         path, start = loc.get("path") or "", loc.get("start_line")
         end = loc.get("end_line") or start
-        if inst.get("ref") == ref and (path, start, end) == (
-                here.get("path"), here.get("start_line"), here.get("end_line") or here.get("start_line")):
+        if inst.get("ref") == ref and (path, start, end) == own:
+            seen_own = True
             continue                 # the instance already judged at the batch head
         where = f"{inst.get('ref') or 'an unknown ref'} ({path or '?'}:{start or '?'})"
         if not _safe_repo_path(path) or not isinstance(start, int) or not isinstance(end, int):
@@ -3084,6 +3086,10 @@ def _elsewhere(plan: Plan, alert: dict, globs: list) -> str | None:
             return f"it is also open on {where}, whose file could not be read there"
         if reader.test_code_reason(globs, path, start, end, text) is None:
             return f"it is also open on {where}, which is not test code there"
+    if not seen_own:
+        # A listing without the instance just judged may be missing others.
+        return (f"code scanning's instance listing for it does not show its instance on {ref} "
+                f"at {own[0]}:{own[1]}, so it may be incomplete")
     return None
 
 
@@ -3154,7 +3160,8 @@ def _dismissal_comment(rule: str, path: str, line: int, reason: str, pr: int) ->
 # What decides test code: a batch changing any of these is not judged by
 # them, and `merge` dismisses none of its alerts.
 CODE_SCANNING_DECIDERS = (".github/codeql/test-only-paths.json", ".github/codeql/codeql-config.yml",
-                          "ops/codeql_test_code.py", "tests/test_codeql_test_code.py")
+                          "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
+                          "ops/integrate.py")
 # Line terminators other than LF and CRLF: a file holding one may number its
 # lines differently from code scanning, so it is never test code.
 _ODD_LINE_BREAKS = re.compile("\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -3241,7 +3248,8 @@ def _dismiss_test_alerts(plan: Plan) -> dict:
     deciders = sorted(changed.intersection(CODE_SCANNING_DECIDERS))
     if deciders:
         raise Refusal(f"code scanning's CodeQL result is red on #{n}, and the batch changes what "
-                      f"counts as test code ({', '.join(deciders)}), so `merge` dismisses none of "
+                      "counts as test code or how `merge` judges it "
+                      f"({', '.join(deciders)}), so `merge` dismisses none of "
                       "its alerts; nothing was dismissed or merged. The maintainer triages the "
                       f"open alerts on {ref}; rerun `merge` once the result is green")
     alerts = _open_alerts(n)

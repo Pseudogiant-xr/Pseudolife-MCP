@@ -6,8 +6,8 @@ Two readers share this module:
   alerts as "used in tests" only when every one of them sits in test code
   (docs/dev/merge-batches.md, "CodeQL");
 * `tests/test_codeql_test_code.py`, which keeps every glob of the shared
-  definition matching only files that are compiled or run solely as tests,
-  and the CodeQL config's `paths-ignore` equal to the globs it honours.
+  definition matching only files that are compiled or run solely as tests
+  (apart from two reviewed CI-tooling imports), and the CodeQL config's `paths-ignore` equal to the globs it honours.
 
 The definition itself is data, `.github/codeql/test-only-paths.json`: each
 glob, its language and why it matches only test code. A location is test
@@ -18,8 +18,9 @@ matching its braces. Every doubt falls towards "not test code": an
 attribute this module cannot place on an item it recognises, a glob outside
 the small grammar, or a file it cannot lex is never test code.
 
-Standard library only: `integrate.py` loads this file from its own
-checkout, never from the batch it is judging.
+Standard library only. `integrate.py` loads this file from beside itself,
+which is the batch checkout's copy; `merge` refuses to dismiss anything for
+a batch that changes it (CODE_SCANNING_DECIDERS in `ops/integrate.py`).
 """
 
 from __future__ import annotations
@@ -686,16 +687,51 @@ def cfg_path_alternatives(file: str, decl: ModDecl, mod_rs: bool) -> list[str]:
 _INCLUDE = frozenset({"include", "include_str", "include_bytes"})
 
 
-def includes(text: str) -> list[tuple[str, str, int, bool]]:
+def includes(text: str) -> list[tuple[str, str | None, int, bool]]:
     """(macro, literal path, line, compiled only for tests) of each
-    `include!`/`include_str!`/`include_bytes!` with a literal argument."""
+    `include!`/`include_str!`/`include_bytes!`. The path is None when the
+    argument is not one string literal, so the caller cannot follow it; an
+    argument built on `env!("OUT_DIR")` names build output, never a tracked
+    file, and is left out."""
     tokens = lex(text)
     spans = [(it.first, it.last) for it in items(tokens) if it.test_only]
     found = []
     for k, t in enumerate(tokens[:-3]):
         if t.kind == "ident" and t.text in _INCLUDE and tokens[k + 1].text == "!" \
                 and tokens[k + 2].text == "(":
-            value = _string_value(tokens[k + 3])
-            if value is not None:
-                found.append((t.text, value, t.line, any(a <= k <= b for a, b in spans)))
+            close = _matching(tokens, k + 2)
+            inside = tokens[k + 3:close] if close is not None else []
+            if len(inside) == 1 and _string_value(inside[0]) is not None:
+                value = _string_value(inside[0])
+            elif _out_dir_concat(inside):
+                continue
+            else:
+                value = None
+            found.append((t.text, value, t.line, any(a <= k <= b for a, b in spans)))
     return found
+
+
+def _out_dir_concat(inside: list[Token]) -> bool:
+    """`concat!(env!("OUT_DIR"), "<literal>", ...)`: a path into cargo's
+    build output for this crate."""
+    texts = [x.text for x in inside]
+    if texts[:7] != ["concat", "!", "(", "env", "!", "(", '"OUT_DIR"'] or texts[7:8] != [")"]:
+        return False
+    rest = inside[8:]
+    if not rest or rest[-1].text != ")":
+        return False
+    args = rest[:-1]
+    # `, "lit"` pairs, with an optional trailing comma.
+    while args:
+        if args[0].text != "," or (len(args) > 1 and _string_value(args[1]) is None):
+            return False
+        args = args[2:]
+    return True
+
+
+def metavariable_mods(text: str) -> list[int]:
+    """Lines of each `mod $name;` (a macro builds the module's name, so no
+    file can be found for it)."""
+    tokens = lex(text)
+    return [t.line for k, t in enumerate(tokens[:-1])
+            if t.kind == "ident" and t.text == "mod" and tokens[k + 1].text == "$"]

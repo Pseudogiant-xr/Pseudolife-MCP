@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "Files that are compiled or run only as tests. The CodeQL config (.github/codeql/codeql-config.yml) ignores the globs of the languages whose analysis honours paths-ignore, and `ops/integrate.py merge` counts a code-scanning alert in any of them as test code (docs/dev/merge-batches.md, \"CodeQL\"). tests/test_codeql_test_code.py keeps every glob matching test-only files. Glob grammar: `*` matches within one path segment, and a whole `**` segment matches any number of directories (`**/` at the start, `/**/` in the middle, `/**` at the end).",
+  "about": "Files that are compiled or run only as tests (two test modules are also imported by reviewed CI tooling, listed in the guard's CI_TOOLING_IMPORTS). The CodeQL config (.github/codeql/codeql-config.yml) ignores the globs of the languages whose analysis honours paths-ignore, and `ops/integrate.py merge` counts a code-scanning alert in any of them as test code (docs/dev/merge-batches.md, \"CodeQL\"). tests/test_codeql_test_code.py keeps every glob matching test-only files. Glob grammar: `*` matches within one path segment, and a whole `**` segment matches any number of directories (`**/` at the start, `/**/` in the middle, `/**` at the end).",
   "globs": [
     {"glob": "**/*_tests.rs", "language": "rust",
      "why": "a module declared only under #[cfg(test)]"},
@@ -9,7 +9,7 @@
     {"glob": "rust/*/tests/**", "language": "rust",
      "why": "a crate's integration tests and their fixtures, which cargo builds only as test targets"},
     {"glob": "**/test_*.py", "language": "python",
-     "why": "a pytest module, which only pytest and other test modules load"},
+     "why": "a pytest module, which only pytest, other test modules and the reviewed CI tooling in the guard's CI_TOOLING_IMPORTS load"},
     {"glob": "**/conftest.py", "language": "python",
      "why": "pytest's own fixture file, which only pytest loads"}
   ]
