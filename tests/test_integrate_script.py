@@ -10976,3 +10976,181 @@ def test_hashed_windows_count_a_cr_or_crlf_as_one_line_feed():
     assert integrate._byte_windows(b"fn a() {}\r\n  let b = 1;\r\nc\r\n") == lf
     assert integrate._byte_windows(b"fn a() {}\r  let b = 1;\rc\r") == lf
     assert lf[1] == b"letb=1;\nc\n" + b"\0" * 90 and lf[3] is None
+
+
+# Every exit after `merge` dismissed alerts names them (#2203, class B1):
+# #2200's own tail after the first dismissal as much as the checks after it,
+# and an exception that is not a refusal as much as one that is.
+TWO_TEST_ALERTS = (("rust/shim/src/cli/update/documents.rs", 9), ("rust/shim/tests/board_policy.rs", 3))
+
+
+def _failing_after_dismissal(world, monkeypatch, fail) -> None:
+    """integrate.gh, but `fail(args, views)` may raise or answer instead
+    once an alert is dismissed; `views` counts `pr view` calls since."""
+    real, views = integrate.gh, [0]
+
+    def gh(*args, input=None):
+        if any(a["state"] == "dismissed" for a in world.gh.alerts):
+            if list(args[:2]) == ["pr", "view"]:
+                views[0] += 1
+            answer = fail(list(args), views[0])
+            if answer is not None:
+                return answer
+        return real(*args, input=input)
+
+    monkeypatch.setattr(integrate, "gh", gh)
+
+
+def _bad_view(args, views, at):
+    if args[:2] == ["pr", "view"] and views == at:
+        return "{not json"
+    return None
+
+
+def _failed_view(args, views):
+    if args[:2] == ["pr", "view"] and views == 1:
+        raise integrate.Refusal("`gh pr view` failed (1): HTTP 502")
+    return None
+
+
+@pytest.mark.parametrize("member, cause, dismissed, listed", [
+    ("comment", "`gh pr comment` failed (1): HTTP 502", "#106, #107", False),
+    ("wait-view", "`gh pr view` failed (1): HTTP 502", "#106, #107", True),
+    ("wait-json", "JSONDecodeError: ", "#106, #107", True),
+    ("timeout", "2 test-code alert(s) on refs/pull/900/merge were dismissed, but code scanning's CodeQL result on #900 is still", "#106, #107", True),
+    ("second-patch", "Dismissing #107 failed after 1 other dismissal(s)", "#106", True),
+    ("second-patch-and-comment", "`gh pr comment` failed (1): HTTP 502", "#106", False),
+    ("checked-json", "JSONDecodeError: ", "#106, #107", True),
+])
+def test_merge_names_what_it_dismissed_on_every_exit_after_a_dismissal(
+        world, capsys, monkeypatch, member, cause, dismissed, listed):
+    _scanned(world, capsys)
+    world.gh.alerts = [_alert(106 + i, path, line) for i, (path, line) in enumerate(TWO_TEST_ALERTS)]
+    if member == "comment":
+        world.gh.fail_comments = 1
+    elif member == "wait-view":
+        _failing_after_dismissal(world, monkeypatch, _failed_view)
+    elif member == "wait-json":
+        _failing_after_dismissal(world, monkeypatch, lambda a, v: _bad_view(a, v, 1))
+    elif member == "timeout":
+        world.gh.green_on_dismiss = None
+    elif member == "second-patch":
+        world.gh.fail_dismiss = {107}
+    elif member == "second-patch-and-comment":
+        world.gh.fail_dismiss, world.gh.fail_comments = {107}, 1
+    else:                                 # a re-read in the checks before the click
+        _failing_after_dismissal(world, monkeypatch, lambda a, v: _bad_view(a, v, 2))
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert cause in err
+    assert f"Before this refusal, this run dismissed {dismissed} on refs/pull/900/merge as \"used in tests\"" in err
+    assert ("(listed in its comment on #900)" if listed else
+            "(no comment on #900 lists them; each alert's own dismissal comment says why)") in err
+    assert "they stay dismissed" in err and "nothing was dismissed" not in err.lower()
+    assert _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("row", [
+    {"most_recent_instance": "not an instance"},
+    {"most_recent_instance": {"location": "not a location", "commit_sha": "ab" * 20}},
+    {"most_recent_instance": {"commit_sha": "ab" * 20, "location": {
+        "path": 5, "start_line": 6, "end_line": 6}}},
+    {"most_recent_instance": {"commit_sha": 5, "location": {
+        "path": HELPER, "start_line": 6, "end_line": 6}}},
+    {"number": "98", "most_recent_instance": {"commit_sha": "ab" * 20, "location": {
+        "path": HELPER, "start_line": 6, "end_line": 6}}},
+    {"rule": "not a rule", "most_recent_instance": {"commit_sha": "ab" * 20, "location": {
+        "path": HELPER, "start_line": True, "end_line": True}}},
+], ids=["instance", "location", "path", "commit", "number", "rule-and-bool-line"])
+def test_merge_refuses_a_dismissed_row_with_fields_of_another_shape(world, capsys, row):
+    # A field of another shape is a row `merge` does not recognise, not a
+    # traceback.
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.dismissed["refs/heads/master"] = [{"number": 98, "state": "dismissed",
+                                                "dismissed_reason": "used in tests",
+                                                "rule": {"id": "rust/cleartext-logging"}, **row}]
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "no readable number, file, line and commit" in err
+    _refused_untouched(world)
+
+
+def test_merge_refuses_an_analysis_row_with_fields_of_another_shape(world, capsys):
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    world.gh.analyses["refs/heads/master"] = _analyses(5)
+
+    assert integrate.main(["merge"]) == 2
+    assert "holds a row `merge` does not recognise as an analysis" in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+@pytest.mark.parametrize("listing, cause", [
+    ("state=dismissed", "reading code scanning's listing of the dismissed alerts on refs/heads/master failed (`gh api` failed (1): HTTP 502)"),
+    ("code-scanning/analyses", "reading code scanning's analyses of #900's merge ref refs/pull/900/merge failed (`gh api` failed (1): HTTP 502)"),
+], ids=["dismissed", "analyses"])
+@pytest.mark.parametrize("answer", ["fail", "garbled"])
+def test_merge_refuses_a_listing_it_cannot_read(world, capsys, monkeypatch, listing, cause, answer):
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    real = integrate.gh
+
+    def gh(*args, input=None):
+        if any(listing in a for a in args):
+            if answer == "fail":
+                raise integrate.Refusal("`gh api` failed (1): HTTP 502")
+            return "{not json"
+        return real(*args, input=input)
+
+    monkeypatch.setattr(integrate, "gh", gh)
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert (cause if answer == "fail" else cause.split(" failed (")[0] + " failed (Expecting") in err
+    assert "nothing was dismissed or merged. Rerun `merge`" in err
+    _refused_untouched(world)
+
+
+def test_merge_tells_a_failed_read_from_a_finding_in_one_refusal(world, capsys):
+    stale = "cd" * 20
+    base, _ = _rechecked(world, capsys, {HELPER: HELPER_MOVED})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+    world.gh.dismissed["refs/pull/900/merge"] = [
+        _dismissed(99, HELPER, 6, stale, ref="refs/pull/900/merge")]
+
+    assert integrate.main(["merge"]) == 2
+    err = capsys.readouterr().err
+    assert "#98 rust/cleartext-logging (seen at" in err and "#99 rust/cleartext-logging (reading its line" in err
+    assert ("The maintainer triages each on GitHub (Security, Code scanning)" in err
+            and "Then rerun `merge`; where a read from GitHub failed, a rerun may get past it" in err)
+    assert "A read from GitHub failed for each" not in err
+    _refused_untouched(world)
+
+
+def test_merge_refuses_a_dismissed_line_in_production_code_of_a_changed_file(world, capsys):
+    # The batch modifies a file master already had, adding the line there.
+    other = "rust/shim/src/cli/update/existing.rs"
+    base, head = _rechecked(world, capsys, {other: "pub fn x() {}\n\n" + HELPER_UNGATED},
+                            master={other: "pub fn x() {}\n"})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 2
+    assert f"its line is at {other}:8 at the batch head {head[:12]}, which is not test code" in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+def test_merge_reads_the_gates_no_more_often_on_the_ordinary_path(world, capsys, monkeypatch):
+    # Once before the re-check and once after it, as before the re-check
+    # moved the tail of `merge` into _merge_checked.
+    _rechecked(world, capsys, {"b.txt": "b\n"})
+    real, calls = integrate._refuse_unmergeable, []
+
+    def counted(plan, view, **kwargs):
+        calls.append(kwargs)
+        return real(plan, view, **kwargs)
+
+    monkeypatch.setattr(integrate, "_refuse_unmergeable", counted)
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+    assert calls == [{"defer_scanning": True}, {}]

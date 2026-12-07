@@ -179,14 +179,17 @@ Each change waits for hosted CI once, on its batch:
   Each alert is dismissed as "used in tests" and listed in one comment on
   the batch. Before any dismissal, and again before the merge, `merge`
   takes each alert code scanning lists as dismissed "used in tests" on
-  master or on the batch's merge ref (by `merge` or by hand) and finds
-  every line with that alert's hashed text at the batch head, in the
-  alert's file and in each file the batch adds or changes. It refuses while
-  any such line is not test code by the same rule or cannot be judged, and
-  until code scanning has analysed the batch head and master up to the
-  batch's base. The check changes no alert, and a refusal after `merge`
-  dismissed alerts names them; the maintainer reopens an alert it names,
-  then fixes it or dismisses it under another reason.
+  master or on the batch's merge ref (by `merge` or by hand), and each
+  open alert it is about to dismiss, and finds every line with that
+  alert's hashed text at the batch head, in the alert's file and in each
+  file the batch adds or changes. It refuses while any such line is not
+  test code by the same rule or cannot be judged, and until code scanning
+  has analysed the batch head and master up to the batch's base (Markdown
+  aside). The check changes no alert; any refusal after `merge`'s own
+  dismissals also lists those, which stay dismissed. For each alert the
+  check names, the maintainer reopens it if it is dismissed, then fixes
+  it, drops the member that moved it, or dismisses it under another
+  reason; where only a read from GitHub failed, rerun `merge` first.
 
 ## Docs-only pull requests
 

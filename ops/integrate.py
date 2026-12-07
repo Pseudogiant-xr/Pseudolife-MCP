@@ -3315,35 +3315,59 @@ def _dismiss_test_alerts(plan: Plan) -> tuple[dict, list[str]]:
         print(text)
         gh("pr", "comment", str(n), "--body-file", "-", input=text + "\n")
 
-    for alert, reason in test:
-        number = alert["number"]
-        try:
-            gh("api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{number}",
-               "-f", "state=dismissed", "-f", f"dismissed_reason={CODE_SCANNING_REASON}",
-               "-f", f"dismissed_comment={comments[number]}")
-        except Refusal as exc:
-            if done:
-                report(f"dismissing #{number} failed ({exc})")
-            raise Refusal(f"{exc}\nDismissing #{number} failed after {len(done)} other "
-                          "dismissal(s); nothing was merged. Rerun `merge`: it lists the "
-                          "alerts still open and judges them again") from None
-        done.append(f"- {_alert_line(alert)}: {reason}")
-    report()
-    deadline = _clock() + CODE_SCANNING_SETTLE_SECONDS
-    while True:
-        view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
-        rollup = view.get("statusCheckRollup")
-        result = [c for c in _latest_checks(rollup) if _code_scanning_result(_check_key(c))]
-        if result and not _unfinished(result[0]) and _check_state(result[0]) in PASSING:
-            return view, [f"#{alert['number']}" for alert, _ in test]
-        if _clock() >= deadline:
-            raise Refusal(f"{len(done)} test-code alert(s) on {ref} were dismissed, but code "
-                          f"scanning's CodeQL result on #{n} is still "
-                          f"{(_check_state(result[0]) if result else 'missing').lower() or 'running'} "
-                          f"after {CODE_SCANNING_SETTLE_SECONDS} s; nothing was merged. Rerun "
-                          "the CodeQL workflow on the batch (`gh run rerun <its run id>`), and "
-                          "rerun `merge` once its result is green")
-        _sleep(CODE_SCANNING_POLL_SECONDS)
+    dismissed: list[str] = []
+    commented = False
+    try:
+        for alert, reason in test:
+            number = alert["number"]
+            try:
+                gh("api", "--method", "PATCH",
+                   f"repos/{{owner}}/{{repo}}/code-scanning/alerts/{number}",
+                   "-f", "state=dismissed", "-f", f"dismissed_reason={CODE_SCANNING_REASON}",
+                   "-f", f"dismissed_comment={comments[number]}")
+            except Refusal as exc:
+                if done:
+                    report(f"dismissing #{number} failed ({exc})")
+                    commented = True
+                raise Refusal(f"{exc}\nDismissing #{number} failed after {len(done)} other "
+                              "dismissal(s); nothing was merged. Rerun `merge`: it lists the "
+                              "alerts still open and judges them again") from None
+            done.append(f"- {_alert_line(alert)}: {reason}")
+            dismissed.append(f"#{number}")
+        report()
+        commented = True
+        deadline = _clock() + CODE_SCANNING_SETTLE_SECONDS
+        while True:
+            view = json.loads(gh("pr", "view", str(n), "--json", CODE_SCANNING_VIEW))
+            rollup = view.get("statusCheckRollup")
+            result = [c for c in _latest_checks(rollup) if _code_scanning_result(_check_key(c))]
+            if result and not _unfinished(result[0]) and _check_state(result[0]) in PASSING:
+                return view, dismissed
+            if _clock() >= deadline:
+                raise Refusal(f"{len(done)} test-code alert(s) on {ref} were dismissed, but code "
+                              f"scanning's CodeQL result on #{n} is still "
+                              f"{(_check_state(result[0]) if result else 'missing').lower() or 'running'} "
+                              f"after {CODE_SCANNING_SETTLE_SECONDS} s; nothing was merged. Rerun "
+                              "the CodeQL workflow on the batch (`gh run rerun <its run id>`), and "
+                              "rerun `merge` once its result is green")
+            _sleep(CODE_SCANNING_POLL_SECONDS)
+    except Exception as exc:
+        # Every exit after the first dismissal names what was dismissed.
+        if not dismissed:
+            raise
+        raise _named_dismissals(exc, n, dismissed, commented) from (
+            None if isinstance(exc, Refusal) else exc)
+
+
+def _named_dismissals(exc: Exception, n: int, dismissed: list[str], commented: bool) -> Refusal:
+    """`exc`, raised after this run dismissed `dismissed` ("#n"), as a
+    refusal that names them."""
+    cause = str(exc) if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
+    listed = (f"listed in its comment on #{n}" if commented else
+              f"no comment on #{n} lists them; each alert's own dismissal comment says why")
+    return Refusal(f"{cause}\nBefore this refusal, this run dismissed {', '.join(dismissed)} on "
+                   f"refs/pull/{n}/merge as \"{CODE_SCANNING_REASON}\" ({listed}); they stay "
+                   "dismissed")
 
 
 # Dismissals that outlive their test code (issue #2201; docs/dev/merge-batches.md,
@@ -3423,8 +3447,9 @@ def _newest_analyses(rows: list, what: str, done: str) -> dict[str, dict]:
     newest: dict[str, dict] = {}
     for row in rows:
         category = row.get("category") if isinstance(row, dict) else None
-        if not isinstance(row, dict) or (category in CODE_SCANNING_CATEGORIES
-                                         and not isinstance(row.get("created_at"), str)):
+        if not isinstance(row, dict) or (category in CODE_SCANNING_CATEGORIES and not (
+                isinstance(row.get("created_at"), str)
+                and isinstance(row.get("commit_sha"), str))):
             raise Refusal(f"code scanning's listing of {what} holds a row `merge` does not "
                           f"recognise as an analysis ({str(row)[:120]}); {done}. Rerun `merge`")
         if category in CODE_SCANNING_CATEGORIES and (
@@ -3658,20 +3683,22 @@ def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
     found: dict[object, list[str]] = {}
     judged = unread = False          # an alert found for another reason; for a failed read
     for where, alert in rows:
+        # Any field of another shape is not recognised: the row refuses.
         number = alert.get("number")
-        instance = alert.get("most_recent_instance") or {}
-        loc = instance.get("location") or {}
-        path, start = loc.get("path") or "", loc.get("start_line")
+        instance = alert.get("most_recent_instance")
+        instance = instance if isinstance(instance, dict) else {}
+        loc = instance.get("location")
+        loc = loc if isinstance(loc, dict) else {}
+        path, start = loc.get("path"), loc.get("start_line")
         end = loc.get("end_line") or start
-        sha = instance.get("commit_sha") or ""
+        sha = instance.get("commit_sha")
         seen = f"{path or '?'}:{start or '?'} on {where}"
         why, read_failed = None, False
-        searched = [p for p in dict.fromkeys((path, *changed)) if not test_only(p)]
-        if not isinstance(number, int) or not _safe_repo_path(path) \
-                or not isinstance(start, int) or not isinstance(end, int) \
-                or not 1 <= start <= end or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        if type(number) is not int or not isinstance(path, str) or not _safe_repo_path(path) \
+                or type(start) is not int or type(end) is not int or not 1 <= start <= end \
+                or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             why = f"code scanning gives no readable number, file, line and commit for it ({seen})"
-        elif not searched:
+        elif not (searched := [p for p in dict.fromkeys((path, *changed)) if not test_only(p)]):
             pass                     # every file it could be in is test-only
         else:
             key = (path, sha)
@@ -3726,7 +3753,8 @@ def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
                     break
         if why:
             judged, unread = judged or not read_failed, unread or read_failed
-            rule = (alert.get("rule") or {}).get("id") or "?"
+            rule = alert.get("rule")
+            rule = (rule.get("id") if isinstance(rule, dict) else None) or "?"
             found.setdefault(number, []).append(f"#{number} {rule} ({why})")
     lines = [line for lines in found.values() for line in dict.fromkeys(lines)]
     return lines, ("none" if not unread else "some" if judged else "all")
@@ -5691,13 +5719,13 @@ def _confirm_members(plan: Plan, commit: str) -> list[tuple[Member, str, str]]:
     return unconfirmed
 
 
-def _merge_checked(plan: Plan, view: dict, report: list[str] | None,
+def _merge_checked(plan: Plan, view: dict, report: list[str] | None, reread: bool,
                    dismissed: list[str]) -> None:
     """The last checks before the click, and the click: `report` is
-    _refuse_unmergeable's reading of `view` (None when the dismissals just
-    made need it read again), `dismissed` what this run dismissed."""
+    _refuse_unmergeable's reading of `view`, which `reread` says to take
+    again (on the code-scanning path); `dismissed` what this run dismissed."""
     n = plan.pr
-    if report is None:
+    if reread:
         report = _refuse_unmergeable(plan, view)
     frozen = _batch_freeze_refusal(plan)
     if frozen:
@@ -5749,6 +5777,7 @@ def merge(args: argparse.Namespace) -> int:
         print(f"#{n} is already merged; confirming its members")
     else:
         dismissed: list[str] = []
+        reread = False
         try:
             report = _refuse_unmergeable(plan, view, defer_scanning=True)
         except CodeScanningRed as red:
@@ -5759,18 +5788,16 @@ def merge(args: argparse.Namespace) -> int:
                 raise Refusal(frozen) from None
             print(f"{red}; judging its open alerts")
             view, dismissed = _dismiss_test_alerts(plan)
-            report = None
+            report, reread = None, True
         try:
-            _merge_checked(plan, view, report, dismissed)
-        except Refusal as exc:
+            _merge_checked(plan, view, report, reread, dismissed)
+        except Exception as exc:
             if not dismissed:
                 raise
-            # Every refusal after a dismissal says so: those alerts stay
-            # dismissed, and the batch's comment lists them.
-            raise Refusal(f"{exc}\nBefore this refusal, this run dismissed "
-                          f"{', '.join(dismissed)} on refs/pull/{n}/merge as "
-                          f"\"{CODE_SCANNING_REASON}\" (listed in its comment on #{n}); they "
-                          "stay dismissed") from None
+            # Every exit after a dismissal names what was dismissed: those
+            # alerts stay dismissed, and the batch's comment lists them.
+            raise _named_dismissals(exc, n, dismissed, True) from (
+                None if isinstance(exc, Refusal) else exc)
     after = json.loads(gh("pr", "view", str(n), "--json", "state,mergeCommit"))
     if after.get("state") != "MERGED":
         print(f"integrate: `gh pr merge` returned, but #{n} reads "
