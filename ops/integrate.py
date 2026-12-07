@@ -3688,6 +3688,11 @@ def _outlived_test_dismissals(plan: Plan, proposed: list[dict] = (),
                 why = f"reading its line where code scanning saw it ({seen}) failed: {old}"
             elif wanted is None:
                 why = f"its line could not be read where code scanning saw it ({seen})"
+            elif _source_text(old) is None:
+                # A source file an alert sat in reads as text; one that does
+                # not is not recognised, though its window could be hashed.
+                why = (f"its file where code scanning saw it ({seen}) is not UTF-8, or holds "
+                       "a line break other than LF or CRLF")
             for name in searched if why is None else ():
                 copies = head_copies(name)
                 if copies is None:

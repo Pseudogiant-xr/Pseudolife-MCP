@@ -9805,10 +9805,11 @@ def test_merge_sends_a_short_comment_for_a_very_long_path(world, capsys, monkeyp
     deep = "rust/shim/tests/" + "/".join(["nested_directory_name"] * 12) + "/fixture.rs"
     _scanned(world, capsys, {deep: "fn t() {}\n"})
     world.gh.alerts = [_alert(105, deep, 1)]
-    # A Windows checkout without core.longpaths leaves this path out of the
-    # batch head, and the re-check of dismissals (#2201) then refuses a line
-    # it cannot read; this test is about the comment alone.
-    monkeypatch.setattr(integrate, "_refuse_outlived_test_dismissals", lambda *a, **k: None)
+    if subprocess.run(["git", "cat-file", "-e", f"HEAD:{deep}"], cwd=world.work).returncode:
+        # A Windows checkout without core.longpaths leaves this path out of
+        # the batch head, and the re-check of dismissals (#2201) then refuses
+        # a line it cannot read; this test is about the comment alone.
+        monkeypatch.setattr(integrate, "_refuse_outlived_test_dismissals", lambda *a, **k: None)
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 
@@ -10904,7 +10905,8 @@ def test_merge_refuses_a_master_analysis_off_the_base_line(world, capsys):
 @pytest.mark.parametrize("trigger, why", [
     ("dismissal", "#98 rust/cleartext-logging (seen at"),
     ("analysis", "no finished analysis of refs/heads/master"),
-], ids=["outlived-dismissal", "failed-analysis"])
+    ("check", "test-lite-windows"),
+], ids=["outlived-dismissal", "failed-analysis", "red-check"])
 def test_merge_names_what_it_dismissed_when_it_refuses_afterwards(world, capsys, trigger, why):
     # The re-check before the click refuses after `merge` dismissed #106:
     # the refusal says so instead of "nothing was dismissed".
@@ -10915,12 +10917,17 @@ def test_merge_names_what_it_dismissed_when_it_refuses_afterwards(world, capsys,
     real = world.gh._code_scanning
 
     def after_the_dismissal(args):
-        if any(a["state"] == "dismissed" for a in world.gh.alerts):
-            if trigger == "dismissal":    # dismissed by hand meanwhile
+        answer = real(args)
+        if any(a["state"] == "dismissed" for a in world.gh.alerts) and not world.gh.dismissed:
+            # Once, as soon as #106 is dismissed:
+            world.gh.dismissed["refs/heads/master"] = []
+            if trigger == "dismissal":    # another dismissed by hand meanwhile
                 world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
-            else:
+            elif trigger == "analysis":
                 world.gh.analyses["refs/heads/master"] = _analyses(base, error="upload failed")
-        return real(args)
+            else:                         # a check turned red
+                world.gh.pr(900)["statusCheckRollup"].append(_run("test-lite-windows", "FAILURE"))
+        return answer
 
     world.gh._code_scanning = after_the_dismissal
 
@@ -10928,7 +10935,8 @@ def test_merge_names_what_it_dismissed_when_it_refuses_afterwards(world, capsys,
     err = capsys.readouterr().err
     assert why in err
     assert "nothing was dismissed" not in err.lower()
-    assert "othing was merged" in err
+    if trigger != "check":            # the re-check's own refusals
+        assert "othing was merged" in err
     assert ("Before this refusal, this run dismissed #106 on refs/pull/900/merge as "
             "\"used in tests\" (listed in its comment on #900); they stay dismissed") in err
     assert len(_dismissals(world)) == 1 and _merge_calls(world) == []
@@ -10946,3 +10954,25 @@ def test_merge_rechecks_before_the_last_gate_read(world, capsys):
     last_view = max(i for i, a in enumerate(calls[:first_patch]) if a[:2] == ["pr", "view"])
     rechecks = [i for i, a in enumerate(calls[:first_patch]) if a in world.gh.recheck_calls()]
     assert rechecks and max(rechecks) < last_view
+
+
+def test_merge_refuses_a_dismissed_file_it_cannot_read_as_text(world, capsys):
+    # The alert's own file at its commit must read as text: its window
+    # could be hashed, but a source file that does not read is not
+    # recognised.
+    odd = HELPER_IN_TESTS + "\x0c\n"
+    base, _ = _rechecked(world, capsys, {"b.txt": "b\n"}, master={HELPER: odd})
+    world.gh.dismissed["refs/heads/master"] = [_dismissed(98, HELPER, 6, base)]
+
+    assert integrate.main(["merge"]) == 2
+    assert (f"its file where code scanning saw it ({HELPER}:6 on refs/heads/master) is not "
+            "UTF-8, or holds a line break other than LF or CRLF") in capsys.readouterr().err
+    _refused_untouched(world)
+
+
+def test_hashed_windows_count_a_cr_or_crlf_as_one_line_feed():
+    # codeql-action maps CR to LF and skips the LF after a CR.
+    lf = integrate._byte_windows(b"fn a() {}\n  let b = 1;\nc\n")
+    assert integrate._byte_windows(b"fn a() {}\r\n  let b = 1;\r\nc\r\n") == lf
+    assert integrate._byte_windows(b"fn a() {}\r  let b = 1;\rc\r") == lf
+    assert lf[1] == b"letb=1;\nc\n" + b"\0" * 90 and lf[3] is None
