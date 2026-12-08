@@ -426,8 +426,8 @@ two steps:
      assumed. A host without hooks (Antigravity) never reports, and nor
      does a session whose wake hook is disabled, because `hooks.json` then
      skips `stop-wake.sh` entirely. Neither is ever offered, and both keep
-     today's listeners. Every later attachment must relay a `turn` value
-     within its first minute and keep doing so, or the mode is withdrawn.
+     today's listeners. If a stood-down row's hooks later stop working,
+     the mode stays and degrades as §4.10 says.
    - The shim also sends `stand_down: false` when its own environment
      disables the hook (`PSEUDOLIFE_AGENT_WAKE_HOOK` off, or
      `PSEUDOLIFE_AGENT_COORDINATION` set and not on), so a session
@@ -625,8 +625,9 @@ back to `pending`.
   fault until it attaches again, and the ring waits for the next eligible
   executor.
 - **The recipient's own shim** is not suspended. It retries its own ring
-  with `retry_at` backoff (20 s, then 40 s), and its third fault makes the
-  ring `failed`, which withdraws `ring_mode` (§4.1). That attachment then
+  with `retry_at` backoff (20 s, then 40 s), and its third fault on that
+  ring (counted per ring, in `host_attempts`) makes the ring `failed`,
+  which withdraws `ring_mode` (§4.1). That attachment then
   gets neither claims nor a new offer; its next attach starts the offer
   again.
 - Receipts follow eligibility: a ring whose only executors are suspended
@@ -775,27 +776,35 @@ daemon time. It uses three facts that each come from one source:
 
 From these:
 
-- **A turn is open** while the latest `turn` the attachment reported is
-  greater than its latest `turn_end`. This holds for every turn, not only
-  a process's first. An attachment that has relayed nothing yet counts as
-  open, because a T3 provider process attaches as its turn starts
-  (Appendix A: agent file, then turn stamp 4 s later).
+- **A turn is open** on an attachment until it has relayed or posted a
+  turn end of its own, that is, a `turn_end` greater than the one it
+  first relayed; after that, while its latest `turn` is greater than its
+  latest `turn_end`. This holds for every turn, not only a process's
+  first. A new attachment therefore starts open even though the stamp
+  files survive a release and its first relay may show the previous
+  process's turn closed: a T3 provider process attaches as its turn
+  starts (Appendix A: agent file, then turn stamp 4 s later), and its
+  prompt hook can run well after the attach on a long thread (§2.1). A
+  recovery re-attach between turns also starts open, which costs at most
+  the 60 s below.
 - **A turn is after a send** when it belongs to an attachment that opened
   after the send's `spawned_at`, or when it belongs to the attachment that
   claimed the send and its sequence is greater than the `turn` that
   attachment relayed on the claiming heartbeat. The recipient's own shim
   claims only on a heartbeat, after the relay is applied, and an
   originator spawns only to a detached recipient (§4.4's fence), so every
-  send falls under exactly one of the two.
-- **Positive presence.** A T3 row's reports always carry a sequence: the
-  offer needs a first report (§4.1), and a stood-down attachment that
-  relays no `turn` value for its first minute, or stops relaying one,
-  withdraws the mode as an unconfirming attach does. No clock fallback
-  is needed.
+  send falls under exactly one of the two, except a live recipient whose
+  heartbeat stalled long enough to read as detached (§4.10).
+- **Positive presence.** The offer needs a first turn end with a
+  sequence (§4.1), so a stood-down row's hooks were shown to work. No
+  clock fallback is needed.
 - If the Stop-hook continuation turns out to run the prompt hook too
-  (probe 27), it raises the sequence once more; the rules above stay right,
-  because the continuation's Stop writes the matching `turn_end` and
-  nothing compares the sequence with a clock.
+  (probe 27), it raises the sequence once more, and the continuation's
+  Stop writes the matching `turn_end`, so turns still open and close in
+  step. One effect remains: when the recipient's own shim claimed during
+  an open turn (the 60 s rule below) and that turn's Stop was blocked, the
+  continuation reads as a turn after the send, and its end can release a
+  hold one turn early, costing one more notice turn.
 
 **Holds.** A ring is never satisfied because another ring exists. It is
 held, and checked again when the hold ends, only while another T3 send to
@@ -814,12 +823,14 @@ the same recipient covers it:
     - **session gone:** an attachment after the send, or the claiming one,
       stops heartbeating (no longer attached in §4.3's sense), so its
       process died or was released without reporting.
-- **Every cover is bounded from the spawn.** A claim lapses 60 s after it
-  was made, and a lapse in `spawning` becomes `unknown` with the claim's
-  `spawned_at`, so the no-turn clock and the lapse run from the same
-  instant rather than one after the other. A detached recipient's held
-  rings are therefore released at most 60 s after the covering spawn,
-  unless the recipient attached.
+- **Every cover is bounded.** A claim that never reaches the fence lapses
+  60 s after it was made, and its held rings are released then. The
+  fence restarts the claim's window (`claim_until` = `spawned_at` + 60 s),
+  and a lapse in `spawning` becomes `unknown`, so that lapse and the
+  no-turn clock run from the same instant rather than one after the
+  other. A detached recipient's held rings are therefore released at most
+  60 s after the covering claim, if it never fenced, or 60 s after its
+  spawn, unless the recipient attached.
 - **Ends at once** when the covering send ends `not_started`, `rejected`
   or `failed`, or its claim lapses before the fence.
 - **Backstop:** 30 minutes after the covering spawn, whatever else is true.
@@ -898,10 +909,14 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
     attached recipient is in a turn or between turns, and its own shim
     covers both;
   - the attached recipient itself, on a heartbeat, while no turn is open
-    (above). It may also claim a ring that has been due for 60 s while a
-    turn is open: a turn can end with no hook at all (a user interrupt, or
-    a hook copy that no longer parses), and the worst case is one notice
-    queued behind a long turn, whose Stop the gate then allows.
+    (above). It may also claim while a turn is open once 60 s have passed
+    since the latest of: the ring becoming due, its own attachment
+    opening, and a Stop-gate block of that ring (`retry_at`). A turn can
+    end with no hook at all (a user interrupt, or a hook copy that no
+    longer parses), and the worst case is one notice queued behind a long
+    turn, whose Stop the gate then allows. Counting from the attachment's
+    opening means a ring that waited through a release is not claimed in
+    the first minute of the resume, so the resumed turn reads it first.
 - It offers at most one mail claim per recipient, and that recipient's
   other mail rings are then held by it. Lease-grant rings are never held
   and are claimed alongside.
@@ -1029,7 +1044,8 @@ the send's response or in a `host_report` response (§4.4).
 | The sender executed; `spawning` at 2 s | `rung` | `host_starting` | None. Do not resend |
 | The sender executed; still `claimed` at 2 s | `pending` | `host_starting` | None |
 | The sender executed; `unknown` | `rung` | `host_unconfirmed` | None. The text says T3 may have accepted the notice and its acceptance is unconfirmed; do not resend, because a second notice could start a second turn. If no session starts, the mail waits for the recipient's next turn, and other mail to it is no longer held after a minute |
-| The sender executed; `not_started`, retrying | `pending` | `host_retrying` | None. The ring is retried automatically |
+| The sender executed; `not_started` because the T3 server was unreachable | `pending` | `host_retrying` | None. The sender's session retries with backoff |
+| The sender executed; `not_started` by its own fault (no binding or CLI) | From who can carry it now: `pending` / `recipient_executor`, `pending` / `host_retrying` while the recipient's own retries remain, or `no_path` / `host_unattended` | As that row says |
 | The sender can execute, but `ring_at` is still ahead (fan-out stagger) | `pending` | `staggered` | None. The sender's own session sends it when due |
 | Held behind another send (§4.5) | `pending` | `held` | None. The text says a notice to this recipient is already in flight or has just been sent, and this ring follows if that notice does not start a turn that reads it |
 | The recipient is attached (§4.3) | `pending` | `recipient_executor` | None. The recipient's own session reads it before its turn ends, or rings it between turns |
@@ -1051,8 +1067,8 @@ the send's response or in a `host_report` response (§4.4).
 - **The fallback owns its wake.** A thread resumed by the fallback line
   starts a turn, and its shim attaches.
   - While it is attached, no originator may claim the pending ring, and
-    its own shim may not either while that turn is open (§4.5), until the
-    ring has been due for 60 s.
+    its own shim may not either while that turn is open (§4.5), until
+    60 s after the attachment opened.
   - The Stop gate blocks that turn's Stop until it acknowledges the mail,
     which satisfies the ring, and the block takes the ring so no claim is
     offered for 60 s. The gate blocks once per turn, so a model that
@@ -1129,8 +1145,10 @@ the send's response or in a `host_report` response (§4.4).
 8. **A sender's fallback by hand.** A sender on another machine got
    `host_unattended` and sent the fixed line with `t3_thread_send`. The
    thread resumes and attaches. Nobody claims while its first turn is
-   open, and the Stop gate blocks that turn until it acknowledges the
-   mail. There is no second turn unless the model ignores the block.
+   open, for at least 60 s after the attach, and the Stop gate blocks that
+   turn until it acknowledges the mail. There is no second turn unless
+   the model ignores the block, or the turn runs past a minute without
+   acknowledging, when its own shim queues one notice behind it.
 9. **A broken executor elsewhere.** A worker's shim
    claims a ring but has no matching binding, perhaps because it runs
    under another OS user. Its refusal is charged to it: it gets no more
@@ -1208,6 +1226,15 @@ is a guard that acts for the maintainer.
   it would retry a send T3 accepted, which this design never does.
 - A turn interrupted after the gate took its rings leaves them unclaimed
   for 60 s, then its own shim claims them.
+- A live recipient whose heartbeat stalls past 45 s reads as detached, so
+  an originator may fence and send to it. No new attachment follows, so
+  the notice's turn is not recognised as after the send: the gate allows
+  its Stop, and its held rings are released by the no-turn rule 60 s
+  later. The notice itself still tells the model to read its mail.
+- If a stood-down row's hooks stop working later (a plugin copy that no
+  longer parses), its turns read as open: its own shim claims only by the
+  60 s rule, and holds end by the session-gone rule or the backstop. The
+  next attach after the plugin is repaired restores the normal path.
 - `sent` proves T3 accepted the message, not that the model read the mail.
 - A process of the owner's principal can post or relay a turn end for its
   own row, ending a hold early. That costs at most one extra turn per
@@ -1437,9 +1464,7 @@ Each test is watched RED before its fix. Near-miss cases are marked
    heartbeat reply without `ring_via` re-arms the listeners.
    - No offer comes before the row's first turn end with a sequence; the
      row shows `no_turn_report`, and the offer rides on the first
-     heartbeat after it (near-miss: everything else admitted). A
-     stood-down attachment that relays no `turn` value within a minute
-     withdraws the mode (near-miss: one that relays it at 20 s keeps it).
+     heartbeat after it (near-miss: everything else admitted).
    - A shim whose environment disables the wake hook sends `stand_down:
      false`; a resumed process with a matching binding is answered
      `ring_via` at its first attach and arms no listener, and so does a
@@ -1526,11 +1551,15 @@ Each test is watched RED before its fix. Near-miss cases are marked
       shows a turn open (`turn` greater than `turn_end`), and is offered it
       on the heartbeat that relays that turn's end, even when the post was
       lost (near-miss).
-    - An attachment that has relayed nothing yet counts as open; a
-      recovery re-attach between turns is offered the ring on its first
-      heartbeat.
+    - A new attachment counts as open until it relays a turn end of its
+      own; a recovery re-attach between turns is offered the ring 60 s
+      after it opened, or at its first turn end.
     - A ring due for 60 s is offered to the recipient's own shim during an
-      open turn (near-miss: at 59 s it is not).
+      open turn (near-miss: at 59 s it is not), counted from the latest of
+      due, attachment opening and a gate block: a ring that waited through
+      a release is not offered in the resumed attachment's first minute,
+      even when the first relay shows the previous process's turn closed
+      (near-miss).
     - A ring the Stop gate took is not offered for 60 s.
 15. **The spawn.** The fake CLI receives exactly the fixed notice on stdin
     and the thread id in argv. Message text with shell or batch
@@ -1563,7 +1592,8 @@ Each test is watched RED before its fix. Near-miss cases are marked
       inside its 120 s, claims.
     - A claimant that dies just after its fence: the claim lapses to
       `unknown` and the no-turn rule fires at the same instant, 60 s after
-      the claim, not 120 s.
+      the fence, not 120 s; one that dies before its fence releases them
+      60 s after the claim.
     - The end of a turn after the send, by either rule of §4.5, releases
       them; the end of the turn that was open when the recipient's own
       shim claimed (sequence equal to the relayed one) releases nothing
@@ -1772,6 +1802,9 @@ lists below point at the current text.
 
 ### 10.2 Round 4 items
 
+Superseded in part by §10.4: the 25 s attached rule became 45 s, and turn
+ends are now tracked by sequence (§4.5).
+
 Items marked "verified" were checked in the named files before they were
 accepted; the others were accepted on the reviewers' reading and on the
 design argument.
@@ -1796,6 +1829,9 @@ design argument.
 | §6.2's phase 3 text lacked the T3 Codex clause (Fable) | Accepted | Added (§6.2) |
 
 ### 10.3 Found while preparing round 5
+
+Superseded in part by §10.4: `turn_open`, `fresh`, `since`, the 25 s rule
+and `lifecycle.ps1` below were replaced in round 5's revision.
 
 | Item | Verdict | Where it is now |
 | --- | --- | --- |
@@ -1824,6 +1860,7 @@ with where it went. "Verified" means checked in the named file.
 | Rollback stripping missed the new fields; a `not_started` after withdrawal stranded its ring (Astra 6, Neon 4) | Accepted | One stripping rule for every phase 2a field on attach and heartbeat; any return to `pending` on a withdrawn row moves the ring to the listener (§4.1, §4.5). Tests 8 and 9 |
 | One-fault suspension stopped the recipient's own retries; a `failed` withdrawal was re-offered at once (Astra 7, Neon 2) | Accepted | Only originators are suspended; the recipient retries at 20 s and 40 s; no offer on that attachment after `failed` (§4.1, §4.3). Tests 8 and 10 |
 | §4.9 case 6 and §4.10 said the own shim claims only between turns, against §4.5 (Neon 5, Fable) | Accepted | True again for every turn, with the 60 s exception stated in both (§4.9, §4.10) |
+| Found in self-review: the 60 s exception would fire on a resume's first heartbeat for a ring that waited through a release, and stale stamp files could show a resumed turn closed | Accepted | The 60 s counts from the latest of due, attachment opening and a gate block; a new attachment is open until it reports a turn end of its own (§4.5). Test 14 |
 
 Non-blocking items: attached is now 45 s, with the 75 s margin (Fable 5);
 one combined block message (Fable 6); grant rings are claimed alongside
