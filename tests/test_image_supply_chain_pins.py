@@ -214,19 +214,28 @@ def test_one_debian_release_guard_accepts_equivalent_forms(form):
     assert_daemon_rust_one_debian_suite(changed)
 
 
-PG_BASE = re.compile(rf"^FROM pgvector/pgvector:pg(\d+)-(?:{_RELEASE})$", re.MULTILINE)
+PG_BASE = re.compile(rf"^FROM pgvector/pgvector:(\d+\.\d+\.\d+)-pg(\d+)-(?:{_RELEASE})$", re.MULTILINE)
 
 
-def test_postgres_image_names_its_debian_release():
-    # The bare pgNN tag follows upstream's default release; a bank's text
-    # indexes are sorted by the glibc it was created under, so the release
-    # may change only as a planned collation migration (#2225).
+def _postgres_base():
     text = (ROOT / "ops" / "Dockerfile.pg").read_text(encoding="utf-8")
     froms = [rest for keyword, rest in _instructions(text) if keyword == "FROM"]
-    assert len(froms) == 1 and PG_BASE.match("FROM " + froms[0]), froms
+    assert len(froms) == 1, froms
+    return PG_BASE.match("FROM " + froms[0])
 
 
-@pytest.mark.parametrize("base", ["pgvector/pgvector:pg18", "pgvector/pgvector:pg18-stable", "postgres:18-bookworm"])
+def test_postgres_image_names_its_debian_and_pgvector_releases():
+    # The unversioned tags follow upstream's default Debian release and its
+    # newest pgvector. A bank's text indexes are sorted by the glibc it was
+    # created under, so the release may change only as a planned collation
+    # migration (#2225), and a pgvector release moves the harness goldens.
+    assert _postgres_base(), "ops/Dockerfile.pg must name pgvector, PostgreSQL major and Debian release"
+
+
+@pytest.mark.parametrize("base", [
+    "pgvector/pgvector:pg18", "pgvector/pgvector:pg18-bookworm", "pgvector/pgvector:0.8.7-pg18",
+    "pgvector/pgvector:0.8.7-pg18-stable", "pgvector/pgvector:0.8-pg18-bookworm", "postgres:18-bookworm",
+])
 def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
     assert not PG_BASE.match(f"FROM {base}")
 

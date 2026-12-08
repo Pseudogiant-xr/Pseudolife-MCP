@@ -15,7 +15,11 @@
 # upstream's default and a bank's text indexes are sorted by the glibc it
 # was created under: moving to another release is a collation migration
 # (refresh the collation version and reindex, #2225), never a rebuild.
-FROM pgvector/pgvector:pg18-bookworm
+# It names the pgvector release too, because the unversioned tags move to
+# each new pgvector release (1.0.0 on 8 December 2026) while the harness
+# goldens record this one, so a pgvector upgrade is its own change; the
+# upgrade below still brings in PostgreSQL's minor releases.
+FROM pgvector/pgvector:0.8.7-pg18-bookworm
 
 # Patch base-image OS packages. Only updates Debian libraries — the Postgres
 # server, the pgvector extension, and the data (which lives in the external
