@@ -6,7 +6,7 @@
 # library CVEs unfixed, and the daemon keeps no on-disk state tied to the
 # distribution, so moving it needs no migration (the bank server's image,
 # ops/Dockerfile.pg, does: its collations come from its own glibc).
-# The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:pgNN).
+# The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:pgNN-<release>).
 ARG PG_CLIENT_MAJOR=18
 FROM rust:1.94-trixie AS builder
 WORKDIR /build

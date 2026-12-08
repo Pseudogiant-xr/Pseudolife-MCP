@@ -78,56 +78,106 @@ def assert_daemon_rust_ort_pinned(text):
     assert f"ORT_DYLIB_PATH=/opt/ort/libonnxruntime.so.{version}" in text, "ORT_DYLIB_PATH version"
 
 
-DEBIAN_FROM = re.compile(r"^FROM (?:rust:[0-9.]+-(?P<rust>[a-z]+)|debian:(?P<debian>[a-z]+)-slim)(?: AS \S+)?$")
-PGDG_SUITE = re.compile(r"https://apt\.postgresql\.org/pub/repos/apt (\S+) main")
+# Debian releases a stage may name, oldest first. Anything else (a floating
+# alias such as `stable`, a release this list does not know yet) is refused
+# until it is added here.
+DEBIAN_RELEASES = ("bookworm", "trixie", "forky")
+_RELEASE = "|".join(DEBIAN_RELEASES)
+_DIGEST = r"(?:@sha256:[0-9a-f]{64})?"
+DEBIAN_BASE = re.compile(
+    rf"^(?:docker\.io/(?:library/)?)?(?:rust:[0-9.]+-(?P<rust>{_RELEASE})|debian:(?P<debian>{_RELEASE})-slim){_DIGEST}$")
+PGDG_SOURCE = re.compile(rf"https://apt\.postgresql\.org/pub/repos/apt/?\s+(?P<suite>{_RELEASE})-pgdg\s+main\b")
+
+
+def _instructions(text):
+    """(keyword, arguments) per Dockerfile instruction: comment lines are
+    dropped first (Docker drops them inside continuations too), then
+    continuations are joined; keywords are case-insensitive."""
+    kept = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    steps = []
+    for line in re.sub(r"\\\n", " ", kept).splitlines():
+        if line.strip():
+            keyword, _, rest = line.strip().partition(" ")
+            steps.append((keyword.upper(), " ".join(rest.split())))
+    return steps
 
 
 def assert_daemon_rust_one_debian_suite(text):
-    """Every stage and the PostgreSQL apt source name one Debian release.
+    """Every stage, the PostgreSQL apt source and the cargo target cache name
+    one Debian release.
 
     A builder newer than the runtime links against a glibc the runtime lacks;
     a PGDG suite other than the runtime's installs libraries built for
-    another release. A base this check cannot read is refused, not skipped.
+    another release; cargo does not track glibc, so a target cache shared
+    across releases returns objects linked against another one. Every base,
+    PostgreSQL source and target cache mount must be one this check reads:
+    any other is refused, not skipped.
     """
-    suites = set()
-    froms = [line for line in _logical_lines(text) if line.startswith("FROM ")]
+    steps = _instructions(text)
+    releases = set()
+    froms = [rest for keyword, rest in steps if keyword == "FROM"]
     assert froms, "no FROM"
-    for line in froms:
-        match = DEBIAN_FROM.match(line)
-        assert match, f"base image names no Debian release this check reads: {line}"
-        suites.add(match.group("rust") or match.group("debian"))
-    sources = PGDG_SUITE.findall(text)
+    for rest in froms:
+        words = rest.split()
+        while words and words[0].startswith("--"):
+            assert words[0].startswith("--platform="), f"FROM flag this check does not read: {rest}"
+            words.pop(0)
+        assert len(words) in (1, 3) and (len(words) == 1 or words[1].upper() == "AS"), f"FROM this check does not read: {rest}"
+        match = DEBIAN_BASE.match(words[0])
+        assert match, f"base image names no Debian release this check reads: {rest}"
+        releases.add(match.group("rust") or match.group("debian"))
+    runs = " ".join(rest for keyword, rest in steps if keyword == "RUN")
+    assert "suites:" not in runs.lower(), "a deb822 apt source this check does not read"
+    mentions = len(re.findall(r"apt\.postgresql\.org", runs, re.IGNORECASE))
+    sources = [m.group("suite") for m in PGDG_SOURCE.finditer(runs)]
     assert sources, "no PostgreSQL apt source"
-    for source in sources:
-        assert source.endswith("-pgdg"), f"PostgreSQL apt suite: {source}"
-        suites.add(source.removesuffix("-pgdg"))
-    # Cargo does not track glibc, so a target cache shared across releases
-    # returns objects linked against another one.
-    caches = re.findall(r"--mount=type=cache,id=([^,\s]+),target=/build/rust/target\b", text)
-    assert caches, "no cargo target cache mount this check reads"
-    for cache in caches:
-        assert cache.startswith("w3j-cargo-target-"), f"target cache not named for a release: {cache}"
-        suites.add(cache.removeprefix("w3j-cargo-target-"))
-    assert len(suites) == 1, f"stages and apt sources name several Debian releases: {sorted(suites)}"
+    assert len(sources) == mentions, "a PostgreSQL apt source this check does not read"
+    releases.update(sources)
+    targets = 0
+    for mount in re.findall(r"--mount=(\S+)", runs):
+        options = dict(option.partition("=")[::2] for option in mount.split(","))
+        if options.get("target", options.get("dst", options.get("destination"))) == "/build/rust/target":
+            targets += 1
+            cache = options.get("id", "")
+            assert re.fullmatch(rf"w3j-cargo-target-(?:{_RELEASE})", cache), f"target cache not named for a release: {cache!r}"
+            releases.add(cache.removeprefix("w3j-cargo-target-"))
+    assert targets, "no cargo target cache mount this check reads"
+    assert len(releases) == 1, f"stages and apt sources name several Debian releases: {sorted(releases)}"
+
+
+def _current_release(text):
+    return re.search(rf"FROM debian:({_RELEASE})-slim\n", text).group(1)
+
+
+def _other_release(text):
+    return next(r for r in DEBIAN_RELEASES if r != _current_release(text))
 
 
 def test_daemon_rust_stages_share_one_debian_release():
     assert_daemon_rust_one_debian_suite(DAEMON_RUST.read_text(encoding="utf-8"))
 
 
+# Each takes the real file and the release it does not use. Every result
+# must differ from the input and be refused.
 SUITE_MUTATIONS = {
-    "builder-newer": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"FROM rust:\1-forky AS builder"),
-    "runtime-older": (r"FROM debian:\w+-slim\n", "FROM debian:bookworm-slim\n"),
-    "inputs-older": (r"FROM debian:\w+-slim AS runtime-inputs", "FROM debian:bookworm-slim AS runtime-inputs"),
-    "runtime-pgdg-older": (r"(/usr/share/keyrings/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
-                           r"\1bookworm-pgdg"),
-    "inputs-pgdg-older": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
-                          r"\1bookworm-pgdg"),
-    "pgdg-not-a-suite": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
-                         r"\1trixie"),
+    "builder-other": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"FROM rust:\1-{other} AS builder"),
+    "builder-lowercase-other": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"from rust:\1-{other} AS builder"),
+    "runtime-other": (r"FROM debian:\w+-slim\n", "FROM debian:{other}-slim\n"),
+    "inputs-other": (r"FROM debian:\w+-slim AS runtime-inputs", "FROM debian:{other}-slim AS runtime-inputs"),
+    "runtime-pgdg-other": (r"(/usr/share/keyrings/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
+                           r"\1{other}-pgdg"),
+    "inputs-pgdg-other": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
+                          r"\1{other}-pgdg"),
+    "pgdg-other-with-slash": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt) \w+-pgdg",
+                              r"\1/ {other}-pgdg"),
+    "pgdg-over-http": (r"(/opt/pgdg/pgdg\.gpg\] )https://apt\.postgresql\.org", r"\1http://apt.postgresql.org"),
+    "pgdg-not-a-suite": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )(\w+)-pgdg", r"\1\2"),
+    "pgdg-deb822": (r"echo \"deb \[signed-by=/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt \w+-pgdg main\"",
+                    r"printf 'Types: deb\\nURIs: https://apt.postgresql.org/pub/repos/apt\\nSuites: {other}-pgdg\\n'"),
     "shared-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target,"),
-    "stale-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target-bookworm,"),
-    "unreadable-base": (r"FROM debian:\w+-slim\n", "FROM debian:stable-slim@sha256:" + "0" * 64 + "\n"),
+    "other-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target-{other},"),
+    "floating-base": (r"FROM debian:\w+-slim\n", "FROM debian:stable-slim\n"),
+    "unknown-from-flag": (r"FROM debian:(\w+)-slim\n", r"FROM --squash debian:\1-slim\n"),
 }
 
 
@@ -135,10 +185,50 @@ SUITE_MUTATIONS = {
 def test_one_debian_release_guard_rejects_mixed_releases(mutation):
     pattern, replacement = SUITE_MUTATIONS[mutation]
     text = DAEMON_RUST.read_text(encoding="utf-8")
-    mutated, count = re.subn(pattern, replacement, text, count=1)
-    assert count == 1, mutation
+    mutated, count = re.subn(pattern, replacement.replace("{other}", _other_release(text)), text, count=1)
+    assert count == 1 and mutated != text, mutation
     with pytest.raises(AssertionError):
         assert_daemon_rust_one_debian_suite(mutated)
+
+
+# Forms Docker reads the same way: the guard must accept each one.
+SUITE_NEAR_MISSES = {
+    "lowercase-from": (r"FROM debian:(\w+)-slim\n", r"from debian:\1-slim\n"),
+    "digest-pinned-base": (r"FROM debian:(\w+)-slim\n", r"FROM debian:\1-slim@sha256:" + "0" * 64 + "\n"),
+    "platform-flag": (r"FROM rust:([0-9.]+-\w+) AS builder", r"FROM --platform=$BUILDPLATFORM rust:\1 AS builder"),
+    "mount-options-reordered": (r"--mount=type=cache,id=(w3j-cargo-target-\w+),target=/build/rust/target,sharing=locked",
+                                r"--mount=type=cache,target=/build/rust/target,sharing=locked,id=\1"),
+    "apt-whitespace": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt) (\w+-pgdg) main",
+                       r"\1  \2  main"),
+    "comment-quotes-another-release": (r"(FROM debian:\w+-slim\n)",
+                                       "# was: deb https://apt.postgresql.org/pub/repos/apt {other}-pgdg main\n\\1"),
+}
+
+
+@pytest.mark.parametrize("form", SUITE_NEAR_MISSES)
+def test_one_debian_release_guard_accepts_equivalent_forms(form):
+    pattern, replacement = SUITE_NEAR_MISSES[form]
+    text = DAEMON_RUST.read_text(encoding="utf-8")
+    changed, count = re.subn(pattern, replacement.replace("{other}", _other_release(text)), text, count=1)
+    assert count == 1 and changed != text, form
+    assert_daemon_rust_one_debian_suite(changed)
+
+
+PG_BASE = re.compile(rf"^FROM pgvector/pgvector:pg(\d+)-(?:{_RELEASE})$", re.MULTILINE)
+
+
+def test_postgres_image_names_its_debian_release():
+    # The bare pgNN tag follows upstream's default release; a bank's text
+    # indexes are sorted by the glibc it was created under, so the release
+    # may change only as a planned collation migration (#2225).
+    text = (ROOT / "ops" / "Dockerfile.pg").read_text(encoding="utf-8")
+    froms = [rest for keyword, rest in _instructions(text) if keyword == "FROM"]
+    assert len(froms) == 1 and PG_BASE.match("FROM " + froms[0]), froms
+
+
+@pytest.mark.parametrize("base", ["pgvector/pgvector:pg18", "pgvector/pgvector:pg18-stable", "postgres:18-bookworm"])
+def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
+    assert not PG_BASE.match(f"FROM {base}")
 
 
 def test_extractor_image_inputs_are_pinned():

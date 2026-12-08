@@ -174,7 +174,7 @@ class ContainerTests(unittest.TestCase):
         # image; pg_dump refuses a server newer than itself (#2099).
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         server = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
-        server_major = re.search(r"(?m)^FROM pgvector/pgvector:pg(\d+)\s*$", server).group(1)
+        server_major = re.search(r"(?m)^FROM pgvector/pgvector:pg(\d+)-[a-z]+\s*$", server).group(1)
         client_major = re.search(r"(?m)^ARG PG_CLIENT_MAJOR=(\d+)\s*$", dockerfile).group(1)
         self.assertEqual(client_major, server_major)
         fingerprint = re.search(r"(?m)^ARG PGDG_FINGERPRINT=([0-9A-F]{40})\s*$", dockerfile)

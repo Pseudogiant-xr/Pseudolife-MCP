@@ -11,20 +11,25 @@
 # docs/specs/2026-06-22-graph-foundation-design.md): the knowledge graph is
 # the Postgres `entities` hub + NetworkX derive-on-read behind the
 # GraphStore port — no Cypher/AGE dependency.
-FROM pgvector/pgvector:pg18
+# The tag names its Debian release, because the bare pg18 tag follows
+# upstream's default and a bank's text indexes are sorted by the glibc it
+# was created under: moving to another release is a collation migration
+# (refresh the collation version and reindex, #2225), never a rebuild.
+FROM pgvector/pgvector:pg18-bookworm
 
 # Patch base-image OS packages. Only updates Debian libraries — the Postgres
 # server, the pgvector extension, and the data (which lives in the external
 # volume, not the image) are untouched.
 # Then purge GnuPG, which the base image keeps from its own build and nothing
-# here runs (apt verifies with gpgv, a separate package). gpg is the only
-# user of libsqlite3-0, which goes with it, so the image carries no SQLite.
+# here runs (apt verifies with gpgv, a separate package). Its libraries go
+# with it (libassuan, libksba, libnpth, pinentry), and so does libsqlite3-0,
+# whose only user is gpg, so the image carries no SQLite.
 RUN apt-get update && apt-get -y upgrade \
  && apt-get purge -y --auto-remove gnupg gnupg-l10n gnupg-utils gpg gpg-agent \
       gpgconf gpgsm dirmngr gpg-wks-client gpg-wks-server \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v gpg \
- && ! ldconfig -p | grep -q libsqlite3
+ && ! dpkg -s libsqlite3-0 >/dev/null 2>&1
 
 # Drop gosu, the image's only Go binary (its bundled Go standard library is
 # what image scanners flag). It is removed in a layer of its own: rewriting

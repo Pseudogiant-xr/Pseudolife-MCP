@@ -81,7 +81,7 @@ def test_image_purges_gnupg_and_with_it_sqlite():
     assert "apt-get purge -y --auto-remove gnupg " in upgrade
     for package in ("gpg", "gpgconf", "dirmngr", "gpg-agent", "gpgsm"):
         assert f" {package} " in upgrade, package
-    assert upgrade.endswith("&& ! command -v gpg && ! ldconfig -p | grep -q libsqlite3")
+    assert upgrade.endswith("&& ! command -v gpg && ! dpkg -s libsqlite3-0 >/dev/null 2>&1")
 
 
 def test_restore_sh_streams_the_backup_in_as_the_container_user():
