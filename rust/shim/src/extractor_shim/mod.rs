@@ -3,6 +3,7 @@ mod autostart;
 mod cli;
 mod config;
 mod json;
+pub(crate) mod restart;
 mod tools;
 
 use bytes::Bytes;
@@ -512,6 +513,9 @@ pub fn dispatch_if_requested(args: &[OsString]) {
 }
 
 pub fn run(mut args: Vec<OsString>) -> u8 {
+    if args.first().is_some_and(|a| a == "restart-autostart") {
+        return restart::command(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|a| a == "install-autostart" || a == "uninstall-autostart")

@@ -16,8 +16,13 @@ fn create_registration_directory(path: &std::path::Path) -> Result<(), String> {
     if crate::credentials::windows_security::process_elevated()
         .map_err(|e| format!("cannot check registration token elevation: {e}"))?
     {
-        return crate::credentials::windows_security::create_registration_directory(path)
-            .map_err(|e| format!("cannot create protected registration scratch directory: {e}; rerun install-autostart"));
+        return crate::credentials::windows_security::create_registration_directory(path).map_err(
+            |e| {
+                format!(
+                    "cannot create protected registration scratch directory: {e}; rerun the command"
+                )
+            },
+        );
     }
     fs::create_dir(path).map_err(|e| format!("cannot create registration scratch directory: {e}"))
 }
@@ -36,9 +41,7 @@ impl Scratch {
         let directory =
             crate::credentials::windows_security::open_registration_directory(&path, elevated)
                 .map_err(|e| {
-                    format!(
-                        "cannot open registration scratch directory: {e}; rerun install-autostart"
-                    )
+                    format!("cannot open registration scratch directory: {e}; rerun the command")
                 })?;
         Ok(Self {
             path,
@@ -67,7 +70,7 @@ impl Scratch {
                 self.elevated,
             )
             .map_err(|e| {
-                format!("cannot open registration scratch directory: {e}; rerun install-autostart")
+                format!("cannot open registration scratch directory: {e}; rerun the command")
             })?;
             let held = self
                 .directory
@@ -78,7 +81,7 @@ impl Scratch {
                 != identity(&directory).map_err(|e| e.to_string())?
             {
                 return Err(format!(
-                    "registration scratch directory changed; refusing to create {name}; rerun install-autostart"
+                    "registration scratch directory changed; refusing to create {name}; rerun the command"
                 ));
             }
             directory
@@ -95,7 +98,7 @@ impl Scratch {
         }
         before_open().map_err(|e| format!("registration scratch control failed: {e}"))?;
         let mut file = options.open(&path).map_err(|e| {
-            format!("cannot create new registration file {name}: {e}; rerun install-autostart")
+            format!("cannot create new registration file {name}: {e}; rerun the command")
         })?;
         file.write_all(bytes)
             .map_err(|e| format!("cannot write registration file {name}: {e}"))?;
@@ -133,7 +136,7 @@ fn windows_registration_command(
     let script_digest = format!("{:x}", Sha256::digest(script_bytes));
     let data_digest = format!("{:x}", Sha256::digest(data_bytes));
     let bootstrap = format!(
-        "$ErrorActionPreference='Stop';try{{$s=[Security.Cryptography.SHA256]::Create();$b=[IO.File]::ReadAllBytes({script});$h=-join ($s.ComputeHash($b)|ForEach-Object {{$_.ToString('x2')}});if($h -ne '{script_digest}'){{[Console]::Error.WriteLine('autostart registration script changed after it was written; nothing was run; rerun install-autostart');exit 5}};$d=[IO.File]::ReadAllBytes({data});$h=-join ($s.ComputeHash($d)|ForEach-Object {{$_.ToString('x2')}});if($h -ne '{data_digest}'){{[Console]::Error.WriteLine('autostart registration data changed after it was written; nothing was run; rerun install-autostart');exit 5}}}}catch{{[Console]::Error.WriteLine('cannot verify autostart registration files; rerun install-autostart: '+$_.Exception.Message);exit 1}}finally{{if($s){{$s.Dispose()}}}};try{{& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) -ConfigJson ([Text.Encoding]::UTF8.GetString($d))}}catch{{[Console]::Out.WriteLine(($_.Exception.Message -replace '\\s+',' ').Trim());exit 1}}",
+        "$ErrorActionPreference='Stop';try{{$s=[Security.Cryptography.SHA256]::Create();$b=[IO.File]::ReadAllBytes({script});$h=-join ($s.ComputeHash($b)|ForEach-Object {{$_.ToString('x2')}});if($h -ne '{script_digest}'){{[Console]::Error.WriteLine('autostart helper script changed after it was written; nothing was run; rerun the command');exit 5}};$d=[IO.File]::ReadAllBytes({data});$h=-join ($s.ComputeHash($d)|ForEach-Object {{$_.ToString('x2')}});if($h -ne '{data_digest}'){{[Console]::Error.WriteLine('autostart helper data changed after it was written; nothing was run; rerun the command');exit 5}}}}catch{{[Console]::Error.WriteLine('cannot verify the autostart helper files; rerun the command: '+$_.Exception.Message);exit 1}}finally{{if($s){{$s.Dispose()}}}};try{{& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) -ConfigJson ([Text.Encoding]::UTF8.GetString($d))}}catch{{[Console]::Out.WriteLine(($_.Exception.Message -replace '\\s+',' ').Trim());exit 1}}",
         script = crate::windows_powershell::path_expression(script)?,
         data = crate::windows_powershell::path_expression(data)?,
     );
@@ -462,6 +465,186 @@ pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
     } else {
         Err(format!("autostart registration failed ({status}); see the diagnostic above").into())
     }
+}
+
+/// What the platform helper's restart action needs: the registration as the
+/// update recognised it and the runtime image its launcher now starts.
+pub(super) struct RestartHelper<'a> {
+    pub native: &'a std::path::Path,
+    pub kind: &'a str,
+    pub env_file: &'a std::path::Path,
+    pub name: &'a str,
+    pub port: u16,
+    pub host: &'a str,
+    pub timeout: u32,
+    pub expected: &'a std::path::Path,
+    /// Decide only (`stale` when a restart is due); change nothing.
+    pub check: bool,
+}
+
+/// What the restart helper printed and how it exited.
+pub(super) struct HelperOutput {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// How long the helper may take beyond its health wait. Windows: up to 15
+/// seconds each for a task read, the wrapper's exit, the task's stop and
+/// the port, plus up to 15 per process stopped (the launcher and runtime,
+/// rarely a provider call), the start, and PowerShell's own start-up.
+/// Linux: systemd's stop (TimeoutStopSec, 90 seconds by default) and start.
+/// A helper still running then is killed, and the shim counts as down only
+/// if it had printed `stopping`.
+const HELPER_ALLOWANCE_SECS: u64 = 120;
+
+/// Runs the helper's restart action: it restarts the registration through
+/// its own service manager or task and changes nothing else (no settings
+/// write, no registration, no enabling). Its last stdout line is
+/// `not-running`, `current`, `stale` (a check), `unowned <pid>`, `disabled`
+/// or `restarted <pid> <http status>`; on failure it exits nonzero with the
+/// cause, `restart::DOWN_EXIT` once the shim was stopped. It is bounded, so
+/// an unattended update never waits on a wedged service manager.
+pub(super) fn run_restart_helper(
+    helper: &RestartHelper,
+) -> Result<HelperOutput, super::restart::Failure> {
+    let owner_exe = config::absolute_path(&std::env::current_exe().map_err(|e| e.to_string())?)?;
+    let mut scratch = Scratch::create(
+        std::env::temp_dir().join(format!("pseudolife-shim-restart-{}", uuid::Uuid::new_v4())),
+    )?;
+    let mut command = if cfg!(windows) {
+        let script_bytes = include_bytes!("autostart.ps1");
+        let data_bytes = registration_data(
+            json!({"Restart":true,"Check":helper.check,"Native":helper.native,"OwnerExe":owner_exe,"Kind":helper.kind,"EnvFile":helper.env_file,"Name":helper.name,"Port":helper.port,"Host":helper.host,"Timeout":helper.timeout,"LockExitCode":TASK_LOCKED_EXIT,"Expected":helper.expected}),
+        )?;
+        let script = scratch.write("register.ps1", script_bytes)?;
+        let data = scratch.write("registration.json", &data_bytes)?;
+        windows_registration_command(&script, &data, script_bytes, &data_bytes)?
+    } else if cfg!(target_os = "linux") {
+        let script = scratch.write("register.sh", include_bytes!("autostart.sh"))?;
+        let mut command = Command::new("bash");
+        command
+            .arg(script)
+            .arg(if helper.check {
+                "restart-check"
+            } else {
+                "restart"
+            })
+            .arg(&owner_exe)
+            .arg(helper.native)
+            .arg(helper.kind)
+            .arg(helper.env_file)
+            .arg(helper.name)
+            .arg("no")
+            .arg(helper.port.to_string())
+            .arg(helper.host)
+            .arg(helper.timeout.to_string())
+            .arg("0")
+            .arg(helper.expected);
+        command
+    } else {
+        return Err(
+            "native autostart requires Windows Task Scheduler or Linux systemd --user".into(),
+        );
+    };
+    let limit = std::time::Duration::from_secs(u64::from(helper.timeout) + HELPER_ALLOWANCE_SECS);
+    bounded_output(&mut command, limit).map_err(|error| match error {
+        Bounded::Spawn(e) => format!("cannot run the platform restart helper: {e}").into(),
+        Bounded::Timeout { stdout } if super::restart::stopping_marked(&stdout) => {
+            super::restart::Failure {
+                cause: format!(
+                    "the restart did not finish within {} seconds, so it was stopped part-way and the shim may be down",
+                    limit.as_secs()
+                ),
+                down: true,
+            }
+        }
+        Bounded::Timeout { .. } => format!(
+            "the restart helper did not finish within {} seconds, before it stopped anything, so it was stopped; nothing was stopped",
+            limit.as_secs()
+        )
+        .into(),
+    })
+}
+
+pub(crate) enum Bounded {
+    Spawn(std::io::Error),
+    /// What the child had printed to stdout when it was killed.
+    Timeout {
+        stdout: Vec<u8>,
+    },
+}
+
+/// `command`'s output, or `Timeout` after `limit` with the child (this
+/// process's own, by handle) killed. The pipes are read as they fill, so a
+/// timeout returns what was printed without waiting for a grandchild that
+/// still holds them.
+pub(crate) fn bounded_output(
+    command: &mut Command,
+    limit: std::time::Duration,
+) -> Result<HelperOutput, Bounded> {
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(Bounded::Spawn)?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    fn drain(
+        mut pipe: impl std::io::Read + Send + 'static,
+    ) -> (
+        std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = shared.clone();
+        let reader = std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                sink.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(&chunk[..n]);
+            }
+        });
+        (shared, reader)
+    }
+    let taken = |shared: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
+        std::mem::take(&mut *shared.lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let (out, out_reader) = drain(stdout);
+    let (err, err_reader) = drain(stderr);
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait().map_err(Bounded::Spawn)? {
+            Some(status) => break status,
+            None if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // What the child printed before it died may still sit in the
+                // pipe: give the reader a moment to take it, but never wait
+                // for a grandchild that keeps the pipe open.
+                let drained = std::time::Instant::now() + std::time::Duration::from_millis(500);
+                while !out_reader.is_finished() && std::time::Instant::now() < drained {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                return Err(Bounded::Timeout {
+                    stdout: taken(&out),
+                });
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    };
+    let _ = out_reader.join();
+    let _ = err_reader.join();
+    Ok(HelperOutput {
+        code: status.code(),
+        stdout: taken(&out),
+        stderr: taken(&err),
+    })
 }
 
 #[cfg(all(test, windows))]
@@ -953,7 +1136,7 @@ exit 0"#;
                 );
                 assert!(stdout.is_empty(), "{stdout}");
                 assert!(
-                    stderr.contains(&format!("autostart registration {changed} changed")),
+                    stderr.contains(&format!("autostart helper {changed} changed")),
                     "{stderr}"
                 );
             }

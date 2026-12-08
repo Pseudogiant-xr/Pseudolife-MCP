@@ -1,4 +1,4 @@
-param([string]$Source, [string]$Root, [ValidateSet('PasswordRollback','LegacyMigration','LegacyJuly','LegacyDetached','DelayedStop','DelayedRemoval','DeleteRetry','DeleteFailure','StopTimeout','RemovalTimeout','ProcessExitRace','ProcessStopFailure','ProcessIdentityChanged','QueryInitialRetry','QueryRollbackRetry','QueryRemovalRetry','QueryFailure','QueryAccessDenied','QueryNamedAbsent','DisabledReinstall','QueryStopFailure','QueryRemovalFailure','ForeignRemoval','ForeignLegacy','ForeignSibling','ForeignUninstallLegacy','ForeignNativeArguments','CustomLauncherRemoval','ForeignEncodedArguments','ForeignNativeBasename','DetachedClaude','DetachedCodex','DetachedCodexCli','LateLauncherChild','ProcessExitWait','ProcessExitTimeout','ProcessQueryFailure','ProcessPidReused','ProcessPinnedExitRace','ProcessHandleIdentityChanged','ProcessHandleFailure','ProcessStartTimeFailure','InitialForeignTask','DeleteReplacedTask','TaskQueryFailure','StopQueryFailure','RemovalQueryFailure','RollbackQueryFailure','TaskAbsent','HistoricalTailBoundaries','LateOldRuntimeRecorded','LateLegacyUnseen','LateLegacyKnown','LateLegacyUnseenNoLauncher','CimSnapshotFailure','CimParentFailure','ReplacementDuringStop','LateCurrentRuntimeRecorded','ReplacementBeforeRegister','TaskAppearedBeforeRegister','InstallUnverifiedPreflight','InstallUnverifiedLate','TaskRemovedBeforeRegister','RemoveUnverifiedPreflight','SiblingUnverifiedPreflight','TaskRemovedDuringHealth','LockedReplace','LockedLegacy','LockedUnchanged','LockedRemove','LockedFollows','LockedFollowsFails','LockedFollowsAfterUpdate','LockedOtherUser','OrphanedShim','LockedFollowsReplaced','LockedTriggerOther','OrphanedPythonShim','OrphanedShimFails')][string]$Case)
+param([string]$Source, [string]$Root, [ValidateSet('PasswordRollback','LegacyMigration','LegacyJuly','LegacyDetached','DelayedStop','DelayedRemoval','DeleteRetry','DeleteFailure','StopTimeout','RemovalTimeout','ProcessExitRace','ProcessStopFailure','ProcessIdentityChanged','QueryInitialRetry','QueryRollbackRetry','QueryRemovalRetry','QueryFailure','QueryAccessDenied','QueryNamedAbsent','DisabledReinstall','QueryStopFailure','QueryRemovalFailure','ForeignRemoval','ForeignLegacy','ForeignSibling','ForeignUninstallLegacy','ForeignNativeArguments','CustomLauncherRemoval','ForeignEncodedArguments','ForeignNativeBasename','DetachedClaude','DetachedCodex','DetachedCodexCli','LateLauncherChild','ProcessExitWait','ProcessExitTimeout','ProcessQueryFailure','ProcessPidReused','ProcessPinnedExitRace','ProcessHandleIdentityChanged','ProcessHandleFailure','ProcessStartTimeFailure','InitialForeignTask','DeleteReplacedTask','TaskQueryFailure','StopQueryFailure','RemovalQueryFailure','RollbackQueryFailure','TaskAbsent','HistoricalTailBoundaries','LateOldRuntimeRecorded','LateLegacyUnseen','LateLegacyKnown','LateLegacyUnseenNoLauncher','CimSnapshotFailure','CimParentFailure','ReplacementDuringStop','LateCurrentRuntimeRecorded','ReplacementBeforeRegister','TaskAppearedBeforeRegister','InstallUnverifiedPreflight','InstallUnverifiedLate','TaskRemovedBeforeRegister','RemoveUnverifiedPreflight','SiblingUnverifiedPreflight','TaskRemovedDuringHealth','LockedReplace','LockedLegacy','LockedUnchanged','LockedRemove','LockedFollows','LockedFollowsFails','LockedFollowsAfterUpdate','LockedOtherUser','OrphanedShim','LockedFollowsReplaced','LockedTriggerOther','OrphanedPythonShim','OrphanedShimFails','RestartOlderRuntime','RestartCurrent','RestartNotRunning','RestartForeignTask','RestartExtraArguments','RestartNoAnswer','RestartPortHeld','RestartLocked','RestartLockedSameUser','RestartLockedUnresolved','RestartHandStarted','RestartBesideHandStarted','RestartDisabled','RestartCheck','RestartLateChild','RestartRootsUnreadable','RestartReusedParent','RestartRunningNoInstance','RestartRootNotAction','RestartInstanceChanged','RestartStopIgnored','RestartOrphanAnswer','RestartExitedReused','RestartWrapperReused','RestartWrapperUnreadable','RestartKillFails')][string]$Case)
 $ErrorActionPreference = 'Stop'
 # Every scheduler/process operation is mocked; these cases need no credentials,
 # real registrations, listeners or process termination.
@@ -58,8 +58,10 @@ function New-FixtureProcess($identity) {
         return $this.StartTime
     }
     $process | Add-Member ScriptMethod get_HasExited { return $this.HasExited }
+    $process | Add-Member ScriptMethod get_ExitTime { return $global:r6clock }
     $process | Add-Member ScriptMethod Kill {
         if (-not $global:r6handlePinned) { throw 'process handle was not pinned before termination' }
+        if ($Case -eq 'RestartKillFails' -and $this.FixtureId -eq 4343) { throw [UnauthorizedAccessException]::new('fixture stop access denied') }
         $global:r6stoppedPids += $this.FixtureId
         if ($Case -eq 'ProcessStopFailure') { throw [UnauthorizedAccessException]::new('fixture stop access denied') }
         $global:r6listening=$false
@@ -180,6 +182,304 @@ if ($Case -in @('LateLauncherChild','LateOldRuntimeRecorded','LateLegacyUnseen',
     if ($caught) { throw $caught }
     if ($global:r6lateRuntime -or $global:r6lateLauncher -or $global:r6fixtureTask) { throw 'late launcher child survived successful task removal' }
     if (($global:r6stoppedPids | Sort-Object) -join ',' -ne '4242,4343') { throw 'removal did not stop precisely the launcher and its late runtime' }
+    Write-Output "$Case passed without real scheduler operations"
+    return
+}
+if ($Case -like 'Restart*') {
+    # The update's restart of a running native shim. Only the processes Task
+    # Scheduler records as the task's running instance (the PowerShell
+    # wrapper, listed only with TASK_ENUM_HIDDEN since the task is hidden)
+    # and the processes they started are the task's: the wrapper is stopped
+    # through the task and confirmed gone, its launcher and runtime by PID,
+    # the task is started again, and nothing is registered or written. A
+    # shim with the same settings outside that tree (started by hand, or
+    # orphaned when the task was stopped) is reported and never touched.
+    $native = Join-Path $directory 'launcher.exe'
+    $expected = Join-Path $directory 'runtime-new.exe'
+    $ownerExe = $expected
+    $oldRuntime = Join-Path $directory 'runtime-old.exe'
+    $wrapper = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $kind = 'codex'
+    $port = 12345
+    $urlHost = '127.0.0.1'
+    $name = 'fixture-restart'
+    $c = [PSCustomObject]@{ Expected=$expected; EnvFile=$settings; Timeout=2 }
+    $arguments = '"extractor-shim" "codex" "--env-file" "' + $settings + '"'
+    $otherArguments = $arguments.Replace($settings, $settings + '.other')
+    # Every recorded stop happens a minute after the fixture processes started.
+    $global:r6clock = [datetime]'2026-01-01T00:01:00'
+    $ast = [Management.Automation.Language.Parser]::ParseFile($Source, [ref]$null, [ref]$null)
+    foreach ($functionName in @('Test-SamePath','Test-NativeInvocation','Get-NativeTaskCode','ConvertTo-QuotedLiteralBody','ConvertFrom-QuotedLiteralBody','Get-RegisteredInvocation','Stop-CapturedProcess','Read-RootScheduledTask','Get-TaskRegistration','Get-TaskOwnership','Wait-TaskStopped','Get-RestartedAnswer','Get-TaskInstanceRoots','Select-InstanceRoots','Get-InstanceTree','Get-LateChildren','Restart-RegisteredShim')) {
+        $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
+        if (-not $definition) { throw "autostart.ps1 lost function $functionName" }
+        Invoke-Expression $definition.Extent.Text
+    }
+    $taskArguments = if ($Case -eq 'RestartForeignTask') { $otherArguments } else { $arguments }
+    $code = "`$runtimeExe = '$($oldRuntime.Replace("'", "''"))'`n" + (Get-NativeTaskCode $native $taskArguments)
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $wrapperArguments = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
+    # Arguments the installer never writes (here a second script source) make
+    # the task not this registration's, whatever its encoded command says.
+    if ($Case -eq 'RestartExtraArguments') { $wrapperArguments = "-NoProfile -NonInteractive -WindowStyle Hidden -File C:\fixture\other.ps1 -EncodedCommand $encoded" }
+    $global:r6fixtureTask = [PSCustomObject]@{TaskName=$name;State='Running';Actions=@([PSCustomObject]@{Execute=$wrapper;Arguments=$wrapperArguments});Principal=[PSCustomObject]@{UserId='fixture-user';LogonType='Interactive'};Settings=[PSCustomObject]@{Enabled=($Case -ne 'RestartDisabled')}}
+    function New-ShimProcess([int]$id, [int]$parent, [datetime]$created, [string]$image, [string]$commandArguments = $arguments) {
+        [PSCustomObject]@{ProcessId=$id;ParentProcessId=$parent;CreationDate=$created;ExecutablePath=$image;CommandLine=('"' + $image + '" ' + $commandArguments)}
+    }
+    function New-WrapperProcess([int]$id, [datetime]$created, [string]$commandLine = ('powershell.exe ' + $wrapperArguments)) {
+        [PSCustomObject]@{ProcessId=$id;ParentProcessId=1;CreationDate=$created;ExecutablePath=$wrapper;CommandLine=$commandLine}
+    }
+    $runningImage = if ($Case -eq 'RestartCurrent') { $expected } else { $oldRuntime }
+    # The task's instance: wrapper 4141 (Task Scheduler's EnginePID), its
+    # launcher 4242 and the runtime child 4343 that listens.
+    $wrapperLine = if ($Case -eq 'RestartRootNotAction') { 'powershell.exe -NoProfile -File C:\fixture\other.ps1' } else { 'powershell.exe ' + $wrapperArguments }
+    $instance = @(
+        (New-WrapperProcess 4141 '2026-01-01' $wrapperLine),
+        (New-ShimProcess 4242 4141 '2026-01-01T00:00:01' $native),
+        (New-ShimProcess 4343 4242 '2026-01-01T00:00:02' $runningImage)
+    )
+    # A provider call in flight under the runtime at the first snapshot.
+    if ($Case -eq 'RestartExitedReused') { $instance += New-ShimProcess 4545 4343 '2026-01-01T00:00:05' 'C:\fixture\codex.exe' 'exec' }
+    # Another account's or checkout's shim of the same provider is never touched.
+    $foreign = New-ShimProcess 4444 1 '2026-01-01' $oldRuntime $otherArguments
+    # A same-settings shim no task instance started: by hand, or orphaned.
+    # Its runtime child 4747 is the one that listens.
+    $handStarted = @((New-ShimProcess 4646 1 '2025-12-31' $native), (New-ShimProcess 4747 4646 '2025-12-31T00:00:01' $oldRuntime))
+    $global:r6rootPid = 4141
+    $global:r6listener = 4343
+    $global:r6rootQueries = 0
+    switch ($Case) {
+        { $_ -in @('RestartNotRunning', 'RestartHandStarted') } {
+            $global:r6fixtureTask.State = 'Ready'
+            $global:r6rootPid = $null
+            $global:r6listener = if ($Case -eq 'RestartHandStarted') { 4747 } else { $null }
+            $instance = @()
+        }
+        'RestartRunningNoInstance' {
+            # Running, but Task Scheduler lists no instance (a hidden task
+            # queried without TASK_ENUM_HIDDEN looks exactly like this).
+            $global:r6rootPid = $null
+            $instance = @()
+            $handStarted = @()
+        }
+        'RestartBesideHandStarted' {
+            # The task runs the current runtime; an older hand-started shim
+            # with the same settings is not the task's to stop.
+            $global:r6rootPid = 5151
+            $instance = @(
+                (New-WrapperProcess 5151 '2026-01-02'),
+                (New-ShimProcess 5252 5151 '2026-01-02T00:00:01' $native),
+                (New-ShimProcess 5353 5252 '2026-01-02T00:00:02' $expected)
+            )
+            $global:r6listener = 5353
+        }
+    }
+    $global:r6processes = @($instance) + @($foreign)
+    if ($Case -in @('RestartHandStarted', 'RestartBesideHandStarted', 'RestartRunningNoInstance')) { $global:r6processes += $handStarted }
+    # A process older than the wrapper whose recorded parent PID is the
+    # wrapper's (the PID was reused) is no child of it.
+    $global:r6processes += New-ShimProcess 4848 4141 '2025-06-01' $oldRuntime $otherArguments
+    $global:r6taskStops = 0
+    function Get-ScheduledTask {
+        [CmdletBinding()] param($TaskName,$TaskPath)
+        # Once the runtime 4343 is stopped its PID is reused at once by an
+        # unrelated process, which starts a child of its own.
+        if ($Case -eq 'RestartReusedParent' -and 4343 -in $global:r6stoppedPids -and -not $global:r6reused) {
+            $global:r6reused = $true
+            $global:r6processes += [PSCustomObject]@{ProcessId=4343;ParentProcessId=1;CreationDate=[datetime]'2026-01-01T00:05:00';ExecutablePath='C:\fixture\other.exe';CommandLine='other.exe';Reused=$true}
+            $global:r6processes += New-ShimProcess 4949 4343 '2026-01-01T00:06:00' 'C:\fixture\child.exe' 'work'
+        }
+        $global:r6fixtureTask
+    }
+    # Task Scheduler's own record of running instances. A hidden task's
+    # instance is listed only with TASK_ENUM_HIDDEN (1).
+    function New-Object {
+        param([string]$TypeName, [string]$ComObject, [object[]]$ArgumentList)
+        if (-not $ComObject) {
+            if ($ArgumentList) { return Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList }
+            return Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName
+        }
+        if ($ComObject -ne 'Schedule.Service') { throw "unexpected COM object $ComObject" }
+        $service = [PSCustomObject]@{}
+        $service | Add-Member ScriptMethod Connect { if ($Case -eq 'RestartRootsUnreadable') { throw 'fixture access denied' } }
+        $service | Add-Member ScriptMethod GetRunningTasks {
+            param($flags)
+            $global:r6rootQueries++
+            if (-not ($flags -band 1)) { return }
+            $root = $global:r6rootPid
+            # Another update replaced the instance between examination and stop.
+            if ($Case -eq 'RestartInstanceChanged' -and $global:r6rootQueries -ge 2) { $root = 4142 }
+            if ($global:r6fixtureTask.State -eq 'Running' -and $root -and $root -notin $global:r6stoppedPids) {
+                @([PSCustomObject]@{Path='\other-task';EnginePID=7777}, [PSCustomObject]@{Path='\' + $name;EnginePID=$root})
+            }
+        }
+        $service
+    }
+    function Get-CimInstance {
+        [CmdletBinding()] param($ClassName,$Filter)
+        # A transient WMI failure while the wrapper's exit is awaited.
+        if ($global:r6cimFails -and $Filter -eq 'ProcessId = 4141') { Write-Error 'fixture WMI failure'; return }
+        $all = @($global:r6processes | Where-Object { $_.Reused -or $_.ProcessId -notin $global:r6stoppedPids })
+        if ($Filter -match 'ProcessId = (\d+)') { $all | Where-Object ProcessId -eq ([int]$Matches[1]) } else { $all }
+    }
+    function Get-Process {
+        [CmdletBinding()] param($Id)
+        $identity = $global:r6processes | Where-Object { $_.ProcessId -eq $Id -and ($_.Reused -or $_.ProcessId -notin $global:r6stoppedPids) } | Select-Object -Last 1
+        if (-not $identity) { throw 'unexpected process handle lookup' }
+        New-FixtureProcess $identity
+    }
+    function Stop-ScheduledTask {
+        param($TaskName,$TaskPath)
+        if ($TaskName -ne $name -or $TaskPath -ne '\') { throw "stopped another task: $TaskPath$TaskName" }
+        $global:r6taskStops++
+        # A stop this shell may not make: the cmdlet's error is suppressed
+        # and the wrapper keeps running.
+        if ($Case -eq 'RestartStopIgnored') { return }
+        # Ending the task ends only its wrapper; the launcher and runtime
+        # are orphaned (#2004) unless stopped by PID.
+        $global:r6stoppedPids += $global:r6rootPid
+        $global:r6fixtureTask.State = 'Ready'
+        # A request in flight starts a provider CLI under the runtime after
+        # the first snapshot; it is a child of a recorded process.
+        if ($Case -eq 'RestartLateChild') { $global:r6processes += New-ShimProcess 4545 4343 '2026-01-01T00:00:05' 'C:\fixture\codex.exe' 'exec' }
+        # The provider call ends on its own while the wrapper is awaited, and
+        # an unrelated process takes its PID and starts a child, all before
+        # this restart reaches it: nothing ties that child to the task.
+        if ($Case -eq 'RestartExitedReused') {
+            $global:r6processes = @($global:r6processes | Where-Object { $_.ProcessId -ne 4545 })
+            $global:r6processes += [PSCustomObject]@{ProcessId=4545;ParentProcessId=1;CreationDate=[datetime]'2026-01-01T00:00:30';ExecutablePath='C:\fixture\other.exe';CommandLine='other.exe';Reused=$true}
+            $global:r6processes += New-ShimProcess 7070 4545 '2026-01-01T00:00:40' 'C:\fixture\child.exe' 'work'
+        }
+        # The wrapper's PID is reused at once by an unrelated process that
+        # starts a child before the exit is noticed.
+        if ($Case -eq 'RestartWrapperReused') {
+            $global:r6processes += [PSCustomObject]@{ProcessId=4141;ParentProcessId=1;CreationDate=[datetime]'2026-01-01T00:00:50';ExecutablePath='C:\fixture\other.exe';CommandLine='other.exe';Reused=$true}
+            $global:r6processes += New-ShimProcess 7171 4141 '2026-01-01T00:00:55' 'C:\fixture\child.exe' 'work'
+        }
+        if ($Case -eq 'RestartWrapperUnreadable') { $global:r6cimFails = $true }
+    }
+    function Start-ScheduledTask {
+        param($TaskName,$TaskPath)
+        if ($TaskName -ne $name -or $TaskPath -ne '\') { throw "started another task: $TaskPath$TaskName" }
+        $global:r6starts++
+        $global:r6fixtureTask.State = 'Running'
+        $global:r6rootPid = 5151
+        $global:r6processes += New-WrapperProcess 5151 '2026-01-02'
+        $global:r6processes += New-ShimProcess 5252 5151 '2026-01-02T00:00:01' $native
+        $global:r6processes += New-ShimProcess 5353 5252 '2026-01-02T00:00:02' $expected
+        $global:r6listener = 5353
+        if ($Case -eq 'RestartOrphanAnswer') {
+            # A shim on the new runtime that another restart orphaned holds
+            # the port; it answers, but it is not this task's instance.
+            $global:r6processes += New-ShimProcess 6363 1 '2026-01-02' $expected
+            $global:r6listener = 6363
+        }
+    }
+    function Get-NetTCPConnection {
+        param($LocalPort,$State)
+        if ($LocalPort -ne 12345) { throw 'probed another port' }
+        if ($Case -eq 'RestartPortHeld' -and 4343 -in $global:r6stoppedPids) { return [PSCustomObject]@{OwningProcess=9999} }
+        if ($global:r6listener -and $global:r6listener -notin $global:r6stoppedPids) { [PSCustomObject]@{OwningProcess=$global:r6listener} }
+    }
+    function Invoke-WebRequest {
+        param($Uri,[switch]$UseBasicParsing,$TimeoutSec)
+        if ($Uri -ne 'http://127.0.0.1:12345/health') { throw "unexpected URL $Uri" }
+        if ($Case -eq 'RestartNoAnswer') { throw 'fixture connection refused' }
+        [PSCustomObject]@{StatusCode=200}
+    }
+    function Get-TaskLock {
+        param($TaskName)
+        if ($TaskName -ne $name) { throw "lock of another task: $TaskName" }
+        switch ($Case) {
+            'RestartLocked' { [PSCustomObject]@{TaskName=$name;Owner='another-user';Hidden=$false;OtherUser=$true} }
+            'RestartLockedUnresolved' { [PSCustomObject]@{TaskName=$name;Owner='Administrators';Hidden=$false;OtherUser=$true;Unresolved='OLDDOMAIN\fixture'} }
+            # Registered from an elevated shell, runs as this user; a restart
+            # needs no logon trigger and no change to the registration.
+            'RestartLockedSameUser' { [PSCustomObject]@{TaskName=$name;Owner='Administrators';Hidden=$false;OtherUser=$false} }
+        }
+    }
+    function Register-ScheduledTask { throw 'a restart re-registered the task' }
+    function Enable-ScheduledTask { throw 'a restart enabled the task' }
+    function Unregister-ScheduledTask { throw 'a restart unregistered the task' }
+    function Get-Date { $global:r6clock }
+    function Start-Sleep { param($Milliseconds) $global:r6clock = $global:r6clock.AddMilliseconds($Milliseconds) }
+    $console = [Console]::Out
+    $captured = [IO.StringWriter]::new()
+    [Console]::SetOut($captured)
+    $caught = ''
+    $script:restartStopped = $false
+    try { Restart-RegisteredShim -Check:($Case -eq 'RestartCheck') } catch { $caught = $_.Exception.Message } finally { [Console]::SetOut($console) }
+    $lines = @($captured.ToString().Trim() -split '\r?\n' | Where-Object { $_ })
+    $marked = 'stopping' -in $lines
+    $line = @($lines | Where-Object { $_ -ne 'stopping' }) -join ' / '
+    $order = $global:r6stoppedPids -join ','
+    $stopped = ($global:r6stoppedPids | Sort-Object) -join ','
+    $down = [bool]$script:restartStopped
+    $untouched = -not $caught -and -not $stopped -and -not $global:r6starts -and -not $global:r6taskStops -and -not $down -and -not $marked
+    $refused = $caught -and -not $line -and -not $stopped -and -not $global:r6starts -and -not $global:r6taskStops -and -not $down -and -not $marked
+    $restarted = -not $caught -and $marked -and $line -eq 'restarted 5353 200' -and $order -eq '4141,4343,4242' -and $global:r6starts -eq 1 -and $global:r6taskStops -eq 1
+    if ([IO.File]::ReadAllText($settings) -ne 'before') { throw 'a restart wrote the settings file' }
+    if (@($global:r6stoppedPids | Where-Object { $_ -in @(4444, 4646, 4747, 4848, 4949, 6363, 7070, 7171, 7777) }).Count) { throw "a restart stopped a process the task did not start: $order" }
+    switch ($Case) {
+        'RestartOlderRuntime' {
+            # The runtime child goes before its launcher, so none is orphaned.
+            if (-not $restarted -or -not $down) { throw "older runtime was not restarted onto the launcher's: $caught / $line / $order" }
+        }
+        'RestartLockedSameUser' { if (-not $restarted) { throw "a same-user elevated task was refused: $caught / $line / $order" } }
+        'RestartLateChild' {
+            if ($caught -or $line -ne 'restarted 5353 200' -or $order -ne '4141,4343,4242,4545') { throw "a late child of the old runtime survived the restart: $caught / $line / $order" }
+        }
+        'RestartReusedParent' {
+            # The reused PID's child is not the stopped runtime's.
+            if (-not $restarted) { throw "a child of a reused PID was adopted: $caught / $line / $order" }
+        }
+        'RestartExitedReused' {
+            # The provider call that ended on its own is not stopped, and the
+            # child of the process that took its PID is not adopted.
+            if (-not $restarted) { throw "a child of a PID reused before its stop was adopted: $caught / $line / $order" }
+        }
+        'RestartWrapperReused' { if (-not $restarted) { throw "a child of the wrapper's reused PID was adopted: $caught / $line / $order" } }
+        'RestartWrapperUnreadable' {
+            # A failed read is not an exit: nothing but the task's own stop.
+            if ($caught -notlike '*could not confirm that Task Scheduler stopped task*fixture WMI failure*no shim process was stopped*' -or $stopped -ne '4141' -or $down -or $global:r6starts -or $line) { throw "an unreadable wrapper was read as exited: $caught / $line / $order" }
+        }
+        'RestartKillFails' {
+            # The task is stopped, so the registration is not serving (exit 4),
+            # and the line names the process still running outside it.
+            if ($caught -notlike '*was stopped, but its old shim process 4343 could not be stopped*fixture stop access denied*still runs outside the task*' -or $caught -like '*retry the autostart command*' -or -not $down -or $global:r6starts -or $line -or $stopped -ne '4141') { throw "a failed kill after the task stopped was misreported: $caught / $line / $order / down=$down" }
+        }
+        'RestartCurrent' { if (-not $untouched -or $line -ne 'current') { throw "a current shim was restarted: $caught / $line / $order" } }
+        'RestartBesideHandStarted' { if (-not $untouched -or $line -ne 'current') { throw "a hand-started shim beside a current task was stopped: $caught / $line / $order" } }
+        'RestartNotRunning' { if (-not $untouched -or $line -ne 'not-running') { throw "a stopped registration was started: $caught / $line" } }
+        'RestartHandStarted' { if (-not $untouched -or $line -ne 'unowned 4747') { throw "a shim the task did not start was restarted, or its listener was not named: $caught / $line / $order" } }
+        'RestartDisabled' { if (-not $untouched -or $line -ne 'disabled') { throw "a disabled task's shim was stopped: $caught / $line / $order" } }
+        'RestartCheck' { if (-not $untouched -or $line -ne 'stale') { throw "a check changed something: $caught / $line / $order" } }
+        'RestartForeignTask' { if (-not $refused -or $caught -notlike '*nothing was stopped*') { throw "another registration was restarted: $caught / $line / $order" } }
+        'RestartExtraArguments' { if (-not $refused -or $caught -notlike '*nothing was stopped*') { throw "a task with arguments the installer never writes was restarted: $caught / $line / $order" } }
+        'RestartRootsUnreadable' { if (-not $refused -or $caught -notlike '*could not ask Task Scheduler which process runs task*nothing was stopped*') { throw "an unreadable instance record was read as no instance: $caught / $line / $order" } }
+        'RestartRunningNoInstance' { if (-not $refused -or $caught -notlike '*is Running, but Task Scheduler names no live process*nothing was stopped*') { throw "a running task without an instance was read as stopped: $caught / $line / $order" } }
+        'RestartRootNotAction' { if (-not $refused -or $caught -notlike '*names pid 4141*does not run the task*nothing was stopped*') { throw "a root that is not the task's action was trusted: $caught / $line / $order" } }
+        'RestartInstanceChanged' { if (-not $refused -or $caught -notlike '*was restarted or stopped while this restart examined it*nothing was stopped*') { throw "a replaced instance was stopped: $caught / $line / $order" } }
+        'RestartLocked' {
+            if (-not $refused -or $caught -notlike '*belongs to another account (another-user)*never stops another account*nothing was stopped*' -or $caught -like '*Unregister*') { throw "another account's task was stopped: $caught / $line / $order" }
+        }
+        'RestartLockedUnresolved' {
+            if (-not $refused -or $caught -notlike "*cannot tell whether task $name is yours*OLDDOMAIN\fixture*nothing was stopped*" -or $caught -like '*Unregister*') { throw "a task of an unresolved account was stopped: $caught / $line / $order" }
+        }
+        'RestartStopIgnored' {
+            # Nothing is killed while the wrapper still runs: the shim keeps serving.
+            if ($caught -notlike '*did not stop task*4141 still runs*no shim process was stopped*' -or $stopped -or $down -or $global:r6starts -or $line) { throw "children were killed although the task was not stopped: $caught / $line / $order" }
+        }
+        'RestartNoAnswer' {
+            if ($caught -notlike '*did not answer on port 12345*' -or $caught -notlike "*$expected*" -or $line -or $global:r6starts -ne 1 -or -not $down) { throw "a silent restart was reported as a success: $caught / $line" }
+        }
+        'RestartOrphanAnswer' {
+            if ($caught -notlike '*did not answer on port 12345*' -or $line -or $global:r6starts -ne 1 -or -not $down) { throw "an orphan's answer was taken for the restarted instance: $caught / $line" }
+        }
+        'RestartPortHeld' {
+            if ($caught -notlike '*port 12345 stayed in use*' -or $caught -notlike '*was not started*' -or $global:r6starts -or $line -or -not $down) { throw "a held port was not reported before starting: $caught / $line" }
+        }
+        default { throw "unknown restart case $Case" }
+    }
     Write-Output "$Case passed without real scheduler operations"
     return
 }
