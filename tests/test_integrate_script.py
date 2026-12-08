@@ -7385,14 +7385,17 @@ def test_two_members_combining_one_ci_lane_drop_the_second(world, capsys):
             f"definition {combined}; its accepts bind "
             + ", ".join(sorted(f"{_ci_lane(base)} -> {_ci_lane(text)}" for text in (step, image)))
             + "); #10 merged earlier in this batch changes it too, so each accept covers only its own "
-            "definition; once this batch lands, merge master into the PR, rerun `python rust/ci/ci_budget.py "
-            "accept --workflow ci.yml --job test --reason \"...\"`, push, then re-apply the label") in out, out
+            "definition; once this batch lands, merge master into the PR; if `python rust/ci/ci_budget.py check` "
+            "then names the lane, rerun `python rust/ci/ci_budget.py accept --workflow ci.yml --job test --reason "
+            "\"...\"`; push, then re-apply the label") in out, out
 
 
 def test_a_member_whose_lane_change_master_already_holds_leaves_the_next_member_in(world, capsys):
     # Conductor's case (a): #10 forked before master landed the same edit;
     # #11 merged master and re-accepted on top of it. Both are what the
-    # refusal tells an author to do, so neither is dropped, in either order.
+    # refusal tells an author to do, so neither is dropped. (Listed the other
+    # way round, #10's edit of the same line conflicts with #11's in git, a
+    # drop the budget check does not decide.)
     old, landed, onward = _ci_workflow("echo old"), _ci_workflow("echo X"), _ci_workflow("echo P")
     _ci_master(world, old)
     sha10 = world.pr(10, {".github/workflows/ci.yml": landed, **_ci_accept("a", old, landed)})
@@ -7405,6 +7408,24 @@ def test_a_member_whose_lane_change_master_already_holds_leaves_the_next_member_
 
     out = capsys.readouterr().out
     assert "merged #10 " in out and "merged #11 " in out and "dropped #" not in out, out
+
+
+def test_sibling_children_carrying_one_parents_lane_change_both_merge(world, capsys):
+    # Near miss from the opener's review: two children of one parent, each
+    # adding a file outside CI. Their merge is the parent's definition, which
+    # the parent's accept (carried by both) covers.
+    base, parent = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.pr(10, {".github/workflows/ci.yml": parent, **_ci_accept("a", base, parent)})
+    sha11 = world.pr(11, {"one.txt": "one\n"}, base="pr-10")
+    sha12 = world.pr(12, {"two.txt": "two\n"}, base="pr-10")
+    world.gh.add(11, sha11)
+    world.gh.add(12, sha12)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #11 " in out and "merged #12 " in out and "dropped #" not in out, out
 
 
 def test_a_stacked_child_of_an_older_parent_head_carries_its_own_lane(world, capsys):

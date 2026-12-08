@@ -514,7 +514,9 @@ def test_a_member_merging_into_a_definition_no_accept_covers_is_dropped(monkeypa
     assert reason.startswith("CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
                              "accept covers (ci.yml/test: the open batch at base's baseline is "), reason
     assert "; #10 merged earlier in this batch changes it too, so each accept covers only its own definition" in reason
-    assert reason.endswith("; once this batch lands, " + FIX)
+    assert reason.endswith("; once this batch lands, merge master into the PR; if `python rust/ci/ci_budget.py "
+                           "check` then names the lane, rerun `python rust/ci/ci_budget.py accept --workflow ci.yml "
+                           "--job test --reason \"...\"`; push, then re-apply the label")
 
 
 def test_a_merge_landing_its_own_accepted_definition_stays(monkeypatch, tmp_path):

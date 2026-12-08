@@ -1673,10 +1673,16 @@ def _budget_target(base_sha: str) -> tuple[str, str]:
     return f"the open batch at {base_sha[:12]}", f"once the open batch at {base_sha[:12]} lands, "
 
 
-def _budget_fix(lanes) -> str:
+def _budget_fix(lanes, checked: bool = False) -> str:
+    """The author's next step. ``checked`` when the PR's own change to a
+    lane may be gone once it merges master (it only removed an accept, say),
+    so `check` decides whether there is anything left to accept."""
     commands = " and ".join(
         f"`python rust/ci/ci_budget.py accept --workflow {lane.split('/', 1)[0]} "
         f"--job {lane.split('/', 1)[1]} --reason \"...\"`" for lane in lanes)
+    if checked:
+        return (f"merge {BASE} into the PR; if `python rust/ci/ci_budget.py check` then names "
+                f"{'the lane' if len(lanes) == 1 else 'these lanes'}, rerun {commands}; push, then re-apply the label")
     return f"merge {BASE} into the PR, rerun {commands}, push, then re-apply the label"
 
 
@@ -1796,7 +1802,7 @@ def _budget_combination(plan: Plan, member: Member, lanes: dict[str, tuple], rec
             + (f"; {', '.join(f'#{n}' for n in owners)} merged earlier in this batch "
                f"change{'s' if len(owners) == 1 else ''} {'it' if one else 'them'} too, so each accept "
                "covers only its own definition" if owners else "")
-            + "; once this batch lands, " + _budget_fix(sorted(lanes)))
+            + "; once this batch lands, " + _budget_fix(sorted(lanes), checked=True))
 
 
 def _budget_head_refusal(plan: Plan, module) -> str | None:
