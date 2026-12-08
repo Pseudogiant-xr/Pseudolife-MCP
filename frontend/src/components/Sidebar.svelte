@@ -4,6 +4,7 @@
   import { GROUPS, NAV, hrefFor, type NavItem } from "../lib/nav";
   import { fmtNum } from "../lib/format";
   import { store, toggleTheme, ui } from "../lib/state.svelte";
+  import { daemonVersion } from "../lib/version";
 
   let { drawer = false }: { drawer?: boolean } = $props();
   const uid = $props.id();
@@ -36,6 +37,9 @@
       line: parts.join(", "),
     };
   });
+
+  // Outside the live status region: the version is reference, not news.
+  const version = $derived(daemonVersion(store.health.data, store.health.error !== null));
 </script>
 
 <nav class="sidebar" class:drawer aria-label="Primary">
@@ -85,6 +89,11 @@
         {#if healthState.line}<span class="health-line mono">{healthState.line}</span>{/if}
       </span>
     </div>
+    {#if version}
+      <p class="version mono" title={version.detail}>
+        <span aria-hidden="true">{version.line}</span><span class="sr-only">{version.detail}</span>
+      </p>
+    {/if}
     <div class="foot-buttons">
       <button type="button" class="foot-btn" onclick={toggleTheme}>
         Appearance<span class="sr-only">, switch to the {ui.theme === "dark" ? "light" : "dark"} theme</span>
@@ -235,6 +244,14 @@
   }
   .health-line {
     font-size: 11px;
+    color: var(--ink-4);
+    overflow-wrap: anywhere;
+  }
+  .version {
+    margin: 0;
+    padding: 0 12px;
+    font-size: 11px;
+    line-height: 1.3;
     color: var(--ink-4);
     overflow-wrap: anywhere;
   }

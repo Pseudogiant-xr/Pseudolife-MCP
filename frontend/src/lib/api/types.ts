@@ -8,6 +8,10 @@ export type Epoch = number;
 /** GET /health (open; 503 with the same shape when degraded). */
 export interface Health {
   status: string;
+  /** The daemon's crate version; a checkout build reports the last release's. */
+  version?: string;
+  /** Present only when the daemon was built with a stamp (src/lib/version.ts reads it). */
+  build?: { git_sha?: string; dirty?: boolean | null; built_at?: string; source?: string };
   schema?: number;
   storage?: string;
   persist_errors?: number;
