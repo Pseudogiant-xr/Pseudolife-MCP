@@ -3267,6 +3267,8 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
     monkeypatch.setattr(integrate, "_fetch_head", lambda number: member.sha)
     monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
     monkeypatch.setattr(integrate, "_undo_merge_if_frozen", lambda *args: False)
+    # This git models only the merge; the CI budget's per-merge check has its own tests.
+    monkeypatch.setattr(integrate, "_undo_merge_if_budget_unaccepted", lambda *args: False)
 
     def out(*args):
         return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
@@ -7436,6 +7438,258 @@ def test_a_waiting_member_beside_a_batch_shows_its_budget_refusal(world, capsys,
     assert ("#12, once ready: CI budget metadata refused: ci.yml/test-lite-linux, ci.yml/guards "
             "changed without a reviewed cost reason") in out
     assert "#10, once ready" not in out and "#11, once ready" not in out
+
+
+# #2210: each member's lane change is judged on the batch so far, with the
+# real budget reader on master and real three-way merges.
+
+def _ci_workflow(test: str, image: str = "ubuntu-latest") -> str:
+    # One key per line, so edits to different keys of one job merge cleanly.
+    return json.dumps({"on": ["pull_request"], "jobs": {
+        "test": {"runs-on": image, "steps": [{"run": test}]},
+        "lint": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo lint"}]}}}, indent=2) + "\n"
+
+
+def _ci_lane(text: str) -> str:
+    from rust.ci import ci_budget
+    return ci_budget.definition_fingerprints("ci.yml", json.loads(text))["test"]
+
+
+def _ci_accept(slug: str, before: str, after: str) -> dict[str, str]:
+    return {f"{integrate.CI_ACCEPT}/{slug}.json": json.dumps({
+        "schema": 1, "workflow": "ci.yml", "job": "test", "before": _ci_lane(before),
+        "fingerprint": _ci_lane(after), "reason": f"reviewed {slug}"}) + "\n"}
+
+
+def _ci_master(world, workflow: str) -> None:
+    from rust.ci import ci_budget
+    world.advance_master({
+        integrate.CI_BUDGET_CODE: (ROOT / integrate.CI_BUDGET_CODE).read_text(encoding="utf-8"),
+        integrate.CI_BUDGET: json.dumps({"ci.yml": {"jobs": {"test": {"minutes": 1.0},
+                                                             "lint": {"minutes": 1.0}}}}) + "\n",
+        ".github/workflows/ci.yml": workflow,
+        integrate.CI_FINGERPRINTS: json.dumps({"schema": 1, "workflows": {
+            "ci.yml": ci_budget.definition_fingerprints("ci.yml", json.loads(workflow))}}) + "\n"})
+
+
+def test_two_members_combining_one_ci_lane_drop_the_second(world, capsys):
+    # Each accept covers its own definition; git merges the two edits into
+    # a third definition neither accept covers.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "merged #11 " not in out, out
+    combined = _ci_lane(_ci_workflow("echo P", "ubuntu-24.04"))
+    base_sha = _git(world.work, "rev-parse", "origin/master")[:12]
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
+            f"accept covers (ci.yml/test: master ({base_sha})'s baseline is {_ci_lane(base)}, the merged "
+            f"definition {combined}; its accepts bind "
+            + ", ".join(sorted(f"{_ci_lane(base)} -> {_ci_lane(text)}" for text in (step, image)))
+            + "); #10 merged earlier in this batch changes ci.yml/test too, so each accept covers only its own "
+            "definition; once this batch lands, merge master into the PR; if `python rust/ci/ci_budget.py check` "
+            "then names the lane, rerun `python rust/ci/ci_budget.py accept --workflow ci.yml --job test --reason "
+            "\"...\"`; push, then re-apply the label") in out, out
+
+
+def test_a_member_whose_lane_change_master_already_holds_leaves_the_next_member_in(world, capsys):
+    # Conductor's case (a): #10 forked before master landed the same edit;
+    # #11 merged master and re-accepted on top of it. Both are what the
+    # refusal tells an author to do, so neither is dropped. (Listed the other
+    # way round, #10's edit of the same line conflicts with #11's in git, a
+    # drop the budget check does not decide.)
+    old, landed, onward = _ci_workflow("echo old"), _ci_workflow("echo X"), _ci_workflow("echo P")
+    _ci_master(world, old)
+    sha10 = world.pr(10, {".github/workflows/ci.yml": landed, **_ci_accept("a", old, landed)})
+    _ci_master(world, landed)
+    sha11 = world.pr(11, {".github/workflows/ci.yml": onward, **_ci_accept("b", landed, onward)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "merged #11 " in out and "dropped #" not in out, out
+
+
+def _ci_budget(test: float = 1.0, lint: float = 1.0) -> str:
+    return json.dumps({"ci.yml": {"jobs": {"test": {"minutes": test}, "lint": {"minutes": lint}}}}) + "\n"
+
+
+_COMBINED_DROP = "dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept covers (ci.yml/test: "
+
+
+def test_a_census_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
+    # Conductor round 2: the census-conflict path keeps a merge, so it must
+    # run the per-merge check too. #11 conflicts only in the census, and its
+    # workflow edit merges with #10's into a definition neither accepted.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _with_census(world)
+    _ci_master(world, base)
+    sha10 = world.pr(10, {"ops/ten.sh": "10\n", "rust/producer-census.json": _census(tool="t\n", ten="10\n"),
+                          ".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {"ops/eleven.sh": "11\n", "rust/producer-census.json": _census(tool="t\n", eleven="11\n"),
+                          ".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "census conflict awaits" not in out, out
+    assert _COMBINED_DROP in out, out
+
+
+def test_a_budget_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
+    # The same through the normalized budget-only conflict path: the two
+    # authored budgets merge, the two workflow edits combine.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha10 = world.pr(10, {integrate.CI_BUDGET: _ci_budget(test=2.0), ".github/workflows/ci.yml": step,
+                          **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {integrate.CI_BUDGET: _ci_budget(lint=3.0), ".github/workflows/ci.yml": image,
+                          **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "normalizing derived CI budget metadata" not in out, out
+    assert _COMBINED_DROP in out, out
+
+
+def test_a_scope_helper_edit_that_moves_an_earlier_members_matrix_job_is_dropped(world, capsys):
+    # Conductor round 2: #11's only CI change is to parity_scope.py, which
+    # the fingerprint of #10's new matrix job hashes. It must be dropped by
+    # the per-merge check, not slip through to the whole-build refusal.
+    from rust.ci import ci_budget
+    rust = {"on": ["pull_request"], "jobs": {"build": {"runs-on": "ubuntu-latest", "steps": [{"run": "make"}]}}}
+    parity = dict(rust, jobs={**rust["jobs"], "parity": {
+        "runs-on": "ubuntu-latest", "needs": "scope", "steps": [{"run": "shard"}],
+        "strategy": {"matrix": {"shard": "${{ fromJSON(needs.scope.outputs.parity) }}"}}}})
+    scope, moved = "SCOPE = 1\n", "SCOPE = 2\n"
+    world.advance_master({
+        integrate.CI_BUDGET_CODE: (ROOT / integrate.CI_BUDGET_CODE).read_text(encoding="utf-8"),
+        integrate.CI_SCOPE_CODE: scope,
+        integrate.CI_BUDGET: json.dumps({"rust.yml": {"jobs": {"build": {"minutes": 1.0},
+                                                               "parity": {"minutes": 1.0}}}}) + "\n",
+        ".github/workflows/rust.yml": json.dumps(rust, indent=2) + "\n",
+        integrate.CI_FINGERPRINTS: json.dumps({"schema": 1, "workflows": {
+            "rust.yml": ci_budget.definition_fingerprints("rust.yml", rust, scope)}}) + "\n"})
+    sha10 = world.pr(10, {".github/workflows/rust.yml": json.dumps(parity, indent=2) + "\n",
+                          f"{integrate.CI_ACCEPT}/a.json": json.dumps({
+                              "schema": 1, "workflow": "rust.yml", "job": "parity", "before": None,
+                              "fingerprint": ci_budget.definition_fingerprints("rust.yml", parity, scope)["parity"],
+                              "reason": "a new shard"}) + "\n"})
+    sha11 = world.pr(11, {integrate.CI_SCOPE_CODE: moved})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out, out
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
+            "accept covers (rust.yml/parity: master (") in out, out
+
+
+# Conductor round 3: each judgement is remembered by the object ids of the
+# budget inputs it read. A member whose merge changes only one of them must
+# still get a fresh judgement: each test below changes only one (the scope
+# helper's is the test above), and goes RED with that one left out of the key.
+
+def test_a_member_whose_only_change_removes_an_accept_another_needs_is_dropped(world, capsys):
+    base, step = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.advance_master(_ci_accept("held", base, step))     # master already holds this accept
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step})  # relies on it
+    sha11 = world.pr(11, {f"{integrate.CI_ACCEPT}/held.json": None})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out, out
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept "
+            "covers (ci.yml/test: the merge removes the accept binding master (") in out, out
+    assert "; restore the accept the PR removed for ci.yml/test, push, then re-apply the label" in out, out
+
+
+def test_a_member_whose_only_change_is_a_workflow_edit_is_judged_afresh(world, capsys):
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.advance_master(_ci_accept("held", base, image))     # #11's accept is already on master
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {".github/workflows/ci.yml": image})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and _COMBINED_DROP in out, out
+
+
+def test_a_member_whose_only_change_budgets_a_workflow_is_judged_afresh(world, capsys):
+    # Budgeting an existing workflow makes its jobs lanes from no baseline,
+    # which `ci_budget.py check` refuses without an accept.
+    _ci_master(world, _ci_workflow("echo base"))
+    world.advance_master({".github/workflows/w2.yml": json.dumps(
+        {"on": ["pull_request"], "jobs": {"w": {"runs-on": "ubuntu-latest", "steps": [{"run": "w"}]}}}) + "\n"})
+    budget = json.loads(_ci_budget())
+    budget["w2.yml"] = {"jobs": {"w": {"minutes": 1.0}}}
+    sha10 = world.pr(10, {integrate.CI_BUDGET: json.dumps(budget) + "\n"})
+    world.gh.add(10, sha10)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert ("dropped #10: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept "
+            "covers (w2.yml/w: master (") in out, out
+
+
+def test_sibling_children_carrying_one_parents_lane_change_both_merge(world, capsys):
+    # Near miss from the opener's review: two children of one parent, each
+    # adding a file outside CI. Their merge is the parent's definition, which
+    # the parent's accept (carried by both) covers.
+    base, parent = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.pr(10, {".github/workflows/ci.yml": parent, **_ci_accept("a", base, parent)})
+    sha11 = world.pr(11, {"one.txt": "one\n"}, base="pr-10")
+    sha12 = world.pr(12, {"two.txt": "two\n"}, base="pr-10")
+    world.gh.add(11, sha11)
+    world.gh.add(12, sha12)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #11 " in out and "merged #12 " in out and "dropped #" not in out, out
+
+
+def test_a_stacked_child_of_an_older_parent_head_carries_its_own_lane(world, capsys):
+    # Conductor's case (b): #12 branched from #11's first head and changed
+    # the lane further; #11 then took a fix outside CI, so neither head holds
+    # the other. Their merge is #12's definition, which #12's accept covers.
+    base, parent, child = _ci_workflow("echo base"), _ci_workflow("echo P"), _ci_workflow("echo Q")
+    _ci_master(world, base)
+    world.pr(11, {".github/workflows/ci.yml": parent, **_ci_accept("a", base, parent)})
+    sha12 = world.pr(12, {".github/workflows/ci.yml": child, **_ci_accept("b", base, child)}, base="pr-11")
+    sha11 = world.pr(11, {"fix.txt": "review fix\n"}, base="pr-11")
+    world.gh.add(11, sha11)
+    world.gh.add(12, sha12)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #11 " in out and "merged #12 " in out and "dropped #" not in out, out
 
 
 def test_a_clean_waiting_member_is_said_to_have_nothing_else(world, capsys):
