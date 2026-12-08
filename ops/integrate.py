@@ -3167,7 +3167,8 @@ def _dismissal_comment(rule: str, path: str, line: int, reason: str, pr: int) ->
 # them, and `merge` dismisses none of its alerts.
 CODE_SCANNING_DECIDERS = (".github/codeql/test-only-paths.json", ".github/codeql/codeql-config.yml",
                           "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
-                          "ops/integrate.py")
+                          "ops/integrate.py",
+                          "ops/codeql_depinfo.py", "tests/test_codeql_depinfo.py")
 # Line terminators other than LF and CRLF: a file holding one may number its
 # lines differently from code scanning, so it is never test code.
 _ODD_LINE_BREAKS = re.compile("\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
