@@ -8,7 +8,7 @@
 export interface VersionLine {
   /** The short line the sidebar shows. */
   line: string;
-  /** The same in full, for the tooltip and screen readers. */
+  /** Why the line reads as it does, for the tooltip and screen readers. */
   detail: string;
 }
 
@@ -39,12 +39,14 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
   const rawSha = build?.git_sha;
   const sha = typeof rawSha === "string" && SHA.test(rawSha.trim()) ? rawSha.trim().slice(0, SHORT_SHA) : null;
   const dirty = sha !== null && build?.dirty === true;
-  const source = typeof build?.source === "string" ? build.source : null;
+  // Matched as the daemon matches it (session_hook.rs `checkout_built`).
+  const source = typeof build?.source === "string" ? build.source.trim().toLowerCase().slice(0, 24) : "";
 
-  const commit = sha ? `build ${sha}${dirty ? " (modified)" : ""}` : "build unknown";
+  const commit = sha ? `build ${sha}${dirty ? " (modified)" : ""}` : "commit unknown";
   const commitDetail = sha
     ? `commit ${sha}${dirty ? " with uncommitted changes" : ""}`
     : "an unrecorded commit";
+  const notThatRelease = `so it is not necessarily release ${v}.`;
 
   if (source === "release") {
     return {
@@ -54,16 +56,35 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
   }
   if (source === "checkout") {
     return {
-      line: `checkout ${commit}, based on ${v}`,
+      line: `checkout ${sha ? commit : `build, ${commit}`}, based on ${v}`,
       detail:
         `Built from a source checkout at ${commitDetail}. A checkout build reports ` +
-        `the last release's version (${v}), so it is not necessarily that release.`,
+        `the last release's version, ${notThatRelease}`,
+    };
+  }
+  if (source !== "" && source !== "unknown") {
+    return {
+      line: `${source} ${sha ? commit : `build, ${commit}`}, reports ${v}`,
+      detail: `A "${source}" build at ${commitDetail}, not a release build, ${notThatRelease}`,
     };
   }
   return {
     line: `reports ${v}, ${commit}`,
     detail:
       `This daemon reports version ${v} but not whether it is a release or a ` +
-      `checkout build; its build is ${commitDetail}.`,
+      `checkout build; it was built at ${commitDetail}.`,
   };
+}
+
+/**
+ * Runs `fn` each time the page becomes visible again, so a Console left open
+ * across an update shows the new build when the user comes back. Returns the
+ * cleanup.
+ */
+export function onVisibleAgain(doc: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">, fn: () => void): () => void {
+  const handler = () => {
+    if (doc.visibilityState === "visible") fn();
+  };
+  doc.addEventListener("visibilitychange", handler);
+  return () => doc.removeEventListener("visibilitychange", handler);
 }

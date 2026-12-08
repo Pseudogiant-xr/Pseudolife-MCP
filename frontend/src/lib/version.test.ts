@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { daemonVersion } from "./version";
+import { describe, expect, it, vi } from "vitest";
+import { daemonVersion, onVisibleAgain } from "./version";
 
 const SHA = "fc78c490c0b1d2e3f4a5b6c7d8e9f00112233445";
 
@@ -19,7 +19,7 @@ describe("daemonVersion", () => {
     const v = daemonVersion(health({ build: { git_sha: SHA, dirty: false, built_at: "x", source: "checkout" } }));
     expect(v?.line).toBe("checkout build fc78c490c, based on 0.28.1");
     expect(v?.line).not.toMatch(/^v0\.28\.1/);
-    expect(v?.detail).toContain("not necessarily that release");
+    expect(v?.detail).toContain("not necessarily release 0.28.1");
   });
 
   it("marks a checkout build with uncommitted changes", () => {
@@ -30,8 +30,21 @@ describe("daemonVersion", () => {
 
   it("keeps the checkout label when the commit is not recorded", () => {
     const v = daemonVersion(health({ build: { git_sha: "unknown", dirty: true, built_at: "x", source: "checkout" } }));
-    expect(v?.line).toBe("checkout build unknown, based on 0.28.1");
+    expect(v?.line).toBe("checkout build, commit unknown, based on 0.28.1");
     expect(v?.detail).not.toContain("uncommitted");
+  });
+
+  it("matches the source as the daemon does, ignoring case and spaces", () => {
+    const v = daemonVersion(health({ build: { git_sha: SHA, source: " Checkout " } }));
+    expect(v?.line).toBe("checkout build fc78c490c, based on 0.28.1");
+  });
+
+  it("names another build source instead of saying it is unknown", () => {
+    const v = daemonVersion(health({ build: { git_sha: SHA, dirty: false, source: "ci" } }));
+    expect(v?.line).toBe("ci build fc78c490c, reports 0.28.1");
+    expect(v?.detail).toContain('"ci" build');
+    expect(v?.detail).toContain("not necessarily release 0.28.1");
+    expect(v?.detail).not.toContain("not whether");
   });
 
   it("qualifies a build whose source is unknown instead of calling it a release", () => {
@@ -42,19 +55,18 @@ describe("daemonVersion", () => {
 
   it("qualifies a daemon that reports no build at all (a bare cargo run)", () => {
     const v = daemonVersion(health());
-    expect(v?.line).toBe("reports 0.28.1, build unknown");
+    expect(v?.line).toBe("reports 0.28.1, commit unknown");
   });
 
   it("treats the image default git_sha \"unknown\" as no commit", () => {
     const v = daemonVersion(health({ build: { git_sha: "unknown", dirty: null, built_at: "unknown", source: "release" } }));
-    expect(v?.line).toBe("v0.28.1, build unknown");
-    expect(v?.line).not.toContain("unknown,");
+    expect(v?.line).toBe("v0.28.1, commit unknown");
   });
 
   it("ignores build fields of the wrong type", () => {
     const v = daemonVersion(health({ build: { git_sha: 42, dirty: "yes", source: ["release"] } }));
-    expect(v?.line).toBe("reports 0.28.1, build unknown");
-    expect(daemonVersion(health({ build: "release" }))?.line).toBe("reports 0.28.1, build unknown");
+    expect(v?.line).toBe("reports 0.28.1, commit unknown");
+    expect(daemonVersion(health({ build: "release" }))?.line).toBe("reports 0.28.1, commit unknown");
   });
 
   it("still shows the version of a degraded daemon", () => {
@@ -78,5 +90,42 @@ describe("daemonVersion", () => {
   it("shows nothing while the daemon is unreachable, not the last answer's version", () => {
     const last = health({ build: { git_sha: SHA, source: "release" } });
     expect(daemonVersion(last, true)).toBeNull();
+  });
+});
+
+describe("onVisibleAgain", () => {
+  function fakeDoc() {
+    const listeners = new Set<() => void>();
+    return {
+      visibilityState: "visible" as DocumentVisibilityState,
+      addEventListener: (_t: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_t: string, l: () => void) => listeners.delete(l),
+      fire() {
+        for (const l of listeners) l();
+      },
+      listeners,
+    };
+  }
+
+  it("rechecks when the page comes back into view, not when it is hidden", () => {
+    const doc = fakeDoc();
+    const fn = vi.fn();
+    onVisibleAgain(doc as never, fn);
+    doc.visibilityState = "hidden";
+    doc.fire();
+    expect(fn).not.toHaveBeenCalled();
+    doc.visibilityState = "visible";
+    doc.fire();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops listening after cleanup", () => {
+    const doc = fakeDoc();
+    const fn = vi.fn();
+    const stop = onVisibleAgain(doc as never, fn);
+    stop();
+    doc.fire();
+    expect(fn).not.toHaveBeenCalled();
+    expect(doc.listeners.size).toBe(0);
   });
 });

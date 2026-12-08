@@ -91,7 +91,7 @@
     </div>
     {#if version}
       <p class="version mono" title={version.detail}>
-        <span aria-hidden="true">{version.line}</span><span class="sr-only">{version.detail}</span>
+        {version.line}<span class="sr-only version-detail">. {version.detail}</span>
       </p>
     {/if}
     <div class="foot-buttons">
@@ -252,8 +252,14 @@
     padding: 0 12px;
     font-size: 11px;
     line-height: 1.3;
-    color: var(--ink-4);
+    /* --ink-4 falls below 4.5:1 on the light drawer at this size. */
+    color: var(--ink-3);
     overflow-wrap: anywhere;
+  }
+  /* Copying the line copies the version, not the screen-reader text. */
+  .version-detail {
+    -webkit-user-select: none;
+    user-select: none;
   }
   .foot-buttons {
     display: flex;
