@@ -7338,16 +7338,17 @@ def test_a_second_member_changing_the_same_ci_lane_is_dropped(world, capsys, mon
     sha12 = world.pr(12, {"d.txt": "d\n"})
     for number, sha in ((10, sha10), (11, sha11), (12, sha12)):
         world.gh.add(number, sha)
-    lanes = {sha10: {"ci.yml/guards"}, sha11: {"ci.yml/guards", "ci.yml/lint"}, sha12: {"ci.yml/lint"}}
+    lanes = {sha10: {"ci.yml/guards": "a" * 16}, sha11: {"ci.yml/guards": "b" * 16, "ci.yml/lint": "c" * 16},
+             sha12: {"ci.yml/lint": "c" * 16}}
     monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
-    monkeypatch.setattr(integrate, "_budget_changed_lanes", lambda base, sha: lanes.get(sha, set()))
+    monkeypatch.setattr(integrate, "_budget_changed_lanes", lambda base, sha: lanes.get(sha, {}))
 
     assert _build("--dry-run") == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
     assert "merged #10 " in out and "merged #12 " in out, out
     assert ("dropped #11: CI budget metadata refused: it changes a CI lane a member merged earlier in this "
-            "batch also changes (ci.yml/guards with #10)") in out, out
+            "batch changes differently (ci.yml/guards with #10)") in out, out
 
 
 def test_a_clean_waiting_member_is_said_to_have_nothing_else(world, capsys):

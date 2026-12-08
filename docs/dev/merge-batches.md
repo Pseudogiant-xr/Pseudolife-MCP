@@ -587,10 +587,12 @@ that reason. A reason binds the baseline at the pull request's merge base,
 so `build` also drops a member whose changed job the batch base (master,
 or the open batch a stacked build sits on) has moved since then, naming
 the job, the accept's `before`, the base's baseline and the fix: merge
-master, rerun `ci_budget.py accept` for that job, and push. It drops a
-member that changes a job an earlier member of the same batch changed,
-unless one head carries the other, since the batch would land a definition
-neither accepted. The reader and legacy parity resolver come from the frozen
+master, rerun `ci_budget.py accept` for that job, and push. The jobs it
+judges include those of a workflow only the base budgets, and a job the
+base already holds exactly as the member has it needs no record. It drops
+a member that changes a job an earlier member of the same batch changed
+differently, unless one head carries the other, since the batch would land
+a definition neither accepted. The reader and legacy parity resolver come from the frozen
 master commit, never a member's executable code. Scope helper source from
 members is hashed as data. After merging, `build` derives the combined
 baseline without changing authored minutes or limits, and first refuses
