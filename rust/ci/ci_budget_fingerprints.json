@@ -3,9 +3,9 @@
   "workflows": {
     "ci.yml": {
       "frontend": "a44cb313ac27cab7",
-      "guards": "3504772f1b785234",
+      "guards": "7f902d4a7ee1932b",
       "scope": "690678d14e188358",
-      "test": "370ae33367c26654",
+      "test": "16ed15d57786eb69",
       "test-lite-macos": "425c12fa3dee12a9",
       "test-lite-windows": "65a006d01d2c06f3"
     },
@@ -15,7 +15,7 @@
     "rust.yml": {
       "candidate": "51dbfd4803609820",
       "candidate-harness": "72a82014ba55c4ce",
-      "daemon-image": "1a2a14a3fcf967b6",
+      "daemon-image": "899e45d0a63226ce",
       "fixtures": "17b3f6468b874a1d",
       "parity": "c428e1b1e849620d",
       "parity-checks": "040106d446b0d189",
