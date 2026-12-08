@@ -32,7 +32,8 @@ for tool in systemctl ss curl cmp mktemp cp; do
     command -v "$tool" >/dev/null || { echo "native autostart requires $tool" >&2; exit 1; }
 done
 systemctl --user show-environment >/dev/null || { echo 'systemd user manager unavailable' >&2; exit 1; }
-if [ "$(systemctl --user show "$name" --property LoadState --value 2>/dev/null || true)" = masked ]; then
+# A restart reports a masked unit itself (below).
+if [ "$action" != restart ] && [ "$action" != restart-check ] && [ "$(systemctl --user show "$name" --property LoadState --value 2>/dev/null || true)" = masked ]; then
     echo "unit $name is masked; run: systemctl --user unmask $name" >&2
     exit 1
 fi
@@ -48,6 +49,123 @@ owned_by_unit() {
 }
 socket_pids() { grep -oE 'pid=[0-9]+' <<< "$1" | cut -d= -f2 | sort -u || true; }
 unit_group="$(systemctl --user show "$name" --property ControlGroup --value 2>/dev/null || true)"
+# This user's process running `extractor-shim <kind> --env-file <this file>`.
+same_settings() {
+    local process_id=$1 i file
+    local -a argv
+    [ -O "/proc/$process_id" ] || return 1
+    mapfile -d '' argv < "/proc/$process_id/cmdline" 2>/dev/null || return 1
+    for ((i = 0; i + 3 < ${#argv[@]}; i++)); do
+        [ "${argv[i]}" = extractor-shim ] && [ "${argv[i+1]}" = "$kind" ] && [ "${argv[i+2]}" = --env-file ] || continue
+        file=${argv[i+3]}
+        [[ $file = /* ]] || file="/proc/$process_id/cwd/$file"
+        [ "$(readlink -f -- "$file" 2>/dev/null || true)" = "$(readlink -f -- "$env_file")" ] && return 0
+    done
+    return 1
+}
+if [ "$action" = restart ] || [ "$action" = restart-check ]; then
+    # Restart, never re-register: the running shim moves to the runtime its
+    # launcher now starts ($1, the image the update installed) and nothing
+    # else changes (no settings write, no unit edit, no enabling). Only the
+    # unit's own cgroup is this registration's: a shim with the same
+    # settings started by hand is reported and never stopped. A unit that
+    # is not running is left alone: its next start runs that runtime.
+    # restart-check decides without changing anything. Exit 4: the shim
+    # was stopped and is not serving.
+    expected="$(readlink -f -- "$1")"
+    native_image="$(readlink -f -- "$native")"
+    runtimes="$(dirname -- "$(dirname -- "$expected")")"
+    if [ "$(systemctl --user show "$name" --property ActiveState --value)" != active ]; then
+        # A shim with these settings outside the unit holds its port: name
+        # the process that listens, else the first one found.
+        for pid in $(socket_pids "$(ss -H -ltnp "sport = :$port" 2>/dev/null || true)"); do
+            if same_settings "$pid"; then
+                echo "unowned $pid"
+                exit 0
+            fi
+        done
+        for proc in /proc/[0-9]*; do
+            if same_settings "${proc#/proc/}"; then
+                echo "unowned ${proc#/proc/}"
+                exit 0
+            fi
+        done
+        echo not-running
+        exit 0
+    fi
+    # Only images this client installs decide: an older numbered runtime,
+    # or a launcher or runtime file replaced since its process started.
+    stale=0 seen=0
+    for proc in /proc/[0-9]*; do
+        pid=${proc#/proc/}
+        owned_by_unit "$pid" || continue
+        image="$(readlink "$proc/exe" 2>/dev/null || true)"
+        case "$image" in
+            "$expected" | "$native_image") seen=1 ;;
+            "$runtimes"/* | "$native_image"\ * | "$expected"\ *) seen=1 stale=1 ;;
+        esac
+    done
+    # An active unit none of whose processes could be read is not current.
+    if [ "$seen" = 0 ]; then
+        echo "unit $name is active, but no process of it running $native_image or a runtime beside $expected could be read; nothing was stopped; rerun the command" >&2
+        exit 1
+    fi
+    if [ "$stale" = 0 ]; then
+        echo current
+        exit 0
+    fi
+    # A masked unit cannot start again, so stopping its shim would leave it down.
+    if [ "$(systemctl --user show "$name" --property LoadState --value)" = masked ]; then
+        echo disabled
+        exit 0
+    fi
+    if [ "$action" = restart-check ]; then
+        echo stale
+        exit 0
+    fi
+    # The definition systemd would start must be the one the update read.
+    if [ "$(systemctl --user show "$name" --property NeedDaemonReload --value)" != no ]; then
+        echo "the unit file of $name changed since systemd loaded it, so a restart would run a definition this update did not read; nothing was stopped; run systemctl --user daemon-reload" >&2
+        exit 1
+    fi
+    # systemd stops the whole service cgroup, so the launcher's runtime
+    # child and any provider call it runs stop with it. A restart systemd
+    # refused before stopping anything leaves the same main process active:
+    # that is not a shim left down.
+    main_pid="$(systemctl --user show "$name" --property MainPID --value)"
+    echo stopping
+    if ! systemctl --user restart "$name"; then
+        state="$(systemctl --user show "$name" --property ActiveState --value)"
+        if [ "$state" = active ] && [ "$(systemctl --user show "$name" --property MainPID --value)" = "$main_pid" ]; then
+            echo "systemd refused to restart $name, and its shim still runs; nothing was stopped; inspect journalctl --user -u $name" >&2
+            exit 1
+        fi
+        echo "systemctl --user restart $name failed (unit $state); inspect journalctl --user -u $name" >&2
+        exit 4
+    fi
+    restarted_answer() {
+        local pid code
+        unit_group="$(systemctl --user show "$name" --property ControlGroup --value)"
+        for pid in $(socket_pids "$(ss -H -ltnp "sport = :$port")"); do
+            owned_by_unit "$pid" || continue
+            [ "$(readlink "/proc/$pid/exe" 2>/dev/null || true)" = "$expected" ] || continue
+            # Any HTTP answer: a 503 is a shim whose provider CLI is not ready.
+            code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 "http://$url_host:$port/health" || true)"
+            case "$code" in 2?? | 5??) printf '%s %s\n' "$pid" "$code"; return 0 ;; esac
+        done
+        return 1
+    }
+    deadline=$((SECONDS + timeout))
+    until answer="$(restarted_answer)"; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "the restarted $kind shim did not answer on $host:$port from $expected within ${timeout}s (unit $(systemctl --user show "$name" --property ActiveState --value)); inspect journalctl --user -u $name" >&2
+            exit 4
+        fi
+        sleep 1
+    done
+    echo "restarted $answer"
+    exit 0
+fi
 listeners="$(ss -H -ltnp "sport = :$port")"
 if [ -n "$listeners" ]; then
     pids="$(socket_pids "$listeners")"

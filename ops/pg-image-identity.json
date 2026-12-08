@@ -1,0 +1,10 @@
+{
+  "why": "Every bank's cluster was created on this PostgreSQL image line. Its text indexes are sorted by these collation libraries, so a release image that changes any of them is refused (rust/ci/pg_image_identity.py, issue #2224); moving banks to another line is a migration (issue #2225), and that migration is what changes this file.",
+  "facts": {
+    "os": "debian",
+    "os_version": "12",
+    "libc": "glibc 2.36",
+    "icu": "libicuuc.so.72",
+    "pg_major": "18"
+  }
+}

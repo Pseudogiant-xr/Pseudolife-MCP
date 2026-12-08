@@ -519,7 +519,12 @@ pseudolife-mcp update --env-file "$HOME/pseudolife-stack/.env"
 It backs up, tags the previous image for rollback, recreates only the daemon,
 checks health, then updates clients. The PostgreSQL container belongs to the
 stack, so update leaves it as it is and says so; redeploy the stack from the
-release's `ops/docker-compose.stack.yml` to pick up a change to it. It
+release's `ops/docker-compose.stack.yml` to pick up a change to it. From
+0.28.1 that file names the release's own PostgreSQL image
+(`pseudolife-pg:18-<version>`, written out rather than read from
+`PSEUDOLIFE_IMAGE_TAG`, so a stale pin there never moves the bank back), so
+the redeploy recreates PostgreSQL on it, on the same volume, without update's
+backup: run `pseudolife-mcp backup` first. It
 recognizes the compose project from container labels when the original compose
 files exist on the host (for example, a plain compose folder or a manager with
 a shared compose directory). Keep that env file available and identical to the
@@ -4315,6 +4320,9 @@ from an elevated PowerShell, so if the installer reports that
 Administrators own it, run the one elevated line it prints, then the
 installer again in a normal window).
 Rebuilding the daemon image alone does **not** reach the shim path.
+`pseudolife-mcp update` restarts a native autostart onto a new shim
+runtime by itself (configuration guide, "Extractor shims after a new
+runtime"); a settings or prompt-file edit still needs the restart above.
 The Codex shim passes no prompt file at all, so it already runs the shipped
 prompt.
 
@@ -6326,8 +6334,26 @@ first:
   from the definition or the release image's default);
 - that the data directory is owned by UID 999.
 
+Each release's Compose files name its own PostgreSQL image,
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, so every release-mode
+update to a newer release recreates PostgreSQL once on that release's image
+(a short restart, beside the daemon's own); a rerun on the same release
+changes nothing. Releases before 0.28.1 named the
+floating `pseudolife-pg:18`, so a host kept the image it first pulled.
+
 It pulls the release's PostgreSQL image beside the daemon's, before the bank
-backup. After the backup it writes the command that brings the previous
+backup, and compares it with the running server's: the OS release, the C
+library and the ICU library its collations come from, and the PostgreSQL
+major. A bank's text indexes are sorted by those collations, so if any of
+them differs, or cannot be read, update leaves PostgreSQL's container as it
+is (its image and the rest of its definition), says why in one line, and
+goes on with the daemon. Moving a bank to
+another of them is a migration of its own (issue #2225), not an update. A
+new PostgreSQL minor release on the same libraries moves as usual. The
+bank's `vector` extension keeps its installed version: a newer pgvector
+library in the image serves it unchanged, and update never runs `ALTER
+EXTENSION`, so the restore path below can still bring back the previous
+image. After the backup it writes the command that brings the previous
 container back, recreates that one service and waits for it to be healthy
 on the same cluster (the system identifier in the data directory the
 running server itself names) before the daemon moves. If the new container
@@ -11668,6 +11694,80 @@ full hand-off, so it runs its own daemon step. On such a host,
 the release's own daemon rules: the first command moves the client to the
 release, and the second runs that release's updater, which does the whole
 update in one run.
+
+### Extractor shims after a new runtime
+
+A running extractor shim keeps the code it started with. After the client
+steps install a new shim runtime, `update` (release or checkout mode, a
+plain run or `--clients-only`) restarts each extractor autostart that
+`pseudolife-mcp extractor-shim install-autostart` registered on the stable
+launcher (the systemd user units `pseudolife-sonnet-shim.service` and
+`pseudolife-codex-shim.service`, the scheduled tasks "Pseudolife Claude
+Shim" and "Pseudolife Codex Shim"), through that unit or task, and checks
+that the restarted shim answers. A host whose only registration is such an
+autostart gets the new runtime too, whenever this release's client step
+runs. On a host with the Docker tier, a release-mode update from 0.28.0
+hands the whole run to the release it installs, so its first update
+restarts the shim. A client-only host whose `pseudolife-mcp` is 0.28.0 or
+older runs that old client step, which installs a runtime only for an MCP
+registration and has no restart, so a host whose only registration is an
+extractor autostart keeps its running shim until its `pseudolife-mcp`
+runs this release's client step. One line per shim says what happened:
+
+```text
+codex: restarted extractor shim 'pseudolife-codex-shim.service' on runtime 0.28.1; it answers on 127.0.0.1:8798 (pid 4242)
+codex: extractor shim 'pseudolife-codex-shim.service' already runs runtime 0.28.1
+codex: extractor shim 'pseudolife-codex-shim.service' is not running, so it was left alone; its next start runs runtime 0.28.1
+```
+
+Only a shim the registration itself runs is stopped (on Linux, a process in
+the unit's own cgroup; on Windows, a process Task Scheduler records as the
+task's running instance, and the processes it started), and only when it
+runs an older runtime than the launcher now starts; a call it was serving
+fails, and the extractor's next pull retries it. These are left alone, each
+with a line that says why and what to run, and `update` still succeeds:
+
+- a shim with the same settings that the registration did not start (run
+  by hand, or left running when its task was stopped): it is never stopped,
+  and the line names its pid (the process listening on the shim's port
+  when there is one), because the registration cannot start while that
+  shim holds the port;
+- a disabled task or a masked unit whose shim runs an older runtime: it
+  cannot start again, so its shim keeps running and the line says it is
+  disabled;
+- a registration that runs a numbered runtime directly (a hand
+  `install-autostart` without `--native-exe`): it cannot follow updates,
+  and the line names the `install-autostart ... --native-exe <launcher>`
+  command that moves it onto the launcher.
+
+A shim registered under another name, and a registration that runs some
+other program, are not touched. A Python-runner registration keeps its own
+note.
+
+A restart that fails fails the client step, so `update` exits 5 with the
+cause. When nothing was stopped yet (the task belongs to another account,
+its unit file changed since systemd loaded it, systemd refused the
+restart, Task Scheduler could not say which process runs the task or did
+not stop it, the task restarted while the restart looked at it), the line
+names the fix and then the command that retries the restart:
+
+```bash
+pseudolife-mcp extractor-shim restart-autostart codex   # or claude; --name for another registration
+```
+
+When the shim was already stopped (the port stayed in use, the unit or
+task did not start, the new shim did not answer in time, or on Windows the
+task stopped but its old shim process could not be, which the line names),
+the line says the registration is not serving and names the command that
+starts it once the cause is fixed (`systemctl --user start <unit>`, or
+`Start-ScheduledTask -TaskPath '\' -TaskName '<task>'`).
+
+`restart-autostart` does the same restart alone. It exits 0 when it
+restarted the shim or found it current, stopped or left alone (the line
+says why), 1 when the restart failed before anything was stopped, 2 on a
+usage error, 3 when no native registration it can restart exists, and 4
+when the shim was stopped but is not serving. `--daemon-only` and `--check`
+run no client step, so they restart nothing.
 
 ### Changing daemon bearer settings
 

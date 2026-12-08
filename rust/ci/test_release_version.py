@@ -55,6 +55,9 @@ MUTATE = {
     "rust/shim/src/lifecycle.rs PACKAGE_VERSION": _sub("rust/shim/src/lifecycle.rs", r'PACKAGE_VERSION: &str = "([^"]+)"'),
     "plugin/release.json version": _json("plugin/release.json", "version"),
     "ops/docker-compose.yml daemon image tag": _sub("ops/docker-compose.yml", r"image:\s*pseudolife-daemon:(\S+)$"),
+    "ops/docker-compose.ghcr.yml PostgreSQL image tag": _sub("ops/docker-compose.ghcr.yml", r"image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$"),
+    "ops/docker-compose.stack.yml daemon default tag": _sub("ops/docker-compose.stack.yml", r"pseudolife-daemon-rust:\$\{PSEUDOLIFE_IMAGE_TAG:-([^}]+)\}$"),
+    "ops/docker-compose.stack.yml PostgreSQL image tag": _sub("ops/docker-compose.stack.yml", r"image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$"),
     "docs/atlas/atlas.json meta.version": _json("docs/atlas/atlas.json", "meta", "version"),
 }
 

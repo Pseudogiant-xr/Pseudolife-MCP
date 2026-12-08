@@ -1,6 +1,8 @@
 //! Native client update ladder; user approvals remain user-owned.
 mod autostart;
 #[cfg(test)]
+mod autostart_restart_tests;
+#[cfg(test)]
 mod autostart_tests;
 mod codex;
 mod command;
@@ -9,6 +11,7 @@ mod plugin;
 #[cfg(test)]
 mod tests;
 
+use crate::extractor_shim::restart;
 use crate::runtime::{self, registrations};
 pub(crate) use command::{NativeRunner, Output, Runner, WindowlessRunner};
 use serde_json::{Value, json};
@@ -42,7 +45,20 @@ pub fn run_steps(
 ) -> Value {
     let mut report = json!({});
     if steps.contains(&"shim") {
-        report["shim"] = runtime::update_shim(source, repo, reinstall);
+        // Only a native launcher: a Python one is never replaced here.
+        let autostart = |layout: &runtime::Layout| -> Result<bool, String> {
+            // A missing launcher still asks: an autostart on its path is a
+            // reason to install the runtime that puts it back.
+            if launcher_overridden(repo) || runtime::launcher_is_foreign(layout) {
+                return Ok(false);
+            }
+            restart::runs_launcher(layout, &|name| match query_registration(name) {
+                autostart::Query::Found(output) => Ok(Some(registration_text(&output.bytes))),
+                autostart::Query::Absent => Ok(None),
+                autostart::Query::Unreadable(cause) => Err(cause),
+            })
+        };
+        report["shim"] = runtime::update_shim(source, repo, reinstall, &autostart);
         if let Some(after_shim) = after_shim
             && let Some(taken) = after_shim(&report["shim"])
         {
@@ -83,13 +99,41 @@ fn ladder_ok(report: &Value) -> bool {
         .all(|r| r["state"] != "failed")
 }
 
-/// The autostart step: reports the default registrations and changes none.
-/// A release update (no checkout) runs it unless the stable launcher is
-/// overridden, as tests and contributor layouts do, and shows it only when
-/// it found one.
+/// The autostart step: reports the default registrations and restarts a
+/// native one whose shim runs an older runtime than the launcher now starts
+/// (`autostart.rs` says why it changes nothing else). A release update (no
+/// checkout) runs it unless the stable launcher is overridden, as tests and
+/// contributor layouts do, and shows it only when it found one.
+/// A release update run with `PSEUDOLIFE_SHIM_LAUNCHER` set manages no
+/// extractor autostart (the override is a test or contributor launcher).
+fn launcher_overridden(repo: Option<&Path>) -> bool {
+    repo.is_none() && std::env::var_os("PSEUDOLIFE_SHIM_LAUNCHER").is_some_and(|v| !v.is_empty())
+}
+
+/// This user's registration named `name` (a scheduled task on Windows, a
+/// systemd user unit elsewhere), bounded so an unattended update never hangs.
+fn query_registration(name: &str) -> autostart::Query {
+    let Some((binary, args)) = restart::query_command(name) else {
+        return autostart::Query::Absent;
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = NativeRunner.run(&binary, &args, None, Duration::from_secs(30), &[]);
+    // `restart::queried` decides: a timeout or failed spawn is never "none".
+    match restart::queried(
+        name,
+        Some(output.code),
+        &output.bytes,
+        &output.text(),
+        &|| restart::task_absent(name),
+    ) {
+        restart::Queried::Found(_) => autostart::Query::Found(output),
+        restart::Queried::Absent => autostart::Query::Absent,
+        restart::Queried::Unreadable(cause) => autostart::Query::Unreadable(cause),
+    }
+}
+
 fn autostart_step(repo: Option<&Path>) -> Option<Value> {
-    let overridden = std::env::var_os("PSEUDOLIFE_SHIM_LAUNCHER").is_some_and(|v| !v.is_empty());
-    if repo.is_none() && overridden {
+    if launcher_overridden(repo) {
         return None;
     }
     let layout = runtime::default_layout().ok();
@@ -98,26 +142,24 @@ fn autostart_step(repo: Option<&Path>) -> Option<Value> {
         .filter(|layout| runtime::launcher_is_native(layout))
         .map(|layout| layout.launcher.clone());
     let launcher_path = layout
-        .map(|layout| layout.launcher)
+        .as_ref()
+        .map(|layout| layout.launcher.clone())
         .unwrap_or_else(|| PathBuf::from("pseudolife-mcp"));
-    let query = |_kind: &str, task: &str, unit: &str| -> Option<Output> {
-        let (binary, args) = if cfg!(windows) {
-            let root = std::env::var_os("SystemRoot")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-            (
-                root.join("System32/schtasks.exe"),
-                vec!["/Query", "/TN", task, "/XML"],
-            )
-        } else {
-            (
-                registrations::absolute_command("systemctl")?,
-                vec!["--user", "cat", unit],
-            )
-        };
-        Some(NativeRunner.run(&binary, &args, None, Duration::from_secs(30), &[]))
+    let query = |_kind: &str, task: &str, unit: &str| -> autostart::Query {
+        query_registration(if cfg!(windows) { task } else { unit })
     };
-    let report = autostart::check_autostart(&query, native.as_deref(), &launcher_path);
+    let restart = |request: &restart::Request| restart::restart(request);
+    let address = |registration: &restart::NativeRegistration| restart::address(registration).ok();
+    let restarts = native
+        .as_ref()
+        .and(layout.as_ref())
+        .map(|layout| autostart::Restarts {
+            layout,
+            restart: &restart,
+            address: &address,
+        });
+    let report =
+        autostart::check_autostart(&query, native.as_deref(), &launcher_path, restarts.as_ref());
     (repo.is_some() || report["state"] != "none").then_some(report)
 }
 fn registration_text(bytes: &[u8]) -> String {
@@ -136,7 +178,7 @@ fn registration_text(bytes: &[u8]) -> String {
     let original = text.clone();
     for word in original.split_whitespace().collect::<Vec<_>>().windows(2) {
         if word[0].eq_ignore_ascii_case("-EncodedCommand")
-            && let Some(bytes) = base64_bytes(word[1].split('<').next().unwrap_or(""))
+            && let Some(bytes) = restart::base64_bytes(word[1].split('<').next().unwrap_or(""))
         {
             text.push_str(&String::from_utf16_lossy(
                 &bytes
@@ -148,32 +190,6 @@ fn registration_text(bytes: &[u8]) -> String {
     }
     text
 }
-fn base64_bytes(text: &str) -> Option<Vec<u8>> {
-    let mut bits = 0u32;
-    let mut count = 0;
-    let mut bytes = Vec::new();
-    for byte in text.bytes() {
-        if byte == b'=' {
-            break;
-        }
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        bits = (bits << 6) | u32::from(value);
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            bytes.push((bits >> count) as u8);
-        }
-    }
-    Some(bytes)
-}
-
 pub(crate) fn plugins_root() -> PathBuf {
     std::env::var_os("CLAUDE_CODE_PLUGIN_CACHE_DIR")
         .map(PathBuf::from)
