@@ -583,13 +583,40 @@ fragments, written by `python rust/ci/ci_budget.py accept`. Authors leave
 `rust/ci/ci_budget_fingerprints.json` unchanged. Before merging a member,
 `build` checks that each changed job has a reason binding its prior
 baseline and current definition; regenerating fingerprints cannot supply
-that reason. The reader and legacy parity resolver come from the frozen
+that reason. A reason binds the baseline at the pull request's merge base,
+so `build` also drops a member whose changed job the batch base (master,
+or the open batch a stacked build sits on) has moved since then, naming
+the job, the accept's `before`, the base's baseline and the fix: merge
+master, rerun `ci_budget.py accept` for that job, and push. The jobs it
+judges include those of a workflow only the base budgets, and a job the
+base already holds exactly as the member has it needs no record. After
+each member's merge, `build` judges the merged tree against the base's
+baseline and drops the member (undoing its merge) if it leaves a job with
+no accept binding the two that the batch so far did not: two members
+editing one job merge into a definition neither accepted, a member removes
+an accept an earlier one needs, or a scope helper edit moves another
+member's new matrix job. A stacked child, or a member whose change the
+base already holds, merges into a definition an accept covers and stays.
+On a base from before generated baselines there is no baseline to bind,
+so this check (and the head check below) is skipped there. When the
+base's own accept files or workflows cannot be read and the merged tree
+is unreadable or still uncovered too, `build` refuses as the base's
+fault rather than dropping members; a member that repairs them reads
+clean and stays.
+The reader and legacy parity resolver come from the frozen
 master commit, never a member's executable code. Scope helper source from
 members is hashed as data. After merging, `build` derives the combined
-baseline without changing authored minutes or limits.
+baseline without changing authored minutes or limits, and first refuses
+the build if the merged head changes any job with no accept binding the
+base's baseline to the merged definition, naming the members that changed
+it, or the base itself when its own workflows already differ from its
+baseline.
 
-Branches using the former shared budget format can still join: verified
-legacy approvals are retained in an inert `imported-<head>.json` archive.
+Branches using the former shared budget format join only a base from
+before generated baselines (`rust/ci/ci_budget_fingerprints.json`); on a
+later base a legacy branch that changes a job must first merge master and
+record acceptance fragments. There, verified legacy approvals are retained
+in an inert `imported-<head>.json` archive.
 If only the old shared fingerprint/history fields conflict, `build`
 merges the authored budget data and regenerates the derived fields. A
 conflicting measured cost, limit or other authored value still drops the

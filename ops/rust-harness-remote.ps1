@@ -16,7 +16,9 @@
 #      Docker engine and must prove both answer (Start-HarnessServices throws
 #      otherwise), and stops them afterwards (Stop-HarnessServices);
 #   5. pytest runs the paths given with --require-databases, so a database
-#      case that cannot run fails instead of skipping;
+#      case that cannot run fails instead of skipping, then each unittest
+#      selection runs; a selection that executes no case (pytest's exit 5,
+#      unittest's "Ran 0 tests") is refused as not run, never a failure;
 #   6. the private ref and bundle are removed on exit; stale private refs
 #      from an interrupted run are cleared before the next fetch.
 # Its last line is the verdict integrate.py reads, tagged with the run's
@@ -71,6 +73,19 @@ function Invoke-Git {
     $hooks = if ($script:noHooks) { @('-c', "core.hooksPath=$script:noHooks") } else { @() }
     $out = & git @hooks @args 2>&1 | ForEach-Object { "$_" }
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = (($out | Select-Object -Last 3) -join ' ').Trim() }
+}
+
+# unittest's footer in one stream's lines: the last "Ran N tests" line right
+# after its 70-dash separator, and the next non-blank line (OK, OK (...),
+# FAILED (...) or, on Python 3.12+, NO TESTS RAN). A stray "Ran" line (a
+# shutdown hook's, say) is not a footer. Nothing when there is none.
+function Find-UnitFooter([Collections.Generic.List[string]] $Lines) {
+    for ($i = $Lines.Count - 1; $i -ge 1; $i--) {
+        $ran = [regex]::Match($Lines[$i], '^Ran ([0-9]+) tests? in ')
+        if (-not $ran.Success -or $Lines[$i - 1] -cne ('-' * 70)) { continue }
+        $status = "$($Lines | Select-Object -Skip ($i + 1) | Where-Object { $_.Trim() } | Select-Object -First 1)".Trim()
+        return [pscustomobject]@{ Count = [int]$ran.Groups[1].Value; Status = $status }
+    }
 }
 
 function Get-FreeBytes([string] $path) {
@@ -391,6 +406,9 @@ try {
         try {
             & $py -m pytest -q -p no:cacheprovider --require-databases @PytestArgs
             $verdict = $LASTEXITCODE
+            # pytest's exit 5 means it collected nothing: an empty selection,
+            # not a failing test.
+            if ($verdict -eq 5) { throw 'pytest collected no tests from the harness paths; inspect its selection before retrying' }
             if ($verdict -eq 0) {
                 foreach ($unit in $units) {
                     $unitPaths = @($unit.paths)
@@ -398,20 +416,49 @@ try {
                         $unitArgs = @('-m', 'unittest', 'discover', '-s', $unit.start, '-p', $unit.pattern)
                     } else { $unitArgs = @($unitPaths[0]) }
                     $unitClock = [Diagnostics.Stopwatch]::StartNew()
+                    # unittest writes its footer to stderr, which arrives here as
+                    # error records, while a member's stdout can arrive before or
+                    # after it, so only stderr carries the result. A footer found
+                    # only on stdout (a runner built on sys.stdout, or a nested
+                    # run's output) is refused, never counted.
+                    $unitErrors = [Collections.Generic.List[string]]::new()
                     $unitOutput = [Collections.Generic.List[string]]::new()
                     & $py @unitArgs 2>&1 | ForEach-Object {
-                        $unitOutput.Add("$_")
+                        if ($_ -is [System.Management.Automation.ErrorRecord]) { $unitErrors.Add("$_") } else { $unitOutput.Add("$_") }
                         [Console]::Out.WriteLine("$_")
                     }
                     $verdict = $LASTEXITCODE
                     $unitClock.Stop()
+                    $footer = Find-UnitFooter $unitErrors
+                    $count = if ($footer) { $footer.Count } else { $null }
+                    $status = if ($footer) { $footer.Status } else { '' }
+                    # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits
+                    # 5 for a setUpClass or setUpModule error ("Ran 0 tests",
+                    # "FAILED (errors=1)"). Only exit 5 with NO TESTS RAN (3.12.0
+                    # adds "(skipped=N)" when a fixture skipped everything) is the
+                    # empty selection; every other nonzero exit is a failure.
+                    $noTests = [regex]::Match($status, '^NO TESTS RAN(?: \(skipped=[0-9]+\))?$')
+                    if ($verdict -eq 5 -and $count -eq 0 -and $noTests.Success) {
+                        if ($status -cne 'NO TESTS RAN') { throw 'the unittest selection skipped every case; fix its prerequisites before retrying' }
+                        throw 'the unittest runner reported no executed cases; inspect its selection before retrying'
+                    }
                     if ($verdict -ne 0) { break }
-                    $text = $unitOutput -join "`n"
-                    $ran = [regex]::Match($text, '(?m)^Ran ([1-9][0-9]*) tests? in ')
-                    if (-not $ran.Success) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
-                    $skip = [regex]::Match($text, '(?m)^OK \(skipped=([0-9]+)\)')
+                    if ($status -cmatch '^FAILED\b') {
+                        # unittest.main(exit=False) reports a failure with exit 0.
+                        [Console]::Out.WriteLine("the unittest runner reported $status with exit 0; counting it as a failure")
+                        $verdict = 1
+                        break
+                    }
+                    if ($null -eq $count -and (Find-UnitFooter $unitOutput)) {
+                        throw "the unittest runner printed its summary on stdout, where member output can stand in for it; run it with unittest's default stream (stderr) before retrying"
+                    }
+                    if ($null -eq $count -or $count -lt 1) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
+                    if ($status -cnotmatch '^OK( \(.*\))?$') {
+                        throw "the unittest runner's summary after 'Ran $count tests' is not OK but '$status'; inspect its output before retrying"
+                    }
+                    $skip = [regex]::Match($status, '\bskipped=([0-9]+)')
                     $skipped = if ($skip.Success) { [int]$skip.Groups[1].Value } else { 0 }
-                    $passed = [int]$ran.Groups[1].Value - $skipped
+                    $passed = $count - $skipped
                     if ($passed -lt 1) { throw 'the unittest selection skipped every case; fix its prerequisites before retrying' }
                     [Console]::Out.WriteLine("$passed passed, $skipped skipped in $([math]::Round($unitClock.Elapsed.TotalSeconds, 3))s (unittest)")
                 }

@@ -1577,31 +1577,349 @@ def _budget_tools(base_sha: str):
 
 
 def _budget_records(rev: str, module) -> list[dict]:
-    listing = git("ls-tree", "-r", "--name-only", rev, "--", CI_ACCEPT, check=False)
+    # One `git cat-file --batch` for the whole directory: one `git show` per
+    # file took about 12 s for master's 278 accepts on Windows (8 December 2026).
+    listing = git("ls-tree", "-r", "-z", "--name-only", rev, "--", CI_ACCEPT, check=False)
     if listing.returncode != 0:
         raise ValueError("CI acceptance files could not be listed")
-    records = []
-    for path in listing.stdout.splitlines():
-        if path.endswith(".json"):
-            records.extend(module.parse_acceptance_document(_budget_json(rev, path)))
+    paths = [path for path in listing.stdout.split("\0") if path.endswith(".json")]
+    if any("\n" in path for path in paths):
+        raise ValueError("a CI acceptance file name holds a line break")
+    if not paths:
+        return []
+    try:
+        shown = subprocess.run(["git", "cat-file", "--batch"], capture_output=True,
+                               input="".join(f"{rev}:{path}\n" for path in paths).encode("utf-8"))
+    except FileNotFoundError:
+        raise Refusal("git is not on PATH") from None
+    if shown.returncode != 0:
+        raise ValueError("CI acceptance files could not be read")
+    out, cursor, records = shown.stdout, 0, []
+    for path in paths:
+        end = out.find(b"\n", cursor)
+        header = out[cursor:end].split() if end >= 0 else []
+        if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
+            raise ValueError(f"CI acceptance file {path} could not be read at {rev[:12]}")
+        start = end + 1
+        body = out[start:start + int(header[2])]
+        cursor = start + int(header[2]) + 1
+        records.extend(module.parse_acceptance_document(json.loads(body.decode("utf-8", errors="replace"))))
     return records
+
+
+def _budget_check_names(names) -> None:
+    for name in names:
+        if (not isinstance(name, str) or "/" in name or "\\" in name
+                or not name.endswith((".yml", ".yaml"))):
+            raise ValueError("CI budget workflow names must be YAML basenames")
 
 
 def _budget_definitions(rev: str, names, module) -> tuple[dict, dict, str | None]:
     import yaml
     definitions, raw = {}, {}
     scope = _budget_text(rev, CI_SCOPE_CODE)
+    _budget_check_names(names)
     for name in names:
-        if (not isinstance(name, str) or "/" in name or "\\" in name
-                or not name.endswith((".yml", ".yaml"))):
-            raise ValueError("CI budget workflow names must be YAML basenames")
         source = _budget_text(rev, f".github/workflows/{name}")
-        workflow = {"jobs": {}} if source is None else yaml.safe_load(source)
-        if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
-            raise ValueError("invalid workflow data")
+        try:
+            workflow = {"jobs": {}} if source is None else yaml.safe_load(source)
+        except yaml.YAMLError:
+            raise ValueError(f"{name} is not valid YAML at {rev[:12]}") from None
+        if (not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict)
+                or not all(isinstance(job, dict) for job in workflow["jobs"].values())):
+            raise ValueError(f"{name} at {rev[:12]} has invalid workflow data")
         raw[name] = workflow
-        definitions[name] = module.definition_fingerprints(name, workflow, scope)
+        try:
+            definitions[name] = module.definition_fingerprints(name, workflow, scope)
+        except (AttributeError, TypeError, KeyError):
+            raise ValueError(f"{name} at {rev[:12]} has a malformed job definition") from None
     return definitions, raw, scope
+
+
+def _budget_names(rev: str) -> set:
+    """The workflows ``rev``'s authored budget names."""
+    data = _budget_json(rev, CI_BUDGET)
+    if data is not None and not isinstance(data, dict):
+        raise ValueError(f"{CI_BUDGET} at {rev[:12]} is not a JSON object")
+    return set(data or {})
+
+
+def _budget_base_baselines(base_sha: str, module) -> dict | None:
+    """The batch base's generated baseline, or None when the base predates
+    generated baselines (no file). A file that exists is parsed, so a
+    malformed one (JSON null included) refuses the build: it is the base's."""
+    try:
+        text = _budget_text(base_sha, CI_FINGERPRINTS)
+        if text is None:
+            return None
+        baselines = module.parse_fingerprint_baseline(json.loads(text))
+        _budget_check_names(baselines)
+        return baselines
+    except (ValueError, TypeError, KeyError) as error:
+        raise Refusal(f"the batch base {base_sha[:12]}'s CI budget baseline cannot be read ({error}); "
+                      "fix it there before building") from None
+
+
+def _budget_base_scope(base_sha: str, module) -> set:
+    """Every workflow the batch base budgets or baselines: a lane the base
+    newly budgeted is judged too, though the member's own tree never did."""
+    try:
+        names = _budget_names(base_sha)
+        _budget_check_names(names)
+    except ValueError as error:
+        raise Refusal(f"the batch base {base_sha[:12]}'s CI budget cannot be read ({error}); "
+                      "fix it there before building") from None
+    return names | set(_budget_base_baselines(base_sha, module) or {})
+
+
+def _budget_base_state(base_sha: str, names, module) -> tuple[dict | None, dict]:
+    """The batch base's generated baseline (None before baselines were
+    generated) and lane definitions. They are the base's, so one that cannot
+    be read refuses the build rather than dropping a member."""
+    baselines = _budget_base_baselines(base_sha, module)
+    try:
+        definitions, _, _ = _budget_definitions(base_sha, names, module)
+    except (ValueError, TypeError, KeyError) as error:
+        raise Refusal(f"the batch base {base_sha[:12]}'s CI workflows cannot be read ({error}); "
+                      "fix them there before building") from None
+    return baselines, definitions
+
+
+def _budget_target(base_sha: str) -> tuple[str, str]:
+    """How a refusal names the batch base, and what the author waits for
+    first when the base is an open batch a stacked build sits on."""
+    if _is_ancestor(base_sha, f"{REMOTE}/{BASE}"):
+        return f"{BASE} ({base_sha[:12]})", ""
+    return f"the open batch at {base_sha[:12]}", f"once the open batch at {base_sha[:12]} lands, "
+
+
+def _budget_fix(lanes, checked: bool = False) -> str:
+    """The author's next step. ``checked`` when the PR's own change to a
+    lane may be gone once it merges master (it only removed an accept, say),
+    so `check` decides whether there is anything left to accept."""
+    commands = " and ".join(
+        f"`python rust/ci/ci_budget.py accept --workflow {lane.split('/', 1)[0]} "
+        f"--job {lane.split('/', 1)[1]} --reason \"...\"`" for lane in lanes)
+    if checked:
+        return (f"merge {BASE} into the PR; if `python rust/ci/ci_budget.py check` then names "
+                f"{'the lane' if len(lanes) == 1 else 'these lanes'}, rerun {commands}; push, then re-apply the label")
+    return f"merge {BASE} into the PR, rerun {commands}, push, then re-apply the label"
+
+
+def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value,
+                       generated: bool = True) -> str:
+    befores = sorted({str(row.get("before") or "none") for row in records
+                      if not row.get("legacy") and row.get("workflow") == name
+                      and row.get("job") == job and row.get("fingerprint") == value})
+    said = f"its accept names before {', '.join(befores)}" if befores else "it has no accept"
+    moved = (f"the base's baseline is now {landed or 'none'}" if generated and landed != recorded
+             else "the base has since changed the job's definition")
+    return f"{name}/{job}: the PR changed it from baseline {recorded or 'none'}, {moved}; {said}"
+
+
+def _budget_base_holds(value, at_base, base_baselines, landed) -> bool:
+    """Whether the batch base already holds a member's definition of a lane
+    (both made the same edit, or both removed the job): merged, it is no
+    change, so nothing of the member's lands there."""
+    return value == at_base and (base_baselines is None or landed == at_base)
+
+
+def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
+    """The `workflow/job` lanes whose definition ``sha`` changed since its
+    merge base with the batch base and the base does not already hold, each
+    with ``sha``'s definition (None for a removed job). It only names which
+    members touched a lane; what lands is judged on the merged head."""
+    tools = _budget_tools(base_sha)
+    if tools is None:
+        return {}
+    module = tools[0]
+    common = _out("merge-base", base_sha, sha)
+    names = _budget_names(sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
+    current, _, _ = _budget_definitions(sha, names, module)
+    previous, _, _ = _budget_definitions(common, names, module)
+    base_baselines, at_base = _budget_base_state(base_sha, names, module)
+    return {f"{name}/{job}": current[name].get(job) for name in names
+            for job in current[name].keys() | previous[name].keys()
+            if current[name].get(job) != previous[name].get(job)
+            and not _budget_base_holds(current[name].get(job), at_base[name].get(job), base_baselines,
+                                       (base_baselines or {}).get(name, {}).get(job))}
+
+
+def _budget_unaccepted(rev: str, recorded: dict, module) -> tuple[dict[str, tuple], list[dict]]:
+    """Every lane at ``rev`` whose definition differs from the batch base's
+    baseline ``recorded`` with no accept at ``rev`` binding the two, as
+    `workflow/job` -> (baseline, definition); and the accepts read. This is
+    what `ci_budget.py check` refuses before the baseline is regenerated."""
+    names = _budget_names(rev) | set(recorded)
+    definitions, _, _ = _budget_definitions(rev, names, module)
+    records = _budget_records(rev, module)
+    lanes = {}
+    for name in sorted(names):
+        defs, base = definitions[name], recorded.get(name, {})
+        for job in sorted(defs.keys() | base.keys()):
+            if (defs.get(job) != base.get(job)
+                    and not module.approval_reason(records, name, job, base.get(job), defs.get(job))):
+                lanes[f"{name}/{job}"] = (base.get(job), defs.get(job))
+    return lanes, records
+
+
+# A merge that changes none of these leaves every lane's definition and accepts as they were.
+_BUDGET_INPUTS = (".github/workflows", CI_BUDGET, CI_ACCEPT, CI_SCOPE_CODE)
+_TREE_ENTRY = re.compile(r"[0-7]{6} (?:blob|tree) [0-9a-f]{40,64}\t\S.*")
+
+
+def _budget_uncovered(plan: Plan, rev: str) -> tuple[dict[str, tuple], list[dict]]:
+    """`_budget_unaccepted` for ``rev`` against the plan's base, remembered on
+    the plan by the object ids of ``rev``'s budget inputs, which (with the
+    base, which fixes the baseline and the reader) decide it: the batch so
+    far before a merge is the head after the previous one, and the backstop
+    reads the last merged head again. Only called once the base is known to
+    have a readable baseline."""
+    module = _budget_tools(plan.base_sha)[0]
+    recorded = _budget_base_baselines(plan.base_sha, module)
+    key = _out("ls-tree", rev, "--", *_BUDGET_INPUTS)
+    lines = key.splitlines()
+    remember = bool(lines) and all(_TREE_ENTRY.fullmatch(line) for line in lines)
+    memo = vars(plan).setdefault("_budget_uncovered", {})
+    if remember and (plan.base_sha, key) in memo:
+        return memo[(plan.base_sha, key)]
+    result = _budget_unaccepted(rev, recorded, module)
+    if remember:
+        memo[(plan.base_sha, key)] = result
+    return result
+
+
+def _budget_base_unreadable(plan: Plan) -> None:
+    """Refuse the build as the base's when the base's own accepts or
+    workflows cannot be read. Called only once the tree being judged is
+    itself unreadable or still uncovered: a member that repairs the base's
+    accept is judged on its own tree, which is fine."""
+    try:
+        _budget_uncovered(plan, plan.base_sha)
+    except (ValueError, TypeError, KeyError) as error:
+        raise Refusal(f"the batch base {plan.base_sha[:12]}'s CI budget accepts or workflows cannot be "
+                      f"read ({error}); fix them there before building") from None
+
+
+def _undo_merge_if_budget_unaccepted(plan: Plan, member: Member, before: str) -> bool:
+    """Drop the merge just made for ``member`` when, merged onto the batch
+    so far, it leaves a lane no accept binds to the base's baseline (#2210):
+    two members editing one job merge into a definition neither accepted, a
+    member removes an accept an earlier one needs, or an edit to the scope
+    helper moves a member's new matrix job. Judged on the merged trees, so
+    a stacked child or a change the base already holds is no collision.
+    True when it was undone."""
+    tools = _budget_tools(plan.base_sha)
+    if tools is None:
+        return False
+    module = tools[0]
+    if _budget_base_baselines(plan.base_sha, module) is None:
+        return False   # before generated baselines there is no baseline to bind; legacy reasons were judged per member
+    if not _out("diff", "--name-only", before, "HEAD", "--", *_BUDGET_INPUTS):
+        return False
+    try:
+        now, records = _budget_uncovered(plan, "HEAD")
+    except (ValueError, TypeError, KeyError) as error:
+        now, records, failure = None, [], error
+    try:
+        earlier, earlier_records = _budget_uncovered(plan, before)
+    except (ValueError, TypeError, KeyError):
+        if now == {}:
+            return False   # the merged tree reads clean: whatever was wrong before, this member is fine
+        _budget_base_unreadable(plan)   # the base's own fault refuses the build
+        return False   # an unreadable batch so far is not this member's doing; the head backstop judges it
+    if now is None:
+        reason = f"CI budget metadata refused: merged onto the batch so far, {failure}"
+    else:
+        lanes = {lane: value for lane, value in now.items() if earlier.get(lane) != value}
+        reason = _budget_combination(plan, member, lanes, records, earlier_records, module) if lanes else None
+    if reason is None:
+        return False
+    git("reset", "-q", "--hard", before)
+    plan.dropped.append(Dropped(member, reason))
+    print(f"  dropped #{member.number}: {reason}")
+    return True
+
+
+def _budget_combination(plan: Plan, member: Member, lanes: dict[str, tuple], records: list[dict],
+                        earlier_records: list[dict], module) -> str:
+    target, _ = _budget_target(plan.base_sha)
+    details, removed = [], []
+    for lane, (baseline, merged) in sorted(lanes.items()):
+        name, job = lane.split("/", 1)
+        if module.approval_reason(earlier_records, name, job, baseline, merged):
+            # Covered before this merge by an accept the merge deleted.
+            removed.append(lane)
+            details.append(f"{lane}: the merge removes the accept binding {target}'s baseline "
+                           f"{baseline or 'none'} to "
+                           + (f"its definition {merged}" if merged else "removing the job"))
+            continue
+        # Only the accepts that could bear on it: from this baseline, or to this definition.
+        accepts = sorted({f"{row.get('before') or 'none'} -> {row.get('fingerprint') or 'none'}"
+                          for row in records if not row.get("legacy")
+                          and row.get("workflow") == name and row.get("job") == job
+                          and (row.get("before") == baseline or row.get("fingerprint") == merged)})
+        details.append(f"{lane}: {target}'s baseline is {baseline or 'none'}, the merged definition "
+                       f"{merged or 'removes the job'}; "
+                       + (f"its accepts bind {', '.join(accepts)}" if accepts
+                          else "no accept fragment starts from that baseline or ends at that definition "
+                               "(legacy imports approve nothing)"))
+    changed = sorted(set(lanes) - set(removed))
+    try:
+        owners = sorted({m.number for m in plan.merged if m.sha != member.sha
+                         and not _is_ancestor(m.sha, member.sha)
+                         and set(changed) & _budget_changed_lanes(plan.base_sha, m.sha).keys()}) if changed else []
+    except (ValueError, TypeError, KeyError):
+        owners = []   # naming them is a courtesy; the uncovered lane is the reason
+    steps = []
+    if removed:
+        steps.append(f"restore the accept{'s' if len(removed) > 1 else ''} the PR removed for {', '.join(removed)}, "
+                     "push, then re-apply the label")
+    if changed:
+        steps.append("once this batch lands, " + _budget_fix(changed, checked=True))
+    return ("CI budget metadata refused: merged onto the batch so far, it leaves "
+            f"{'a CI lane' if len(lanes) == 1 else 'CI lanes'} no accept covers ({'; '.join(details)})"
+            + (f"; {', '.join(f'#{n}' for n in owners)} merged earlier in this batch "
+               f"change{'s' if len(owners) == 1 else ''} {', '.join(changed)} too, so each accept "
+               "covers only its own definition" if owners else "")
+            + "; " + "; and ".join(steps))
+
+
+def _budget_head_refusal(plan: Plan, module) -> str | None:
+    """What `ci_budget.py check` would refuse on the merged head before its
+    baseline is regenerated: every lane whose definition differs from the
+    base's baseline with no accept binding the two. The member checks and
+    the per-merge check should leave nothing here; this backstop keeps a
+    path they miss from landing an unaccepted lane under a regenerated
+    baseline."""
+    if _budget_base_baselines(plan.base_sha, module) is None:
+        return None   # baselines are not generated yet; legacy reasons were verified per member
+    try:
+        lanes, _ = _budget_uncovered(plan, "HEAD")
+    except (ValueError, TypeError, KeyError):
+        _budget_base_unreadable(plan)   # an unreadable base is the base's; otherwise the head's own error stands
+        raise
+    if not lanes:
+        return None
+    _budget_base_unreadable(plan)
+    own, _ = _budget_uncovered(plan, plan.base_sha)
+    target, wait = _budget_target(plan.base_sha)
+    # The base's own unaccepted definition, carried unchanged: no member's doing.
+    inherited = sorted(lane for lane in lanes if own.get(lane) == lanes[lane])
+    rest = sorted(set(lanes) - set(inherited))
+    parts = []
+    if rest:
+        owners = sorted({m.number for m in plan.merged
+                         if set(rest) & _budget_changed_lanes(plan.base_sha, m.sha).keys()})
+        parts.append(f"the merged batch head changes {', '.join(rest)} with no accept binding {target}'s "
+                     "baseline to the merged definition"
+                     + (f" (changed by {', '.join(f'#{n}' for n in owners)}); leave those members"
+                        if owners else "; no member changes it on its own, so leave the members that change CI")
+                     + f" out of the next build, then {wait}each must " + _budget_fix(rest))
+    if inherited:
+        parts.append(f"{target}'s own workflows differ from its baseline at {', '.join(inherited)} with no "
+                     "accept binding the two, which no member caused; fix that there before building")
+    return ". ".join(parts) + ". Nothing was committed"
 
 
 def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
@@ -1615,25 +1933,49 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
     if (_budget_text(base_sha, CI_FINGERPRINTS) is not None
             and _budget_text(common, CI_FINGERPRINTS) != _budget_text(member.sha, CI_FINGERPRINTS)):
         raise ValueError("PR changed generated fingerprints; restore the baseline and run ci_budget.py accept")
+    names = _budget_names(member.sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
     data = _budget_json(member.sha, CI_BUDGET)
     before = _budget_json(common, CI_BUDGET)
-    names = set(data or {}) | set(before or {})
     current, raw, scope = _budget_definitions(member.sha, names, module)
     previous, _, _ = _budget_definitions(common, names, module)
     records = _budget_records(member.sha, module)
     baseline_document = _budget_json(common, CI_FINGERPRINTS)
     baselines = module.parse_fingerprint_baseline(baseline_document) if baseline_document is not None else {}
+    # The member's lanes are what it changed since its merge base, but they
+    # land on the batch base: an accept holds only while the base has not
+    # moved the lane since then (#2210).
+    base_baselines, at_base = _budget_base_state(base_sha, names, module)
     imported = []
     missing: list[str] = []   # every job without a reviewed reason, named at once
+    stale: list[str] = []     # every job the base moved since the merge base
+    forked: list[str] = []    # every job judged against a pre-baseline merge base
     for name in sorted(names):
         entry = (data or {}).get(name, {})
         old_entry = (before or {}).get(name, {})
+        if not isinstance(entry, dict) or not isinstance(old_entry, dict):
+            raise ValueError(f"{CI_BUDGET} entry {name} is not a JSON object")
         legacy = "fingerprints" in old_entry
         if not legacy and ("fingerprints" in entry or "accepted" in entry):
             raise ValueError("PR reintroduced legacy CI budget fields; record an acceptance fragment")
         recorded = old_entry.get("fingerprints", {}) if legacy else baselines.get(name, {})
+        landed = (base_baselines or {}).get(name, {})
+        # A lane the base already holds exactly as the member has it (both
+        # removed it, say) is no change once merged.
         changed = {job for job in current[name].keys() | previous[name].keys()
-                   if current[name].get(job) != previous[name].get(job)}
+                   if current[name].get(job) != previous[name].get(job)
+                   and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                              base_baselines, landed.get(job))}
+        if base_baselines is not None and changed and (legacy or baseline_document is None):
+            # A legacy reason was reviewed before generated baselines existed,
+            # so nothing ties it to the baseline the batch base records.
+            forked.extend(f"{name}/{job}" for job in sorted(changed))
+            continue
+        moved = {job for job in changed if at_base[name].get(job) != previous[name].get(job)
+                 or base_baselines is not None and landed.get(job) != recorded.get(job)}
+        stale.extend(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job),
+                                        current[name].get(job), base_baselines is not None)
+                     for job in sorted(moved))
+        changed -= moved
         legacy_actual = module.fingerprints(raw[name])
         if legacy and name == "rust.yml" and any(module.scope_matrix(raw[name]["jobs"].get(job, {})) for job in changed):
             if resolver is None or scope is None or scope.replace("\r\n", "\n") != (base_scope or "").replace("\r\n", "\n"):
@@ -1661,9 +2003,23 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
             existing = {json.dumps(row, sort_keys=True) for row in old_entry.get("accepted", [])}
             imported.extend({"workflow": name, **row} for row in entry.get("accepted", [])
                             if json.dumps(row, sort_keys=True) not in existing)
+    problems = []
+    if forked or stale:
+        target, wait = _budget_target(base_sha)
+    if forked:
+        problems.append(f"{', '.join(forked)} changed on a branch forked before CI budget baselines were "
+                        f"generated, so no reviewed reason binds them to the baseline {target} records; "
+                        + wait + _budget_fix(forked))
+    if stale:
+        problems.append(f"{target} moved {'these lanes' if len(stale) > 1 else 'this lane'} since the PR's "
+                        "merge base, so no accept recorded against the merge base covers the merged "
+                        f"definition ({'; '.join(stale)}); "
+                        + wait + _budget_fix([line.split(':', 1)[0] for line in stale]))
     if missing:
-        raise ValueError(f"{', '.join(missing)} changed without a reviewed cost reason; "
-                         "run ci_budget.py accept" + (" for each" if len(missing) > 1 else ""))
+        problems.append(f"{', '.join(missing)} changed without a reviewed cost reason; "
+                        "run ci_budget.py accept" + (" for each" if len(missing) > 1 else ""))
+    if problems:
+        raise ValueError(". ".join(problems))
     # Historical records remain audit evidence, never fresh cost approvals.
     unique = {json.dumps(row, sort_keys=True): row for row in imported}
     for row in unique.values():
@@ -1733,6 +2089,8 @@ def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
         definitions, _, _ = _budget_definitions("HEAD", data, module)
         document = {"schema": 1, "workflows": definitions}
         module.parse_fingerprint_baseline(document)
+        if refusal := _budget_head_refusal(plan, module):
+            raise Refusal(refusal)
         payloads = {CI_FINGERPRINTS: document}
         authored = module.budget_data(data)
         if authored != data:
@@ -2271,6 +2629,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
+                continue
             plan.merged.append(m)
             print(f"  merged #{m.number} {m.sha[:12]} {m.title}")
             continue
@@ -2280,6 +2640,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
+                continue
             plan.merged.append(m)
             plan.census_conflicts.append(m.number)
             print(f"  merged #{m.number} {m.sha[:12]}; census conflict awaits regeneration")
@@ -2288,6 +2650,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             if _undo_merge_if_frozen(plan, m, freeze):
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
+                continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
                 continue
             plan.merged.append(m)
             print(f"  merged #{m.number} {m.sha[:12]} after normalizing derived CI budget metadata")
@@ -5201,8 +5565,23 @@ def _gate_result_line(path: str | None, head: str, source: StackSource | None = 
         raise Refusal(f"the {name} did not run ({result.get('not_run')}); {again}")
     summary = result.get("summary")
     passed = re.search(r"\b([1-9]\d*) passed\b", summary) if isinstance(summary, str) else None
+    failed = isinstance(summary, str) and re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)
+    skipped = isinstance(summary, str) and re.search(r"\b[1-9]\d* skipped\b", summary)
+    if (type(result.get("exit_code")) is int and result["exit_code"] == 0 and skipped
+            and not passed and not failed and not result.get("not_run")):
+        # A clean exit whose summary shows only skips is a selection or
+        # prerequisite problem, not a culprit to bisect. Anything else
+        # without a pass count is malformed evidence and refused below.
+        raise Refusal(f"the {name} passed no case at {head[:12]}: every case skipped ({summary}); "
+                      f"inspect its selection and prerequisites, then {again}")
+    if (type(result.get("exit_code")) is int and result["exit_code"] == 0
+            and not passed and not failed and not result.get("not_run")):
+        # A clean exit without a recognisable count is incomplete evidence,
+        # not a member to drop.
+        raise Refusal(f"the {name} result at {head[:12]} records no pass count "
+                      f"({summary or 'no summary'}); {again}")
     if (type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not passed
-            or result.get("not_run") or re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)):
+            or result.get("not_run") or failed):
         raise Refusal(f"the {name} failed at {head[:12]} (exit {result.get('exit_code')}: {summary}); bisect and drop the culprit")
     return _same_tree_note(f"passed at `{head}` on the {role}: {summary}", head, source)
 

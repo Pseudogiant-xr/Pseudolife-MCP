@@ -8,14 +8,14 @@
     "docs/README.md": "b46529c26c0ac1f237feb33905b3b846dc6ab429e5f8dc04331ba9a5b96d0a53",
     "docs/atlas/README.md": "e2501c56e85d0acabe1c01cf8e2b997406c66dc38fc41e60f2ed79cfd6dcb6d4",
     "docs/atlas/atlas.html": "a6b4c8f505d05c9c176fc7eb24b72e47b186c0c8e172ce61ac07cdf5e4cc94cb",
-    "docs/atlas/atlas.json": "ef043c43d4331950742caf5709bf8415868c7ae4764fc305bb4ce095ba30cfd1",
+    "docs/atlas/atlas.json": "3278d1cd24a84b981d9ee137d589f64df8e9606765b9b2052384cde944ded5d7",
     "docs/cortex-mcp-spec.md": "43fba1fe5e5cd3710f59d7e99b414f7b78ea15eaa70b620b23716f3fae308d32",
-    "docs/dev/ci-budget.md": "275a0c85e85c12deb7d21ab3238a841068b464b9eb1cb0f91404d5543bff400c",
+    "docs/dev/ci-budget.md": "ff552b4b824021fce4394e47adefcc75addc3d634acded27b57820caa3309492",
     "docs/dev/dev-machines.md": "47eb61eb85f48af851031cde108761d4bfb806aed30b10a2f093bc11caafbc05",
     "docs/dev/glossary.md": "23d7e082465bdbb994f976a56e680da4e30aa49de87848b0fac41567254f1341",
     "docs/dev/hosted-acceptance.md": "fc9a67683640296cabbea3f4a89a60bad2660981b82140b96a50399e732676ba",
     "docs/dev/install-ux.md": "167dcf4b0b275720370b785f67726d6f499a7e7df06327ff097dfee1846fe590",
-    "docs/dev/merge-batches.md": "4a2a4e50dd022b44e4ac86d552e4d741c52238e2f01912ac24801ba315583ea9",
+    "docs/dev/merge-batches.md": "ac74db8c9d711f2dff32287c2a2a7990f5da1696f580974b52edac1ae8c339c4",
     "docs/dev/native-client-updates.md": "bf67774de2c7e33f9910cb5475f5b266d63265a96d47fa252c927fece052af68",
     "docs/dev/native-runtimes.md": "5ecebf4f4496e960e633b3eeddff0c93e2805b5e94f0babf94bee9d52ed1cc4f",
     "docs/dev/python-retirement.md": "90ad3be14c5e8cec656e1dfcaa3b95729e4ee99eab983e448904858f43ce8de8",
@@ -226,10 +226,10 @@
     "frontend/dist/index.html": "11d0a84baee68201fd461ff99c696434fc76c276a5ef6155bd8292ddb25761c9",
     "frontend/dist/theme.js": "f2399e3aaa94b61d639937aab791511ef83efb27276330b82324a21be9eea17e",
     "ops/.env.example": "ced09951c5a72a427b1ca571a865a7792a2f6faa58e124d049dbb30e8b60a66e",
-    "ops/Dockerfile.daemon-rust": "08e2cfd4d0aa06172801a8e91b6aa8d06f05ede54e9f1e3d824deb2ee9013eee",
+    "ops/Dockerfile.daemon-rust": "1ba6bd2cabdf970544e94a3288a88a60f0363f02b5757c45d2b17c15834aeb9a",
     "ops/Dockerfile.extractor": "8317327c2642ee630e1ec4bfb341af2865e3ada4b90130a6797b198ddc254ee1",
     "ops/Dockerfile.mirror-runner": "b71046c9947e25a2c63cb95c6675621e2f3b6ba935853f73b283c89efa304342",
-    "ops/Dockerfile.pg": "ff8b83d3a569807d851eed7219063514d7f5405c8280fe7b6d3e40e56ab2b401",
+    "ops/Dockerfile.pg": "643492030cc3a221c4daf9d0d9205a858c10f8df8649865143ac443379f11373",
     "ops/acceptance/README.md": "ab8cce960b4f38d395f3b601137976b5dc5c73b39f6599ee727112c4792d41c3",
     "ops/acceptance/hosted.py": "6a03f98c8fba494653a17f4c1091e8c8f25cd69b354a6ba412186ff40f1b7baa",
     "ops/acceptance/hosted_linux.py": "d5e97c42ef21fab003bfb10c27274fd11df479a69e070a9f24950a8fb6bb872f",
@@ -256,7 +256,7 @@
     "ops/docker-compose.rust-ghcr.yml": "67e65fb5aa2b79c912f9a71e3f4121cccae9cee3dbed15fbe770e3ea98b449e7",
     "ops/docker-compose.rust-mirror.yml": "0d3fe539a44bf78a6ed60b66d5e54b11eee1d4c9d7edc027f249391516841924",
     "ops/docker-compose.rust-shadow.yml": "d64328f58e81f65190d1e04ad5858ccd5af4d65a1629d68d4e6f5783c444d02f",
-    "ops/docker-compose.rust.yml": "29b3590c58a8cd7a13a581d0e0488e48b2f934ad10844b4bf7b0b2eed4670ce0",
+    "ops/docker-compose.rust.yml": "0661c72e13ec841d7ad2744fec271b67e4ac5c038ded86e4ca953f740113434b",
     "ops/docker-compose.stack-extractor.yml": "2af67c750ef93efe2528d7936ff2a8e5d3bd97c6d27721f41467ad79a1126091",
     "ops/docker-compose.stack.yml": "f2e7b380ba9953ccc246815d03870a88f749d79a87bfea652b11d030e13f40ec",
     "ops/docker-compose.yml": "9ec8a500bcd86e217383f8f928cb518ee73f873ab6d6314da8aa2f283d2e0eff",
@@ -276,7 +276,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "6c6d5da9f63a93ef99e49f7c9c2c2660f2756c7e396df7f9012294e29c3484f1",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "0905c96799d9ddceb12e345926c2f479de09348ccb7498f04c8af616672401b5",
+    "ops/integrate.py": "2ab9270017023bf8e36bbfae791cdc4c86f525f02b778d38ab826afcf27bfb82",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/preflight-native.ps1": "c7623b0dddf5a1ca1c99831548b226da685d0c76049ff09df4e501c7af62c0ca",
@@ -295,7 +295,7 @@
     "ops/restore.sh": "f1751a385f4cccb52480f7aed6422a8fde939d1ed91f2499b6bc5ebb52e523b3",
     "ops/retire_by_writer.py": "5fb2b8152e3fa249a00295714f88f5fbcb6c7d61bdd6d22ef6ad6cfb9a6ee801",
     "ops/rust-check-remote.ps1": "0e7622160031fc8ebd30bc2c17da6a10ee2afbb9a7290e3618340cdb8b726eff",
-    "ops/rust-harness-remote.ps1": "84b9618ca17e8745affb5291067b9918bbc009d2622746ad607533b40f6eb208",
+    "ops/rust-harness-remote.ps1": "ef508e20990cd25a480a752eb6e3884e3acf38afca7d82a54dc30d64a73f476a",
     "ops/scheduled_task_lock.ps1": "400cc69b067a64ccd6e10960a53e229c64957604862de861dd5852bb113b2cc4",
     "ops/selfhosted/linux_pool_health.py": "669fff24c3bd59be9cac2211da42a1a0c693b6ea520a59bf360d8befea4e22b3",
     "ops/selfhosted/runner_cleanup.py": "9725b580f842094359d185ac6e4740d6871ebb75312bbddf351311a07b0e5213",
@@ -29340,7 +29340,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust.yml:25",
+          "location": "ops/docker-compose.rust.yml:26",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29365,7 +29365,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:131",
+          "location": "ops/Dockerfile.daemon-rust:139",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29415,7 +29415,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust.yml:24",
+          "location": "ops/docker-compose.rust.yml:25",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29440,7 +29440,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:130",
+          "location": "ops/Dockerfile.daemon-rust:138",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29478,7 +29478,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:133",
+          "location": "ops/Dockerfile.daemon-rust:141",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29543,7 +29543,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust.yml:26",
+          "location": "ops/docker-compose.rust.yml:27",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29568,7 +29568,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:132",
+          "location": "ops/Dockerfile.daemon-rust:140",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39277,7 +39277,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust.yml:30",
+          "location": "ops/docker-compose.rust.yml:31",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -41464,7 +41464,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:110",
+          "location": "ops/Dockerfile.daemon-rust:118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -41675,7 +41675,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:108",
+          "location": "ops/Dockerfile.daemon-rust:116",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43074,7 +43074,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:109",
+          "location": "ops/Dockerfile.daemon-rust:117",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44675,7 +44675,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.rust.yml:31",
+          "location": "ops/docker-compose.rust.yml:32",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -50581,7 +50581,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/Dockerfile.daemon-rust:114",
+          "location": "ops/Dockerfile.daemon-rust:122",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53035,7 +53035,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/rust-harness-remote.ps1:281",
+          "location": "ops/rust-harness-remote.ps1:296",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -53355,7 +53355,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:738",
+          "location": "docs/dev/merge-batches.md:765",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -53515,7 +53515,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:701",
+          "location": "docs/dev/merge-batches.md:728",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53530,7 +53530,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:710",
+          "location": "docs/dev/merge-batches.md:737",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53620,7 +53620,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:4795",
+          "location": "ops/integrate.py:5159",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53635,7 +53635,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5036",
+          "location": "ops/integrate.py:5400",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54040,7 +54040,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:5986",
+          "location": "ops/integrate.py:6365",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -72249,7 +72249,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:714",
+      "location": "docs/dev/merge-batches.md:741",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -72263,7 +72263,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:730",
+      "location": "docs/dev/merge-batches.md:757",
       "name": "PSEUDOLIFE_SUITE_CARGO_TARGET_DIR",
       "shape": {
         "channel": "environment",
@@ -72277,7 +72277,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:780",
+      "location": "docs/dev/merge-batches.md:807",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -73015,7 +73015,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:106",
+      "location": "ops/Dockerfile.daemon-rust:114",
       "name": "PSEUDOLIFE_DAEMON_ONNX_DIR",
       "shape": {
         "channel": "environment",
@@ -77197,7 +77197,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:106",
+      "location": "ops/Dockerfile.daemon-rust:114",
       "name": "PSEUDOLIFE_DAEMON_RERANK_DIR",
       "shape": {
         "channel": "environment",
@@ -77645,7 +77645,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.rust.yml:32",
+      "location": "ops/docker-compose.rust.yml:33",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -78275,7 +78275,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:4946",
+      "location": "ops/integrate.py:5310",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -86904,7 +86904,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:625",
+      "location": "docs/dev/merge-batches.md:652",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -86920,7 +86920,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:627",
+      "location": "docs/dev/merge-batches.md:654",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -86936,7 +86936,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:715",
+      "location": "docs/dev/merge-batches.md:742",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED",
       "shape": {
         "channel": "environment",
@@ -86952,7 +86952,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:720",
+      "location": "docs/dev/merge-batches.md:747",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -88575,7 +88575,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:111",
+      "location": "ops/Dockerfile.daemon-rust:119",
       "name": "PSEUDOLIFE_DAEMON_ORT_THREADS",
       "shape": {
         "channel": "environment",
@@ -88591,7 +88591,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:113",
+      "location": "ops/Dockerfile.daemon-rust:121",
       "name": "PSEUDOLIFE_DAEMON_PDFIUM_DIR",
       "shape": {
         "channel": "environment",
@@ -88607,7 +88607,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:115",
+      "location": "ops/Dockerfile.daemon-rust:123",
       "name": "PSEUDOLIFE_DAEMON_STATIC_DIR",
       "shape": {
         "channel": "environment",
@@ -88623,7 +88623,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/Dockerfile.daemon-rust:22",
+      "location": "ops/Dockerfile.daemon-rust:30",
       "name": "PSEUDOLIFE_DAEMON_PDFIUM_DIR",
       "shape": {
         "channel": "environment",
@@ -89903,7 +89903,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5025",
+      "location": "ops/integrate.py:5389",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -89919,7 +89919,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5037",
+      "location": "ops/integrate.py:5401",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -91658,7 +91658,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:1089",
+      "location": "docs/dev/merge-batches.md:1116",
       "reason": "forwarded parameters"
     },
     {
@@ -91668,32 +91668,32 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:714",
+      "location": "docs/dev/merge-batches.md:741",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:730",
+      "location": "docs/dev/merge-batches.md:757",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:738",
+      "location": "docs/dev/merge-batches.md:765",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:780",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
+      "location": "docs/dev/merge-batches.md:79",
+      "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:79",
-      "reason": "forwarded parameters"
+      "location": "docs/dev/merge-batches.md:807",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
@@ -107052,34 +107052,34 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:106",
+      "location": "ops/Dockerfile.daemon-rust:114",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_ONNX_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:106",
+      "location": "ops/Dockerfile.daemon-rust:114",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_RERANK_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:42",
+      "location": "ops/Dockerfile.daemon-rust:50",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:43",
+      "location": "ops/Dockerfile.daemon-rust:51",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:63",
+      "location": "ops/Dockerfile.daemon-rust:71",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/Dockerfile.daemon-rust:82",
+      "location": "ops/Dockerfile.daemon-rust:90",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -107664,37 +107664,37 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:24",
+      "location": "ops/docker-compose.rust.yml:25",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BUILD_GIT_SHA"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:25",
+      "location": "ops/docker-compose.rust.yml:26",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BUILD_DIRTY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:26",
+      "location": "ops/docker-compose.rust.yml:27",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BUILD_TIME"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:30",
+      "location": "ops/docker-compose.rust.yml:31",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:31",
+      "location": "ops/docker-compose.rust.yml:32",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.rust.yml:32",
+      "location": "ops/docker-compose.rust.yml:33",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_MODELS_DIR"
     },
@@ -111047,13 +111047,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:4946",
+      "location": "ops/integrate.py:5310",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5986",
+      "location": "ops/integrate.py:6365",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
@@ -111496,7 +111496,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/rust-harness-remote.ps1:281",
+      "location": "ops/rust-harness-remote.ps1:296",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SUITE_LOCK_DIR"
     },

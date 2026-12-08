@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "1a2a14a3fcf967b6",
+  "fingerprint": "899e45d0a63226ce",
+  "reason": "The network-disabled model proof's --postgres-image moves from pgvector's floating pg18 tag to ops/Dockerfile.pg's pinned base (0.8.7-pg18-bookworm, same image size and pull); no step, timeout or dependency changes, so the job's measured cost holds."
+}
