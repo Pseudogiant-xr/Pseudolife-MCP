@@ -28,10 +28,17 @@ SETUP_ACTIONS = frozenset({
 })
 # These are routing, generation, build, image-lane or manual-stress entry
 # points, not an open-ended exemption for Python in another job.
+# The CodeQL dep-info check reruns its job's own compile; it runs no test.
+DEPINFO = "ops/codeql_depinfo.py"
 JOB_PROGRAMS = {
     "scope": {"rust/ci/parity_scope.py", "ops/ci_batch_passed.py"},
     "rust": {"rust/ci/pr_precheck.py", "rust/ci/pr_precheck_run.py",
-             "rust/daemon/harness/gen_schema_sql.py", "rust/producer_census.py", "rust/ci/inventory.py"},
+             "rust/daemon/harness/gen_schema_sql.py", "rust/producer_census.py", "rust/ci/inventory.py",
+             DEPINFO},
+    "candidate": {DEPINFO},
+    "candidate-harness": {DEPINFO},
+    "stress-candidate": {DEPINFO},
+    "stress-candidate-harness": {DEPINFO},
     "fixtures": {"rust/daemon/harness/schema_ci.py"},
     "parity-pool": {"rust/ci/linux_pool.py"},
     "daemon-image": {"rust/daemon/container_inputs.py", "rust/daemon/test_container.py",
@@ -243,6 +250,10 @@ def _classify_line(job, text, words, *, directory="."):
         return
     if program not in JOB_PROGRAMS.get(job, set()):
         raise SelectionError(f"unclassified Rust script or unittest command {program!r}")
+    if program == DEPINFO:
+        rerun = arguments[arguments.index("--") + 1:] if "--" in arguments else []
+        if rerun[:1] != ["cargo"] or rerun[1:2] not in (["check"], ["build"]):
+            raise SelectionError("dep-info check is classified only as a rerun of a cargo check or build")
     if program == "rust/ci/pr_precheck_run.py":
         if "--only" not in arguments or arguments[arguments.index("--only") + 1:][:1] != ["goldens"]:
             raise SelectionError("PR precheck driver is classified only for --only goldens")
