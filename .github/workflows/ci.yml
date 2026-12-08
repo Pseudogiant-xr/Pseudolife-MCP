@@ -734,6 +734,8 @@ jobs:
           tests/test_integrate_script.py::test_harness_environment_cannot_retain_a_removed_dependency
           tests/test_integrate_script.py::test_service_managing_harness_refuses_a_missing_turn_marker
           tests/test_integrate_script.py::test_harness_far_half_requires_every_unittest_command_to_execute_and_pass
+          tests/test_integrate_script.py::test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one
+          tests/test_integrate_script.py::test_harness_far_half_refuses_a_pytest_selection_that_collects_nothing
           tests/test_integrate_script.py::test_harness_far_half_refuses_an_unknown_unit_runner_before_services
           tests/test_integrate_script.py::test_harness_far_half_refuses_an_unpinned_fixture_requirement_before_services
           tests/test_integrate_script.py::test_harness_database_lock_covers_services_and_releases_after_failure

@@ -5201,8 +5201,23 @@ def _gate_result_line(path: str | None, head: str, source: StackSource | None = 
         raise Refusal(f"the {name} did not run ({result.get('not_run')}); {again}")
     summary = result.get("summary")
     passed = re.search(r"\b([1-9]\d*) passed\b", summary) if isinstance(summary, str) else None
+    failed = isinstance(summary, str) and re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)
+    skipped = isinstance(summary, str) and re.search(r"\b[1-9]\d* skipped\b", summary)
+    if (type(result.get("exit_code")) is int and result["exit_code"] == 0 and skipped
+            and not passed and not failed and not result.get("not_run")):
+        # A clean exit whose summary shows only skips is a selection or
+        # prerequisite problem, not a culprit to bisect. Anything else
+        # without a pass count is malformed evidence and refused below.
+        raise Refusal(f"the {name} passed no case at {head[:12]}: every case skipped ({summary}); "
+                      f"inspect its selection and prerequisites, then {again}")
+    if (type(result.get("exit_code")) is int and result["exit_code"] == 0
+            and not passed and not failed and not result.get("not_run")):
+        # A clean exit without a recognisable count is incomplete evidence,
+        # not a member to drop.
+        raise Refusal(f"the {name} result at {head[:12]} records no pass count "
+                      f"({summary or 'no summary'}); {again}")
     if (type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not passed
-            or result.get("not_run") or re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)):
+            or result.get("not_run") or failed):
         raise Refusal(f"the {name} failed at {head[:12]} (exit {result.get('exit_code')}: {summary}); bisect and drop the culprit")
     return _same_tree_note(f"passed at `{head}` on the {role}: {summary}", head, source)
 
