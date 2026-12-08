@@ -276,7 +276,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "6c6d5da9f63a93ef99e49f7c9c2c2660f2756c7e396df7f9012294e29c3484f1",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "0905c96799d9ddceb12e345926c2f479de09348ccb7498f04c8af616672401b5",
+    "ops/integrate.py": "796a184cdca7e810746d485740f1df54bfd19fb7b22bfa1874f90bfdb88352db",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/preflight-native.ps1": "c7623b0dddf5a1ca1c99831548b226da685d0c76049ff09df4e501c7af62c0ca",
@@ -295,7 +295,7 @@
     "ops/restore.sh": "f1751a385f4cccb52480f7aed6422a8fde939d1ed91f2499b6bc5ebb52e523b3",
     "ops/retire_by_writer.py": "5fb2b8152e3fa249a00295714f88f5fbcb6c7d61bdd6d22ef6ad6cfb9a6ee801",
     "ops/rust-check-remote.ps1": "0e7622160031fc8ebd30bc2c17da6a10ee2afbb9a7290e3618340cdb8b726eff",
-    "ops/rust-harness-remote.ps1": "84b9618ca17e8745affb5291067b9918bbc009d2622746ad607533b40f6eb208",
+    "ops/rust-harness-remote.ps1": "ef508e20990cd25a480a752eb6e3884e3acf38afca7d82a54dc30d64a73f476a",
     "ops/scheduled_task_lock.ps1": "400cc69b067a64ccd6e10960a53e229c64957604862de861dd5852bb113b2cc4",
     "ops/selfhosted/linux_pool_health.py": "669fff24c3bd59be9cac2211da42a1a0c693b6ea520a59bf360d8befea4e22b3",
     "ops/selfhosted/runner_cleanup.py": "9725b580f842094359d185ac6e4740d6871ebb75312bbddf351311a07b0e5213",
@@ -53035,7 +53035,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/rust-harness-remote.ps1:281",
+          "location": "ops/rust-harness-remote.ps1:296",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -54040,7 +54040,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:5986",
+          "location": "ops/integrate.py:6001",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -111053,7 +111053,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5986",
+      "location": "ops/integrate.py:6001",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
@@ -111496,7 +111496,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/rust-harness-remote.ps1:281",
+      "location": "ops/rust-harness-remote.ps1:296",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SUITE_LOCK_DIR"
     },
