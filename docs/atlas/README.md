@@ -9,7 +9,8 @@ and is distinct from — the Cortex Console's Graph view, which visualizes the
 > **Cards describe the Rust sources.** Since the Python package was deleted
 > (3 December 2026) every node's path names the Rust source that replaced its
 > Python module, under `rust/`, and the cards were re-verified against those
-> sources for 0.28.0 (`meta.verified` in `atlas.json` gives the date).
+> sources for 0.28.0; for 0.28.1 the cards the changes since then reach were
+> re-verified (`meta.verified` in `atlas.json` gives the date).
 
 - **`atlas.json`** — the canonical data: `meta`, `groups`, `nodes`, `edges`,
   `flows`. Machine-readable; agents can consume it directly.
