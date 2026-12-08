@@ -18,7 +18,9 @@
 # It names the pgvector release too, because the unversioned tags move to
 # each new pgvector release (1.0.0 on 8 December 2026) while the harness
 # goldens record this one, so a pgvector upgrade is its own change; the
-# upgrade below still brings in PostgreSQL's minor releases.
+# upgrade below still brings in PostgreSQL's minor releases. Every other
+# use of this image in the tree (CI services, harness defaults) names this
+# same tag, which tests/test_image_supply_chain_pins.py checks.
 FROM pgvector/pgvector:0.8.7-pg18-bookworm
 
 # Patch base-image OS packages. Only updates Debian libraries — the Postgres

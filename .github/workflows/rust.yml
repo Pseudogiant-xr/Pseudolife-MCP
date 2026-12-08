@@ -1746,7 +1746,7 @@ jobs:
           # The daemon account reads the owner-only model tree; hand it back after.
           sudo chown -R 10001:10001 "$RUNNER_TEMP/daemon-models"
           trap 'sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/daemon-models"' EXIT
-          python rust/daemon/harness/image_model_proof.py --image w3j-daemon-rust:prep --postgres-image pgvector/pgvector:pg18 --models "$RUNNER_TEMP/daemon-models" --out "$RUNNER_TEMP/image-model-proof.json"
+          python rust/daemon/harness/image_model_proof.py --image w3j-daemon-rust:prep --postgres-image pgvector/pgvector:0.8.7-pg18-bookworm --models "$RUNNER_TEMP/daemon-models" --out "$RUNNER_TEMP/image-model-proof.json"
       - name: Retain network-disabled model proof
         if: always() && steps.image-inputs.outputs.needed == 'true'
         uses: actions/upload-artifact@v4

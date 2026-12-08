@@ -240,6 +240,98 @@ def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
     assert not PG_BASE.match(f"FROM {base}")
 
 
+# Every pgvector/pgvector image in the tree (CI services, harness defaults,
+# compose files, docs) is the one ops/Dockerfile.pg builds on, because a test
+# against an unpinned tag runs whatever upstream published last, not the
+# PostgreSQL, pgvector and glibc we ship. A reference is the image name not
+# followed by a path segment (the GitHub source URL is not an image).
+PGVECTOR_REF = re.compile(r"pgvector/pgvector(?![\w/.-])(?::[^\s\"'`()\[\],]*)?(?:@sha256:[0-9a-f]{64})?")
+# Exact (file, reference) pairs that are not images CI runs: dated records
+# that say what was true when written, and patterns or placeholders naming
+# the tag's shape. A new reference in any of these files is still checked.
+PGVECTOR_RECORDS = {
+    "CHANGELOG.md": {"pgvector/pgvector:pg18"},
+    "docs/specs/2026-06-10-v0.2-phase1-daemon-postgres-plan.md": {"pgvector/pgvector:pg16"},
+    "docs/specs/2026-06-22-graph-foundation-plan.md": {"pgvector/pgvector:pg16"},
+    "evals/data/judge_eval_20260816.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-20260816.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-caution-20260831.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-effort-20260831.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-qwen38-20260817.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-qwen38-thinking-20260817.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-qwen38-thinklow-20260817.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-qwen38-thinklow-smoke-20260817.json": {"pgvector/pgvector:pg16"},
+    "evals/results/judge-ladder-qwen38-xhigh-20260817.json": {"pgvector/pgvector:pg16"},
+    "rust/daemon/harness/goldens/w2e-slots.json": {"pgvector/pgvector:pg16"},
+    "ops/Dockerfile.daemon-rust": {"pgvector/pgvector:<pgvector>-pgNN-<release>"},
+    "rust/daemon/test_container.py": {"pgvector/pgvector:"},
+}
+# This file holds the refusal cases as data and runs no image.
+PGVECTOR_GUARD = "tests/test_image_supply_chain_pins.py"
+
+
+def pgvector_refs_out_of_line(hits, shipped):
+    """(path, reference) pairs that neither name the shipped base nor are a known record."""
+    wrong = []
+    for path, ref in hits:
+        image = ref.split("@", 1)[0]
+        if image == shipped or path == PGVECTOR_GUARD or ref in PGVECTOR_RECORDS.get(path, ()):
+            continue
+        wrong.append((path, ref))
+    return wrong
+
+
+def _tree_pgvector_refs():
+    import subprocess
+
+    out = subprocess.run(["git", "grep", "-I", "-n", "-o", "-P", PGVECTOR_REF.pattern],
+                         cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode in (0, 1), out.stderr
+    hits = []
+    for line in out.stdout.splitlines():
+        path, _lineno, ref = line.split(":", 2)
+        hits.append((path, ref))
+    return hits
+
+
+def test_every_pgvector_image_in_the_tree_is_the_shipped_base():
+    base = _postgres_base()
+    assert base, "ops/Dockerfile.pg's base is not pinned"
+    shipped = base.group(0).removeprefix("FROM ")
+    hits = _tree_pgvector_refs()
+    assert ("ops/Dockerfile.pg", shipped) in hits, "the scan did not find ops/Dockerfile.pg's base"
+    wrong = pgvector_refs_out_of_line(hits, shipped)
+    assert not wrong, (
+        f"these pgvector/pgvector references are not ops/Dockerfile.pg's base {shipped}; "
+        f"name that tag (CI and tests run the PostgreSQL we ship): {wrong}")
+
+
+SHIPPED_EXAMPLE = "pgvector/pgvector:0.8.7-pg18-bookworm"
+
+
+@pytest.mark.parametrize("ref", [
+    "pgvector/pgvector", "pgvector/pgvector:latest", "pgvector/pgvector:pg18",
+    "pgvector/pgvector:pg18-bookworm", "pgvector/pgvector:0.8.7-pg18-trixie",
+    "docker.io/pgvector/pgvector:pg18",
+])
+def test_pgvector_scan_refuses_a_floating_or_disagreeing_reference(ref):
+    found = [m.group(0) for m in PGVECTOR_REF.finditer(f"    image: {ref}\n")]
+    assert found and pgvector_refs_out_of_line([(".github/workflows/x.yml", r) for r in found], SHIPPED_EXAMPLE)
+
+
+@pytest.mark.parametrize("text, refs", [
+    (f"image: {SHIPPED_EXAMPLE}\n", [SHIPPED_EXAMPLE]),
+    (f'"--postgres-image", "{SHIPPED_EXAMPLE}"', [SHIPPED_EXAMPLE]),
+    (f"image: {SHIPPED_EXAMPLE}@sha256:{'a' * 64}\n", [f"{SHIPPED_EXAMPLE}@sha256:{'a' * 64}"]),
+    ("https://github.com/pgvector/pgvector/archive/refs/tags/v0.8.7.tar.gz", []),
+    ("see github.com/pgvector/pgvector.", []),
+])
+def test_pgvector_scan_accepts_the_shipped_base_and_ignores_source_urls(text, refs):
+    found = [m.group(0) for m in PGVECTOR_REF.finditer(text)]
+    assert found == refs
+    assert not pgvector_refs_out_of_line([("x", r) for r in found], SHIPPED_EXAMPLE)
+
+
 def test_extractor_image_inputs_are_pinned():
     assert_extractor_pinned(EXTRACTOR.read_text(encoding="utf-8"))
 
