@@ -39,7 +39,7 @@ gate below.
 
 | Surface | What a release-mode user runs | Python? |
 |---|---|---|
-| Daemon, Docker tier | `ghcr.io/…/pseudolife-daemon-rust:<version>`, the default engine for a new install and for an attended update. Its final image stage is `debian:bookworm-slim` with `pseudolife-daemon` and a native `pseudolife-mcp`; it holds no Python. | No |
+| Daemon, Docker tier | `ghcr.io/…/pseudolife-daemon-rust:<version>`, the default engine for a new install and for an attended update. Its final image stage is `debian:trixie-slim` with `pseudolife-daemon` and a native `pseudolife-mcp`; it holds no Python. | No |
 | Daemon on a host that chose Python, or whose bank the Rust daemon cannot open yet | `ghcr.io/…/pseudolife-daemon` (`ops/Dockerfile.daemon`). | Yes |
 | Stdio shim and `pseudolife-mcp` on the user's machine | The native client behind the stable launcher the client registrations point at, which the installers install. A Python virtual environment behind the same launcher remains only on a machine still running a Python client from 0.27.0 or earlier, until its updater moves it (`PSEUDOLIFE_SHIM_ENGINE=native pseudolife-mcp update`). | Only on the Python client |
 | Installers (`ops/install.sh`, `ops/install.ps1`) | They run `ops/install-native.sh` or `ops/install-native.ps1`, which need no Python. A machine the native client cannot serve is refused before anything changes, naming the fix: no client for the platform, one that does not run there, a checkout whose release predates the installer, a tunnel the Python client registered to start by itself, or an arm64 Linux daemon host. The Python-client path and its helpers are gone. | No |

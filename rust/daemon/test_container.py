@@ -174,7 +174,7 @@ class ContainerTests(unittest.TestCase):
         # image; pg_dump refuses a server newer than itself (#2099).
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         server = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
-        server_major = re.search(r"(?m)^FROM pgvector/pgvector:pg(\d+)\s*$", server).group(1)
+        server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\d+)-[a-z]+\s*$", server).group(1)
         client_major = re.search(r"(?m)^ARG PG_CLIENT_MAJOR=(\d+)\s*$", dockerfile).group(1)
         self.assertEqual(client_major, server_major)
         fingerprint = re.search(r"(?m)^ARG PGDG_FINGERPRINT=([0-9A-F]{40})\s*$", dockerfile)
@@ -706,7 +706,7 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
     # The bases of both daemon image families; PSEUDOLIFE_OWNERSHIP_TEST_IMAGES
     # names others (the published images) to check their tools too.
     IMAGES = os.environ.get("PSEUDOLIFE_OWNERSHIP_TEST_IMAGES",
-                            "debian:bookworm-slim python:3.12-slim-bookworm").split()
+                            "debian:trixie-slim python:3.12-slim-bookworm").split()
     ENTRY = ROOT / "ops/provision-daemon-models.sh"
 
     def setUp(self):

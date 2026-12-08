@@ -11,21 +11,42 @@
 # docs/specs/2026-06-22-graph-foundation-design.md): the knowledge graph is
 # the Postgres `entities` hub + NetworkX derive-on-read behind the
 # GraphStore port — no Cypher/AGE dependency.
-FROM pgvector/pgvector:pg18
+# The tag names its Debian release, because the bare pg18 tag follows
+# upstream's default and a bank's text indexes are sorted by the glibc it
+# was created under: moving to another release is a collation migration
+# (refresh the collation version and reindex, #2225), never a rebuild.
+# It names the pgvector release too, because the unversioned tags move to
+# each new pgvector release (1.0.0 on 8 December 2026) while the harness
+# goldens record this one, so a pgvector upgrade is its own change; the
+# upgrade below still brings in PostgreSQL's minor releases. Every other
+# use of this image in the tree (CI services, harness defaults) names this
+# same tag, which tests/test_image_supply_chain_pins.py checks.
+FROM pgvector/pgvector:0.8.7-pg18-bookworm
 
-# Patch base-image OS packages (security: perl / libsqlite3 / ncurses / ...).
-# Only updates Debian libraries — the Postgres server, the pgvector extension,
-# and the data (which lives in the external volume, not the image) are untouched.
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+# Patch base-image OS packages. Only updates Debian libraries — the Postgres
+# server, the pgvector extension, and the data (which lives in the external
+# volume, not the image) are untouched.
+# Then purge GnuPG, which the base image keeps from its own build and nothing
+# here runs (apt verifies with gpgv, a separate package). Its libraries go
+# with it (libassuan, libksba, libnpth, pinentry), and so does libsqlite3-0,
+# whose only user is gpg, so the image carries no SQLite.
+RUN apt-get update && apt-get -y upgrade \
+ && apt-get purge -y --auto-remove gnupg gnupg-l10n gnupg-utils gpg gpg-agent \
+      gpgconf gpgsm dirmngr gpg-wks-client gpg-wks-server \
+ && rm -rf /var/lib/apt/lists/* \
+ && ! command -v gpg \
+ && ! dpkg -s libsqlite3-0 >/dev/null 2>&1
 
 # Drop gosu, the image's only Go binary (its bundled Go standard library is
-# what image scanners flag). The compose files start this container as the
-# postgres account (uid/gid 999), so the entrypoint never reaches its
-# `gosu postgres` re-exec. A root start (an older compose file pulling this
-# image) still works: the shim does the same privilege drop with util-linux
-# setpriv, which the base image already carries.
-RUN rm -f /usr/local/bin/gosu \
- && printf '%s\n' \
+# what image scanners flag). It is removed in a layer of its own: rewriting
+# the same path in the same layer leaves no deletion record, so an image
+# scanner keeps reporting the base layer's binary. The compose files start
+# this container as the postgres account (uid/gid 999), so the entrypoint
+# never reaches its `gosu postgres` re-exec. A root start (an older compose
+# file pulling this image) still works: the shim does the same privilege
+# drop with util-linux setpriv, which the base image already carries.
+RUN rm -f /usr/local/bin/gosu
+RUN printf '%s\n' \
       '#!/bin/sh' \
       '# gosu-compatible shim: gosu USER COMMAND [ARGS...]' \
       'set -e' \
