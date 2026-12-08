@@ -848,7 +848,9 @@ stall record and reports it:
   an `org/model` id is named), and `/health` never), `http_error` (any other error
   answer), `bad_reply` (an answer that is not a chat-completion reply),
   `bad_output` (a reply whose content is not the JSON the dream asked for:
-  the model, not the endpoint), `overdue` (the overdue rule, when no pass recorded
+  the model, not the endpoint; a bare JSON list of items, or the asked-for object
+  beginning its line with other text after it, is read as the answer unless
+  that text may hold another one), `overdue` (the overdue rule, when no pass recorded
   a failure) or `unknown`. `endpoint` is the URL the daemon dialled, without
   userinfo or query; with `extractor_mode` `fallback`, `endpoint_role:
   "fallback"` says it is the fallback, and the fixes name its settings
