@@ -828,16 +828,23 @@ pseudolife-mcp update --check    # exit 0 when a newer release exists, 3 when cu
 
 On a Docker-tier install it:
 
-1. pulls the pinned GHCR daemon image;
+1. pulls the pinned GHCR daemon image and, once per release (each release
+   names its own `pseudolife-pg:18-<version>`), its PostgreSQL image; if
+   that image's OS release, C or ICU library or PostgreSQL major differs
+   from the running server's, PostgreSQL keeps its container, with one line
+   saying why, and the daemon update goes on;
 2. backs the bank up (the checkout's backup script when the compose project
    still has one, else its own `pg_dump` + state-volume tar into
    `~/.pseudolife-mcp/backups`);
-3. tags the running image for rollback;
-4. recreates **only** the daemon container from the compose files it was
-   created with (or the release's Compose bundle when the checkout is
-   gone);
+3. tags the running images for rollback;
+4. recreates PostgreSQL on the release's image, when step 1 pulled one, and
+   waits until it is healthy on the same cluster (a failure restores the
+   previous container and stops), then recreates the daemon container,
+   each with `--no-deps`, from the compose files they were created with (or
+   the release's Compose bundle when the checkout is gone);
 5. waits for `/health` at the new version;
-6. installs the release as a new shim runtime beside the running one;
+6. installs the release as a new shim runtime beside the running one and
+   restarts a registered extractor shim onto it;
 7. refreshes the plugin cache and prints the Codex hook step.
 
 The backup stays visible and deliberate: nothing here automates it away.
