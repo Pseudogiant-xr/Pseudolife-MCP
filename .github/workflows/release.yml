@@ -237,6 +237,12 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build the native CLI
         run: cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio --target ${{ matrix.target }} -j 3
+      # Reruns the build above (every unit fresh) and fails if a file a
+      # CodeQL test-only glob matches is compiled into the release binary, for
+      # the targets and macOS cfg branches no batch builds (ops/codeql_depinfo.py).
+      - name: Check no test-only file is compiled into non-test code
+        working-directory: .
+        run: python ops/codeql_depinfo.py --expect pseudolife-stdio -- cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio --target ${{ matrix.target }} -j 3
       - name: Package the installed executable
         run: python rust/ci/release_assets.py package --target ${{ matrix.target }} --binary rust/target/${{ matrix.target }}/release/${{ matrix.binary }}
       - name: Execute the unpacked release binary
