@@ -16,7 +16,9 @@
 #      Docker engine and must prove both answer (Start-HarnessServices throws
 #      otherwise), and stops them afterwards (Stop-HarnessServices);
 #   5. pytest runs the paths given with --require-databases, so a database
-#      case that cannot run fails instead of skipping;
+#      case that cannot run fails instead of skipping, then each unittest
+#      selection runs; a selection that executes no case (pytest's exit 5,
+#      unittest's "Ran 0 tests") is refused as not run, never a failure;
 #   6. the private ref and bundle are removed on exit; stale private refs
 #      from an interrupted run are cleared before the next fetch.
 # Its last line is the verdict integrate.py reads, tagged with the run's
@@ -391,6 +393,9 @@ try {
         try {
             & $py -m pytest -q -p no:cacheprovider --require-databases @PytestArgs
             $verdict = $LASTEXITCODE
+            # pytest's exit 5 means it collected nothing: an empty selection,
+            # not a failing test.
+            if ($verdict -eq 5) { throw 'pytest collected no tests from the harness paths; inspect its selection before retrying' }
             if ($verdict -eq 0) {
                 foreach ($unit in $units) {
                     $unitPaths = @($unit.paths)
@@ -405,13 +410,22 @@ try {
                     }
                     $verdict = $LASTEXITCODE
                     $unitClock.Stop()
-                    if ($verdict -ne 0) { break }
+                    # The runner's own summary is its last "Ran N tests" line;
+                    # member output may print its own earlier.
                     $text = $unitOutput -join "`n"
-                    $ran = [regex]::Match($text, '(?m)^Ran ([1-9][0-9]*) tests? in ')
-                    if (-not $ran.Success) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
-                    $skip = [regex]::Match($text, '(?m)^OK \(skipped=([0-9]+)\)')
+                    $runs = [regex]::Matches($text, '(?m)^Ran ([0-9]+) tests? in ')
+                    $count = if ($runs.Count) { [int]$runs[$runs.Count - 1].Groups[1].Value } else { 0 }
+                    $summary = if ($runs.Count) { $text.Substring($runs[$runs.Count - 1].Index) } else { $text }
+                    # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits 5
+                    # for a setUpClass or setUpModule error ("Ran 0 tests",
+                    # "FAILED (errors=1)"), so only exit 5 without a FAILED status
+                    # is the empty selection; every other nonzero exit is a failure.
+                    $errored = $summary -match '(?m)^FAILED \('
+                    if ($verdict -ne 0 -and ($verdict -ne 5 -or $errored -or $count -gt 0)) { break }
+                    if ($count -lt 1) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
+                    $skip = [regex]::Match($summary, '(?m)^OK \(skipped=([0-9]+)\)')
                     $skipped = if ($skip.Success) { [int]$skip.Groups[1].Value } else { 0 }
-                    $passed = [int]$ran.Groups[1].Value - $skipped
+                    $passed = $count - $skipped
                     if ($passed -lt 1) { throw 'the unittest selection skipped every case; fix its prerequisites before retrying' }
                     [Console]::Out.WriteLine("$passed passed, $skipped skipped in $([math]::Round($unitClock.Elapsed.TotalSeconds, 3))s (unittest)")
                 }

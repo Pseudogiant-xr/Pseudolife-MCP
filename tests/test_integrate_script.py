@@ -4802,6 +4802,76 @@ def test_harness_far_half_requires_every_unittest_command_to_execute_and_pass(ha
         assert "no executed cases" in proc.stderr
 
 
+# unittest's closing lines as each Python version prints them, emitted by a
+# direct unittest file so the case does not depend on the interpreter that
+# runs this test: 3.12+ exits 5 when nothing ran, 3.12 also exits 5 for a
+# setUpClass error, and a member may print its own "Ran N tests" line first.
+_UNIT_TAIL = "import sys\nsys.stderr.write('-' * 70 + '\\nRan {ran} tests in 0.000s\\n\\n{status}\\n')\nsys.exit({code})\n"
+_UNIT_SETUP_ERROR = (
+    "import unittest\n"
+    "class UnitCase(unittest.TestCase):\n"
+    "    @classmethod\n"
+    "    def setUpClass(cls):\n"
+    "        raise RuntimeError('prerequisite missing')\n"
+    "    def test_unit(self):\n"
+    "        pass\n"
+    "if __name__ == '__main__': unittest.main()\n")
+
+
+@needs_pwsh
+@pytest.mark.parametrize("body,code", [
+    pytest.param(_UNIT_TAIL.format(ran=0, status="NO TESTS RAN", code=5), 3, id="exit-5-no-tests-ran"),
+    pytest.param("import sys\nsys.exit(5)\n", 3, id="exit-5-without-a-summary"),
+    pytest.param(_UNIT_TAIL.format(ran=0, status="OK", code=0), 3, id="exit-0-ran-0"),
+    pytest.param("print('Ran 3 tests in 0.001s')\n" + _UNIT_TAIL.format(ran=0, status="OK", code=0), 3,
+                 id="member-line-before-an-empty-run"),
+    pytest.param(_UNIT_TAIL.format(ran=0, status="FAILED (errors=1)", code=5), 5, id="exit-5-setup-error"),
+    pytest.param(_UNIT_TAIL.format(ran=0, status="FAILED (errors=1)", code=1), 1, id="exit-1-setup-error"),
+    pytest.param(_UNIT_TAIL.format(ran=2, status="OK", code=5), 5, id="exit-5-after-executed-cases"),
+    pytest.param(_UNIT_SETUP_ERROR, None, id="real-setup-class-error"),
+    pytest.param("print('Ran 0 tests in 0.000s')\n" + _UNIT_TAIL.format(ran=1, status="OK", code=0), 0,
+                 id="member-line-before-a-passing-run"),
+])
+def test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one(harness_far, body, code):
+    head, ref, data = harness_far.batch(unit_body=body)
+    units = [{"runner": "unittest-file", "paths": ["gate_tests/unit_gate.py"], "start": "", "pattern": ""}]
+    encoded = base64.b64encode(json.dumps(units).encode()).decode()
+    proc = harness_far.run_harness(head, ref, data, extra=("-UnitCommands", encoded),
+                                   pytest_path="gate_tests/test_gate.py")
+    output = proc.stdout + proc.stderr
+    assert "1 passed" in proc.stdout and harness_far.hook_calls() == ["start", "stop"], output
+    if code is None:
+        # The interpreter's own exit (1, or 5 on 3.12) is kept as a failure.
+        assert proc.returncode not in (0, 3), output
+        assert _verdict(proc) == f"rust-harness: pytest exit {proc.returncode}", output
+    else:
+        assert proc.returncode == code, output
+    if code == 3:
+        assert "no executed cases" in _verdict(proc), output
+    else:
+        assert "no executed cases" not in output
+    assert harness_far.harness_leftovers() == []
+
+
+@needs_pwsh
+def test_harness_far_half_refuses_a_pytest_selection_that_collects_nothing(harness_far):
+    head, ref, data = harness_far.batch("import os\n")
+
+    proc = harness_far.run_harness(head, ref, data, pytest_path="gate_tests/test_gate.py")
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "pytest collected no tests from the harness paths" in _verdict(proc)
+    assert harness_far.hook_calls() == ["start", "stop"]
+    assert harness_far.harness_leftovers() == []
+
+
+def test_a_harness_result_that_passed_nothing_is_refused_without_naming_a_culprit(world):
+    path = _gate_result(world, summary="2 skipped in 0.10s")
+    with pytest.raises(integrate.Refusal) as refused:
+        integrate._gate_result_line(str(path), _git(world.work, "rev-parse", "HEAD"))
+    assert "passed no case" in str(refused.value) and "culprit" not in str(refused.value)
+
+
 @needs_pwsh
 def test_harness_far_half_refuses_an_unknown_unit_runner_before_services(harness_far):
     head, ref, data = harness_far.batch()

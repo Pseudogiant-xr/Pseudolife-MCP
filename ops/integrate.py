@@ -5201,6 +5201,13 @@ def _gate_result_line(path: str | None, head: str, source: StackSource | None = 
         raise Refusal(f"the {name} did not run ({result.get('not_run')}); {again}")
     summary = result.get("summary")
     passed = re.search(r"\b([1-9]\d*) passed\b", summary) if isinstance(summary, str) else None
+    failed = isinstance(summary, str) and re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)
+    if (type(result.get("exit_code")) is int and result["exit_code"] == 0 and isinstance(summary, str)
+            and not passed and not failed and not result.get("not_run")):
+        # A clean exit that passed nothing (every case skipped) is a selection
+        # or prerequisite problem, not a culprit to bisect.
+        raise Refusal(f"the {name} passed no case at {head[:12]} ({summary or 'no summary'}); "
+                      f"inspect its selection and prerequisites, then {again}")
     if (type(result.get("exit_code")) is not int or result["exit_code"] != 0 or not passed
             or result.get("not_run") or re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)):
         raise Refusal(f"the {name} failed at {head[:12]} (exit {result.get('exit_code')}: {summary}); bisect and drop the culprit")
