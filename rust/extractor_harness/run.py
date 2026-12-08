@@ -60,7 +60,7 @@ for index, arg in enumerate(args):
 record = {'argv': normalized, 'stdin': base64.b64encode(stdin).decode(),
           'instructions': instructions,
           'cwd': os.getcwd().replace(os.environ.get('R6_ROOT', '\0'), '<root>'),
-          'environment': {k: os.environ.get(k) for k in ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_EFFORT')}}
+          'environment': {k: os.environ.get(k) for k in ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_EFFORT', 'DISABLE_PROMPT_CACHING')}}
 with open(os.environ['R6_JOURNAL'], 'a', encoding='utf-8') as f:
     f.write(json.dumps(record) + '\n')
 timeline = Path(os.environ['R6_JOURNAL'] + '.timeline')
@@ -154,7 +154,8 @@ def server(binary, kind, root, plan, *, emulate=False, override=None, ttl=None, 
                USERNAME="fixture", R6_PLAN=str(plan_path), R6_JOURNAL=str(journal),
                R6_STUB_PYTHON=sys.executable, R6_STUB_SCRIPT=str(script),
                R6_ROOT=str(root),
-               CLAUDECODE="fixture-session", CLAUDE_CODE_SESSION_ID="fixture-id", CLAUDE_EFFORT="low")
+               CLAUDECODE="fixture-session", CLAUDE_CODE_SESSION_ID="fixture-id", CLAUDE_EFFORT="low",
+               DISABLE_PROMPT_CACHING="0")
     cli_argument = str(cli)
     if discover:
         assert os.name == "nt"

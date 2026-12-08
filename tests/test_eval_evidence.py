@@ -10751,3 +10751,38 @@ def test_every_committed_checkin_arm_file_is_the_text_its_artifact_scored():
         text = (arms_dir / name).read_text(encoding="utf-8").strip()
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         assert arm["text_sha256"] == digest, f"{name} is not {tag}'s {label} arm"
+
+
+# -- the Claude extractor shim's prompt-cache settings (2026-12-07) ---------
+# Five claims calls per setting through `claude -p`; the artifact says how.
+PROMPT_CACHE_COST = RESULTS + "extractor-shim-prompt-cache-20261207.json"
+DREAMING_GUIDE = "docs/guide/dreaming.md"
+
+
+def _prompt_cache_total(setting: str) -> Callable[[dict], float]:
+    return lambda d: sum(c["cost_usd"] for c in d["settings"][setting]["calls"])
+
+
+for _cid, _doc, _needle, _setting, _stated in (
+        ("prompt-cache-default", CHANGELOG, "default caching: $0.243;", "default", 0.243),
+        ("prompt-cache-5m", CHANGELOG, "a five-minute cache: $0.166;", "ttl-5m", 0.166),
+        ("prompt-cache-off", CHANGELOG, "caching off: $0.165.", "off", 0.165),
+        ("prompt-cache-guide-off", DREAMING_GUIDE, "Five measured claims calls cost $0.165",
+         "off", 0.165),
+        ("prompt-cache-guide-default", DREAMING_GUIDE,
+         "with caching off against $0.243 with the default cache", "default", 0.243)):
+    CLAIMS.append(Claim(id=_cid, doc=_doc, needle=_needle, artifacts=(PROMPT_CACHE_COST,),
+                        value=_prompt_cache_total(_setting), stated=_stated, places=3))
+
+
+def test_the_prompt_cache_record_shows_what_each_setting_did():
+    record = _load_artifact(PROMPT_CACHE_COST)
+    settings = record["settings"]
+    assert settings["off"]["env"] == {"DISABLE_PROMPT_CACHING": "1"}
+    for name, data in settings.items():
+        assert len(data["calls"]) == 5, name
+        assert all(c["rc"] == 0 and not c["is_error"] and c["claims"] for c in data["calls"]), name
+    off = [c["usage"] for c in settings["off"]["calls"]]
+    assert all(u["cache_creation_input_tokens"] == u["cache_read_input_tokens"] == 0 for u in off)
+    default = [c["usage"]["cache_creation"] for c in settings["default"]["calls"]]
+    assert all(c["ephemeral_1h_input_tokens"] > 0 for c in default)

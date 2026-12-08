@@ -27,7 +27,7 @@ struct Health {
 }
 struct Shim {
     config: Config,
-    calls: tokio::sync::Mutex<Option<cli::Instructions>>,
+    calls: tokio::sync::Mutex<cli::Calls>,
     health: Mutex<Option<Health>>,
     override_misses: Mutex<std::collections::HashSet<String>>,
     unlisted_models: Mutex<std::collections::HashSet<String>>,
@@ -120,8 +120,8 @@ impl Shim {
                 );
             }
         }
-        let mut instructions = self.calls.lock().await;
-        cli::call(&self.config, &mut instructions, system, user, model, effort).await
+        let mut calls = self.calls.lock().await;
+        cli::call(&self.config, &mut calls, system, user, model, effort).await
     }
     async fn refresh(&self) -> (bool, Value) {
         let c = &self.config;
@@ -579,7 +579,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let shim = Arc::new(Shim {
         config,
-        calls: tokio::sync::Mutex::new(None),
+        calls: tokio::sync::Mutex::new(cli::Calls::default()),
         health: Mutex::new(None),
         override_misses: Mutex::new(std::collections::HashSet::new()),
         unlisted_models: Mutex::new(std::collections::HashSet::new()),
@@ -754,7 +754,7 @@ mod tests {
         .unwrap();
         Arc::new(Shim {
             config,
-            calls: tokio::sync::Mutex::new(None),
+            calls: tokio::sync::Mutex::new(cli::Calls::default()),
             health: Mutex::new(Some(Health {
                 body: json!({"status": "ok"}),
                 ok: true,

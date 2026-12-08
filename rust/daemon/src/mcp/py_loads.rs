@@ -44,6 +44,24 @@ pub fn loads_reply(text: &str) -> Option<Value> {
     parse(text, true, false)
 }
 
+/// `json.JSONDecoder().raw_decode(text)` of an extractor's model reply: the
+/// one complete value `text` starts with (no leading whitespace) and the
+/// byte length it took, whatever follows it. Lone surrogates as
+/// [`loads_reply`] keeps them, or refused as [`loads`] refuses them when
+/// `lone_surrogates` is false.
+pub fn loads_reply_prefix(text: &str, lone_surrogates: bool) -> Option<(Value, usize)> {
+    let mut p = Parser {
+        text,
+        s: text.as_bytes(),
+        i: 0,
+        lone_surrogates,
+        discard_metadata: false,
+        path: 0,
+    };
+    let v = p.value(0)?;
+    Some((v, p.i))
+}
+
 fn parse(text: &str, lone_surrogates: bool, discard_metadata: bool) -> Option<Value> {
     let mut p = Parser {
         text,
@@ -336,6 +354,30 @@ fn infinity(negative: bool) -> Option<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_reply_prefix_is_its_first_complete_value() {
+        let text = r#"{"a": [1, {"b": "}"}]} and then {"c": 2}"#;
+        let (v, end) = loads_reply_prefix(text, true).unwrap();
+        assert_eq!(v, json!({"a": [1, {"b": "}"}]}));
+        assert_eq!(&text[end..], r#" and then {"c": 2}"#);
+        assert_eq!(
+            loads_reply_prefix("[1, 2]]", true),
+            Some((json!([1, 2]), 6))
+        );
+        // Nothing complete, or nothing at all, is no value.
+        assert_eq!(loads_reply_prefix(r#"{"a": [1"#, true), None);
+        assert_eq!(loads_reply_prefix("", true), None);
+        assert_eq!(loads_reply_prefix(" {}", true), None);
+        // Lone surrogates as `loads_reply` keeps them, or as `loads` refuses.
+        let lone = "{\"a\": \"\\ud800\"} x";
+        assert_eq!(
+            loads_reply_prefix(lone, true).map(|(v, _)| v),
+            loads_reply("{\"a\": \"\\ud800\"}")
+        );
+        assert!(loads_reply("{\"a\": \"\\ud800\"}").is_some());
+        assert_eq!(loads_reply_prefix(lone, false), None);
+    }
 
     #[test]
     fn long_strings_parse_in_linear_time() {

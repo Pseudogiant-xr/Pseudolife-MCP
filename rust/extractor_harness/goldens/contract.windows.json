@@ -13,13 +13,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "UmVwbHkgd2l0aCBleGFjdGx5OiBPSw=="
@@ -36,6 +39,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -43,7 +48,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -62,6 +68,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -69,7 +77,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -88,6 +97,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -95,7 +106,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -114,6 +126,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -121,7 +135,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -140,6 +155,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -147,7 +164,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -166,6 +184,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--effort",
       "high",
       "--system-prompt-file",
@@ -175,7 +195,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -194,6 +215,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -201,7 +224,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -220,6 +244,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -227,7 +253,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -246,6 +273,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -253,7 +282,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -272,6 +302,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -279,7 +311,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -297,13 +330,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -319,13 +355,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -342,6 +381,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -349,7 +390,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "<24001 chars sha256:434c3762252463038ab4039ccf46d0babf1ab1e7c83298a44123b3a3a186c884>"
@@ -368,6 +410,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -375,7 +419,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "Replacement prompt\nVocabulary"
@@ -393,13 +438,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -415,13 +463,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -437,13 +488,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -459,13 +513,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -481,13 +538,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -503,13 +563,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -525,13 +588,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -737,7 +803,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "Reply with exactly: OK"
@@ -769,7 +836,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -801,7 +869,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -833,7 +902,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -865,7 +935,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -897,7 +968,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -931,7 +1003,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -963,7 +1036,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -995,7 +1069,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -1027,7 +1102,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -1059,7 +1135,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -1089,7 +1166,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1117,7 +1195,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1147,7 +1226,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "<24001 chars sha256:434c3762252463038ab4039ccf46d0babf1ab1e7c83298a44123b3a3a186c884>"
@@ -1179,7 +1259,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "Replacement prompt\r\nVocabulary"
@@ -1209,7 +1290,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1237,7 +1319,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1265,7 +1348,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1293,7 +1377,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1321,7 +1406,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1349,7 +1435,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1377,7 +1464,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1405,7 +1493,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1433,7 +1522,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1461,7 +1551,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1489,7 +1580,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1517,7 +1609,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1545,7 +1638,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1573,7 +1667,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1601,7 +1696,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1629,7 +1725,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1657,7 +1754,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1685,7 +1783,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1713,7 +1812,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1741,7 +1841,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1769,7 +1870,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1797,7 +1899,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1825,7 +1928,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1853,7 +1957,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -1881,7 +1986,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -2163,13 +2269,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "UmVwbHkgd2l0aCBleGFjdGx5OiBPSw=="
@@ -2186,6 +2295,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2193,7 +2304,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2210,6 +2322,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2217,7 +2331,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2234,6 +2349,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2241,7 +2358,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2258,6 +2376,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2265,7 +2385,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2282,6 +2403,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2289,7 +2412,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2306,6 +2430,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--effort",
       "high",
       "--system-prompt",
@@ -2315,7 +2441,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2332,6 +2459,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2339,7 +2468,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2356,6 +2486,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2363,7 +2495,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2380,6 +2513,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2387,7 +2522,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2404,6 +2540,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system \u00e9 \ud83d\ude00"
      ],
@@ -2411,7 +2549,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8KCnByaW9yCgphZ2Fpbg=="
@@ -2427,13 +2566,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2449,13 +2591,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2471,13 +2616,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "<64008 chars sha256:dab26cf9dbe37a84e82038ca2c85284a8e7c842bdf384101d703b1bf687e83c4>"
@@ -2494,6 +2642,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "Replacement prompt\nVocabulary"
      ],
@@ -2501,7 +2651,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2517,13 +2668,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2539,13 +2693,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2561,13 +2718,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2583,13 +2743,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2605,13 +2768,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2627,13 +2793,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2649,13 +2818,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": ""
@@ -2861,7 +3033,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "Reply with exactly: OK"
@@ -2893,7 +3066,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -2925,7 +3099,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -2957,7 +3132,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -2989,7 +3165,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3021,7 +3198,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3055,7 +3233,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3087,7 +3266,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3119,7 +3299,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3151,7 +3332,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3183,7 +3365,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "system \u00e9 \ud83d\ude00"
@@ -3213,7 +3396,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3241,7 +3425,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3271,7 +3456,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "<24001 chars sha256:434c3762252463038ab4039ccf46d0babf1ab1e7c83298a44123b3a3a186c884>"
@@ -3303,7 +3489,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "Replacement prompt\r\nVocabulary"
@@ -3333,7 +3520,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3361,7 +3549,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3389,7 +3578,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3417,7 +3607,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3445,7 +3636,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3473,7 +3665,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3501,7 +3694,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3529,7 +3723,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3557,7 +3752,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3585,7 +3781,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3613,7 +3810,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3641,7 +3839,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3669,7 +3868,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3697,7 +3897,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3725,7 +3926,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3753,7 +3955,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3781,7 +3984,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3809,7 +4013,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3837,7 +4042,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3865,7 +4071,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3893,7 +4100,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3921,7 +4129,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3949,7 +4158,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -3977,7 +4187,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -4005,7 +4216,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": ""
@@ -4303,13 +4515,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<root>",
      "environment": {
       "CLAUDECODE": null,
       "CLAUDE_CODE_SESSION_ID": null,
-      "CLAUDE_EFFORT": null
+      "CLAUDE_EFFORT": null,
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "UmVwbHkgd2l0aCBleGFjdGx5OiBPSw=="
@@ -4325,13 +4540,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<root>",
      "environment": {
       "CLAUDECODE": null,
       "CLAUDE_CODE_SESSION_ID": null,
-      "CLAUDE_EFFORT": null
+      "CLAUDE_EFFORT": null,
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "aGVsbG8="
@@ -4375,7 +4593,8 @@
      "environment": {
       "CLAUDECODE": null,
       "CLAUDE_CODE_SESSION_ID": null,
-      "CLAUDE_EFFORT": null
+      "CLAUDE_EFFORT": null,
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": {
       "text": "Reply with exactly: OK"
@@ -4405,7 +4624,8 @@
      "environment": {
       "CLAUDECODE": null,
       "CLAUDE_CODE_SESSION_ID": null,
-      "CLAUDE_EFFORT": null
+      "CLAUDE_EFFORT": null,
+      "DISABLE_PROMPT_CACHING": "0"
      },
      "instructions": null,
      "stdin": "aGVsbG8="
@@ -4435,13 +4655,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "UmVwbHkgd2l0aCBleGFjdGx5OiBPSw=="
@@ -4458,6 +4681,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4465,7 +4690,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4484,6 +4710,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4491,7 +4719,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4510,6 +4739,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4517,7 +4748,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4536,6 +4768,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4543,7 +4777,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4562,6 +4797,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4569,7 +4806,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4588,6 +4826,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4595,7 +4835,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4614,6 +4855,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt-file",
       "<instructions>"
      ],
@@ -4621,7 +4864,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": {
       "text": "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
@@ -4669,13 +4913,16 @@
       "--mcp-config",
       "{\"mcpServers\":{}}",
       "--tools",
-      ""
+      "",
+      "--safe-mode",
+      "--no-session-persistence"
      ],
      "cwd": "<harness cwd>",
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "UmVwbHkgd2l0aCBleGFjdGx5OiBPSw=="
@@ -4692,6 +4939,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4699,7 +4948,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4716,6 +4966,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4723,7 +4975,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4740,6 +4993,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4747,7 +5002,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4764,6 +5020,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4771,7 +5029,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4788,6 +5047,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4795,7 +5056,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4812,6 +5074,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4819,7 +5083,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0KCllvdXIgcHJldmlvdXMgcmVwbHkgbG9va2VkIGxpa2UgYSB0b29sIGNhbGwgYnV0IHdhcyBub3QgdmFsaWQgSlNPTi4gUmVwbHkgd2l0aCBPTkxZIHRoZSBKU09OIG9iamVjdCB7InRvb2xfY2FsbCI6IHsibmFtZSI6IC4uLiwgImFyZ3VtZW50cyI6IHsuLi59fX0gYW5kIG5vdGhpbmcgZWxzZSwgb3Igd2l0aCBhIHBsYWluLXRleHQgYW5zd2VyIGNvbnRhaW5pbmcgbm8gSlNPTiBhdCBhbGwu"
@@ -4836,6 +5101,8 @@
       "{\"mcpServers\":{}}",
       "--tools",
       "",
+      "--safe-mode",
+      "--no-session-persistence",
       "--system-prompt",
       "system\n\nYou can call tools. Call AT MOST ONE tool per reply.\n\nTo call a tool, reply with ONLY this JSON object and nothing else \u2014 no prose\nbefore or after it, no markdown fences, no explanation:\n\n{\"tool_call\": {\"name\": \"<tool name>\", \"arguments\": {<arguments object>}}}\n\nThe arguments object must match that tool's parameter schema. The tool's\nresult is given back to you on the next turn, after which you can call\nanother tool or answer. If you do not need a tool, reply to the user in\nplain text and do not mention this format.\n\nEarlier turns of this conversation are shown to you with markers such as\n[assistant called tool NAME with ARGS] and [tool NAME returned: RESULT].\nThose markers are history rendered for you \u2014 never write them yourself. A\ncall is only ever the JSON object above.\n\nAvailable tools:\n- name: lookup\n  description: Find \u00e9\n  parameters (JSON Schema): {\"type\": \"object\", \"properties\": {}}"
      ],
@@ -4843,7 +5110,8 @@
      "environment": {
       "CLAUDECODE": "fixture-session",
       "CLAUDE_CODE_SESSION_ID": "fixture-id",
-      "CLAUDE_EFFORT": "low"
+      "CLAUDE_EFFORT": "low",
+      "DISABLE_PROMPT_CACHING": "1"
      },
      "instructions": null,
      "stdin": "VXNlcjogcXVlc3Rpb24KClthc3Npc3RhbnQgY2FsbGVkIHRvb2wgbG9va3VwIHdpdGgge31dCgpbdG9vbCBsb29rdXAgcmV0dXJuZWQ6IHJlc3VsdF0="
@@ -4883,24 +5151,10 @@
   "models": "a /models body's run of the provider's listed models, exactly in the native order after the launch model, as one token",
   "prompt": "the production prompt's text as <production prompt>"
  },
- "oracle_head": "42c9642daa82fa27e557d8c8a9a3da44b623e13e",
+ "oracle_head": "912b89de28115bb723c615ec615ade785bbae096",
  "python_sources": {
-  "evals/claude_shim.py": "66326ead3e956cc2063a8f6f6ebb2447901cae7e7d1154c796b9e68082362191",
-  "evals/codex_shim.py": "6276e27963530046a54e600d35681d6288bafdcb4380b9f91ad377ae30a61a2b",
+  "evals/claude_shim.py": "e1b394d088f767c3663a3b7ad3b59409daadb89f95f9874f2468fae1274a6100",
+  "evals/codex_shim.py": "f4c02755608a64a6e7263c3e8cc9b50ee02ee8789a0602b3b443153d64ee2639",
   "ops/shim_autostart.py": "c046460aea32c80311fd9575bc55e672c3e259d10ae8d216e0d94ac1dbcfa3d4"
- },
- "recorded_from_candidate": {
-  "health/claude/Not logged in": {
-   "candidate_sha256": "9c4fb339c2359346b8ac886769923b21127528d5bea7f83fa0b8d61cbb931d18",
-   "commit": "d1a9d1fc4551b912b3a50085715c27a84802ef28",
-   "platform": "windows",
-   "rust_tree": "clean"
-  },
-  "health/codex/Not logged in": {
-   "candidate_sha256": "9c4fb339c2359346b8ac886769923b21127528d5bea7f83fa0b8d61cbb931d18",
-   "commit": "d1a9d1fc4551b912b3a50085715c27a84802ef28",
-   "platform": "windows",
-   "rust_tree": "clean"
-  }
  }
 }

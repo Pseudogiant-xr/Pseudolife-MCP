@@ -19,7 +19,7 @@ def test_committed_config_knob_golden_matches_the_recorded_fixture():
     # The controlled snapshot starts with the frozen capture. Review this
     # pin and the native config tests when intentionally updating the fixture.
     assert hashlib.sha256(current.encode("utf-8")).hexdigest() == (
-        "cedbebf83ce98a2c6c224dcafd39923e5afef2963ec426b12bc255017b1361b2"
+        "21158dc34f0b4f3686af3f9aef2f8b9b2705bf8d2220f06ecb458fea254f865a"
     )
 
 
