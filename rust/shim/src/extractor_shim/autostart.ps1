@@ -161,7 +161,11 @@ function Get-RegisteredInvocation($task) {
         }
     }
 }
-function Stop-CapturedProcess($old) {
+function Stop-CapturedProcess($old, $death = $null) {
+    # $death, when given, records PID -> exit time only for a process this
+    # call held by its pinned handle (a PID is not reused while a handle to
+    # its process is open), so a later sweep never takes a time for a
+    # process that was already gone or replaced as proof of parenthood.
     $filter = "ProcessId = $($old.ProcessId)"
     $current = try { Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop }
         catch { throw "could not verify process $($old.ProcessId): $($_.Exception.Message); restore access to Get-CimInstance Win32_Process -Filter '$filter', then retry the autostart command" }
@@ -184,6 +188,7 @@ function Stop-CapturedProcess($old) {
         if (($started - $started % 10) -ne ($captured - $captured % 10)) { return }
         $process.Kill()
         if (-not $process.WaitForExit(15000)) { throw "process $($old.ProcessId) did not exit after termination; inspect Stop-Process -Id $($old.ProcessId) -Force after confirming its identity, then retry the autostart command" }
+        if ($null -ne $death) { try { $death[[int]$old.ProcessId] = $process.get_ExitTime() } catch { } }
     } catch {
         $failure = $_
         $exited = $false
@@ -191,6 +196,7 @@ function Stop-CapturedProcess($old) {
         # an unreadable handle or a permission failure still propagates.
         if ($process) { try { $exited = $process.get_HasExited() } catch { } }
         if (-not $exited) { throw "could not stop process $($old.ProcessId): $($failure.Exception.Message); inspect Get-Process -Id $($old.ProcessId), restore permission to inspect and terminate that process, then retry the autostart command" }
+        if ($null -ne $death) { try { $death[[int]$old.ProcessId] = $process.get_ExitTime() } catch { } }
     } finally {
         if ($process) { $process.Dispose() }
     }
@@ -578,6 +584,239 @@ if ($c.Remove) {
         $null = Remove-OwnedTask $task
     }
     if ($script:removedRegistration) { Write-Host "Removed $name" }
+    return
+}
+function Get-TaskInstanceRoots([string]$taskName) {
+    # The process of each running instance of this task, from Task
+    # Scheduler's own record (IRunningTask.EnginePID: the action's process,
+    # the PowerShell wrapper). install-autostart registers the task hidden,
+    # and a hidden task's instances are listed only with TASK_ENUM_HIDDEN:
+    # GetRunningTasks(1). GetInstances(0) and GetRunningTasks(0) list none
+    # (Windows dev VM, 8 December 2026). A copy of the action run by hand
+    # has no such record. An EnginePID of 0 is kept: an instance whose
+    # process is unknown refuses the restart rather than reading as none.
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        $service.Connect()
+        $path = '\' + $taskName
+        @(@($service.GetRunningTasks(1)) | Where-Object { $_.Path -eq $path } | ForEach-Object { [int]$_.EnginePID })
+    } catch {
+        throw "could not ask Task Scheduler which process runs task ${taskName}: $($_.Exception.Message); nothing was stopped"
+    }
+}
+function Select-InstanceRoots($snapshot, $roots, $task) {
+    # The live processes Task Scheduler names for the task, each proven to
+    # be its action: PowerShell running the task's own encoded command. A
+    # named PID that runs anything else (reused, or not the action) refuses
+    # the restart; one that already ended is skipped.
+    if ("$($task.Actions[0].Arguments)" -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
+        throw "task $name no longer runs an encoded command; nothing was stopped; inspect its action"
+    }
+    $payload = '-EncodedCommand\s+' + [regex]::Escape($Matches[1]) + '(\s|$)'
+    foreach ($root in $roots) {
+        $process = $snapshot | Where-Object { $_.ProcessId -eq $root } | Select-Object -First 1
+        if (-not $process) { continue }
+        if ([IO.Path]::GetFileName([string]$process.ExecutablePath) -notin @('powershell.exe', 'pwsh.exe') -or "$($process.CommandLine)" -notmatch $payload) {
+            throw "Task Scheduler names pid $root as the process of task $name, but that process does not run the task's action; nothing was stopped"
+        }
+        $process
+    }
+}
+function Get-InstanceTree($snapshot, $seeds) {
+    # The seed processes and every process they started, from $snapshot: a
+    # child counts only when created no earlier than its parent, so a reused
+    # parent PID never adopts an older process. Every seed is alive in
+    # $snapshot (the same snapshot named it).
+    $tree = @($seeds)
+    $frontier = @($seeds)
+    while ($frontier.Count) {
+        $known = @($tree | ForEach-Object { $_.ProcessId })
+        $next = @(foreach ($parent in $frontier) {
+            $snapshot | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $_.ProcessId -notin $known }
+        })
+        $tree += $next
+        $frontier = $next
+    }
+    $tree
+}
+function Get-LateChildren($snapshot, $tree, $death) {
+    # Processes the stopped instance started after the first snapshot (a
+    # provider call in flight). A stopped parent's PID can be reused at
+    # once, so a child counts only when its parent still runs with the same
+    # identity, or when it was created before the parent exited ($death:
+    # PID -> the exit time of a process this run stopped through its pinned
+    # handle). A parent with no such record (the task's wrapper, or a
+    # process already gone or replaced when its stop came) adopts nothing.
+    $found = @()
+    $parents = @($tree)
+    while ($parents.Count) {
+        $known = @(@($tree) + @($found) | ForEach-Object { $_.ProcessId })
+        $next = @(foreach ($parent in $parents) {
+            $current = $snapshot | Where-Object { $_.ProcessId -eq $parent.ProcessId } | Select-Object -First 1
+            $same = $current -and $current.CreationDate -eq $parent.CreationDate
+            $stopped = $death[[int]$parent.ProcessId]
+            $snapshot | Where-Object {
+                $_.ParentProcessId -eq $parent.ProcessId -and $_.ProcessId -notin $known -and $_.CreationDate -ge $parent.CreationDate -and
+                ($same -or ($stopped -and $_.CreationDate -le $stopped))
+            }
+        })
+        $found += $next
+        $parents = $next
+    }
+    $found
+}
+function Get-RestartedAnswer([string]$expected) {
+    # "<pid> <HTTP status>" once the shim of this task's new running
+    # instance (a descendant of the process Task Scheduler records for it),
+    # on the expected runtime image, listens on the port and answers
+    # /health at all: a 503 is a shim whose provider CLI is not ready, not a
+    # failed restart. A listener outside that instance (a shim another
+    # restart orphaned) is not this restart's answer.
+    $candidate = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $candidate) { return }
+    $roots = @(try { Get-TaskInstanceRoots $name } catch { })
+    if (-not $roots.Count) { return }
+    $snapshot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $instance = @(Get-InstanceTree $snapshot @($snapshot | Where-Object { $_.ProcessId -in $roots }))
+    $owner = $instance | Where-Object { $_.ProcessId -eq $candidate.OwningProcess } | Select-Object -First 1
+    if (-not $owner -or -not (Test-SamePath $owner.ExecutablePath $expected) -or -not (Test-NativeInvocation $owner.CommandLine $kind $c.EnvFile)) { return }
+    $status = try { [int](Invoke-WebRequest -UseBasicParsing -Uri "http://${urlHost}:$port/health" -TimeoutSec 2).StatusCode }
+        catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+    if ($status) { "$($candidate.OwningProcess) $status" }
+}
+function Restart-RegisteredShim([switch]$Check) {
+    # Restart, never re-register: the running shim moves to the runtime its
+    # launcher now starts ($c.Expected, the image the update installed) and
+    # nothing else changes (no settings write, no registration, no
+    # enabling). Only processes Task Scheduler records as this task's
+    # running instance, and the processes they started, are this task's:
+    # a shim with the same settings started by hand, or left running when
+    # the task was stopped (the wrapper's exit orphans it), is reported and
+    # never stopped. Each outcome rests on what was observed: a task that is
+    # running but shows no instance or no shim is refused, not read as
+    # stopped. -Check decides without changing anything. The line
+    # 'stopping' marks the point after which the shim may be down.
+    $expected = [string]$c.Expected
+    $task = Get-TaskRegistration $name
+    if (-not $task) { throw "task $name is no longer registered; nothing was restarted" }
+    $invocations = @(Get-RegisteredInvocation $task)
+    if (@($task.Actions).Count -ne 1 -or $invocations.Count -ne 1 -or -not $invocations[0].Exe -or
+        $task.Actions[0].Arguments -cnotmatch '^-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand [A-Za-z0-9+/=]+$' -or
+        $invocations[0].Kind -ne $kind -or -not (Test-SamePath $invocations[0].EnvFile $c.EnvFile) -or
+        -not (Test-SamePath $invocations[0].Exe $native)) {
+        throw "task $name no longer runs $native extractor-shim $kind with $($c.EnvFile); nothing was stopped; inspect its action"
+    }
+    $ownership = Get-TaskOwnership $task
+    $roots = @(Get-TaskInstanceRoots $name)
+    $snapshot = try { @(Get-CimInstance Win32_Process -ErrorAction Stop) }
+        catch { throw "could not inspect shim processes: $($_.Exception.Message); nothing was stopped" }
+    $rootProcesses = @(Select-InstanceRoots $snapshot $roots $task)
+    if (($roots.Count -or $task.State -eq 'Running') -and -not $rootProcesses.Count) {
+        throw "task $name is $($task.State), but Task Scheduler names no live process for it; nothing was stopped; rerun the command"
+    }
+    $tree = @(Get-InstanceTree $snapshot $rootProcesses)
+    $shims = @($tree | Where-Object { Test-NativeInvocation $_.CommandLine $kind $c.EnvFile })
+    if (-not $shims.Count) {
+        if ($rootProcesses.Count) { throw "task $name is running but runs no extractor shim yet; nothing was stopped; rerun the command" }
+        # Not running. A shim with these settings outside any instance of
+        # the task holds its port: name the process that listens.
+        $other = @($snapshot | Where-Object { Test-NativeInvocation $_.CommandLine $kind $c.EnvFile } | Sort-Object CreationDate)
+        if (-not $other.Count) { [Console]::Out.WriteLine('not-running'); return }
+        $listening = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
+        $holder = @(@($other | Where-Object { $_.ProcessId -in $listening }) + $other)[0]
+        [Console]::Out.WriteLine("unowned $($holder.ProcessId)")
+        return
+    }
+    $older = @($shims | Where-Object { -not (Test-SamePath $_.ExecutablePath $expected) -and -not (Test-SamePath $_.ExecutablePath $native) })
+    if (-not $older.Count) { [Console]::Out.WriteLine('current'); return }
+    # Task Scheduler does not start a disabled task, so stopping its shim
+    # would leave it down.
+    if (-not $task.Settings.Enabled) { [Console]::Out.WriteLine('disabled'); return }
+    if ($Check) { [Console]::Out.WriteLine('stale'); return }
+    # Another account's task, or one this shell cannot tell is this user's,
+    # is never stopped. A task registered from an elevated shell that runs
+    # as this user is restarted: stopping and starting it needs no change
+    # to its registration.
+    $restartLock = Get-TaskLock $name
+    if ($restartLock -and ($restartLock.OtherUser -or $restartLock.Hidden -or $restartLock.Unresolved)) {
+        $whose = if ($restartLock.Unresolved) { "this shell cannot tell whether task $name is yours (it runs as '$($restartLock.Unresolved)', which does not resolve)" }
+                 else { "task $name belongs to another account ($($restartLock.Owner))" }
+        throw "$whose, and a restart never stops another account's task; nothing was stopped"
+    }
+    # The instance is still the one examined: another update or restart
+    # may have replaced it meanwhile.
+    $again = @(Get-TaskInstanceRoots $name)
+    if ((@($again | Sort-Object) -join ',') -ne (@($roots | Sort-Object) -join ',')) {
+        throw "task $name was restarted or stopped while this restart examined it (another update or restart may be running); nothing was stopped; rerun the command"
+    }
+    [Console]::Out.WriteLine('stopping')
+    Stop-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+    # Confirmed by observation, not by the cmdlet: the wrapper has exited.
+    # Until then nothing else is stopped and the shim still serves.
+    # A failed read is not an exit.
+    $deadline = (Get-Date).AddSeconds(15)
+    while ($true) {
+        $alive = @(foreach ($root in $rootProcesses) {
+            try { Get-CimInstance Win32_Process -Filter "ProcessId = $($root.ProcessId)" -ErrorAction Stop | Where-Object { $_.CreationDate -eq $root.CreationDate } }
+            catch { throw "could not confirm that Task Scheduler stopped task $name ($($_.Exception.Message)), so no shim process was stopped; the task may be stopped with its shim still running outside it; inspect the task" }
+        })
+        if (-not $alive.Count) { break }
+        if ((Get-Date) -ge $deadline) {
+            throw "Task Scheduler did not stop task $name from this shell (its process $($alive[0].ProcessId) still runs), so no shim process was stopped; inspect the task"
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    # The task's instance is stopped: from here a failure leaves the
+    # registration not serving (exit 4 below). The wrapper gets no death
+    # record: it starts only the launcher, which the first snapshot holds,
+    # so no late child of its PID is ever adopted. Children first, so none
+    # outlives its parent.
+    $script:restartStopped = $true
+    $death = @{}
+    foreach ($process in @($tree | Where-Object { $_.ProcessId -notin $roots } | Sort-Object CreationDate -Descending)) {
+        try { Stop-CapturedProcess $process $death }
+        catch {
+            $cause = $_.Exception.Message -replace '; (restore|inspect) .*$', ''
+            throw "task $name was stopped, but its old shim process $($process.ProcessId) could not be stopped ($cause), so it still runs outside the task; stop that process after confirming it is this shim"
+        }
+    }
+    Wait-TaskStopped $name $ownership
+    $after = try { @(Get-CimInstance Win32_Process -ErrorAction Stop) }
+        catch { throw "could not inspect shim processes after stopping task ${name}: $($_.Exception.Message); the shim may be down" }
+    foreach ($process in @(Get-LateChildren $after $tree $death | Sort-Object CreationDate -Descending)) {
+        Stop-CapturedProcess $process
+    }
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+        throw "port $port stayed in use after the old $kind shim stopped, so task $name was not started; stop whatever listens on port $port"
+    }
+    $current = Get-TaskRegistration $name
+    if (-not $current -or (Get-TaskOwnership $current) -ne $ownership) {
+        throw "task $name registration changed while its shim was stopped, so it was not started again; inspect its action"
+    }
+    try { Start-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop }
+    catch { throw "Task Scheduler refused to start '$name' from this shell ($($_.Exception.Message))" }
+    $deadline = (Get-Date).AddSeconds([int]$c.Timeout)
+    while ($true) {
+        $answer = Get-RestartedAnswer $expected
+        if ($answer) { [Console]::Out.WriteLine("restarted $answer"); return }
+        if ((Get-Date) -ge $deadline) {
+            throw "the restarted $kind shim did not answer on port $port from $expected within $($c.Timeout) seconds; inspect its configured log"
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+if ($c.Restart) {
+    # Exit 4: a shim process was stopped and the shim is not serving, so
+    # the caller names the command that starts it rather than a retry of
+    # the restart.
+    $script:restartStopped = $false
+    try { Restart-RegisteredShim -Check:([bool]$c.Check) }
+    catch {
+        if ($script:restartStopped) { [Console]::Error.WriteLine(($_.Exception.Message -replace '\s+', ' ').Trim()); exit 4 }
+        throw
+    }
     return
 }
 $registered = Get-TaskRegistration $name

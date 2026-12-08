@@ -219,6 +219,9 @@ from an elevated PowerShell, so if the installer reports that
 Administrators own it, run the one elevated line it prints, then the
 installer again in a normal window).
 Rebuilding the daemon image alone does **not** reach the shim path.
+`pseudolife-mcp update` restarts a native autostart onto a new shim
+runtime by itself (configuration guide, "Extractor shims after a new
+runtime"); a settings or prompt-file edit still needs the restart above.
 The Codex shim passes no prompt file at all, so it already runs the shipped
 prompt.
 

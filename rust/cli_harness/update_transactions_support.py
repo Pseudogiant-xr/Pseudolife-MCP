@@ -58,6 +58,7 @@ code=0;out="";mark=None;slow=False
 # #2170): in line with the release by default; a row that sets pg_release_hash
 # models a release whose definition differs.
 pg=s.get("postgres");PG="pseudolife-mcp-postgres"
+PG_FACTS="os=debian\nos_version=12\nlibc=glibc 2.36\nicu=libicuuc.so.72\npg_major=18\npg_version=18.1-1.pgdg12+2\n"
 def release_files(a):
  # A release archive's file: <...>/pseudolife-mcp/compose/<version>/<name>.
  return any(pathlib.Path(v).parent.parent.name=="compose" and pathlib.Path(v).parent.parent.parent.name=="pseudolife-mcp" for v in a)
@@ -74,6 +75,11 @@ if a[:1]==["inspect"] and a[-1:]==[PG]:
 elif a[:2]==["exec",PG] and pg is not None and "stat" in a:out=pg.get("owner","999")
 elif a[:2]==["exec",PG] and pg is not None and any("pg_controldata" in v for v in a):out=pg.get("identity","7300000000000000001")
 elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:code=int(bool(s.get("pg_pull_fails")))
+# The collation facts update compares before moving the bank (issue #2224):
+# the running server's and the release image's, the same libraries by
+# default; a row that sets pg_image_facts models a release built on others.
+elif a[:2]==["exec",PG] and pg is not None and any("GNU_LIBC_VERSION" in v for v in a):out=PG_FACTS
+elif a[:1]==["run"] and any("GNU_LIBC_VERSION" in v for v in a) and any("/pseudolife-pg:" in v for v in a):out=s.get("pg_image_facts",PG_FACTS)
 elif a[:2]==["image","inspect"] and "/pseudolife-pg:" in a[-1] and "Config.Env" in " ".join(a):out=json.dumps(["PGDATA=/var/lib/postgresql/18/docker"])
 elif a[:1]==["compose"] and "--hash" in a:
  if pg is None:code=1

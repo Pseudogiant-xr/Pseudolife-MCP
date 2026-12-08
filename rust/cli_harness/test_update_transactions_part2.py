@@ -2567,6 +2567,46 @@ def test_release_without_a_backup_leaves_a_differing_postgres_alone(tmp_path):
         assert "pg-up" not in pg_stages(state) and "pg-pull" not in pg_stages(state), pg_stages(state)
 
 
+# A release image built on other collation libraries (issue #2224): the bank's
+# text indexes are sorted by them, so update keeps PostgreSQL as it is and
+# moves the daemon, never backing up, tagging or recreating PostgreSQL for it.
+TRIXIE_FACTS = "os=debian\nos_version=13\nlibc=glibc 2.41\nicu=libicuuc.so.76\npg_major=18\npg_version=18.1-1.pgdg13+2\n"
+
+
+def _postgres_on_other_libraries(state):
+    _postgres_differs(state)
+    state["pg_image_facts"] = TRIXIE_FACTS
+
+
+def test_release_leaves_postgres_when_its_image_has_other_collation_libraries(tmp_path):
+    with _pg_host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, _postgres_on_other_libraries)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert report["postgres"]["state"] == "left", report
+        assert "C library glibc 2.41 (running: glibc 2.36)" in report["postgres"]["detail"], report
+        assert "#2225" in report["postgres"]["detail"], report
+        assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "daemon-up"], pg_stages(state)
+        assert not state.get("pg_ups"), state.get("pg_ups")
+        assert state["deployed"]
+
+
+def test_postgres_alone_leaves_postgres_when_its_image_has_other_collation_libraries(tmp_path):
+    with _pg_host(tmp_path, running_version="0.21.1") as (repo, env, state_path):
+        _edit(state_path, _postgres_on_other_libraries)
+        result = run_arm(repo, env, _native_binary(), RELEASE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads(result.stdout)
+        state = json.loads(state_path.read_text())
+        assert report["postgres"]["state"] == "left", report
+        assert "C library glibc 2.41 (running: glibc 2.36)" in report["postgres"]["detail"], report
+        assert pg_stages(state) == ["pg-pull"], pg_stages(state)
+        assert not state.get("pg_ups"), state.get("pg_ups")
+        assert not state["deployed"]
+
+
 
 def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
     with _pg_host(tmp_path, no_board_peer=True) as (repo, env, state_path):

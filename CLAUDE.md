@@ -60,8 +60,9 @@ each exists because it was violated at least once.
    (`docs/dev/merge-batches.md` "What CI runs where", read when a batch's
    lane set looks wrong).
 6. **Deploy only via `pseudolife-mcp update`** (backup → rollback tag →
-   daemon-only `--no-deps` recreate → health → clients), never
-   `docker compose down -v`.
+   `--no-deps` recreate of the daemon, preceded by the managed PostgreSQL
+   container's when the release changed its definition → health →
+   clients), never `docker compose down -v`.
    - Release mode targets `--tag` or the newest release (the daemon's on a
      client-only host) and moves clients with a daemon update unless
      `--daemon-only`; `--clients-only` moves them alone (`--tag <daemon

@@ -763,7 +763,19 @@ def test_the_native_script_checks_locks_before_it_changes_anything() -> None:
     assert legacy_check < selected < first_mutation
     refusal = text.index("Stop-TaskLocked (Format-TaskLock $selectedLock -Reason $why)")
     assert selected < refusal < first_mutation
-    assert refusal < text.index("$mutated = $true") and refusal < text.index("Stop-ScheduledTask -TaskPath '\\' -TaskName $name -ErrorAction SilentlyContinue")
+    # The install flow's own stop, after its refusal (the update's restart,
+    # Restart-RegisteredShim, is a separate flow checked below).
+    stop = "Stop-ScheduledTask -TaskPath '\\' -TaskName $name -ErrorAction SilentlyContinue"
+    assert refusal < text.index("$mutated = $true") and refusal < text.index(stop, selected)
+    restart = text[text.index("function Restart-RegisteredShim("):]
+    restart_stop = restart.index(stop)
+    # Another account's task is refused, and a task that restarted while
+    # the helper looked is re-read, before the stop marker and the stop; a
+    # shim process is marked stopped only after the task's own stop.
+    lock = restart.index("$restartLock = Get-TaskLock $name")
+    again = restart.index("$again = @(Get-TaskInstanceRoots $name)")
+    marker = restart.index("[Console]::Out.WriteLine('stopping')")
+    assert lock < again < marker < restart_stop < restart.index("$script:restartStopped = $true")
     assert "$selectedLock.OtherUser" in text[selected:refusal]
     assert "-replace '^\\$runtimeExe = " in text
     gate = text[text.index("if ($selectedLock) {", selected):refusal]

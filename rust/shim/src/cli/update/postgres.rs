@@ -63,6 +63,89 @@ const IDENTITY: &str = concat!(
     r#" && exec "/usr/lib/postgresql/$PG_MAJOR/bin/pg_controldata" "$1" | sed -n "s/^Database system identifier: *//p""#
 );
 
+/// Prints, as `key=value` lines, what a cluster's on-disk data depends on
+/// beyond PostgreSQL's own format: the OS release, the C library and the
+/// ICU library the server's collations come from (a text index sorted by
+/// one glibc can be corrupt under another), and the PostgreSQL major.
+/// `pg_version` is shown, never compared: a minor release keeps all three.
+/// Run in the running container and in the release's image (issue #2224).
+pub(crate) const IMAGE_FACTS: &str = r#". /etc/os-release 2>/dev/null; echo "os=${ID:-}"; echo "os_version=${VERSION_ID:-}"; echo "libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)"; echo "icu=$(ldd "/usr/lib/postgresql/$PG_MAJOR/bin/postgres" 2>/dev/null | sed -n 's/^[[:space:]]*\(libicuuc\.so\.[0-9][0-9]*\).*/\1/p' | head -n 1)"; echo "pg_major=${PG_MAJOR:-}"; echo "pg_version=${PG_VERSION:-}""#;
+/// The facts a move between images must keep, with how a message names them.
+const KEPT_FACTS: [(&str, &str); 5] = [
+    ("os", "OS"),
+    ("os_version", "OS release"),
+    ("libc", "C library"),
+    ("icu", "ICU library"),
+    ("pg_major", "PostgreSQL major"),
+];
+
+/// `key=value` lines of [`IMAGE_FACTS`] output; other lines are ignored.
+pub(crate) fn parse_facts(out: &str) -> BTreeMap<String, String> {
+    out.lines()
+        .filter_map(|line| line.trim().split_once('='))
+        .filter(|(key, _)| KEPT_FACTS.iter().any(|(k, _)| k == key) || *key == "pg_version")
+        .map(|(key, value)| (key.to_owned(), value.trim().to_owned()))
+        .collect()
+}
+
+/// Why the bank must not move from the running server's image to the
+/// release's, or `None` when every kept fact is read and equal. A fact that
+/// is missing or empty on either side refuses: the move is made only when
+/// it is known to keep them.
+pub(crate) fn facts_differ(
+    running: &BTreeMap<String, String>,
+    release: &BTreeMap<String, String>,
+    image: &str,
+) -> Option<String> {
+    let sides = [
+        (format!("the running {PG_CONTAINER} container"), running),
+        (format!("this release's PostgreSQL image {image}"), release),
+    ];
+    // An empty map: the probe itself did not run (a stopped container, an
+    // image Docker cannot start), which a rerun can cure.
+    let unread: Vec<&str> = sides
+        .iter()
+        .filter(|(_, facts)| facts.is_empty())
+        .map(|(whose, _)| whose.as_str())
+        .collect();
+    if !unread.is_empty() {
+        return Some(format!(
+            "this update could not read the OS release, C library, ICU library and PostgreSQL major of {}, and it moves the bank to another image only when they match the running server's (their collations decide the order of the bank's text indexes); rerun pseudolife-mcp update once {PG_CONTAINER} is running and Docker can start {image}",
+            unread.join(" or ")
+        ));
+    }
+    // The probe ran but a fact is missing: a rerun reads the same, so name it.
+    let partial: Vec<String> = sides
+        .iter()
+        .filter_map(|(whose, facts)| {
+            let missing: Vec<&str> = KEPT_FACTS
+                .iter()
+                .filter(|(key, _)| facts.get(*key).is_none_or(|v| v.is_empty()))
+                .map(|(_, name)| *name)
+                .collect();
+            (!missing.is_empty())
+                .then(|| format!("{whose} does not report its {}", missing.join(", ")))
+        })
+        .collect();
+    if !partial.is_empty() {
+        return Some(format!(
+            "{}; update moves the bank to another image only when those match the running server's (their collations decide the order of the bank's text indexes), so PostgreSQL keeps its current container, which this release's daemon runs on; that move is a migration of its own (issue #2225)",
+            partial.join("; ")
+        ));
+    }
+    let changed: Vec<String> = KEPT_FACTS
+        .iter()
+        .filter(|(key, _)| running[*key] != release[*key])
+        .map(|(key, name)| format!("{name} {} (running: {})", release[*key], running[*key]))
+        .collect();
+    (!changed.is_empty()).then(|| {
+        format!(
+            "this release's PostgreSQL image {image} has {}; moving the bank there without rebuilding its indexes could corrupt them, so that move is a migration of its own, not part of an update (issue #2225). PostgreSQL keeps its current container, which this release's daemon runs on",
+            changed.join(", ")
+        )
+    })
+}
+
 /// Why a put-back of the previous PostgreSQL container did not happen.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PutBack {
@@ -677,7 +760,13 @@ impl Update {
     /// image, the pulled image's default is compared with the running
     /// cluster's; an image whose environment cannot be read leaves that to
     /// the check after the recreate, which reads the new container's own.
-    pub(crate) fn postgres_pull(&mut self, plan: &Plan) -> Result<()> {
+    ///
+    /// `Ok(false)` leaves PostgreSQL as it is (one step line, and the run
+    /// goes on without it) when the pulled image's OS release, C or ICU
+    /// library or PostgreSQL major differs from the running server's, or
+    /// either cannot be read: the bank's text indexes are sorted by those
+    /// collations, so that move is a migration, not an update (#2224).
+    pub(crate) fn postgres_pull(&mut self, plan: &Plan) -> Result<bool> {
         self.step(format!(
             "pulling {} (this release's PostgreSQL image)...",
             plan.image
@@ -692,8 +781,30 @@ impl Update {
                 plan.image
             )));
         }
+        let running = self.postgres_facts(&["exec", PG_CONTAINER, "sh", "-c", IMAGE_FACTS]);
+        let release = self.postgres_facts(&[
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--entrypoint",
+            "sh",
+            &plan.image,
+            "-c",
+            IMAGE_FACTS,
+        ]);
+        if let Some(why) = facts_differ(&running, &release, &plan.image) {
+            self.postgres_leave(why);
+            return Ok(false);
+        }
         if !plan.pgdata_from_image {
-            return Ok(());
+            return Ok(true);
         }
         let (code, out) = self.docker_call(&[
             "image",
@@ -710,7 +821,17 @@ impl Update {
         if let Some(default) = env_value(&env, "PGDATA") {
             check_pgdata(&default, &plan.pgdata, &format!("{}'s default", plan.image))?;
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// [`IMAGE_FACTS`] as `docker <args>` prints them; empty when it fails.
+    fn postgres_facts(&self, args: &[&str]) -> BTreeMap<String, String> {
+        let (code, out) = self.docker_call(args);
+        if code == 0 {
+            parse_facts(&out)
+        } else {
+            BTreeMap::new()
+        }
     }
 
     /// `(id, status, health)` of the container named `pseudolife-mcp-postgres`.
