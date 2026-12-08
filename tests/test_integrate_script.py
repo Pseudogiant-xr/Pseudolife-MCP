@@ -3267,6 +3267,8 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
     monkeypatch.setattr(integrate, "_fetch_head", lambda number: member.sha)
     monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
     monkeypatch.setattr(integrate, "_undo_merge_if_frozen", lambda *args: False)
+    # This git models only the merge; the CI budget's per-merge check has its own tests.
+    monkeypatch.setattr(integrate, "_undo_merge_if_budget_unaccepted", lambda *args: False)
 
     def out(*args):
         return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
