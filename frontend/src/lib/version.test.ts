@@ -50,13 +50,29 @@ describe("daemonVersion", () => {
     }
   });
 
+  it("never lets a source written like a version or a release lead or be named", () => {
+    for (const source of ["v0.28.1", "v0.29.0", "0.28.1", "release-1", "release_2", "V1", "1.0"]) {
+      const v = daemonVersion(health({ build: { git_sha: SHA, source } }));
+      expect(v?.line, source).toBe("reports 0.28.1, build fc78c490c");
+    }
+  });
+
+  it("leads with the real version only for a release, whatever the source", () => {
+    const sources = ["release", "checkout", "ci", "nightly", "v0.28.1", "0.28.1", "release-1", "unknown", "", "x y", "v", "ci-v0.28.1"];
+    for (const source of sources) {
+      const line = daemonVersion(health({ build: { git_sha: SHA, source } }))?.line ?? "";
+      if (source === "release") expect(line, source).toMatch(/^v0\.28\.1, /);
+      else expect(line, source).toMatch(/^(reports 0\.28\.1, |checkout build )/);
+    }
+  });
+
   it("names another source without a commit", () => {
-    expect(daemonVersion(health({ build: { git_sha: "unknown", source: "ci" } }))?.line).toBe("ci build, commit unknown, reports 0.28.1");
+    expect(daemonVersion(health({ build: { git_sha: "unknown", source: "ci" } }))?.line).toBe("reports 0.28.1, ci build, commit unknown");
   });
 
   it("names another build source instead of saying it is unknown", () => {
     const v = daemonVersion(health({ build: { git_sha: SHA, dirty: false, source: "ci" } }));
-    expect(v?.line).toBe("ci build fc78c490c, reports 0.28.1");
+    expect(v?.line).toBe("reports 0.28.1, ci build fc78c490c");
     expect(v?.detail).toContain('"ci" build');
     expect(v?.detail).toContain("not necessarily release 0.28.1");
     expect(v?.detail).not.toContain("not whether");
@@ -145,6 +161,24 @@ describe("onReturn", () => {
     onReturn(doc as never, win as never, fn);
     win.fire("focus");
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches once when coming back fires both visibilitychange and focus", () => {
+    vi.useFakeTimers();
+    try {
+      const doc = target();
+      const win = target();
+      const fn = vi.fn();
+      onReturn(doc as never, win as never, fn);
+      doc.fire("visibilitychange");
+      win.fire("focus");
+      expect(fn).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1500);
+      win.fire("focus");
+      expect(fn).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops listening after cleanup", () => {

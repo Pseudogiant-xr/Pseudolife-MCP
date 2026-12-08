@@ -15,9 +15,12 @@ export interface VersionLine {
 // The image's build args default to the literal "unknown"; only a real
 // commit id counts.
 const SHA = /^[0-9a-f]{7,40}$/i;
-// A build source is named on the line only when it is a plain token, so a
-// free-text value cannot dress itself up as a version.
-const SOURCE = /^[a-z0-9][a-z0-9._-]{0,23}$/;
+// A build source other than release or checkout is named only after the
+// "reports <version>" qualifier, and only when it is a plain word: letter-led,
+// not "v" plus a digit, not "release..." (so `--build-arg BUILD_SOURCE=v0.28.1`
+// or "release-1" is never shown as if it were a version or a release).
+const SOURCE = /^[a-z][a-z0-9._-]{0,23}$/;
+const VERSION_LIKE = /^(v\d|release)/;
 // The length `git log --oneline` prints in this repository.
 const SHORT_SHA = 9;
 
@@ -65,9 +68,9 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
         `the last release's version, ${notThatRelease}`,
     };
   }
-  if (SOURCE.test(source) && source !== "unknown") {
+  if (SOURCE.test(source) && !VERSION_LIKE.test(source) && source !== "unknown") {
     return {
-      line: `${source} ${sha ? commit : `build, ${commit}`}, reports ${v}`,
+      line: `reports ${v}, ${source} ${sha ? commit : `build, ${commit}`}`,
       detail: `A "${source}" build at ${commitDetail}, not a release build, ${notThatRelease}`,
     };
   }
@@ -79,6 +82,11 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
   };
 }
 
+// Long enough to fold the visibilitychange/focus pair of one return into one
+// /health request, short enough that a real second return still rechecks (a
+// design bound, not a measurement).
+const RETURN_DEDUPE_MS = 1000;
+
 type Listenable = Pick<EventTarget, "addEventListener" | "removeEventListener">;
 
 /**
@@ -88,13 +96,21 @@ type Listenable = Pick<EventTarget, "addEventListener" | "removeEventListener">;
  * shows the new build. Returns the cleanup.
  */
 export function onReturn(doc: Listenable & Pick<Document, "visibilityState">, win: Listenable, fn: () => void): () => void {
+  // Coming back to a tab fires visibilitychange and then focus: one recheck.
+  let last = -Infinity;
+  const once = () => {
+    const now = Date.now();
+    if (now - last < RETURN_DEDUPE_MS) return;
+    last = now;
+    fn();
+  };
   const visible = () => {
-    if (doc.visibilityState === "visible") fn();
+    if (doc.visibilityState === "visible") once();
   };
   doc.addEventListener("visibilitychange", visible);
-  win.addEventListener("focus", fn);
+  win.addEventListener("focus", once);
   return () => {
     doc.removeEventListener("visibilitychange", visible);
-    win.removeEventListener("focus", fn);
+    win.removeEventListener("focus", once);
   };
 }
