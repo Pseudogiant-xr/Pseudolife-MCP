@@ -15,6 +15,9 @@ export interface VersionLine {
 // The image's build args default to the literal "unknown"; only a real
 // commit id counts.
 const SHA = /^[0-9a-f]{7,40}$/i;
+// A build source is named on the line only when it is a plain token, so a
+// free-text value cannot dress itself up as a version.
+const SOURCE = /^[a-z0-9][a-z0-9._-]{0,23}$/;
 // The length `git log --oneline` prints in this repository.
 const SHORT_SHA = 9;
 
@@ -40,7 +43,7 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
   const sha = typeof rawSha === "string" && SHA.test(rawSha.trim()) ? rawSha.trim().slice(0, SHORT_SHA) : null;
   const dirty = sha !== null && build?.dirty === true;
   // Matched as the daemon matches it (session_hook.rs `checkout_built`).
-  const source = typeof build?.source === "string" ? build.source.trim().toLowerCase().slice(0, 24) : "";
+  const source = typeof build?.source === "string" ? build.source.trim().toLowerCase() : "";
 
   const commit = sha ? `build ${sha}${dirty ? " (modified)" : ""}` : "commit unknown";
   const commitDetail = sha
@@ -62,7 +65,7 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
         `the last release's version, ${notThatRelease}`,
     };
   }
-  if (source !== "" && source !== "unknown") {
+  if (SOURCE.test(source) && source !== "unknown") {
     return {
       line: `${source} ${sha ? commit : `build, ${commit}`}, reports ${v}`,
       detail: `A "${source}" build at ${commitDetail}, not a release build, ${notThatRelease}`,
@@ -76,15 +79,22 @@ export function daemonVersion(health: unknown, unreachable = false): VersionLine
   };
 }
 
+type Listenable = Pick<EventTarget, "addEventListener" | "removeEventListener">;
+
 /**
- * Runs `fn` each time the page becomes visible again, so a Console left open
- * across an update shows the new build when the user comes back. Returns the
- * cleanup.
+ * Runs `fn` each time the user comes back to the Console: its tab becomes
+ * visible again, or its window regains focus (a window left on screen beside
+ * a terminal never goes hidden). A Console left open across an update then
+ * shows the new build. Returns the cleanup.
  */
-export function onVisibleAgain(doc: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">, fn: () => void): () => void {
-  const handler = () => {
+export function onReturn(doc: Listenable & Pick<Document, "visibilityState">, win: Listenable, fn: () => void): () => void {
+  const visible = () => {
     if (doc.visibilityState === "visible") fn();
   };
-  doc.addEventListener("visibilitychange", handler);
-  return () => doc.removeEventListener("visibilitychange", handler);
+  doc.addEventListener("visibilitychange", visible);
+  win.addEventListener("focus", fn);
+  return () => {
+    doc.removeEventListener("visibilitychange", visible);
+    win.removeEventListener("focus", fn);
+  };
 }

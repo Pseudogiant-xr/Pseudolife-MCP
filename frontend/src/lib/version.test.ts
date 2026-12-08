@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { daemonVersion, onVisibleAgain } from "./version";
+import { daemonVersion, onReturn } from "./version";
 
 const SHA = "fc78c490c0b1d2e3f4a5b6c7d8e9f00112233445";
 
@@ -37,6 +37,21 @@ describe("daemonVersion", () => {
   it("matches the source as the daemon does, ignoring case and spaces", () => {
     const v = daemonVersion(health({ build: { git_sha: SHA, source: " Checkout " } }));
     expect(v?.line).toBe("checkout build fc78c490c, based on 0.28.1");
+  });
+
+  it("counts a release source the way the daemon does, ignoring case and spaces", () => {
+    expect(daemonVersion(health({ build: { git_sha: SHA, source: "Release " } }))?.line).toBe("v0.28.1, build fc78c490c");
+  });
+
+  it("never names a source that is not a plain token, so it cannot mimic a release line", () => {
+    for (const source of ["v0.28.1,", "release candidate", "release" + " ".repeat(20) + "x", "a".repeat(25)]) {
+      const v = daemonVersion(health({ build: { git_sha: SHA, source } }));
+      expect(v?.line, source).toBe("reports 0.28.1, build fc78c490c");
+    }
+  });
+
+  it("names another source without a commit", () => {
+    expect(daemonVersion(health({ build: { git_sha: "unknown", source: "ci" } }))?.line).toBe("ci build, commit unknown, reports 0.28.1");
   });
 
   it("names another build source instead of saying it is unknown", () => {
@@ -93,39 +108,54 @@ describe("daemonVersion", () => {
   });
 });
 
-describe("onVisibleAgain", () => {
-  function fakeDoc() {
-    const listeners = new Set<() => void>();
+describe("onReturn", () => {
+  function target() {
+    const listeners = new Map<string, Set<() => void>>();
     return {
       visibilityState: "visible" as DocumentVisibilityState,
-      addEventListener: (_t: string, l: () => void) => listeners.add(l),
-      removeEventListener: (_t: string, l: () => void) => listeners.delete(l),
-      fire() {
-        for (const l of listeners) l();
+      addEventListener: (t: string, l: () => void) => {
+        if (!listeners.has(t)) listeners.set(t, new Set());
+        listeners.get(t)!.add(l);
       },
-      listeners,
+      removeEventListener: (t: string, l: () => void) => listeners.get(t)?.delete(l),
+      fire(t: string) {
+        for (const l of listeners.get(t) ?? []) l();
+      },
+      count: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
     };
   }
 
   it("rechecks when the page comes back into view, not when it is hidden", () => {
-    const doc = fakeDoc();
+    const doc = target();
+    const win = target();
     const fn = vi.fn();
-    onVisibleAgain(doc as never, fn);
+    onReturn(doc as never, win as never, fn);
     doc.visibilityState = "hidden";
-    doc.fire();
+    doc.fire("visibilitychange");
     expect(fn).not.toHaveBeenCalled();
     doc.visibilityState = "visible";
-    doc.fire();
+    doc.fire("visibilitychange");
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("rechecks when a window that stayed on screen regains focus", () => {
+    const doc = target();
+    const win = target();
+    const fn = vi.fn();
+    onReturn(doc as never, win as never, fn);
+    win.fire("focus");
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("stops listening after cleanup", () => {
-    const doc = fakeDoc();
+    const doc = target();
+    const win = target();
     const fn = vi.fn();
-    const stop = onVisibleAgain(doc as never, fn);
+    const stop = onReturn(doc as never, win as never, fn);
     stop();
-    doc.fire();
+    doc.fire("visibilitychange");
+    win.fire("focus");
     expect(fn).not.toHaveBeenCalled();
-    expect(doc.listeners.size).toBe(0);
+    expect(doc.count() + win.count()).toBe(0);
   });
 });

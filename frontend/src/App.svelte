@@ -24,7 +24,7 @@
   import { findNav, navForDigit } from "./lib/nav";
   import { loadHealth, loadOverview, navigate, page, refresh, startRouter, ui } from "./lib/state.svelte";
   import { settleOnStart, takeSigninRoute } from "./lib/signinFlow.svelte";
-  import { onVisibleAgain } from "./lib/version";
+  import { onReturn } from "./lib/version";
 
   const VIEWS: Record<string, Component> = {
     observatory: Observatory,
@@ -69,9 +69,10 @@
     void loadOverview();
   });
 
-  // A Console left open across an update rechecks /health on coming back,
-  // so the sidebar's version line shows the build now running.
-  $effect(() => onVisibleAgain(document, () => void loadHealth()));
+  // A Console left open across an update rechecks /health when the user
+  // comes back to it, so the sidebar's version line shows the build now
+  // running (a load in flight coalesces repeats).
+  $effect(() => onReturn(document, window, () => void loadHealth()));
 
   const item = $derived(findNav(ui.route));
   const View = $derived(VIEWS[ui.route]);

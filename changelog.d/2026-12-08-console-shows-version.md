@@ -10,5 +10,5 @@
   that does not say how it was built reads `reports <version>`. The line is
   hidden while the daemon is unreachable, an older daemon that sends no
   version shows nothing, and the Console rechecks `/health` when its tab
-  comes back into view, so a Console left open across an update shows the
-  new build.
+  comes back into view or its window regains focus, so a Console left open
+  across an update shows the new build.
