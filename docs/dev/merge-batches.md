@@ -589,15 +589,22 @@ or the open batch a stacked build sits on) has moved since then, naming
 the job, the accept's `before`, the base's baseline and the fix: merge
 master, rerun `ci_budget.py accept` for that job, and push. The jobs it
 judges include those of a workflow only the base budgets, and a job the
-base already holds exactly as the member has it needs no record. It drops
-a member that changes a job an earlier member of the same batch changed
-differently, unless one head carries the other, since the batch would land
-a definition neither accepted. The reader and legacy parity resolver come from the frozen
+base already holds exactly as the member has it needs no record. After
+each member's merge, `build` judges the merged tree against the base's
+baseline and drops the member (undoing its merge) if it leaves a job with
+no accept binding the two that the batch so far did not: two members
+editing one job merge into a definition neither accepted, a member removes
+an accept an earlier one needs, or a scope helper edit moves another
+member's new matrix job. A stacked child, or a member whose change the
+base already holds, merges into a definition an accept covers and stays.
+The reader and legacy parity resolver come from the frozen
 master commit, never a member's executable code. Scope helper source from
 members is hashed as data. After merging, `build` derives the combined
 baseline without changing authored minutes or limits, and first refuses
 the build if the merged head changes any job with no accept binding the
-base's baseline to the merged definition.
+base's baseline to the merged definition, naming the members that changed
+it, or the base itself when its own workflows already differ from its
+baseline.
 
 Branches using the former shared budget format join only a base from
 before generated baselines (`rust/ci/ci_budget_fingerprints.json`); on a

@@ -7330,25 +7330,97 @@ def test_a_waiting_member_beside_a_batch_shows_its_budget_refusal(world, capsys,
     assert "#10, once ready" not in out and "#11, once ready" not in out
 
 
-def test_a_second_member_changing_the_same_ci_lane_is_dropped(world, capsys, monkeypatch):
-    # #2210: each accept binds its own definition, so two members changing
-    # one lane would land a combination neither accepted.
-    sha10 = world.pr(10, {"b.txt": "b\n"})
-    sha11 = world.pr(11, {"c.txt": "c\n"})
-    sha12 = world.pr(12, {"d.txt": "d\n"})
-    for number, sha in ((10, sha10), (11, sha11), (12, sha12)):
-        world.gh.add(number, sha)
-    lanes = {sha10: {"ci.yml/guards": "a" * 16}, sha11: {"ci.yml/guards": "b" * 16, "ci.yml/lint": "c" * 16},
-             sha12: {"ci.yml/lint": "c" * 16}}
-    monkeypatch.setattr(integrate, "_budget_member_evidence", lambda *args: [])
-    monkeypatch.setattr(integrate, "_budget_changed_lanes", lambda base, sha: lanes.get(sha, {}))
+# #2210: each member's lane change is judged on the batch so far, with the
+# real budget reader on master and real three-way merges.
+
+def _ci_workflow(test: str, image: str = "ubuntu-latest") -> str:
+    # One key per line, so edits to different keys of one job merge cleanly.
+    return json.dumps({"on": ["pull_request"], "jobs": {
+        "test": {"runs-on": image, "steps": [{"run": test}]},
+        "lint": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo lint"}]}}}, indent=2) + "\n"
+
+
+def _ci_lane(text: str) -> str:
+    from rust.ci import ci_budget
+    return ci_budget.definition_fingerprints("ci.yml", json.loads(text))["test"]
+
+
+def _ci_accept(slug: str, before: str, after: str) -> dict[str, str]:
+    return {f"{integrate.CI_ACCEPT}/{slug}.json": json.dumps({
+        "schema": 1, "workflow": "ci.yml", "job": "test", "before": _ci_lane(before),
+        "fingerprint": _ci_lane(after), "reason": f"reviewed {slug}"}) + "\n"}
+
+
+def _ci_master(world, workflow: str) -> None:
+    from rust.ci import ci_budget
+    world.advance_master({
+        integrate.CI_BUDGET_CODE: (ROOT / integrate.CI_BUDGET_CODE).read_text(encoding="utf-8"),
+        integrate.CI_BUDGET: json.dumps({"ci.yml": {"jobs": {"test": {"minutes": 1.0},
+                                                             "lint": {"minutes": 1.0}}}}) + "\n",
+        ".github/workflows/ci.yml": workflow,
+        integrate.CI_FINGERPRINTS: json.dumps({"schema": 1, "workflows": {
+            "ci.yml": ci_budget.definition_fingerprints("ci.yml", json.loads(workflow))}}) + "\n"})
+
+
+def test_two_members_combining_one_ci_lane_drop_the_second(world, capsys):
+    # Each accept covers its own definition; git merges the two edits into
+    # a third definition neither accept covers.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
 
     assert _build("--dry-run") == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
-    assert "merged #10 " in out and "merged #12 " in out, out
-    assert ("dropped #11: CI budget metadata refused: it changes a CI lane a member merged earlier in this "
-            "batch changes differently (ci.yml/guards with #10)") in out, out
+    assert "merged #10 " in out and "merged #11 " not in out, out
+    combined = _ci_lane(_ci_workflow("echo P", "ubuntu-24.04"))
+    base_sha = _git(world.work, "rev-parse", "origin/master")[:12]
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
+            f"accept covers (ci.yml/test: master ({base_sha})'s baseline is {_ci_lane(base)}, the merged "
+            f"definition {combined}; its accepts bind "
+            + ", ".join(sorted(f"{_ci_lane(base)} -> {_ci_lane(text)}" for text in (step, image)))
+            + "); #10 merged earlier in this batch changes it too, so each accept covers only its own "
+            "definition; once this batch lands, merge master into the PR, rerun `python rust/ci/ci_budget.py "
+            "accept --workflow ci.yml --job test --reason \"...\"`, push, then re-apply the label") in out, out
+
+
+def test_a_member_whose_lane_change_master_already_holds_leaves_the_next_member_in(world, capsys):
+    # Conductor's case (a): #10 forked before master landed the same edit;
+    # #11 merged master and re-accepted on top of it. Both are what the
+    # refusal tells an author to do, so neither is dropped, in either order.
+    old, landed, onward = _ci_workflow("echo old"), _ci_workflow("echo X"), _ci_workflow("echo P")
+    _ci_master(world, old)
+    sha10 = world.pr(10, {".github/workflows/ci.yml": landed, **_ci_accept("a", old, landed)})
+    _ci_master(world, landed)
+    sha11 = world.pr(11, {".github/workflows/ci.yml": onward, **_ci_accept("b", landed, onward)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "merged #11 " in out and "dropped #" not in out, out
+
+
+def test_a_stacked_child_of_an_older_parent_head_carries_its_own_lane(world, capsys):
+    # Conductor's case (b): #12 branched from #11's first head and changed
+    # the lane further; #11 then took a fix outside CI, so neither head holds
+    # the other. Their merge is #12's definition, which #12's accept covers.
+    base, parent, child = _ci_workflow("echo base"), _ci_workflow("echo P"), _ci_workflow("echo Q")
+    _ci_master(world, base)
+    world.pr(11, {".github/workflows/ci.yml": parent, **_ci_accept("a", base, parent)})
+    sha12 = world.pr(12, {".github/workflows/ci.yml": child, **_ci_accept("b", base, child)}, base="pr-11")
+    sha11 = world.pr(11, {"fix.txt": "review fix\n"}, base="pr-11")
+    world.gh.add(11, sha11)
+    world.gh.add(12, sha12)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #11 " in out and "merged #12 " in out and "dropped #" not in out, out
 
 
 def test_a_clean_waiting_member_is_said_to_have_nothing_else(world, capsys):

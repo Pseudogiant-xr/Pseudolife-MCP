@@ -1587,14 +1587,19 @@ def _budget_records(rev: str, module) -> list[dict]:
     return records
 
 
-def _budget_definitions(rev: str, names, module) -> tuple[dict, dict, str | None]:
-    import yaml
-    definitions, raw = {}, {}
-    scope = _budget_text(rev, CI_SCOPE_CODE)
+def _budget_check_names(names) -> None:
     for name in names:
         if (not isinstance(name, str) or "/" in name or "\\" in name
                 or not name.endswith((".yml", ".yaml"))):
             raise ValueError("CI budget workflow names must be YAML basenames")
+
+
+def _budget_definitions(rev: str, names, module) -> tuple[dict, dict, str | None]:
+    import yaml
+    definitions, raw = {}, {}
+    scope = _budget_text(rev, CI_SCOPE_CODE)
+    _budget_check_names(names)
+    for name in names:
         source = _budget_text(rev, f".github/workflows/{name}")
         try:
             workflow = {"jobs": {}} if source is None else yaml.safe_load(source)
@@ -1625,7 +1630,11 @@ def _budget_base_baselines(base_sha: str, module) -> dict | None:
     malformed one (JSON null included) refuses the build: it is the base's."""
     try:
         text = _budget_text(base_sha, CI_FINGERPRINTS)
-        return None if text is None else module.parse_fingerprint_baseline(json.loads(text))
+        if text is None:
+            return None
+        baselines = module.parse_fingerprint_baseline(json.loads(text))
+        _budget_check_names(baselines)
+        return baselines
     except (ValueError, TypeError, KeyError) as error:
         raise Refusal(f"the batch base {base_sha[:12]}'s CI budget baseline cannot be read ({error}); "
                       "fix it there before building") from None
@@ -1636,6 +1645,7 @@ def _budget_base_scope(base_sha: str, module) -> set:
     newly budgeted is judged too, though the member's own tree never did."""
     try:
         names = _budget_names(base_sha)
+        _budget_check_names(names)
     except ValueError as error:
         raise Refusal(f"the batch base {base_sha[:12]}'s CI budget cannot be read ({error}); "
                       "fix it there before building") from None
@@ -1670,20 +1680,29 @@ def _budget_fix(lanes) -> str:
     return f"merge {BASE} into the PR, rerun {commands}, push, then re-apply the label"
 
 
-def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value) -> str:
+def _budget_stale_lane(records: list[dict], name: str, job: str, recorded, landed, value,
+                       generated: bool = True) -> str:
     befores = sorted({str(row.get("before") or "none") for row in records
                       if not row.get("legacy") and row.get("workflow") == name
                       and row.get("job") == job and row.get("fingerprint") == value})
     said = f"its accept names before {', '.join(befores)}" if befores else "it has no accept"
-    moved = (f"the base's baseline is now {landed or 'none'}" if landed != recorded
+    moved = (f"the base's baseline is now {landed or 'none'}" if generated and landed != recorded
              else "the base has since changed the job's definition")
     return f"{name}/{job}: the PR changed it from baseline {recorded or 'none'}, {moved}; {said}"
 
 
+def _budget_base_holds(value, at_base, base_baselines, landed) -> bool:
+    """Whether the batch base already holds a member's definition of a lane
+    (both made the same edit, or both removed the job): merged, it is no
+    change, so nothing of the member's lands there."""
+    return value == at_base and (base_baselines is None or landed == at_base)
+
+
 def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     """The `workflow/job` lanes whose definition ``sha`` changed since its
-    merge base with the batch base, each with ``sha``'s definition (None
-    for a removed job)."""
+    merge base with the batch base and the base does not already hold, each
+    with ``sha``'s definition (None for a removed job). It only names which
+    members touched a lane; what lands is judged on the merged head."""
     tools = _budget_tools(base_sha)
     if tools is None:
         return {}
@@ -1692,67 +1711,125 @@ def _budget_changed_lanes(base_sha: str, sha: str) -> dict[str, str | None]:
     names = _budget_names(sha) | _budget_names(common) | _budget_base_scope(base_sha, module)
     current, _, _ = _budget_definitions(sha, names, module)
     previous, _, _ = _budget_definitions(common, names, module)
+    base_baselines, at_base = _budget_base_state(base_sha, names, module)
     return {f"{name}/{job}": current[name].get(job) for name in names
             for job in current[name].keys() | previous[name].keys()
-            if current[name].get(job) != previous[name].get(job)}
+            if current[name].get(job) != previous[name].get(job)
+            and not _budget_base_holds(current[name].get(job), at_base[name].get(job), base_baselines,
+                                       (base_baselines or {}).get(name, {}).get(job))}
 
 
-def _budget_collision(base_sha: str, member: Member, prior: list[Member]) -> None:
-    """Refuse a member that changes a lane an earlier member of this batch
-    also changed: each accept binds its own definition, and the batch would
-    land their combination, which neither accepted (#2210). A stacked child
-    carries its parent's change, so a head holding the other is exempt, and
-    so are heads with the same definition (siblings carrying one parent's
-    change): their merge is that definition, which each accept judged."""
-    if not prior:
-        return
-    lanes = _budget_changed_lanes(base_sha, member.sha)
-    if not lanes:
-        return
-    shared: dict[str, list[int]] = {}
-    for other in prior:
-        if (other.sha == member.sha or _is_ancestor(other.sha, member.sha)
-                or _is_ancestor(member.sha, other.sha)):
-            continue
-        theirs = _budget_changed_lanes(base_sha, other.sha)
-        for lane in lanes.keys() & theirs.keys():
-            if lanes[lane] != theirs[lane]:
-                shared.setdefault(lane, []).append(other.number)
-    if shared:
-        named = "; ".join(f"{lane} with " + ", ".join(f"#{n}" for n in numbers)
-                          for lane, numbers in sorted(shared.items()))
-        raise ValueError(f"it changes a CI lane a member merged earlier in this batch changes differently "
-                         f"({named}), so the batch would land a combined definition neither accept covers; "
-                         "once they land, " + _budget_fix(sorted(shared)))
+def _budget_unaccepted(rev: str, recorded: dict, module) -> tuple[dict[str, tuple], list[dict]]:
+    """Every lane at ``rev`` whose definition differs from the batch base's
+    baseline ``recorded`` with no accept at ``rev`` binding the two, as
+    `workflow/job` -> (baseline, definition); and the accepts read. This is
+    what `ci_budget.py check` refuses before the baseline is regenerated."""
+    names = _budget_names(rev) | set(recorded)
+    definitions, _, _ = _budget_definitions(rev, names, module)
+    records = _budget_records(rev, module)
+    lanes = {}
+    for name in sorted(names):
+        defs, base = definitions[name], recorded.get(name, {})
+        for job in sorted(defs.keys() | base.keys()):
+            if (defs.get(job) != base.get(job)
+                    and not module.approval_reason(records, name, job, base.get(job), defs.get(job))):
+                lanes[f"{name}/{job}"] = (base.get(job), defs.get(job))
+    return lanes, records
 
 
-def _budget_head_refusal(plan: Plan, module, definitions: dict) -> str | None:
+# A merge that changes none of these leaves every lane's definition and accepts as they were.
+_BUDGET_INPUTS = (".github/workflows", CI_BUDGET, CI_ACCEPT, CI_SCOPE_CODE)
+
+
+def _undo_merge_if_budget_unaccepted(plan: Plan, member: Member, before: str) -> bool:
+    """Drop the merge just made for ``member`` when, merged onto the batch
+    so far, it leaves a lane no accept binds to the base's baseline (#2210):
+    two members editing one job merge into a definition neither accepted, a
+    member removes an accept an earlier one needs, or an edit to the scope
+    helper moves a member's new matrix job. Judged on the merged trees, so
+    a stacked child or a change the base already holds is no collision.
+    True when it was undone."""
+    tools = _budget_tools(plan.base_sha)
+    if tools is None:
+        return False
+    module = tools[0]
+    recorded = _budget_base_baselines(plan.base_sha, module)
+    if recorded is None:
+        return False   # before generated baselines there is no baseline to bind; legacy reasons were judged per member
+    if not _out("diff", "--name-only", before, "HEAD", "--", *_BUDGET_INPUTS):
+        return False
+    try:
+        earlier, _ = _budget_unaccepted(before, recorded, module)
+    except (ValueError, TypeError, KeyError):
+        return False   # an unreadable batch so far is not this member's doing; the head backstop judges it
+    try:
+        now, records = _budget_unaccepted("HEAD", recorded, module)
+        lanes = {lane: value for lane, value in now.items() if earlier.get(lane) != value}
+        reason = _budget_combination(plan, member, lanes, records) if lanes else None
+    except (ValueError, TypeError, KeyError) as error:
+        reason = f"CI budget metadata refused: merged onto the batch so far, {error}"
+    if reason is None:
+        return False
+    git("reset", "-q", "--hard", before)
+    plan.dropped.append(Dropped(member, reason))
+    print(f"  dropped #{member.number}: {reason}")
+    return True
+
+
+def _budget_combination(plan: Plan, member: Member, lanes: dict[str, tuple], records: list[dict]) -> str:
+    target, _ = _budget_target(plan.base_sha)
+    details = []
+    for lane, (baseline, merged) in sorted(lanes.items()):
+        name, job = lane.split("/", 1)
+        accepts = sorted({f"{row.get('before') or 'none'} -> {row.get('fingerprint') or 'none'}"
+                          for row in records if not row.get("legacy")
+                          and row.get("workflow") == name and row.get("job") == job})
+        details.append(f"{lane}: {target}'s baseline is {baseline or 'none'}, the merged definition "
+                       f"{merged or 'removes the job'}; "
+                       + (f"its accepts bind {', '.join(accepts)}" if accepts else "no accept names it"))
+    owners = sorted({m.number for m in plan.merged if m.sha != member.sha
+                     and not _is_ancestor(m.sha, member.sha)
+                     and lanes.keys() & _budget_changed_lanes(plan.base_sha, m.sha).keys()})
+    one = len(lanes) == 1
+    return ("CI budget metadata refused: merged onto the batch so far, it leaves "
+            f"{'a CI lane' if one else 'CI lanes'} no accept covers ({'; '.join(details)})"
+            + (f"; {', '.join(f'#{n}' for n in owners)} merged earlier in this batch "
+               f"change{'s' if len(owners) == 1 else ''} {'it' if one else 'them'} too, so each accept "
+               "covers only its own definition" if owners else "")
+            + "; once this batch lands, " + _budget_fix(sorted(lanes)))
+
+
+def _budget_head_refusal(plan: Plan, module) -> str | None:
     """What `ci_budget.py check` would refuse on the merged head before its
     baseline is regenerated: every lane whose definition differs from the
-    base's baseline with no accept binding the two. The member checks should
-    leave nothing here; this backstop keeps a path they miss from landing
-    an unaccepted lane under a regenerated baseline."""
+    base's baseline with no accept binding the two. The member checks and
+    the per-merge check should leave nothing here; this backstop keeps a
+    path they miss from landing an unaccepted lane under a regenerated
+    baseline."""
     recorded = _budget_base_baselines(plan.base_sha, module)
     if recorded is None:
         return None   # baselines are not generated yet; legacy reasons were verified per member
-    extra = sorted(set(recorded) - set(definitions))
-    gone, _, _ = _budget_definitions("HEAD", extra, module)
-    records = _budget_records("HEAD", module)
-    lanes = []
-    for name in sorted(set(definitions) | set(extra)):
-        defs, base = definitions.get(name, gone.get(name, {})), recorded.get(name, {})
-        lanes.extend(f"{name}/{job}" for job in sorted(defs.keys() | base.keys())
-                     if defs.get(job) != base.get(job)
-                     and not module.approval_reason(records, name, job, base.get(job), defs.get(job)))
+    lanes, _ = _budget_unaccepted("HEAD", recorded, module)
     if not lanes:
         return None
-    owners = sorted({m.number for m in plan.merged if set(lanes) & _budget_changed_lanes(plan.base_sha, m.sha).keys()})
     target, wait = _budget_target(plan.base_sha)
-    return (f"the merged batch head changes {', '.join(lanes)} with no accept binding "
-            f"{target}'s baseline to the merged definition"
-            + (f" (changed by {', '.join(f'#{n}' for n in owners)})" if owners else "")
-            + "; nothing was committed. Leave those members out of the next build; each must "
-            + wait + _budget_fix(lanes))
+    own, _ = _budget_unaccepted(plan.base_sha, recorded, module)
+    # The base's own unaccepted definition, carried unchanged: no member's doing.
+    inherited = sorted(lane for lane in lanes if own.get(lane) == lanes[lane])
+    rest = sorted(set(lanes) - set(inherited))
+    parts = []
+    if rest:
+        owners = sorted({m.number for m in plan.merged
+                         if set(rest) & _budget_changed_lanes(plan.base_sha, m.sha).keys()})
+        parts.append(f"the merged batch head changes {', '.join(rest)} with no accept binding {target}'s "
+                     "baseline to the merged definition"
+                     + (f" (changed by {', '.join(f'#{n}' for n in owners)}); leave those members"
+                        if owners else "; no member changes it on its own, so leave the members that change CI")
+                     + f" out of the next build, then {wait}each must " + _budget_fix(rest))
+    if inherited:
+        parts.append(f"{target}'s own workflows differ from its baseline at {', '.join(inherited)} with no "
+                     "accept binding the two, which no member caused; fix that there before building")
+    return ". ".join(parts) + ". Nothing was committed"
 
 
 def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
@@ -1796,8 +1873,8 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
         # removed it, say) is no change once merged.
         changed = {job for job in current[name].keys() | previous[name].keys()
                    if current[name].get(job) != previous[name].get(job)
-                   and not (current[name].get(job) == at_base[name].get(job)
-                            and (base_baselines is None or landed.get(job) == at_base[name].get(job)))}
+                   and not _budget_base_holds(current[name].get(job), at_base[name].get(job),
+                                              base_baselines, landed.get(job))}
         if base_baselines is not None and changed and (legacy or baseline_document is None):
             # A legacy reason was reviewed before generated baselines existed,
             # so nothing ties it to the baseline the batch base records.
@@ -1806,7 +1883,8 @@ def _budget_member_evidence(base_sha: str, member: Member) -> list[dict]:
         moved = {job for job in changed if at_base[name].get(job) != previous[name].get(job)
                  or base_baselines is not None and landed.get(job) != recorded.get(job)}
         stale.extend(_budget_stale_lane(records, name, job, recorded.get(job), landed.get(job),
-                                        current[name].get(job)) for job in sorted(moved))
+                                        current[name].get(job), base_baselines is not None)
+                     for job in sorted(moved))
         changed -= moved
         legacy_actual = module.fingerprints(raw[name])
         if legacy and name == "rust.yml" and any(module.scope_matrix(raw[name]["jobs"].get(job, {})) for job in changed):
@@ -1921,7 +1999,7 @@ def _regenerate_budget(plan: Plan, root: Path) -> set[str]:
         definitions, _, _ = _budget_definitions("HEAD", data, module)
         document = {"schema": 1, "workflows": definitions}
         module.parse_fingerprint_baseline(document)
-        if refusal := _budget_head_refusal(plan, module, definitions):
+        if refusal := _budget_head_refusal(plan, module):
             raise Refusal(refusal)
         payloads = {CI_FINGERPRINTS: document}
         authored = module.budget_data(data)
@@ -2433,7 +2511,6 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             continue
         try:
             _budget_member_evidence(plan.base_sha, m)
-            _budget_collision(plan.base_sha, m, plan.merged)
         except (ValueError, TypeError, KeyError) as error:
             reason = f"CI budget metadata refused: {error}"
             plan.dropped.append(Dropped(m, reason))
@@ -2462,6 +2539,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
+                continue
             plan.merged.append(m)
             print(f"  merged #{m.number} {m.sha[:12]} {m.title}")
             continue
@@ -2471,6 +2550,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
                 continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
+                continue
             plan.merged.append(m)
             plan.census_conflicts.append(m.number)
             print(f"  merged #{m.number} {m.sha[:12]}; census conflict awaits regeneration")
@@ -2479,6 +2560,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             if _undo_merge_if_frozen(plan, m, freeze):
                 continue
             if _undo_merge_if_harness_incomplete(plan, m, before):
+                continue
+            if _undo_merge_if_budget_unaccepted(plan, m, before):
                 continue
             plan.merged.append(m)
             print(f"  merged #{m.number} {m.sha[:12]} after normalizing derived CI budget metadata")
