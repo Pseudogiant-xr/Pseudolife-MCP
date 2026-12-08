@@ -7,7 +7,7 @@
       "scope": "690678d14e188358",
       "test": "370ae33367c26654",
       "test-lite-macos": "425c12fa3dee12a9",
-      "test-lite-windows": "71458ea4f0067d7a"
+      "test-lite-windows": "65a006d01d2c06f3"
     },
     "codeql.yml": {
       "analyze": "c6ee1dcf849c7ed3"
