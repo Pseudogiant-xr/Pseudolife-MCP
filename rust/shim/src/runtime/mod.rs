@@ -343,22 +343,81 @@ pub(crate) fn launcher_is_native(layout: &Layout) -> bool {
         && fs::symlink_metadata(install::python_launcher_record(layout)).is_err()
 }
 
-pub fn update_shim(source: &str, repo: Option<&Path>, reinstall: bool) -> Value {
+/// Whether the stable launcher is something other than this client's: a
+/// file without the native header, or a recorded Python launcher. A missing
+/// launcher is not, since installing the runtime puts it back.
+pub(crate) fn launcher_is_foreign(layout: &Layout) -> bool {
+    fs::symlink_metadata(install::python_launcher_record(layout)).is_ok()
+        || (fs::symlink_metadata(&layout.launcher).is_ok() && !launcher_is_native(layout))
+}
+
+/// What the shim step does on this host.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ShimTarget {
+    /// No MCP client registration and no extractor autostart on the launcher.
+    NotRegistered,
+    /// Only registrations this step leaves as they are.
+    Unmanaged,
+    /// Install or activate the runtime behind the stable launcher.
+    Install,
+}
+
+/// `autostart` is asked only when no managed MCP registration already makes
+/// the step install: a native extractor autostart that runs the stable
+/// launcher needs the new runtime too, or it stays on the old one forever.
+/// An unanswered autostart question installs nothing; its cause is kept
+/// for the report (the autostart step fails on the same question).
+pub(crate) fn shim_target(
+    registered: bool,
+    managed: bool,
+    autostart: impl FnOnce() -> Result<bool>,
+) -> (ShimTarget, Option<String>) {
+    if managed {
+        return (ShimTarget::Install, None);
+    }
+    let (found, unknown) = match autostart() {
+        Ok(found) => (found, None),
+        Err(cause) => (false, Some(cause)),
+    };
+    let target = if found {
+        ShimTarget::Install
+    } else if registered {
+        ShimTarget::Unmanaged
+    } else {
+        ShimTarget::NotRegistered
+    };
+    (target, unknown)
+}
+
+/// `autostart` says whether a native extractor autostart runs the layout's
+/// stable launcher (`extractor_shim::restart::runs_launcher`).
+pub fn update_shim(
+    source: &str,
+    repo: Option<&Path>,
+    reinstall: bool,
+    autostart: &dyn Fn(&Layout) -> Result<bool>,
+) -> Value {
     let result = (|| -> Result<Value> {
         let layout = default_layout()?;
         let registrations = registrations::find_registrations()?;
-        if registrations.is_empty() {
-            return Ok(
-                json!({"state":"not-registered", "detail":"no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop or Gemini CLI; rerun the installer with the intended client"}),
-            );
-        }
         let managed: Vec<_> = registrations
             .iter()
             .filter(|r| matches!(r.install_kind(&layout, repo), "managed" | "legacy"))
             .collect();
         let left: Vec<_> = registrations.iter().filter(|r| !matches!(r.install_kind(&layout,repo),"managed"|"legacy"))
             .map(|r|json!({"client":r.client,"state":r.install_kind(&layout,repo),"detail":"independent, editable, spawning or unverified installation preserved; no Python probe or package modification was attempted"})).collect();
-        if managed.is_empty() {
+        let (target, unknown) = shim_target(!registrations.is_empty(), !managed.is_empty(), || {
+            autostart(&layout)
+        });
+        if target == ShimTarget::NotRegistered {
+            let detail = match unknown {
+                None => "no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop or Gemini CLI and no native extractor autostart that runs the stable launcher; rerun the installer with the intended client".to_owned(),
+                Some(cause) => format!("no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop or Gemini CLI, and whether a native extractor autostart runs the stable launcher is unknown ({cause}), so no runtime was installed; the autostart step reports it"),
+            };
+            return Ok(json!({"state":"not-registered", "detail":detail}));
+        }
+        let for_autostart = managed.is_empty();
+        if target == ShimTarget::Unmanaged {
             let state = left
                 .iter()
                 .map(|r| r["state"].as_str().unwrap_or("unmanaged"))
@@ -406,7 +465,7 @@ pub fn update_shim(source: &str, repo: Option<&Path>, reinstall: bool) -> Value 
         let pruned = remove_unused(&layout, evidence);
         Ok(
             json!({"state": if failed {"failed".into()} else {format!("{}:{}", if installed {"installed"} else {"current"}, runtime.version)},
-            "detail":format!("runtime {} ({}) {} behind {}; sessions already running keep their runtime; new sessions use the newest complete native runtime",runtime.name(),runtime.version,if installed {"installed"} else {"already installed"},layout.launcher.display()),
+            "detail":format!("runtime {} ({}) {} behind {}{}; sessions already running keep their runtime; new sessions use the newest complete native runtime",runtime.name(),runtime.version,if installed {"installed"} else {"already installed"},layout.launcher.display(),if for_autostart {" for the native extractor autostart that runs it"} else {""}),
             "runtime":runtime.path,"launcher":layout.launcher,"registrations":migrations,"left":left,"exposure":exposed,"pruned":pruned}),
         )
     })();

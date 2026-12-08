@@ -3,6 +3,7 @@ use std::{ffi::OsStr, fs, io::Write, path::PathBuf, process::Command};
 
 #[path = "../../extractor_harness/fixtures/build_support.rs"]
 mod fixture_build;
+mod native_binary_fixture;
 
 struct Fixtures(PathBuf);
 
@@ -236,6 +237,30 @@ fn extractor_shim_autostart_names_are_literal() {
                     "{mode} {provider} {name}: {error}"
                 );
                 assert!(!fixtures.0.join("settings.env").exists());
+                if mode == "install-autostart" {
+                    // update's restart names a registration the same way, and
+                    // is refused before it queries Task Scheduler.
+                    let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
+                        .args([
+                            "extractor-shim",
+                            "restart-autostart",
+                            provider,
+                            "--name",
+                            name,
+                        ])
+                        .output()
+                        .unwrap();
+                    let error = String::from_utf8_lossy(&output.stderr);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(2),
+                        "restart {provider} {name}: {error}"
+                    );
+                    assert!(
+                        error.contains("invalid registration name"),
+                        "restart {provider} {name}: {error}"
+                    );
+                }
             }
             // Spaces and punctuation without wildcard meaning remain valid.
             let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
@@ -251,6 +276,24 @@ fn extractor_shim_autostart_names_are_literal() {
                 .unwrap();
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("native launcher not found"));
+            if mode == "install-autostart" {
+                // The same literal name reaches a read-only query: no such
+                // task, so nothing to restart (exit 3), not a usage error.
+                let unregistered = format!("Shim (beta)-2 {}", uuid::Uuid::new_v4());
+                let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
+                    .args([
+                        "extractor-shim",
+                        "restart-autostart",
+                        provider,
+                        "--name",
+                        &unregistered,
+                    ])
+                    .output()
+                    .unwrap();
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(3), "restart {provider}: {error}");
+                assert!(!error.contains("invalid registration name"), "{error}");
+            }
         }
     }
 }
@@ -283,6 +326,14 @@ fn extractor_shim_lifecycle() {
 }
 
 fn autostart(provider: &str, scenario: &str) {
+    autostart_with(provider, scenario, |_, _| {});
+}
+
+fn autostart_with(
+    provider: &str,
+    scenario: &str,
+    prepare: impl FnOnce(&std::path::Path, &mut Command),
+) {
     let explicit = std::env::var("PSEUDOLIFE_TEST_REAL_AUTOSTART").ok();
     // Hosted Linux runners do not supply a user systemd manager.
     let allowed = explicit.as_deref() == Some("1")
@@ -292,16 +343,17 @@ fn autostart(provider: &str, scenario: &str) {
                 std::env::var("GITHUB_ACTIONS").ok().as_deref(),
                 std::env::var("RUNNER_ENVIRONMENT").ok().as_deref(),
             ));
-    if !allowed && scenario != "controls" {
+    if !allowed && scenario != "controls" && scenario != "restart-controls" {
         eprintln!(
             "real autostart proof skipped; set PSEUDOLIFE_TEST_REAL_AUTOSTART=1 on a disposable dev machine"
         );
         return;
     }
     let fixtures = Fixtures::new();
+    let mut command = fixtures.command("autostart.py");
+    prepare(&fixtures.0, &mut command);
     assert!(
-        fixtures
-            .command("autostart.py")
+        command
             .arg("--launcher-exe")
             .arg(
                 fixtures
@@ -328,6 +380,35 @@ fn extractor_shim_autostart_codex() {
     autostart("codex", "lifecycle");
 }
 
+/// `pseudolife-mcp update`'s restart of a registered extractor shim after it
+/// installed a runtime (`extractor-shim restart-autostart`), against a real
+/// task or unit: two genuine runtimes in a scratch layout that the
+/// registration itself never sees.
+#[test]
+fn extractor_shim_autostart_codex_restart() {
+    autostart_with("codex", "restart", |root, command| {
+        use pseudolife_stdio::runtime::{self, BINARY, Layout, UpdateLock};
+        let layout = Layout {
+            root: root.join("runtimes"),
+            // Activation replaces this copy, never the fixture launcher.
+            launcher: root.join("activation").join(BINARY),
+            user_bin: None,
+            user_path: false,
+        };
+        fs::create_dir_all(root.join("activation")).unwrap();
+        let candidate = native_binary_fixture::installable(
+            std::path::Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")),
+            root,
+        );
+        let _lock = UpdateLock::acquire(&layout).unwrap();
+        for version in ["1.0.0", "1.0.1"] {
+            let source = format!("pseudolife-mcp=={version}");
+            runtime::install_binary(&layout, version, &source, None, &candidate).unwrap();
+        }
+        command.arg("--runtimes").arg(&layout.root);
+    });
+}
+
 // The Windows batch on 2026-11-03 spent 108-110 seconds in completed scheduler
 // steps before its final replacement hit the 120-second test deadline. Give
 // preflight and the installed lifecycle separate budgets, fixtures and cleanup.
@@ -348,6 +429,15 @@ fn extractor_shim_autostart_codex_preflight() {
 #[test]
 fn extractor_shim_scheduler_controls() {
     autostart("claude", "controls");
+}
+
+// The mocked cases of update's restart of a registered shim run apart from
+// the controls above, which took 76.8 of their 120 seconds in one hosted
+// windows-latest run.
+#[cfg(windows)]
+#[test]
+fn extractor_shim_scheduler_restart_controls() {
+    autostart("codex", "restart-controls");
 }
 
 /// A line break that reaches the unit only after resolution (the receipt

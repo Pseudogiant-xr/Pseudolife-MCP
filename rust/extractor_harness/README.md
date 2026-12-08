@@ -185,7 +185,14 @@ The Linux rollback control uses a mocked service manager to cover enabled and
 disabled units in active and inactive states. The native lifecycle additionally
 checks that failed replacement preserves a disabled unit's enablement.
 Windows wrapper checks and mocked scheduler failures run once in
-`extractor_shim_scheduler_controls`, without real registrations. Preflight
+`extractor_shim_scheduler_controls`, without real registrations; the mocked
+cases of `update`'s restart of a registered shim (`restart-autostart`) run
+in `extractor_shim_scheduler_restart_controls` (`--scenario
+restart-controls`), and on Linux in the rollback control. The real restart
+(`--scenario restart`, `extractor_shim_autostart_codex_restart`) moves a
+registration between two scratch runtimes, reruns quietly, and checks that
+a stopped registration (on Windows, a shim its stopped task left running)
+is left alone. Preflight
 (legacy cleanup, bind refusals and failed-install rollback) and the installed lifecycle (quiet rerun,
 config reload, replacement rollback and replacement) run as separate tests for
 each provider, with independent registrations and cleanup. Their cumulative

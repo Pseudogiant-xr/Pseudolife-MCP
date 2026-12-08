@@ -1,5 +1,5 @@
 use super::Output;
-use super::autostart::{Registered, check_autostart, classify, move_command};
+use super::autostart::{Query, Registered, check_autostart, classify, move_command};
 use super::registration_text;
 use std::{
     fs,
@@ -73,6 +73,18 @@ fn native_task_code(kind: &str) -> String {
     )
 }
 
+/// The query's answer: `text` registered under the name, or nothing.
+fn found(present: bool, text: &[u8]) -> Query {
+    if present {
+        Query::Found(Output {
+            code: 0,
+            bytes: text.to_vec(),
+        })
+    } else {
+        Query::Absent
+    }
+}
+
 #[test]
 fn the_python_runner_unit_names_its_checkout() {
     for kind in ["claude", "codex"] {
@@ -133,18 +145,25 @@ fn the_runner_for_the_other_provider_is_not_this_ones() {
 #[test]
 fn a_native_registration_is_left_alone_even_when_its_description_names_the_runner() {
     for kind in ["claude", "codex"] {
-        assert_eq!(
+        assert!(matches!(
             classify(
                 &native_unit(kind, "replaces ops/shim_autostart.py run --model"),
                 kind
             ),
-            Registered::Other
-        );
-        let text = registration_text(&encoded_task(
+            Registered::Native(_)
+        ));
+        // The arguments `autostart.ps1` registers for a native task.
+        let task = String::from_utf8(encoded_task(
             &native_task_code(kind),
             "replaces ops/shim_autostart.py run --model",
-        ));
-        assert_eq!(classify(&text, kind), Registered::Other);
+        ))
+        .unwrap()
+        .replace(
+            "-NoProfile -WindowStyle Hidden",
+            "-NoProfile -NonInteractive -WindowStyle Hidden",
+        );
+        let text = registration_text(task.as_bytes());
+        assert!(matches!(classify(&text, kind), Registered::Native(_)));
     }
 }
 
@@ -206,13 +225,13 @@ fn report(repo: &Path, native: Option<&Path>) -> serde_json::Value {
     } else {
         python_unit("claude", &repo.display().to_string()).into_bytes()
     };
-    let query = |kind: &str, _task: &str, _unit: &str| {
-        (kind == "claude").then(|| Output {
-            code: 0,
-            bytes: text.clone(),
-        })
-    };
-    check_autostart(&query, native, Path::new("/fixture/bin/pseudolife-mcp"))
+    let query = |kind: &str, _task: &str, _unit: &str| found(kind == "claude", &text);
+    check_autostart(
+        &query,
+        native,
+        Path::new("/fixture/bin/pseudolife-mcp"),
+        None,
+    )
 }
 
 #[test]
@@ -297,15 +316,15 @@ fn a_native_registration_is_current() {
     } else {
         native_unit("claude", "Native claude extractor CLI shim").into_bytes()
     };
-    let query = |kind: &str, _: &str, _: &str| {
-        (kind == "claude").then(|| Output {
-            code: 0,
-            bytes: text.clone(),
-        })
-    };
+    let query = |kind: &str, _: &str, _: &str| found(kind == "claude", &text);
     let launcher = Path::new("/fixture/bin/pseudolife-mcp");
-    let report = check_autostart(&query, Some(launcher), launcher);
+    let report = check_autostart(&query, Some(launcher), launcher, None);
     assert_eq!(report["state"], "current", "{report}");
-    let none = check_autostart(&|_: &str, _: &str, _: &str| None, Some(launcher), launcher);
+    let none = check_autostart(
+        &|_: &str, _: &str, _: &str| Query::Absent,
+        Some(launcher),
+        launcher,
+        None,
+    );
     assert_eq!(none["state"], "none", "{none}");
 }

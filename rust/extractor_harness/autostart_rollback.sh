@@ -39,8 +39,11 @@ systemctl() {
         show-environment|daemon-reload) ;;
         show)
             case "$*" in
-                *LoadState*) printf 'loaded\n' ;;
-                *ControlGroup*) printf '/mock/extractor.service\n' ;;
+                *LoadState*) printf '%s\n' "${load_state:-loaded}" ;;
+                *ActiveState*) if [ -e "$fixture/active" ]; then printf 'active\n'; else printf 'inactive\n'; fi ;;
+                *ControlGroup*) printf '%s\n' "${control_group:-/mock/extractor.service}" ;;
+                *NeedDaemonReload*) printf '%s\n' "${reload:-no}" ;;
+                *MainPID*) printf '4242\n' ;;
                 *) return 98 ;;
             esac
             ;;
@@ -61,7 +64,14 @@ systemctl() {
         # A name-wide disable also removes links from other user directories.
         disable) rm -f -- "$wants" "$other_wants" "$runtime_wants" ;;
         stop) rm -f -- "$fixture/active" ;;
-        restart) : > "$fixture/active" ;;
+        # refuse: systemd refuses before stopping anything; down: it stopped
+        # the unit and could not start it again.
+        restart)
+            case "${fail_restart:-}" in
+                refuse) return 1 ;;
+                down) rm -f -- "$fixture/active"; return 1 ;;
+            esac
+            : > "$fixture/active" ;;
         *) return 98 ;;
     esac
 }
@@ -162,6 +172,94 @@ run_case() {
     check test -z "$(find "$fixture/tmp" -type f -print)"
     if [ "$failures" = "$before" ]; then printf 'PASS %s\n' "$label"; fi
 }
+
+# The update's restart action (restart-check decides only). The unit's
+# ControlGroup is this shell's own cgroup when a case runs a helper, so a
+# copy of sleep at a numbered runtime path is a process the unit owns: an
+# older runtime (stale) or the one the update installed (current). A
+# hand-started shim is a process outside any unit whose argv carries
+# extractor-shim codex --env-file <the settings file>.
+own_group="$(cut -d: -f3- "/proc/$$/cgroup" | head -n 1)"
+# type -P: this script's own sleep() mock would shadow command -v.
+sleep_binary="$(type -P sleep)"
+python_binary="$(type -P python3)"
+restart_case() {
+    local action=$1 active=$2 load_state=$3 reload=$4 process=$5 timeout=$6 status=$7 expected=$8 restarts=$9 fail_restart=${10:-}
+    local label="$action active=$active load=$load_state reload=$reload process=$process restart-fails=${fail_restart:-no}"
+    local fixture="$test_root/case-$cases" config unit result before helper='' control_group=''
+    cases=$((cases + 1))
+    mkdir -p -- "$fixture/home/.config/systemd/user" "$fixture/tmp" "$fixture/runtimes/000001" "$fixture/runtimes/000002"
+    config="$fixture/home/mock-shim.env"
+    unit="$fixture/home/.config/systemd/user/mock-extractor.service"
+    printf 'mock configuration\n' > "$config"
+    printf 'mock unit\n' > "$unit"
+    cp -- "$config" "$fixture/old-config"
+    cp -- "$unit" "$fixture/old-unit"
+    cp -- "$sleep_binary" "$fixture/runtimes/000001/pseudolife-mcp"
+    cp -- "$sleep_binary" "$fixture/runtimes/000002/pseudolife-mcp"
+    if [ "$active" = 1 ]; then : > "$fixture/active"; fi
+    case "$process" in
+        stale | current)
+            if [ -z "$own_group" ] || [ "$own_group" = / ]; then
+                printf 'FAIL %s: this shell has no cgroup of its own (%s)\n' "$label" "$own_group" >&2
+                failures=$((failures + 1))
+                return
+            fi
+            control_group=$own_group
+            # Detached from this script's output, so a capture never waits on it.
+            if [ "$process" = stale ]; then "$fixture/runtimes/000001/pseudolife-mcp" 300 > /dev/null 2>&1 < /dev/null &
+            else "$fixture/runtimes/000002/pseudolife-mcp" 300 > /dev/null 2>&1 < /dev/null & fi
+            helper=$!
+            ;;
+        hand)
+            # One process whose argv carries the shim's arguments.
+            "$python_binary" -c 'import time; time.sleep(300)' extractor-shim codex --env-file "$config" > /dev/null 2>&1 < /dev/null &
+            helper=$!
+            ;;
+    esac
+    before=$failures
+    set +e
+    (
+        set -euo pipefail
+        export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/home/.config" TMPDIR="$fixture/tmp"
+        set -- "$action" mock_native mock_native codex "$config" mock-extractor.service no \
+            18765 127.0.0.1 "$timeout" 0 "$fixture/runtimes/000002/pseudolife-mcp"
+        source "$autostart"
+    ) > "$fixture/output" 2> "$fixture/error"
+    result=$?
+    set -e
+    if [ -n "$helper" ]; then kill "$helper" 2>/dev/null || true; wait "$helper" 2>/dev/null || true; fi
+    [ "$expected" != unowned ] || expected="unowned $helper"
+    check test "$result" -eq "$status"
+    if [ "$status" = 0 ]; then check test "$(tail -n 1 "$fixture/output")" = "$expected"
+    else check grep -q -- "$expected" "$fixture/error"; fi
+    check cmp -s "$fixture/old-config" "$config"
+    check cmp -s "$fixture/old-unit" "$unit"
+    check test "$(grep -c '^--user restart mock-extractor.service$' "$fixture/commands" || true)" -eq "$restarts"
+    for verb in stop start enable disable daemon-reload unmask; do
+        check test "$(grep -c "^--user $verb" "$fixture/commands" || true)" -eq 0
+    done
+    check test "$(grep -c '^native' "$fixture/commands" || true)" -eq 0
+    if [ "$failures" = "$before" ]; then printf 'PASS %s\n' "$label"
+    else sed 's/^/  output: /' "$fixture/output" "$fixture/error" >&2; fi
+}
+# Left alone: not running (masked too), already current, a shim the unit did
+# not start, a masked unit whose shim is older, and a check.
+restart_case restart 0 loaded no none 1 0 not-running 0
+restart_case restart 0 masked no none 1 0 not-running 0
+# Refused, nothing stopped: an active unit none of whose processes could be read.
+restart_case restart 1 loaded no none 1 1 'no process of it' 0
+restart_case restart 1 loaded no current 1 0 current 0
+restart_case restart 0 loaded no hand 1 0 unowned 0
+restart_case restart 1 masked no stale 1 0 disabled 0
+restart_case restart-check 1 loaded no stale 1 0 stale 0
+# Refused before anything stops: a unit file changed since systemd loaded it.
+restart_case restart 1 loaded yes stale 1 1 'nothing was stopped; run systemctl --user daemon-reload' 0
+# Refused, nothing stopped: systemd refused the restart and the same shim runs.
+restart_case restart 1 loaded no stale 1 1 'systemd refused to restart mock-extractor.service' 1 refuse
+# Down (exit 4): the unit stopped and did not start, or the restarted shim never answered.
+restart_case restart 1 loaded no stale 1 4 'systemctl --user restart mock-extractor.service failed (unit inactive)' 1 down
+restart_case restart 1 loaded no stale 0 4 'did not answer on 127.0.0.1:18765' 1
 
 for enabled in enabled disabled static indirect; do
     for active in 0 1; do run_case 1 "$enabled" "$active" 1; done

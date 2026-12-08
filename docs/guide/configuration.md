@@ -5459,6 +5459,80 @@ the release's own daemon rules: the first command moves the client to the
 release, and the second runs that release's updater, which does the whole
 update in one run.
 
+### Extractor shims after a new runtime
+
+A running extractor shim keeps the code it started with. After the client
+steps install a new shim runtime, `update` (release or checkout mode, a
+plain run or `--clients-only`) restarts each extractor autostart that
+`pseudolife-mcp extractor-shim install-autostart` registered on the stable
+launcher (the systemd user units `pseudolife-sonnet-shim.service` and
+`pseudolife-codex-shim.service`, the scheduled tasks "Pseudolife Claude
+Shim" and "Pseudolife Codex Shim"), through that unit or task, and checks
+that the restarted shim answers. A host whose only registration is such an
+autostart gets the new runtime too, whenever this release's client step
+runs. On a host with the Docker tier, a release-mode update from 0.28.0
+hands the whole run to the release it installs, so its first update
+restarts the shim. A client-only host whose `pseudolife-mcp` is 0.28.0 or
+older runs that old client step, which installs a runtime only for an MCP
+registration and has no restart, so a host whose only registration is an
+extractor autostart keeps its running shim until its `pseudolife-mcp`
+runs this release's client step. One line per shim says what happened:
+
+```text
+codex: restarted extractor shim 'pseudolife-codex-shim.service' on runtime 0.28.1; it answers on 127.0.0.1:8798 (pid 4242)
+codex: extractor shim 'pseudolife-codex-shim.service' already runs runtime 0.28.1
+codex: extractor shim 'pseudolife-codex-shim.service' is not running, so it was left alone; its next start runs runtime 0.28.1
+```
+
+Only a shim the registration itself runs is stopped (on Linux, a process in
+the unit's own cgroup; on Windows, a process Task Scheduler records as the
+task's running instance, and the processes it started), and only when it
+runs an older runtime than the launcher now starts; a call it was serving
+fails, and the extractor's next pull retries it. These are left alone, each
+with a line that says why and what to run, and `update` still succeeds:
+
+- a shim with the same settings that the registration did not start (run
+  by hand, or left running when its task was stopped): it is never stopped,
+  and the line names its pid (the process listening on the shim's port
+  when there is one), because the registration cannot start while that
+  shim holds the port;
+- a disabled task or a masked unit whose shim runs an older runtime: it
+  cannot start again, so its shim keeps running and the line says it is
+  disabled;
+- a registration that runs a numbered runtime directly (a hand
+  `install-autostart` without `--native-exe`): it cannot follow updates,
+  and the line names the `install-autostart ... --native-exe <launcher>`
+  command that moves it onto the launcher.
+
+A shim registered under another name, and a registration that runs some
+other program, are not touched. A Python-runner registration keeps its own
+note.
+
+A restart that fails fails the client step, so `update` exits 5 with the
+cause. When nothing was stopped yet (the task belongs to another account,
+its unit file changed since systemd loaded it, systemd refused the
+restart, Task Scheduler could not say which process runs the task or did
+not stop it, the task restarted while the restart looked at it), the line
+names the fix and then the command that retries the restart:
+
+```bash
+pseudolife-mcp extractor-shim restart-autostart codex   # or claude; --name for another registration
+```
+
+When the shim was already stopped (the port stayed in use, the unit or
+task did not start, the new shim did not answer in time, or on Windows the
+task stopped but its old shim process could not be, which the line names),
+the line says the registration is not serving and names the command that
+starts it once the cause is fixed (`systemctl --user start <unit>`, or
+`Start-ScheduledTask -TaskPath '\' -TaskName '<task>'`).
+
+`restart-autostart` does the same restart alone. It exits 0 when it
+restarted the shim or found it current, stopped or left alone (the line
+says why), 1 when the restart failed before anything was stopped, 2 on a
+usage error, 3 when no native registration it can restart exists, and 4
+when the shim was stopped but is not serving. `--daemon-only` and `--check`
+run no client step, so they restart nothing.
+
 ### Changing daemon bearer settings
 
 Ordinary updates compare the resolved Compose bearer settings with the
