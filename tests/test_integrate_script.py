@@ -3319,15 +3319,19 @@ def test_harness_note_is_no_longer_an_open_bypass(world):
     assert world.gh.mutations() == []
 
 
-@pytest.mark.parametrize("result", ["passed", "0 passed", "3 failed, 764 passed",
-                                    "764 passed, 1 error", "764 passed, 2 errors"])
-def test_open_refuses_a_harness_result_without_a_clean_pass_count(world, capsys, result):
+@pytest.mark.parametrize("result,said", [
+    ("passed", "records no pass count"), ("0 passed", "records no pass count"), ("", "records no pass count"),
+    ("3 failed, 764 passed", "bisect"), ("764 passed, 1 error", "bisect"), ("764 passed, 2 errors", "bisect")])
+def test_open_refuses_a_harness_result_without_a_clean_pass_count(world, capsys, result, said):
     _three_with_a_collision(world)
     assert _build() == 0
     args = _gate_args(world)
     _gate_result(world, summary=result)
     assert integrate.main(["open", "--suite", str(_suite_result(world)), *args]) == 2
-    assert "failed" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert said in err
+    # Only a demonstrated failure sends the operator to drop a member.
+    assert ("bisect" in err) == (said == "bisect")
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
 
@@ -4825,6 +4829,13 @@ _UNIT_SETUP_ERROR = (
     "    def test_unit(self):\n"
     "        pass\n"
     "if __name__ == '__main__': unittest.main()\n")
+_UNIT_STDOUT_RUNNER = (
+    "import sys, unittest\n"
+    "class UnitCase(unittest.TestCase):\n"
+    "    def test_unit(self):\n"
+    "        self.assertTrue(True)\n"
+    "if __name__ == '__main__':\n"
+    "    unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout))\n")
 _NO_CASES = "no executed cases"
 
 
@@ -4852,6 +4863,10 @@ _NO_CASES = "no executed cases"
                  id="member-stdout-after-a-passing-run"),
     pytest.param(_unit_stub(0, _unit_summary(1, "OK") + "Ran 0 tests in 0.000s\n"), 0, None,
                  id="stray-ran-line-after-a-passing-footer"),
+    pytest.param(_unit_stub(0, out=_unit_summary(1, "OK")), 0, None, id="runner-footer-on-stdout"),
+    pytest.param(_UNIT_STDOUT_RUNNER, 0, None, id="real-stdout-runner"),
+    pytest.param(_unit_stub(5, _unit_summary(0, "NO TESTS RAN (skipped=1)")), 3, "skipped every case",
+                 id="exit-5-no-tests-ran-after-fixture-skips"),
 ])
 def test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one(harness_far, body, code, said):
     head, ref, data = harness_far.batch(unit_body=body)

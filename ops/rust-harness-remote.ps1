@@ -75,6 +75,19 @@ function Invoke-Git {
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = (($out | Select-Object -Last 3) -join ' ').Trim() }
 }
 
+# unittest's footer in one stream's lines: the last "Ran N tests" line right
+# after its 70-dash separator, and the next non-blank line (OK, OK (...),
+# FAILED (...) or, on Python 3.12+, NO TESTS RAN). A stray "Ran" line (a
+# shutdown hook's, say) is not a footer. Nothing when there is none.
+function Find-UnitFooter([Collections.Generic.List[string]] $Lines) {
+    for ($i = $Lines.Count - 1; $i -ge 1; $i--) {
+        $ran = [regex]::Match($Lines[$i], '^Ran ([0-9]+) tests? in ')
+        if (-not $ran.Success -or $Lines[$i - 1] -cne ('-' * 70)) { continue }
+        $status = "$($Lines | Select-Object -Skip ($i + 1) | Where-Object { $_.Trim() } | Select-Object -First 1)".Trim()
+        return [pscustomobject]@{ Count = [int]$ran.Groups[1].Value; Status = $status }
+    }
+}
+
 function Get-FreeBytes([string] $path) {
     # The free space of the filesystem holding $path: the mounted volume whose
     # root is the longest prefix of it, since GetPathRoot gives "/" for every
@@ -403,34 +416,31 @@ try {
                         $unitArgs = @('-m', 'unittest', 'discover', '-s', $unit.start, '-p', $unit.pattern)
                     } else { $unitArgs = @($unitPaths[0]) }
                     $unitClock = [Diagnostics.Stopwatch]::StartNew()
-                    # unittest writes its summary to stderr, which arrives here as
-                    # error records. A member's stdout can arrive before or after
-                    # it, so only stderr lines are read for the summary.
+                    # unittest writes its footer to stderr, which arrives here as
+                    # error records, while a member's stdout can arrive before or
+                    # after it. stdout is read for the footer only when stderr has
+                    # none (a runner built on sys.stdout), since one stream keeps
+                    # its own order.
                     $unitErrors = [Collections.Generic.List[string]]::new()
+                    $unitOutput = [Collections.Generic.List[string]]::new()
                     & $py @unitArgs 2>&1 | ForEach-Object {
-                        if ($_ -is [System.Management.Automation.ErrorRecord]) { $unitErrors.Add("$_") }
+                        if ($_ -is [System.Management.Automation.ErrorRecord]) { $unitErrors.Add("$_") } else { $unitOutput.Add("$_") }
                         [Console]::Out.WriteLine("$_")
                     }
                     $verdict = $LASTEXITCODE
                     $unitClock.Stop()
-                    # The runner's footer is the last stderr "Ran N tests" line right
-                    # after its 70-dash separator, then the next non-blank line:
-                    # OK, OK (...), FAILED (...) or, on Python 3.12+, NO TESTS RAN.
-                    # A stray "Ran" line (a shutdown hook's, say) is not a footer.
-                    $count = $null
-                    $status = ''
-                    for ($i = $unitErrors.Count - 1; $i -ge 1; $i--) {
-                        $ranLine = [regex]::Match($unitErrors[$i], '^Ran ([0-9]+) tests? in ')
-                        if (-not $ranLine.Success -or $unitErrors[$i - 1] -cne ('-' * 70)) { continue }
-                        $count = [int]$ranLine.Groups[1].Value
-                        $status = "$($unitErrors | Select-Object -Skip ($i + 1) | Where-Object { $_.Trim() } | Select-Object -First 1)".Trim()
-                        break
-                    }
+                    $footer = Find-UnitFooter $unitErrors
+                    if (-not $footer) { $footer = Find-UnitFooter $unitOutput }
+                    $count = if ($footer) { $footer.Count } else { $null }
+                    $status = if ($footer) { $footer.Status } else { '' }
                     # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits
                     # 5 for a setUpClass or setUpModule error ("Ran 0 tests",
-                    # "FAILED (errors=1)"). Only exit 5 with NO TESTS RAN is the
+                    # "FAILED (errors=1)"). Only exit 5 with NO TESTS RAN (3.12.0
+                    # adds "(skipped=N)" when a fixture skipped everything) is the
                     # empty selection; every other nonzero exit is a failure.
-                    if ($verdict -eq 5 -and $count -eq 0 -and $status -ceq 'NO TESTS RAN') {
+                    $noTests = [regex]::Match($status, '^NO TESTS RAN(?: \(skipped=[0-9]+\))?$')
+                    if ($verdict -eq 5 -and $count -eq 0 -and $noTests.Success) {
+                        if ($status -cne 'NO TESTS RAN') { throw 'the unittest selection skipped every case; fix its prerequisites before retrying' }
                         throw 'the unittest runner reported no executed cases; inspect its selection before retrying'
                     }
                     if ($verdict -ne 0) { break }

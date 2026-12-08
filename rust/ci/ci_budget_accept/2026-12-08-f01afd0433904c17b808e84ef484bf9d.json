@@ -4,5 +4,5 @@
   "job": "test-lite-windows",
   "before": "71458ea4f0067d7a",
   "fingerprint": "65a006d01d2c06f3",
-  "reason": "Adds two far-half tests of ops/rust-harness-remote.ps1 (issue #2205): sixteen unittest-output cases (empty, erroring, failing and member-output runs) and a pytest selection that collects nothing, seventeen far-half runs in all. At about 8.5 s per run on the maintainer's Windows host (Python 3.11), about 2.4 minutes; allowing about twice that on a hosted runner, the job's measured 29.6 minutes grows by about 5 minutes, to about 35, inside its 51-minute timeout and ci.yml's 41-minute longest-job limit. No other step changed; re-measure from the batch."
+  "reason": "Adds two far-half tests of ops/rust-harness-remote.ps1 (issue #2205): nineteen unittest-output cases (empty, erroring, failing, stdout-runner and member-output runs) and a pytest selection that collects nothing, twenty far-half runs in all. At about 8.5 s per run on the maintainer's Windows host (Python 3.11), about 2.8 minutes; allowing about twice that on a hosted runner, the job's measured 29.6 minutes grows by about 6 minutes, to about 36, inside its 51-minute timeout and ci.yml's 41-minute longest-job limit. No other step changed; re-measure from the batch."
 }
