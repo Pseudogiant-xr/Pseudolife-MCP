@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the cards were re-verified against those sources for 0.28.0.",
-  "version": "0.28.0",
+  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the cards were re-verified against those sources for 0.28.0, and for 0.28.1 every card whose path covers a file changed since v0.28.0 was re-verified against it.",
+  "version": "0.28.1",
   "schema": 59,
-  "verified": "2026-12-05"
+  "verified": "2026-12-08"
  },
  "groups": {
   "clients": {
@@ -691,7 +691,7 @@
     "Pure assembly — no LLM, no torch",
     "Unsure-abouts + avoid-first lessons + fresh world facts + last-episode recap",
     "Peer awareness in the full briefing whenever coordination is on (the default); the session-start hook leaves peers out (the board has its own hook); titles are context, not instructions, and an open session is not proof of liveness",
-    "Hook output is byte-bounded by format_bounded_briefing: sections in priority order, whole entries omitted with a marker; the full briefing can lead with a dream-stall line and a review-queue backlog line"
+    "Hook output is byte-bounded by format_bounded_briefing: sections in priority order, whole entries omitted with a marker; the full briefing can lead with a dream-stall line (the cause the daemon recorded and its one fix, worded by dream/stall_text.rs like stall_line and the board notice) and a review-queue backlog line"
    ]
   },
   {
@@ -854,7 +854,7 @@
     "v35 TypeCompact: a constraint-labelled source's text is carried verbatim onto a derived scalar claim (_apply_constraint_carrier); post-dream guard reports constraint entries with no verbatim carrier (constraint_misses — a flag, not a hold); derived facts take the SOURCE entry's labels, never extractor output; quoted sources are low-trust for the two-man rule",
     "Review-queue judges (2026-09-02): judge_links · judge_junk · judge_candidates · judge_slot_pairs share the merge judge's transport; run_sweep_once runs each as a bounded, mode-gated batch; v56: the link judge takes a second opinion from the merge judge's second model (link_judge_two_vote) and the merge judge a third on split rows (judge_tiebreak_mode), both shadow by default; the two modes are not part of the judging policy, so promoting one applies its gates to the votes already recorded; review_queue_health carries judge_agreement (2026-10-18): every recorded vote scored against the human or agent decision that followed (merge and junk from the merge_decisions.votes snapshot, links from their rows), the number a mode is promoted on",
     "Retire-not-delete (2026-09-03): the curation judge's auto forget retires the losing slot through lesson_forget/world_forget (store_decisions audit, lesson_restore/world_restore undo); merge and junk rejects write text-keyed tombstones to dismissed_pairs; the merge judge builds evidence at judge_snippet_max_chars (default 240 — the 2026-09-03 full-length ladder measured 3000 as no better) and stamps it on each proposal",
-    "Dream stall (2026-09-28): a due backlog no dream served for three sweeps surfaces in status, /health and the briefing and posts a board notice; the merge judge's relate verdict rejects the merge and files the named relation as a link proposal"
+    "Dream stall (2026-09-28): a due backlog no dream served for three sweeps surfaces in status, /health and the briefing and posts a board notice; the stall records its cause, endpoint and model, and every line names that cause and one fix without quoting the upstream (dream/stall_text.rs; 0.28.1); a healthy answer from the primary's health check closes a stall whose cause the check disproves (last_stall.recovered_by probe), other stalls close on the next dream; the merge judge's relate verdict rejects the merge and files the named relation as a link proposal"
    ]
   },
   {
@@ -962,9 +962,10 @@
    "s": "host · 127.0.0.1:8082",
    "p": "evals/claude_shim.py",
    "d": [
-    "Wraps the Max-plan claude CLI as an OpenAI-compatible endpoint",
+    "Wraps the Max-plan claude CLI as an OpenAI-compatible endpoint; the native pseudolife-mcp extractor-shim claude does the same",
     "Task Scheduler AtLogOn autostart (install-shim-autostart)",
-    "Primary extractor in claude-only / claude-fallback modes"
+    "Primary extractor in claude-only / claude-fallback modes",
+    "Each claude -p call runs with --safe-mode and --no-session-persistence (none of the user's hooks, plugins, CLAUDE.md or session transcripts; a CLI that refuses a flag drops it, logs the cost and offers it again each health interval) and DISABLE_PROMPT_CACHING=1 (0.28.1)"
    ]
   },
   {
@@ -1383,7 +1384,7 @@
    "p": ".github/workflows/release.yml",
    "d": [
     "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml carries no version and server.json is deleted).",
-    "The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
+    "Each native build reruns its cargo build under ops/codeql_depinfo.py, which fails if a non-test unit compiled a file the CodeQL test-only globs match. The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
     "After the approval: the PostgreSQL image goes to GHCR (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
    ]
   },
@@ -1569,7 +1570,7 @@
    "p": "rust/shim/src/cli/doctor/mod.rs",
    "d": [
     "One JSON report: installed versions, credential source, /health (2 s cap), an MCP stdio handshake (instructions, tool count, annotations), wake state, Codex hooks, coordination snapshot, a leftover retired tunnel store; exit 0 only when ok",
-    "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>",
+    "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>; a dream stall prints /health's identifier-free stall line (an older daemon's by its reason, pointing at memory_dream(action=\"status\"))",
     "--agent-state adds a read_only POST /api/coordination/context; --disposable-proof is the one writing mode and needs an explicit PSEUDOLIFE_TEST_DATABASE_URL",
     "maintainer_passkeys, only when the board is on for this token: GET /api/maintainer with the bearer → on (rp_id, origin, active keys, and a note that the database password or a host shell can also reset them) / off (unset) / invalid (the config_problem rule: fails the report, MaintainerPasskeysInvalid, recovery names maintainer setup) / unsupported / not_checked"
    ]
@@ -1584,7 +1585,7 @@
    "p": "rust/shim/src/cli/update/unattended.rs",
    "d": [
     "update --schedule HH:MM registers a Task Scheduler task (Windows) or a systemd --user timer (Linux) running update --unattended once a day; on a client-only machine (shim runtime, daemon elsewhere) its own job (Pseudolife Client Update / pseudolife-client-update.timer) carrying --daemon-url, whose run moves the clients to the daemon's release, never past it; --unschedule removes either; refused without a daemon container or a shim runtime",
-    "Applies a release only when /health updates.unattended_daemon is on and the board lists no active session; takes the update lock, re-checks the board after the backup and before the rollback tag moves, then posts POST /api/daemon-notice",
+    "Applies a release only when /health updates.unattended_daemon is on and the board lists no active session; takes the update lock, re-checks the board after the backup and before the rollback tag moves, then posts POST /api/daemon-notice; it applies a release's PostgreSQL definition only when it also moves the daemon, and reads the board again before the daemon once PostgreSQL was recreated (a hold there exits 4 after checking the daemon on the new PostgreSQL)",
     "Exit 0 updated · 3 current · 4 held off · 2 could not check · 1 failed; every run appends to ~/.pseudolife-mcp/unattended-update.log"
    ]
   },
@@ -1597,7 +1598,7 @@
    "s": "pseudolife-mcp update · the native client's updater",
    "p": "rust/shim/src/cli/update/mod.rs",
    "d": [
-    "Release mode: newest GitHub release with every native asset → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> (older pruned) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only)",
+    "Release mode: newest GitHub release with every native asset → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image (and the release's PostgreSQL image when the managed container's Compose config hash differs from the release's definition) → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> (older pruned) → when it differs: PostgreSQL rollback tag and restore command, up --no-deps of that one service, healthy on the same cluster (pg_controldata system identifier), else the previous container restored (update/postgres.rs; 0.28.1) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only)",
     "Checkout mode (--checkout; what ops/update.* run): clean-tree guard (--allow-dirty) → rollback tag → HEAD re-checked → compose build with git sha / dirty / build time stamped → backup → older rollback tags pruned → up -d --no-deps --no-build → health → clients only with --all → test-suite login (test-login create, never --rotate) when this account has no test-pg.env, the bundled Postgres runs here and the suite's test server (PSEUDOLIFE_TEST_PG_HOST_PORT, else ~/.config/pseudolife-suite/env, else 127.0.0.1:5433) is its published port; a default-only match asks y/N at a terminal and otherwise skips (--no-test-login skips; release mode never) → BuildKit cache prune",
     "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current (--check), 4 needs an attended run, 5 client step failed",
     "Both Docker modes end (not with --clients-only) with one line naming pseudolife-mcp maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer setup --check); at a terminal it offers to run it (default no) after the update lock is released, passing --yes"
