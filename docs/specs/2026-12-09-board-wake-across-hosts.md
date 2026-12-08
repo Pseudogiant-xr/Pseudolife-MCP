@@ -15,7 +15,9 @@ receipt then says truthfully what will happen to the ring.
 
 Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
-maintainer approves it word for word.
+maintainer approves it word for word. A three-model council's final scores
+were 8 to 8.5 out of 10: phases 0 to 1 are approved as written, and §10
+lists what phase 2a still needs before it is built.
 
 ## 1. The problem
 
@@ -80,7 +82,8 @@ Evidence tags:
   - It lives in the `claude` process, so it dies on release exactly like
     the Stop hook.
   - A session that bypasses permissions holds inbound messages for
-    approval, and Desktop drops held ones after 5 minutes [doc].
+    approval. A held message expires after a configurable deadline (5
+    minutes by default), and an explicit hold does not expire [doc].
   - Not used by this design (§5).
 - **Channels** are a research preview that needs `--channels` at launch, is
   ignored under `-p` and the SDK, and are refused for servers on the
@@ -215,11 +218,13 @@ Evidence tags:
   - The one T3 Antigravity probe reported that the `pseudolife-memory`
     server exposed none of the board tools. Standalone Antigravity was not
     probed, and the cause below is the likely one, not a traced one.
-  - The installed `mcp_config.json` sets `PSEUDOLIFE_MCP_NO_SPAWN=1` with no
-    daemon URL or bearer, and the server's own instructions file says the
-    daemon "did not answer when this session started".
-  - This is an install-path bug, tracked separately (§9). Until it is
-    fixed, Antigravity rows do not exist, so nothing in §4 applies to them.
+  - Its `mcp_config.json` matches the guide's manual Antigravity block
+    (`docs/guide/providers.md`): `PSEUDOLIFE_MCP_NO_SPAWN=1` and a writer
+    id, with no daemon URL or token file, and no installer writes or repairs
+    it. The server's own instructions say the daemon "did not answer when
+    this session started".
+  - Tracked as #2233. Until it is fixed, Antigravity rows do not exist, so
+    nothing in §4 applies to them.
 
 ## 3. Current state in this repository
 
@@ -262,9 +267,11 @@ Evidence tags:
 - Other places treat a detached row as gone, which a released T3 session
   becomes once its shim detaches:
   - `lease::settle` (`rust/daemon/src/board/lease.rs`) grants only to a
-    waiter that still holds an attachment credential and whose attachment
-    lease or last activity is less than 60 s past (`lease_until > now - 60`
-    or `last_activity > now - 60`), so a released T3 waiter is passed over;
+    registered waiter (`credential_hash IS NOT NULL`, which `detach` does
+    not clear) whose attachment lease or last activity is less than 60 s
+    past (`lease_until > now - 60` or `last_activity > now - 60`). A
+    released T3 waiter therefore stays eligible for up to 60 s after its
+    shim detaches, and is passed over after that;
   - `fanout_scope` (`rust/daemon/src/board/mail.rs`) queues `project:` and
     `all` mail only for attached rows active within the last 3 hours
     (`ATTACHED_IDLE_WINDOW`);
@@ -286,11 +293,15 @@ Evidence tags:
   branch (`wake_decision`, `rust/daemon/src/board/wake.rs`): it answers
   `no_path` / `no_steer_path` instead of ringing, because `codex queue`
   cannot steer a busy thread.
-- Lease grants are made after the request that frees the lease returns:
-  `dispatch` runs `drain_lease_grants_locked` after `lease`, `release` and
-  `agents` actions (`rust/daemon/src/board/dispatch.rs`,
-  `rust/daemon/src/board/notice.rs`), and the grant's wake is not in that
-  request's response.
+- Lease grants are made inside `settle`, which runs from the freeing
+  request and also from prune, the roster read and the leases listing
+  (`settle_due`). `dispatch` then runs `drain_lease_grants_locked`, which
+  finds committed grants and sends their wakes with the daemon as sender,
+  before every action except `history` and again after `lease`, `release`,
+  `agents` and `leases`, all before the response returns
+  (`rust/daemon/src/board/dispatch.rs`, `rust/daemon/src/board/notice.rs`).
+  A drain can find a grant some earlier request made, and the grant's wake
+  is not in any response today.
 - `wait-mail` returns only when the shim's `.ring` file advances past the
   shown watermark (`wait` in `rust/shim/src/cli/wait_mail.rs`); mail alone
   does not end it.
@@ -589,7 +600,7 @@ it is reachable only when an executor is in hand.
     on stdin, so no message text is ever an argument.
 - **Windows.** `t3.cmd` is a batch file, so `cmd.exe` parses its
   arguments, and real thread ids contain `%`. The executor relies on Rust's
-  batch-file argument escaping, and probe 13 must pass a real `%3A` id
+  batch-file argument escaping, and probe 20 must pass a real `%3A` id
   through the installed wrapper before phase 2a merges (§9).
 - **Process.**
   - The spawn's environment drops every `PSEUDOLIFE_*` variable and the
@@ -782,7 +793,7 @@ is a guard that acts for the maintainer.
      it runs without Connect and resumes a released thread is §9 question
      6.
 6. **Claude Code cross-session messaging.** It lives in the `claude`
-   process and dies on release, Desktop drops held messages, and it is
+   process and dies on release, held messages expire by default, and it is
    Claude only.
 7. **Channels.** A research preview: a launch flag, ignored under the SDK.
 8. **`codex queue` for a released Codex thread.** It dispatches only to a
@@ -988,7 +999,7 @@ Each phase is one PR and can stop there.
   - #639;
   - #1906's `ring_armed_until` on detach;
   - the 20 s lag before a CLI row's listener shows as armed;
-  - the Antigravity board fix;
+  - the Antigravity board fix (#2233);
   - the upstream asks, which the maintainer files or not.
 
 ## 9. Open questions and owed probes
@@ -1016,10 +1027,85 @@ Each phase is one PR and can stop there.
    Connect and resume a released thread? If so, §5 item 5 becomes a policy
    option for off-machine reachability.
 7. **Phase 1a:** the root cause of the misclassified T3 Codex row.
-8. **Separately:** the Antigravity install bug. No daemon URL or bearer
-   reaches its MCP config, so it never joins the board. An issue with the
-   repro.
+8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
+   or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
+
+## 10. Open after council round 3
+
+The council's final round scored this revision 8 to 8.5. All three members
+approve the shape, and two (Fable 5.2 and Astra 6.2) said they would build
+phases 0, 1a and 1 as written. Phase 2a is not ready to build until the
+items below are settled. They change §4's machinery, not its principle, and
+were not folded in because the council ran its last round.
+
+1. **Coalescing must defer, not satisfy** (all three). A ring coalesced into
+   a send that is `unknown`, fails, or whose turn errors before `receive`
+   is never rung. A coalesced ring should stay `pending` and become
+   eligible again when the other send fails or about 5 minutes pass with no
+   `receive`. `last_receive_at` should move only on a model's `receive`, not
+   on the shim's background delivery read, and coalesced rings need a
+   receipt row.
+2. **Stand-down needs a working executor** (Fable 5.2, Astra 6.2). `ring_via`
+   should be answered only when that attach's executor declaration was
+   accepted, recorded per attachment generation, and withdrawn while the
+   route is stale or the last host send ended `failed` or `rejected`, so
+   the listener re-arms. `recipient_executor` receipts and the lease branch
+   should key on that recorded mode, not on `host_kind`.
+3. **Host claims need their own selection** (Fable 5.2). `serve_wake`
+   assumes a listening row: it returns nothing for a stood-down Claude row,
+   sends a non-listening Codex row to `no_steer_path`, and never re-offers a
+   wake served more than 25 s ago. Claims should reuse its SQL and
+   privileged-first order but re-offer by `claim_until` and `retry_at`.
+4. **The originator of a lease grant is whichever request ran the settle**
+   (all three). Settles run from prune, the roster and the leases listing
+   as well (§3.2), grant wakes are sent with the daemon as sender, and the
+   drain does nothing while the daemon is not ready. The grant wake should
+   record its originating agent, any response can carry its claim, and the
+   T3 branch should check the 60 s post-detach window before the old
+   recency test. `pseudolife-mcp lease check --` uses its own client and
+   discards the release reply, so its grants to released T3 waiters are
+   skipped until it is wired in; this answers §9 question 5.
+5. **Receipts are owned by the daemon after the send** (Fable 5.2, Neon).
+   `host_report`'s response should return the final `wake`, which the daemon
+   stores for replays and the shim substitutes in both the text and
+   structured copies of the tool result. §4.8 needs rows for `not_started`,
+   a claim still unfenced at 2 s, a coalesced ring and `unknown`
+   ("acceptance unconfirmed, do not resend").
+6. **The manual fallback must own its wake** (Astra 6.2). A sender who
+   follows `host_unattended` by hand resumes the thread, whose shim could
+   then claim the still-pending automatic ring. A `rejected` route needs an
+   action other than "send to that thread".
+7. **State and cap details** (Neon). `claimed` may go to `not_started`
+   directly for a refusal before the spawn; `not_started` does not count
+   against the cap; `host_report` checks the claimant, token, prior state
+   and owner principal. `Store::park_gate` must not block Stop for a ring a
+   T3 send already carries, or one ring gives two turns, and `sent` sets
+   `served_at`, which `board-audit` reads.
+8. **Smaller items:**
+   - `host_generation` should change only when the route changes, not on
+     every re-attach (Neon).
+   - The local binding should live in one directory keyed by bank and
+     agent (Neon).
+   - Subagent rows are those with `parent_thread` set, the board's own test
+     (Neon).
+   - The skew table needs a phase 2a shim against a phase 1 daemon, and the
+     retry must drop `host` and `executor` independently (all three).
+   - The `attention` exclusion must keep urgent eligibility instead of
+     falling through to `hinted` for a recently active recipient (Astra
+     6.2).
+   - Phase 3's policy should keep the T3 Codex `next-turn-only` bullet
+     until a marker exists, and phase 1's `host_unattended` text should
+     carry the phase 0 action (Fable 5.2).
+   - §9 question 2 should also read a nested Claude session's shim
+     environment, since a T3 tool shell carries both
+     `CLAUDE_CODE_ENTRYPOINT=t3-code` and `CLAUDE_CODE_CHILD_SESSION=1`
+     (Fable 5.2).
+9. **Alternatives the members asked to keep open:**
+   - probe the thread-bound interval task (§9 question 6) before approving
+     the off-machine parking policy (Astra 6.2);
+   - a per-park detached watcher (Fable 5.2) or an opt-in foreground relay
+     command (Neon) as phase 2b candidates beside "any declared executor".
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
