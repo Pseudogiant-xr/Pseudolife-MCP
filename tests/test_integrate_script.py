@@ -4837,6 +4837,7 @@ _UNIT_STDOUT_RUNNER = (
     "if __name__ == '__main__':\n"
     "    unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout))\n")
 _NO_CASES = "no executed cases"
+_ON_STDOUT = "printed its summary on stdout"
 
 
 @needs_pwsh
@@ -4863,8 +4864,8 @@ _NO_CASES = "no executed cases"
                  id="member-stdout-after-a-passing-run"),
     pytest.param(_unit_stub(0, _unit_summary(1, "OK") + "Ran 0 tests in 0.000s\n"), 0, None,
                  id="stray-ran-line-after-a-passing-footer"),
-    pytest.param(_unit_stub(0, out=_unit_summary(1, "OK")), 0, None, id="runner-footer-on-stdout"),
-    pytest.param(_UNIT_STDOUT_RUNNER, 0, None, id="real-stdout-runner"),
+    pytest.param(_unit_stub(0, out=_unit_summary(1, "OK")), 3, _ON_STDOUT, id="footer-only-on-stdout"),
+    pytest.param(_UNIT_STDOUT_RUNNER, 3, _ON_STDOUT, id="real-stdout-runner"),
     pytest.param(_unit_stub(5, _unit_summary(0, "NO TESTS RAN (skipped=1)")), 3, "skipped every case",
                  id="exit-5-no-tests-ran-after-fixture-skips"),
 ])

@@ -418,9 +418,9 @@ try {
                     $unitClock = [Diagnostics.Stopwatch]::StartNew()
                     # unittest writes its footer to stderr, which arrives here as
                     # error records, while a member's stdout can arrive before or
-                    # after it. stdout is read for the footer only when stderr has
-                    # none (a runner built on sys.stdout), since one stream keeps
-                    # its own order.
+                    # after it, so only stderr carries the result. A footer found
+                    # only on stdout (a runner built on sys.stdout, or a nested
+                    # run's output) is refused, never counted.
                     $unitErrors = [Collections.Generic.List[string]]::new()
                     $unitOutput = [Collections.Generic.List[string]]::new()
                     & $py @unitArgs 2>&1 | ForEach-Object {
@@ -430,7 +430,6 @@ try {
                     $verdict = $LASTEXITCODE
                     $unitClock.Stop()
                     $footer = Find-UnitFooter $unitErrors
-                    if (-not $footer) { $footer = Find-UnitFooter $unitOutput }
                     $count = if ($footer) { $footer.Count } else { $null }
                     $status = if ($footer) { $footer.Status } else { '' }
                     # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits
@@ -449,6 +448,9 @@ try {
                         [Console]::Out.WriteLine("the unittest runner reported $status with exit 0; counting it as a failure")
                         $verdict = 1
                         break
+                    }
+                    if ($null -eq $count -and (Find-UnitFooter $unitOutput)) {
+                        throw "the unittest runner printed its summary on stdout, where member output can stand in for it; run it with unittest's default stream (stderr) before retrying"
                     }
                     if ($null -eq $count -or $count -lt 1) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
                     if ($status -cnotmatch '^OK( \(.*\))?$') {

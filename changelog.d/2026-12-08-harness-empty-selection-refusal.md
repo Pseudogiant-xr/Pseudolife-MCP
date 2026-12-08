@@ -15,8 +15,9 @@
   what its tests see.
 - **The far half reads unittest's footer, not any matching line.** It takes
   the last `Ran N tests` line that follows unittest's separator on stderr,
-  plus the status line after it, and reads stdout only when stderr has no
-  footer (a runner built on `sys.stdout`). A member's own output can no longer stand in
+  plus the status line after it. A footer found only on stdout (a runner
+  built on `sys.stdout`, or a nested run's output) is refused with that
+  cause rather than counted. A member's own output can no longer stand in
   for the result: before, a printed `Ran 3 tests` line could make an empty run
   pass. A `FAILED` footer with exit 0 (`unittest.main(exit=False)`) is now a
   failure, and skips listed beside expected failures count as skips.
