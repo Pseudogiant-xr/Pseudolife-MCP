@@ -10,15 +10,17 @@ in. For a T3 Code session, every ring goes through T3's own `t3 thread send`,
 which resumes a released thread. A Pseudolife client on the same machine
 runs it: the one whose own request caused the ring, or the recipient's own
 while it is still attached. The client and the daemon agree on the switch
-at attach, so mixed versions never ring twice or not at all. A sender's
-receipt then says truthfully what will happen to the ring.
+at attach, and only after the session's hooks have shown they report
+each turn's end, so mixed versions never ring twice or not at all. A
+sender's receipt then says truthfully what will happen to the ring.
 
 Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
 maintainer approves it word for word. After three council rounds (scores 8
 to 8.5 out of 10), the maintainer asked for three more. Round 4 also
 scored 8 to 8.5. This revision answers its findings in §4; §10 records
-where each item from rounds 3 and 4 went.
+where each item from rounds 3 and 4 went, and what a check of the hooks
+found before round 5.
 
 ## 1. The problem
 
@@ -410,15 +412,38 @@ two steps:
    with `stand_down: true` and its `executor` declaration (§4.2, §4.3). The
    daemon answers `ring_offer: {generation}` only when all of these hold in
    that one attach: the route is admitted, the executor declaration is
-   accepted (owner principal, and the same environment as the route), and
-   the row is neither a subagent nor `resumable: false` (§4.2). Nothing
-   changes yet: `ring_mode` stays `listener`.
+   accepted (owner principal, and the same environment as the route), the
+   row is neither a subagent nor `resumable: false` (§4.2), and the daemon
+   has received a turn-end report (§4.5) for this row since its route was
+   admitted at the current generation. Nothing changes yet: `ring_mode`
+   stays `listener`.
+   - **Why the report is a condition.** The design rests on turn ends
+     reaching the daemon, so their reporter must be shown present, not
+     assumed. A host without hooks (Antigravity) never reports, and nor
+     does a session whose wake hook is disabled, because `hooks.json` then
+     skips `stop-wake.sh` entirely. Neither is ever offered, and both keep
+     today's listeners.
+   - The shim also sends `stand_down: false` when its own environment
+     disables the hook (`PSEUDOLIFE_AGENT_WAKE_HOOK` off, or
+     `PSEUDOLIFE_AGENT_COORDINATION` set and not on), so a session
+     restarted with the hook off leaves the T3 path at its next attach.
+   - Until the first report the row shows `no_turn_report`. That first
+     turn is attached throughout, so its listeners still ring. The offer
+     then rides on the next heartbeat reply, within 20 s of the turn's
+     end, well inside T3's 120 s release.
 2. **Confirm.** The shim writes the local binding for that generation
    (§4.2) and sends a heartbeat at once with `binding: <generation>`. The
    daemon then sets `ring_mode = t3`, records the `attachment_id` it was
    granted for, and answers `ring_via: "t3"`. The shim stands down only on
    that answer. If the write fails, the immediate heartbeat says
    `stand_down: false`, and the row stays `listener`.
+3. **Later attaches.** `ring_mode` belongs to the row and changes only by
+   withdrawal, so it survives a release. A resumed process finds its
+   binding on disk and sends `binding: <generation>` with `stand_down:
+   true` in its first attach. If the generation still matches, the attach
+   reply carries `ring_via: "t3"` and the process never arms a listener.
+   If it does not, or the process sends `stand_down: false`, the daemon
+   withdraws (§4.1, below) and the offer starts again.
 
 - `ring_via` is repeated in every heartbeat reply. A reply without it
   re-arms the listeners at once.
@@ -438,9 +463,10 @@ two steps:
   (`mail.rs`, the `for_delivery` query), so the re-armed listener sees
   those messages. The fence (§4.4) rechecks `ring_mode` and
   `route`, so a claimant paused across a withdrawal cannot spawn.
-  - **It is triggered only by the recipient's own route:** a `rejected`
-    send (thread gone or archived), or three local faults at the
-    recipient's own shim (`failed`).
+  - **It is triggered only by the recipient's own route or shim:** a
+    `rejected` send (thread gone or archived), three local faults at the
+    recipient's own shim (`failed`), or that shim declining at attach
+    (`stand_down: false`, or a binding for another generation, step 3).
   - **It is not triggered by:**
     - another executor's local fault, which is charged to that executor
       (§4.3);
@@ -534,7 +560,8 @@ release stays valid.
   no file here, so no executor acts on it, whatever the daemon holds.
 
 Refusal reasons (`thread_id_shape`, `no_env_id`, `nested_session`,
-`no_marker`, `not_resumable`, `duplicate_route`) are stored, so the owner
+`no_marker`, `not_resumable`, `duplicate_route`, and the offer's
+`no_turn_report`, §4.1) are stored, so the owner
 can see why a session has no route.
 
 ### 4.3 Executors
@@ -690,8 +717,8 @@ the same recipient covers it:
     flight per recipient;
   - after it reaches `sent` or `unknown`, until the turn it should start
     has ended. That is either:
-    - **turn end:** the recipient's Stop gate runs (below), or StopFailure
-      reports, in a turn that began after `sent_at`;
+    - **turn end:** a turn-end report (below) for a turn that began after
+      `sent_at`;
     - **no turn:** 60 s pass after `sent_at` with no new attachment of the
       recipient. In Appendix A, T3 started the provider session within a
       second of the CLI call, so 60 s with no attach means T3 did not start
@@ -738,10 +765,49 @@ thread in Appendix A was held for a status update by it.
   turn that reads it; blocking too would give one ring two turns.
 - **The block reason** names the fix: acknowledge the mail
   (`memory_message receive` with `ack: true`).
-- **StopFailure** runs the same `stop-wake.sh` (`plugin/hooks/hooks.json`).
-  For a stood-down row it reports the turn's end with the same call and a
-  `failure` flag that cannot block, so a turn that errored still ends its
-  holds while its shim is alive.
+- **The gate blocks once per turn.** `stop-wake.sh` asks it only when the
+  Stop is not already a continuation (`stop_hook_active`), so the
+  continuation's Stop is never asked and the turn then ends. A model that
+  ignores the block therefore ends its turn with the mail unread. That
+  ring is `sent` and terminal, so it is not sent again; only the
+  recipient's other rings, held until now, can start one more notice turn
+  after the turn-end report, and the host-send cap bounds that.
+
+**The turn-end report.** The park gate cannot double as the turn-end
+signal: it is not asked on a continuation's Stop, StopFailure skips it,
+and a Stop it blocks does not end the turn. So the turn's end is reported
+separately.
+
+- `stop-wake.sh` and `lifecycle.ps1` post `POST
+  /api/hook/turn-end?agent=<id>&since=<turn start>` once the Stop is
+  allowed: after the gate answers allow (an error counts as allow), on a
+  continuation's Stop, and on StopFailure with `failure=1`. A Stop the gate
+  blocks posts nothing, because that turn continues.
+- It is new behaviour inside the existing scripts, so `hooks.json` and the
+  pins in `tests/test_codex_hook_launcher.py` are unchanged. Like the
+  `woke` marker it runs in the background with a 2 s limit, and its answer
+  is ignored.
+- It is sent only when the shim has written a `<key>.t3` marker beside
+  `<key>.agent`. The shim writes it when an attach or heartbeat reply
+  shows the row stood down (`ring_via`) or waiting only on a report
+  (`no_turn_report`, §4.1), and removes it otherwise. Every other
+  listener row's turns post nothing.
+- The daemon authenticates it as it does the park gate: the bearer's
+  principal must own the agent row. A forged report can only end a hold
+  early and cost one extra turn, which the cap bounds.
+- `since` comes from the `<key>.turn` stamp the prompt hook writes on every
+  prompt (`coordination-prompt.sh`). A report without one counts for a
+  hold only if the row's latest process opened its attachment after
+  `sent_at` and no report has arrived since, so that report is the first
+  turn of the resumed process.
+- **`turn_open`** on the row is set by the first attach of each shim
+  process (the shim sends `fresh: true` once per process, because a T3
+  provider process starts for a turn) and cleared by a turn-end report. A
+  recovery re-attach (`adapter.rs`, `reattach`) leaves it unchanged, since
+  it starts no turn. The flag is not set by a turn the user starts in a
+  live process; a ring claimed during such a turn queues its notice behind
+  it, and the gate then allows that turn's Stop (above), so the ring still
+  costs exactly one turn.
 
 **Claim selection.** A new `claim_host_wakes(caller)`, not `serve_wake`,
 offers claims, because `serve_wake` assumes a listening row: it returns
@@ -759,10 +825,9 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
   - the ring's `origin_agent_id`, while the recipient is not attached. An
     attached recipient is in a turn or between turns, and its own shim
     covers both;
-  - the attached recipient itself, once a turn has ended since its
-    attachment began (a Stop or StopFailure report, above). During the
-    first turn of a resume, the Stop gate makes that turn read its mail,
-    so a claim then would only queue a second turn behind it.
+  - the attached recipient itself, while `turn_open` is false (above).
+    During the first turn of a resume, the Stop gate makes that turn read
+    its mail, so a claim then would only queue a second turn behind it.
 - It offers at most one claim per recipient. That recipient's other rings
   are then held by it.
 - It has no listening precondition and no `no_steer_path` branch.
@@ -903,9 +968,12 @@ the send's response or in a `host_report` response (§4.4).
 - **The fallback owns its wake.** A thread resumed by the fallback line
   starts a turn, and its shim attaches.
   - While it is attached, no originator may claim the pending ring, and
-    its own shim may not either until that first turn ends (§4.5).
-  - The Stop gate keeps the turn from ending before it acknowledges the
-    mail, which satisfies the ring.
+    its own shim may not either until that first turn's turn-end report
+    (`turn_open`, §4.5).
+  - The Stop gate blocks that turn's Stop until it acknowledges the mail,
+    which satisfies the ring. The gate blocks once per turn, so a model
+    that ignores it ends the turn anyway; the ring is then claimed after
+    the turn-end report and costs one more turn.
   - So the fallback's turn is the only turn, and the sender does nothing
     more.
 - **Phase 1** has no executors, so every detached T3 row gets
@@ -932,12 +1000,14 @@ the send's response or in a `host_report` response (§4.4).
    shim claims it at its first request or heartbeat after `ring_at`. If
    the worker's session ends first, the ring gets `unattended_at`.
 3. **Three workers finish while the conductor is resuming.** The first send
-   reaches `sent`, and the next two are held by it. The conductor's resumed
-   turn cannot end before it acknowledges all three messages (the Stop
-   gate), which satisfies both held rings: one turn, not three.
+   reaches `sent`, and the next two are held by it. The Stop gate blocks
+   the conductor's resumed turn while any of the three is unacknowledged,
+   and acknowledging them satisfies both held rings: one turn, not three.
+   A model that ignores the once-per-turn block leaves the held rings due
+   after its turn-end report, so they cost one more turn, not two.
 4. **The notice's turn dies before reading.** The first send reached
-   `sent`, and the turn errored before acknowledging. StopFailure reports
-   the turn's end, which ends the hold. The conductor's own shim is
+   `sent`, and the turn errored before acknowledging. StopFailure posts
+   the turn-end report, which ends the hold. The conductor's own shim is
    attached for another 120 s, and at its next heartbeat it claims the
    pending rings. They start a new turn.
 5. **The first notice's fate is unknown.** A worker's send to the parked
@@ -1258,6 +1328,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
    (near-miss), or for a `resumable: false` row. A failed binding write
    sends `stand_down: false` at once, and the row stays `listener`. A
    heartbeat reply without `ring_via` re-arms the listeners.
+   - No offer comes before the row's first turn-end report; the row shows
+     `no_turn_report`, and the offer rides on the first heartbeat after
+     the report (near-miss: everything else admitted).
+   - A shim whose environment disables the wake hook sends `stand_down:
+     false`; a resumed process with a matching binding is answered
+     `ring_via` at its first attach and arms no listener; one with another
+     generation withdraws the mode.
 8. **Activation and withdrawal.**
    - Activation moves the row's unserved listener rings to `route = t3`.
    - A `rejected` send, or three faults at the recipient's own shim,
@@ -1317,8 +1394,12 @@ Each test is watched RED before its fix. Near-miss cases are marked
     - Urgent mail to an unparked T3 row is offered (near-miss: the park
       filters do not apply without a park).
     - While the recipient is attached, its originator is not offered the
-      ring. Its own shim is not offered it during the first turn after
-      attaching, and is after that turn's Stop or StopFailure report.
+      ring. Its own shim is not offered it while `turn_open` is set (the
+      first attach of a process sets it), and is after that turn's
+      turn-end report.
+    - A recovery re-attach between turns leaves `turn_open` clear, so the
+      shim is still offered the ring (near-miss: a fresh process's attach
+      sets it).
 15. **The spawn.** The fake CLI receives exactly the fixed notice on stdin
     and the thread id in argv. Message text with shell or batch
     metacharacters never reaches argv or the environment, and no
@@ -1346,9 +1427,12 @@ Each test is watched RED before its fix. Near-miss cases are marked
       releases the held rings at once.
     - A `sent` or `unknown` notice with no attach within 60 s releases them,
       and the originator, still inside its 120 s, claims.
-    - A resumed turn that ends by StopFailure, or whose heartbeat stops,
-      releases them while the recipient's own shim or the originator can
-      still claim.
+    - A resumed turn's turn-end report (Stop or StopFailure), or its
+      heartbeat stopping, releases them while the recipient's own shim or
+      the originator can still claim.
+    - A turn-end report whose `since` predates `sent_at` releases nothing
+      (near-miss); one without `since` releases only as the first report
+      after a fresh attach that followed `sent_at`.
     - A lease-grant ring is never held (near-miss).
 19. **The Stop gate.** For a stood-down row, parked or not:
     - Stop blocks for unacknowledged mail with a ring in `pending`, `held`,
@@ -1357,7 +1441,18 @@ Each test is watched RED before its fix. Near-miss cases are marked
     - Stop blocks for a `sent` ring in the turn that began after `sent_at`.
     - Stop is allowed for a `sent` or `spawning` ring in a turn that began
       before it (near-miss).
-    - StopFailure never blocks but reports the turn's end.
+    - StopFailure never blocks.
+19a. **The turn-end report** (hook tests for `stop-wake.sh` and
+    `lifecycle.ps1`, plus the daemon handler).
+    - An allowed Stop, a continuation's Stop (`stop_hook_active`) and
+      StopFailure each post one report when the `<key>.t3` marker exists.
+    - A Stop the gate blocks posts none (near-miss: the same Stop allowed
+      posts one).
+    - Without the marker nothing is posted, and a disabled wake hook posts
+      nothing at all.
+    - A report for an agent row the bearer's principal does not own
+      changes nothing.
+    - `hooks.json` is byte-identical, so the Codex hook pins hold.
 20. **Caps.** The host-send cap counts maintainer, conductor and
     lease-grant reasons, ignores `not_started`, and is shared by two rows
     naming one thread.
@@ -1393,6 +1488,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
 26. Appendix A repeated after deploy: a released T3 Claude thread is
     resumed by a ring nobody ran by hand, with `route: t3` and
     `host_state: sent`; a CLI session's ring is unchanged.
+27. In a T3 Claude thread, the prompt hook writes `<key>.turn` for a turn a
+    T3 send started, and the Stop hook's turn-end report reaches the
+    daemon with that `since`; a turn made to fail reports through
+    StopFailure.
 
 ## 8. Phased implementation
 
@@ -1416,7 +1515,8 @@ Each phase is one PR and can stop there.
 - **Phase 2a. T3 rings.**
   - A second schema bump: the wake columns (§4.5), and on
     `coordination_agents` `executor_env`, `ring_mode`, the attachment it
-    was granted for, and the time of the row's last turn-end report. The
+    was granted for, `turn_open`, and the time of the row's last turn-end
+    report. The
     settle's caller goes in the existing `lease_grant` event payload and
     needs no column.
   - The two-step attach agreement, stand-down, activation and withdrawal.
@@ -1455,9 +1555,11 @@ Each phase is one PR and can stop there.
    - Is there any signal that tells T3's Codex provider session from a
      `codex` started by hand in its shell? If not, T3 Codex rows wait for
      the upstream marker.
-   - Does T3 Claude run the plugin's StopFailure hook when a turn errors?
-     The Stop hook runs [probe]; §4.5 relies on StopFailure only to end
-     holds sooner, and the heartbeat timeout covers it otherwise.
+   - Does T3 Claude run the plugin's prompt hook and StopFailure hook?
+     The Stop hook runs [probe]. Probe 27 checks the rest. Without the
+     prompt hook, reports carry no `since` and count only as a resumed
+     process's first turn (§4.5); without StopFailure, an errored turn's
+     holds end by the heartbeat timeout or the backstop.
 3. **Before phase 2a:** what are `t3 thread send --json`'s output and exit
    codes for a sent message, a queued one, a missing thread, an archived
    thread, a stopped server and a moved wrapper? The answers map them to
@@ -1500,8 +1602,9 @@ lists below point at the current text.
 
 ### 10.2 Round 4 items
 
-Every code claim below was checked against the repository before it was
-accepted.
+Items marked "verified" were checked in the named files before they were
+accepted; the others were accepted on the reviewers' reading and on the
+design argument.
 
 | Item (who raised it) | Verdict | Where it is now |
 | --- | --- | --- |
@@ -1510,7 +1613,7 @@ accepted.
 | A subagent's `receive` without `ack` satisfied its parent's rings; `receive` is paginated; an `origin` field would break the tool schema (Fable, Neon, Astra) | Accepted | Satisfaction by acknowledgement only; `last_receive_at` and the `origin` tag removed (§4.5). Test 17 |
 | Withdrawal was sticky and could be triggered by another executor's fault or a stale principal store; only unclaimed rings moved; activation came before the binding was confirmed (all three) | Accepted | Two-step activation; fault charging; withdrawal only on the recipient's own faults or `rejected`; every non-terminal ring moves, both ways; the fence rechecks the mode (§4.1, §4.3, §4.4). Tests 7, 8 and 10 |
 | Withdrawn rings would be invisible to the listener, whose delivery read needs a stored decision of `rung` or `hinted` (found while verifying) | Accepted | The stored `wake.decision` stays `rung`; the receipt goes in `wake.receipt` (§4.5). Test 23 |
-| The Stop-gate rule did not match `park_gate`'s query, and "spawning or later" took in states no turn carries (Fable, Astra, Neon) | Accepted | An explicit per-state predicate, with StopFailure reporting the turn's end (§4.5). Test 19 |
+| The Stop-gate rule did not match `park_gate`'s query, and "spawning or later" took in states no turn carries (Fable, Astra, Neon) | Accepted | An explicit per-state predicate (§4.5). Test 19 |
 | The originator was taken before authentication; `leases` is instance-less (all three) | Accepted (verified in `dispatch.rs`) | Stamped only from authenticated requests; prune, `leases` and expiry settles are callerless (§4.3). Test 12 |
 | The settle T3 branch lacked a readiness gate and cap room; a grant ring could be held past its window (Neon, Astra, Fable) | Accepted | Readiness and cap room required; grant rings never held (§4.5, §4.6). Tests 18 and 21 |
 | `Store::prune` deletes inactive rows and their tickets; `resumable: false` rows cannot be resumed into the same row (Astra, Neon) | Accepted (verified in `mail.rs`, `board.rs`) | Prune exempts parked T3 rows; `not_resumable` refusal (§4.2, §4.6). Tests 2 and 21 |
@@ -1521,6 +1624,15 @@ accepted.
 | Park filters applied to unparked urgent rings (Neon) | Accepted | Filters only with a live park (§4.5). Test 14 |
 | The `attention` exclusion turned `hinted` into rings for T3 Claude rows, a change of decision (Fable) | Accepted as scope creep | Removed; decisions unchanged in phase 2a (§4.6). Test 22 |
 | §6.2's phase 3 text lacked the T3 Codex clause (Fable) | Accepted | Added (§6.2) |
+
+### 10.3 Found while preparing round 5
+
+| Item | Verdict | Where it is now |
+| --- | --- | --- |
+| Round 4's answer ended holds at "the Stop gate runs", but the gate is never asked on a continuation's Stop, StopFailure makes no daemon call, a Stop the gate blocks does not end the turn, and a disabled or absent hook sends nothing | Accepted (verified in `stop-wake.sh`, `lifecycle.ps1`, `hooks.json`) | An explicit turn-end report on every allowed Stop and on StopFailure, none on a blocked Stop (§4.5). Tests 18 and 19a, probe 27 |
+| Stand-down assumed the reporter exists; Antigravity has no hooks | Accepted | Offered only after the row's first turn-end report; the shim declines when its hook is disabled (§4.1). Test 7 |
+| "A turn has ended since the attachment began" stalled after a recovery re-attach, which opens no turn | Accepted (verified in `adapter.rs`) | `turn_open`, set only by a process's first attach (§4.5). Test 14 |
+| A model that ignores the gate ends its turn anyway, because the gate blocks once per turn | Accepted as a bounded gap | That ring is terminal; only held rings can start one more turn, under the cap (§4.5) |
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
