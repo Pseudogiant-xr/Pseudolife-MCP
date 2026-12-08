@@ -6,6 +6,421 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-09 — Update moves PostgreSQL onto each release's image after a backup and restarts the extractor shim onto its new runtime, the dream extractor's outage notice names its cause and clears on recovery, and Claude extraction stops loading your hooks and paying for unread cache writes
+
+### Fixed (2026-12-08 — `update` restarts a registered extractor shim onto the new runtime)
+- A running extractor shim kept its old code after `pseudolife-mcp update` installed a new shim runtime, so fixes to its Claude and Codex child calls (such as `--safe-mode --no-session-persistence` and `DISABLE_PROMPT_CACHING=1`) waited for the next logon. The client steps now restart each extractor autostart that `install-autostart` registered on the stable launcher under its default name (a registration made with `--name` is left alone, and `pseudolife-mcp extractor-shim restart-autostart claude|codex --name <name>` restarts it), through its own systemd user unit or scheduled task, only when it runs an older runtime, and check that it answers, in one line per shim. A shim already current or not running is left alone, and so is one the registration did not start (run by hand, or orphaned when its task was stopped), which is reported with its pid. A host whose only registration is such an autostart now gets the new runtime too, whenever this release's client step runs (a client-only host updating from 0.28.0 or older runs the old client step, which does neither).
+- A failed restart fails the client step (exit 5) with its cause and, when nothing was stopped, the retry command, the new `pseudolife-mcp extractor-shim restart-autostart claude|codex`; when the shim was already stopped, it names the command that starts its registration. A registration pinned to a numbered runtime is reported with the `install-autostart ... --native-exe <launcher>` command that makes it follow updates, a disabled task or masked unit is reported as disabled, and `update` still succeeds.
+
+### Fixed (2026-12-08 — `pseudolife-mcp update` now delivers each release's PostgreSQL image) [#2224]
+
+- **Each release's Compose files name its own PostgreSQL image,
+  `pseudolife-pg:18-<version>`**, instead of the floating `pseudolife-pg:18`,
+  so release-mode `pseudolife-mcp update` recreates PostgreSQL once per
+  release on that release's image, through the existing backup, rollback
+  tag, health wait and restore. Before, the unchanged image name made the
+  step report PostgreSQL current, and a host kept whichever image it first
+  pulled, missing every OS-package fix since. The GHCR overlay names the
+  image literally (the version cut moves it, and
+  `rust/ci/release_version.py` checks it): update renders the files an
+  earlier update used under the new release's environment, where a variable
+  would stop them matching the running container. The stack-manager file
+  names it literally too, so a manager's stale `PSEUDOLIFE_IMAGE_TAG` never
+  moves a bank back, and a stack redeployed from a new release's file now
+  recreates PostgreSQL (back the bank up first). Each move keeps the previous
+  PostgreSQL image under its rollback tag, and nothing prunes those yet
+  (#2228), so a host gains one PostgreSQL image per release until then.
+- **Update never moves a bank onto other collation libraries.** Before the
+  backup, it compares the pulled image's OS release, C library, ICU library
+  and PostgreSQL major with the running server's. A bank's text indexes are
+  sorted by those collations, so on any difference, or a probe it cannot
+  read, PostgreSQL keeps its current container with one line saying why, and
+  the daemon update goes on. This leaves a host whose cluster was built on
+  Debian 13 (glibc 2.41, from the installer's floating base since
+  8 December 2026) on its own image instead of moving it to the Debian 12
+  release image. The `vector` extension keeps its installed version, and
+  update runs no `ALTER EXTENSION`, so a restore onto the previous image
+  still matches it.
+- **The release workflow refuses a PostgreSQL image on other collation
+  libraries.** It pushes the image by digest, checks it and the previous
+  release's against `ops/pg-image-identity.json` (Debian 12, glibc 2.36,
+  ICU 72, PostgreSQL 18) with the same probe
+  (`rust/ci/pg_image_identity.py`), and only then tags it, so a refused
+  image never carries a release's name. Moving banks to another line is the
+  migration in #2225.
+
+### Fixed (2026-12-08 — a batch no longer lands a CI lane change whose cost accept went stale) [#2210]
+- `python ops/integrate.py build` judged a member's CI budget accept against the baseline at the member's merge base, not the batch base. When an earlier batch had moved that job's baseline, the stale accept was admitted, and the batch's regenerated baseline then absorbed a lane definition nobody had accepted, with `ci_budget.py check` passing on the batch head. `build` now drops such a member and names the job, the accept's `before`, the base's baseline and the fix: merge master, rerun `ci_budget.py accept` for that job, and push. For a stacked build it says to wait for the open batch first.
+- The check also covers workflows only the batch base budgets, and skips a job the base already holds exactly as the member has it. After each member's merge, `build` judges the merged tree against the base's baseline and drops the member if it leaves a job no accept covers that the batch so far did not, such as two members whose edits to one job merge into a definition neither accepted. A stacked child of an older parent head, or a member whose change master already holds, stays in. A branch forked before generated baselines existed must merge master before it can change a job.
+- Before it regenerates the baseline, `build` refuses the whole batch if the merged head changes any job with no accept binding the base's baseline to the merged definition, naming the members that changed it, or the base itself when its own workflows already differ from its baseline. A base whose baseline or workflows cannot be read (a baseline file holding JSON `null` included) refuses the build rather than dropping members, and a member whose workflow or budget file is malformed (not YAML, a job that is not a mapping, a malformed job field, a budget that is not a JSON object) is dropped with the file named instead of stopping the build with a traceback.
+
+### Security (2026-12-08 — fewer known CVEs in the published images)
+- The Rust daemon image is built on Debian 13 (trixie) instead of Debian 12 (bookworm): the builder, both runtime stages and the PostgreSQL client repository move together. Trivy's count of distinct critical and high CVEs in the image drops from 27 to 13, with no criticals left. The daemon keeps no on-disk state tied to the distribution, so the update needs no migration. A test keeps every stage, the PostgreSQL apt suite and the cargo build cache on one Debian release, because a build cache shared across releases can return objects linked against the wrong glibc.
+- The PostgreSQL image (still PostgreSQL 18 on bookworm, so existing banks and their collations are untouched) purges GnuPG, which nothing in the container runs. libsqlite3-0, which only gpg used, goes with it. The image also deletes `gosu` in a layer of its own, so image scanners stop reporting the base layer's Go binary that the shell shim replaced. Trivy's count drops from 61 distinct critical and high CVEs to 29. Its base now names its pgvector release as well as its Debian release (`0.8.7-pg18-bookworm`), so pgvector 1.0.0, which upstream released on 8 December 2026 under the unversioned tags, does not reach new installs unannounced; CI and the test harnesses use the same tag. The two criticals left are libxml2 CVE-2026-6653, unfixed upstream and unreachable because Pseudolife runs no XML SQL, and zlib CVE-2023-45853, which affects MiniZip, a component Debian does not ship. `pseudolife-mcp update` moves an existing host onto it too, once per release, unless the image's OS release, C or ICU library or PostgreSQL major differs from its running server's (#2224, above).
+
+### Fixed (2026-12-08 — the batch harness refuses an empty selection instead of reporting a failure) [#2205]
+
+- **`python ops/integrate.py harness` reports a selection that ran no case
+  as not run, on every Python version.** Python 3.12 and newer make
+  `python -m unittest` exit 5 when it ran nothing, and the far half
+  (`ops/rust-harness-remote.ps1`) reported that as an ordinary failure
+  (`pytest exit 5`). It now refuses it with "no executed cases", as it
+  already did on 3.11, but only when unittest's own footer says
+  `NO TESTS RAN` (Python 3.12.0's `NO TESTS RAN (skipped=N)` is refused as
+  a selection that skipped every case). Any other exit 5 stays a failure, including a
+  `setUpClass` or `setUpModule` error, which Python 3.12 also reports with
+  exit 5 and `Ran 0 tests` followed by `FAILED`. pytest's own exit 5
+  (nothing collected) is refused as not run too. The far half's harness
+  environment is still pinned to Python 3.11, so today this mainly changes
+  what its tests see.
+- **The far half reads unittest's footer, not any matching line.** It takes
+  the last `Ran N tests` line that follows unittest's separator on stderr,
+  plus the status line after it. A footer found only on stdout (a runner
+  built on `sys.stdout`, or a nested run's output) is refused with that
+  cause rather than counted. A member's own output can no longer stand in
+  for the result: before, a printed `Ran 3 tests` line could make an empty run
+  pass. A `FAILED` footer with exit 0 (`unittest.main(exit=False)`) is now a
+  failure, and skips listed beside expected failures count as skips.
+- **`open` sends the operator to bisect only on a demonstrated failure.** A
+  harness result whose summary shows only skips is named a selection or
+  prerequisite problem, and a clean exit with no pass count is refused as
+  incomplete evidence to rerun, not as a culprit to drop.
+
+### Added (2026-12-08 — the Console shows which Pseudolife it is talking to)
+
+- **The Console's sidebar shows the daemon's version and build commit**
+  under the health card, read from `/health`, so checking that an update
+  took, or naming a version in a bug report, no longer needs a CLI command.
+  Only a release build shows as a plain version (`v0.28.1, build
+  fc78c490c`). A checkout build reads `checkout build <sha>, based on
+  <version>`, because it carries the last release's number. Every other
+  build leads with `reports <version>`: a plain-word source is named after
+  it (`reports 0.28.1, ci build <sha>`), while a source written like a
+  version or a release (`v0.28.1`, `release-1`), free text, or no source at
+  all reads just `reports <version>, build <sha>`. The line is
+  hidden while the daemon is unreachable, an older daemon that sends no
+  version shows nothing, and the Console rechecks `/health` when its tab
+  comes back into view or its window regains focus, so a Console left open
+  across an update shows the new build.
+
+### Changed (2026-12-08 — the batch harness reader knows the CodeQL dep-info check)
+
+- **The batch builder's harness-coverage reader classifies
+  `ops/codeql_depinfo.py`.** It is accepted in the Rust and candidate build
+  jobs (and their stress copies) from a repository-root step, only as a
+  rerun of `cargo check` or `cargo build`; anywhere else, or as any other
+  command, the reader still refuses. The controller reads its own copy of
+  the reader, never the batch head's, so this lands before the workflow
+  steps that run the check.
+
+### Changed (2026-12-08 — a dismissal as "used in tests" no longer hides production code)
+
+- **`python ops/integrate.py merge` re-checks every alert dismissed as
+  "used in tests" before it merges a batch.** Code scanning ties a
+  dismissal to a hash of the alert's line text, not to the
+  `#[cfg(test)]` around it, so a change that moved a dismissed test line
+  into production code stayed dismissed. `merge` now finds each line with
+  that hashed text at the batch head, in the alert's file and in every
+  file the batch adds, renames or changes, whoever dismissed it, and
+  refuses, naming the alert, when one is not test code or cannot be
+  judged. It applies the same check to the alerts it is about to dismiss,
+  before the first one, and changes no alert itself; a refusal after its
+  own dismissals names them. It also refuses until code scanning has
+  analysed the batch head and master's analyses have caught up with the
+  batch's base, since a pull request's analysis reports only results its
+  diff touches, and it refuses a listing row, dismissal reason or file it
+  does not recognise or cannot read.
+
+### Changed (2026-12-08 — the compiler now proves CodeQL's test-only files stay out of production builds)
+
+- **CI checks each Rust build's dep-info against the test-only globs.**
+  CodeQL skips the files `.github/codeql/test-only-paths.json` matches, and
+  `tests/test_codeql_test_code.py` checks the Rust ones by reading source as
+  text, which cannot see an edge a procedural macro or macro indirection
+  creates. `ops/codeql_depinfo.py` asks the compiler instead: after each CI
+  compile (the Rust job's three check configurations on Linux and Windows,
+  both release candidates, the macOS client build, and the release
+  workflow's native build for every release target) it reruns the same
+  cargo command, reads the dep-info of every lib, bin, proc-macro and build
+  script not compiled as a test, and fails if any of them read a test-only
+  file. It refuses rather than passes on anything it cannot read or place,
+  and unless cargo reports every unit of the rerun fresh, so it judges the
+  build the step made, not a rebuild; the step adds about a second.
+- **`ops/integrate.py merge` dismisses no CodeQL alert on a batch that
+  changes the dep-info check** (`ops/codeql_depinfo.py`, or
+  `tests/test_codeql_depinfo.py`, which pins the workflow steps that run
+  it), as it already did for the globs, their reader and its guard, since a
+  weakened check could let production code pass as test code.
+
+### Changed (2026-12-07 — memory_search shows twice as much of each long entry)
+- `memory_search` over MCP now returns up to 1,200 characters of each entry's
+  text before cutting it and marking it `truncated: true`, instead of 600
+  (`memory.mcp.entry_text_chars`). In long entries such as assistant replies
+  the answer often sat past the first 600 characters, where an agent that does
+  not follow up with `memory_get` never saw it.
+- A search whose hits are long now costs more tokens: each long entry is up to
+  about 300 tokens instead of about 150. Short entries are unchanged.
+- To go back, set `memory.mcp.entry_text_chars: 600` in `config.yaml` or in
+  the Console's config editor. A config that already sets
+  `entry_text_chars` keeps its value; nothing else changes on update.
+
+### Changed (2026-12-07 — Claude extractor calls stop paying for prompt-cache writes they never read)
+
+- Each `claude -p` call the Claude extractor shim makes wrote nearly its whole
+  prompt to the prompt cache. On a Claude subscription the CLI caches for one
+  hour, at twice the price of plain input. Every extraction prompt ends in its
+  own batch of notes and known facts, so those cache entries were almost never
+  read back.
+- The shim now runs each Claude call with `DISABLE_PROMPT_CACHING=1`, on both
+  spawn paths and for the health probe; the Python runner
+  (`evals/claude_shim.py`) does the same. Five real-shaped claims calls on
+  claude-opus-5-5 compared three settings:
+  - default caching: $0.243;
+  - a five-minute cache: $0.166;
+  - caching off: $0.165.
+
+  Replies were equally usable in all three. These are the CLI's own
+  API-price figures; how a subscription's usage limits weigh cache writes was
+  not measured.
+- Sign-in is unchanged (subscription login, `ANTHROPIC_API_KEY`,
+  `apiKeyHelper`). A Claude CLI that does not know the variable ignores it and
+  caches as before. The Codex shim is unaffected.
+- Install picks this up at once. An update installs the new shim, which a
+  running shim uses from its next start (next logon on Windows, next boot or
+  `systemctl --user restart pseudolife-sonnet-shim.service` on Linux); the
+  update does not restart a running shim.
+
+### Fixed (2026-12-07 — the Claude extractor shim no longer runs your hooks, plugins and CLAUDE.md in every call)
+
+- Each dream extraction through the Claude extractor shim is one `claude -p`
+  call, and each was a full Claude Code session for the user the shim runs
+  as: their settings hooks, installed plugins (the Pseudolife plugin's own
+  SessionStart, Stop and other hooks, which talked to the daemon from inside
+  every call), `CLAUDE.md` files and skills all loaded. Whatever they
+  injected became context of the extraction prompt (about 7,000 extra
+  prompt tokens per call measured on one machine), a project `CLAUDE.md`
+  could change the extractor's reply, and a slow or failing hook slowed or
+  failed extraction. A dream makes a hundred or more such calls.
+- The shim now passes `--safe-mode`, which loads none of those (settings an
+  administrator manages, and the hooks of organisation-managed plugins,
+  still apply), and `--no-session-persistence`, so the calls no longer
+  leave a session transcript each under `~/.claude/projects`. Sign-in is unchanged:
+  subscription login, `ANTHROPIC_API_KEY` and `apiKeyHelper` all still work.
+  The native shim and the Python runner (`evals/claude_shim.py`) both do
+  this; the Codex shim already isolated its calls.
+- A Claude CLI too old to know either flag keeps working: the shim drops
+  the flag the CLI refused, logs one line naming what that costs and the
+  fix (`claude update`), and offers the flag again every health interval,
+  so an updated CLI regains isolation without a restart.
+- Install picks this up at once. An update installs the new shim, which a
+  running shim uses from its next start (next logon on Windows, next boot or
+  `systemctl --user restart pseudolife-sonnet-shim.service` on Linux); the
+  update does not restart a running shim.
+
+### Fixed (2026-12-07 — a dream extractor reply that is a bare JSON list, or an object followed by chatter, is read, not dropped)
+
+- The dream's claims, events and relations passes now accept a model reply
+  whose outermost JSON value is a list of items, such as
+  `[{"description": ...}, {"description": ...}]` where the events prompt
+  asked for `{"events": [...]}`. The daemon used to cut the reply from its
+  first `{` to its last `}`, so a list of two or more items failed with
+  `Extra data` (`events pass failed: Extra data: line 7 column 4 ...` for a
+  pretty-printed list, skipping that cycle's events; on the claims pass the
+  same reply could stall the dream on one batch), and a list of one item
+  silently gave nothing.
+- They also accept the asked-for object followed by more text that itself
+  holds a `}`, such as a fenced object and then a sentence quoting
+  `{"events": []}`. The same cut ended inside that sentence and failed
+  with `Extra data: line 2 column 1 ...`. The complete JSON object at the
+  reply's first `{` is now read when it begins its line (after only
+  indentation, backticks or a list or quote marker), so an
+  object quoted mid-sentence, which may be an echoed example, keeps the
+  old error; nor is it read when the text after it may hold another
+  answer: a list (other than cited note numbers such as `[1, 2]`), an
+  object with anything in it but empty lists or objects, an item the pass
+  would read, a truncated list or object, or even an empty object on a
+  line of its own. Prose may still quote an empty example such as
+  `{"events": []}` mid-sentence and use `[Note]`, `[[links]]` or `{x}`. A reply that echoes an example from the
+  prompt and then answers is ambiguous, and still fails as before rather
+  than writing the example, unless the example begins its own line and the
+  answer after it is empty and not on a line of its own (quoted
+  mid-sentence as in `Mine is {"events": []}.`), which reads the
+  example. A bare list is likewise not read when the text after it may
+  hold another answer.
+- Every reply that gave claims, events or relations before gives the same
+  ones: an object carrying the pass's key (`claims` or `events` for the
+  claims pass) is still used first. A list is read only when it is the
+  reply's outermost value and none of its items carries that key; a first
+  object is read only when the whole cut failed, no `[` comes before it and
+  it begins its line; and either is read only when the pass gets at least one claim, event or
+  relation from it and none of its items fails to read. Any other reply
+  keeps its old result or error message, so a reply the pass gets nothing
+  from still fails the pass as before (the claims pass holding its batch
+  for a retry) instead of succeeding with nothing.
+
+### Changed (2026-12-07 — CodeQL alerts in test code no longer hold up a batch)
+
+- **CodeQL no longer analyses files that are only test code.** The
+  analyses skip the files `.github/codeql/test-only-paths.json` lists:
+  Rust `*_tests.rs` and `tests.rs` modules declared under `#[cfg(test)]`,
+  each crate's `tests/` folder, and Python `test_*.py` and `conftest.py`.
+  A guard (`tests/test_codeql_test_code.py`) keeps every one of those
+  globs matching only files that are compiled or run solely as tests, and
+  the CodeQL config ignoring exactly those globs. A branch analysis showed
+  both languages honour the setting: the alerts in those files disappeared
+  while those in production files stayed.
+- **`python ops/integrate.py merge` dismisses alerts in test code itself.**
+  When code scanning's `CodeQL` result alone stands between a batch and its
+  merge, and every open alert on the batch's merge ref sits in test code at
+  the batch head (a test-only file, or a Rust line inside an item an outer
+  `#[cfg(test)]` or `#[cfg(all(test, ...))]` attribute compiles only for
+  tests), `merge` dismisses each as "used in tests" with a comment naming
+  its rule and file. It lists them in one comment on the batch, waits for
+  the result to turn green and merges. One alert anywhere else, and it
+  dismisses none and refuses, naming that alert.
+
+### Fixed (2026-12-06 — update applies a release's PostgreSQL container definition, not only install) [#2170]
+
+- Release-mode `pseudolife-mcp update` recreated only the daemon, so a change a release made to the managed PostgreSQL container (image, health check, settings) reached a host only on a fresh install. It now compares the container's Compose config-hash label with the target release's own definition and, when they differ, pulls the PostgreSQL image beside the daemon image, backs up, tags a rollback image, writes the command that brings the previous container back, recreates that one service with `up --no-deps` (giving the old server two minutes to stop instead of Compose's 10 seconds), waits until it is healthy on the same cluster (its `pg_controldata` system identifier), and only then recreates the daemon. A failure restores the previous container from its recorded definition and stops with the cause, and when only PostgreSQL moved and the daemon does not recover on it, the previous container is restored too. On Linux and macOS an interrupt (Ctrl+C) during the recreate also ends in the restore, and the run then reports the outcome and exits 128 + the signal. An interrupt while the daemon is checked on the new container, or while the previous one is put back, is held the same way: the first interrupt lets the put-back run (once more when it cut the put-back short), a second one stops whatever is still running, and the run reports the outcome before it exits. After an interrupt that came once PostgreSQL was already healthy on the new definition, a second one during the daemon check leaves PostgreSQL there, says the daemon was not confirmed healthy on it, and prints the `/health` URL to check and the command that brings the previous container back if the daemon does not answer. After an interrupt the previous container is recreated even when it still reads as running, because the engine goes on stopping it after the Compose client is interrupted. It never runs `down`, removes a volume, changes ownership, prompts, or prints Compose's output or PostgreSQL's log lines.
+- Before anything changes it checks that the files the container was created from still render its running hash (and again right before the recreate), that the new definition keeps the same mounts, volume subpaths and `PGDATA` and adds no mount over the bank, that the running server's data directory is `PGDATA` (its `postmaster.pid` names that directory and a live process running from it), and that the data directory is owned by the definition's user. A container of another project or service, one not created by Compose, a stack-managed one, an external database, `--no-backup` and a legacy bank import stage leave PostgreSQL alone, each with one line saying why; checkout mode (`--checkout`) is unchanged. A host already in line says so in one line, or warns when its container is not healthy.
+- An attended run applies a release's definition even with no newer release, provided the daemon reports healthy before anything changes (otherwise PostgreSQL is left as it is with a line naming `--daemon-url`); an unattended run applies it only when it moves the daemon, and reads the board again before the daemon when PostgreSQL was recreated. A hold there exits 4 after checking the daemon on the new PostgreSQL: when it is healthy the notice carries the command that restores the previous PostgreSQL container, and when it is not the previous container is put back, the daemon checked again, and the notice says which happened. An interrupt after a successful recreate also checks the daemon before the run ends.
+- The `--json` report gains a top-level `postgres` key (`state`: `current`, `left`, `recreated`, `restored`, `restore_failed`, or `restore_unconfirmed` when the previous container was recreated but an interrupt stopped the checks that confirm it, with the reason or details), omitted when the step did not run, and `rollback.postgres` carries the rollback tag, image, overlay and restore command.
+
+### Fixed (2026-12-06 — merge-docs passes its own doc guards on a Windows host)
+
+- **`python ops/integrate.py merge-docs` no longer refuses a correct docs
+  pull request on a Windows host.** The doc guards run with a reduced
+  environment that dropped `PROCESSOR_ARCHITECTURE` and
+  `PROCESSOR_ARCHITEW6432`. The PowerShell installer under test reads
+  those to choose this host's build, so
+  `test_a_registered_tunnel_service_refuses_before_anything_changes` failed
+  under `merge-docs` alone. Any pull request touching
+  `docs/guide/tunnels.md` was refused there although its hosted checks
+  passed. The guard environment now keeps those two variables, which carry
+  no credential. Every other variable the reduced environment drops
+  stays out, the operator's tokens included.
+
+### Fixed (2026-12-06 — the extractor-down notice says why and what to do)
+
+- The session-start line for a stalled or degraded dream extractor now names
+  the cause the daemon recorded and the one fix, as `memory_dream(action=
+  "status")`'s `stall_line` already did for a signed-out CLI. It used to say
+  only "the primary is down and the fallback is serving; check the primary
+  extractor", so an agent had to find the status tool to learn why. The
+  session-start line, the briefing, `stall_line` and the board notice now
+  come from one wording function, so they cannot disagree again.
+- Causes other than a signed-out CLI are named too, from what the probe or
+  the extract call saw: nothing listening at the URL the daemon dialled, a
+  timeout, a host name that does not resolve, the CLI behind a shim failing,
+  a model the endpoint does not serve, any other HTTP error, an answer that
+  is not a chat-completion reply, a model reply that is not the JSON the dream asked
+  for, or a 401/403 to the primary probe (which sends no API key, so the line
+  says that is not a verdict on the key and offers to let `/health` and
+  `/models` answer without one, or to set the extractor mode to `primary`).
+  A cause the daemon cannot tell is said to be unknown, with where to look.
+  Each fix names where the setting of the endpoint the stall is about
+  lives: `PSEUDOLIFE_DREAM_BASE_URL` (or the Console's Extractor panel when
+  its settings source is `config`), `PSEUDOLIFE_DREAM_API_KEY` (or
+  `memory.dream.extractor_api_key` in the daemon's config file), or the
+  Console's Dreamer card for the model; with `extractor_mode` `fallback`,
+  the fallback's `PSEUDOLIFE_DREAM_FALLBACK_*` settings (its key also
+  `memory.dream.fallback_api_key`). A model that is a file path (one that
+  starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`
+  scheme, holds a backslash, or ends in `.gguf`, `.bin` or `.safetensors`)
+  is called "the configured model"; an `org/model` id is named. The stall record
+  gains `cause`, `endpoint`, `endpoint_role`, `upstream_said` and `model`
+  when they are known.
+- The lines never quote the upstream's own words, since they reach an
+  agent's context or the maintainer's mail unasked: an error the daemon
+  could not classify is said to be one, a `/health` status token the daemon
+  does not know is left out of the printed error, and the line points at
+  `memory_dream(action="status")`, whose `stall` and `last_stall` keep the
+  upstream's first line as `upstream_said`, cut to 120 characters plus an
+  ellipsis. Its scrub guarantees four things: the daemon's own primary and
+  fallback extractor keys are redacted wherever they appear, inside a
+  longer word too, before the cut (keys of 8 characters or more, trimmed of
+  surrounding whitespace); every attached or spaced `name:value` /
+  `name=value` pair whose name is a credential name (`apiKey`, `APIToken`,
+  `PGPASSWORD`, `user[password]` among them), anywhere in JSON or a query
+  string, is redacted with the rest of the line; the value after `Bearer`
+  or `Basic` (the next word, or the rest of its word), URL userinfo and
+  token-shaped words are redacted; and ordinary lines such as `OAuth token
+  has expired`, `Invalid API key · Please run /login`, `Missing bearer or
+  basic authentication in header`, `x-api-key header is required` and
+  `max_tokens: 32000` come through whole.
+  Everything else (paths, e-mail addresses) is best effort, and a value with
+  no separator before it (`password is hunter2`) is kept, since it can only
+  echo memory text every caller of the status can already read. Bidi,
+  zero-width and Unicode tag characters are dropped and line separators
+  become spaces.
+- The one value from an endpoint's answer that the pushed lines print is
+  the signed-out shim's OS user (`sign it in there as root`): one name of
+  at most 32 characters with no space, from a fixed character set, because
+  the account to sign in as is what makes the fix actionable.
+- The guide no longer says the API keys are env-only: each also falls back
+  to the daemon's config file, as the daemon always read it.
+- A shim's `/health` saying its CLI is signed out without naming the CLI
+  now reads as a signed-out CLI, not as a refusal of credentials the probe
+  never sent. A shim's OS user is accepted up to 32 characters.
+- `/health`'s `stall` object gains `cause` and `line`: the same stall line
+  without the URL, model, OS user, host, error or upstream text, since
+  `/health` is unauthenticated. `pseudolife-mcp doctor` prints that line;
+  it used to read a `kind` key the Rust daemon never sent and always said
+  "stalled (unknown)". Against an older daemon it names the stall's reason and points
+  at `memory_dream(action="status")`.
+- The Claude sign-in fix now reads "run `claude auth login` (or `claude`,
+  then `/login`); `claude auth status` confirms it", which works on a
+  headless machine.
+- The extractor shim's signed-out `/health` answer no longer promises that
+  "/health recovers within 30 seconds". The shim answers `/health` from its
+  last check and starts a new one in the background, so the fix now says
+  what happens: the first `/health` read 30 seconds after the check (sooner
+  for Codex with a shorter `--health-ttl`) starts a new one, and the reads
+  after it finishes answer from it. The Claude fix also names `claude auth
+  login` first.
+
+### Fixed (2026-12-06 — the extractor-down notice clears when the primary answers again)
+
+- The "dream primary extractor down" notice used to stay up until a dream
+  ran on the primary, so a primary that came back between dreams kept
+  being reported down at session start, in the briefing and in
+  `memory_dream(action="status")`. A healthy answer from the primary's
+  health check now closes the stall: always while the fallback is serving,
+  and for a stall that stops dreams only when no pass is due, the stall
+  names the primary's URL, and its cause is one the check disproves (one
+  the primary's own probe recorded, or the extract call not reaching the
+  endpoint: a refused connection, a host that does not resolve, or a
+  timeout or unreachable endpoint while connecting). A timeout or reset
+  after connecting (a whole-request timeout counts as one), what the
+  endpoint answered (a model it does not serve, an error, a reply that is
+  not one, a refused key) and any stall the overdue rule opened, until a
+  later pass records its own cause, wait for the next dream. A close by the check shows only that the primary answers
+  its health check, not that an extraction works. The dream result's
+  `extractor_error` gains `connected: true` for a transport failure after
+  connecting.
+- The check is the one `memory_dream(action="status")` already makes
+  beside a fallback; without a fallback the sweep makes one check per tick
+  (3 s per request, up to two requests) while such a stall is open and no
+  pass is due. Session start never checks. A failed check neither opens
+  nor closes a stall, an answer to a check that began before the latest
+  failure is ignored, no check closes a stall while a dream pass runs (so
+  while one runs the status can show `primary_healthy: true` beside the
+  open stall), and a memory stored or reinstated after the status began
+  reading whether a pass is due counts as a pass due. An incident that closes while its first notice is
+  on the way still gets its recovery notice. The check sends
+  no API key, so a primary that needs one even for `/health` is closed only
+  by its next dream.
+- The closed record (`last_stall`) gains `recovered_by`: `"dream"` or
+  `"probe"`. A probe close leaves `last_success_at` at the last dream, and
+  its board notice, owed only for an announced incident and sent once,
+  says the primary "answers its health check again ...; no dream has run
+  on it yet". A dream's close keeps "Dream extraction recovered at ...".
+
+### Changed (2026-12-05 — the Sunday weekly Rust run checks every suite)
+
+- The Sunday weekly `rust.yml` run (`23 3 * * 0`) no longer reuses a passed master push on the same SHA. It runs every Rust and parity job on master's tip, so a suite `rust/ci/parity_scope.py` wrongly leaves out of a pull request, batch and push surfaces within a week instead of never. Before, no run was guaranteed to replay every suite: a weekday nightly reuses a passed push, a master push skips the parity pairs its batch passed, and a pull request runs only the suites its diff reaches. The cost is at most one full `rust.yml` run a week (29 jobs, about 267 runner-minutes at the measured medians).
+- `ops/ci_push_passed.py` takes `--event-schedule` (the cron that fired) and `--reuse-schedule` (a cron allowed to reuse, repeatable). With an allowlist given, only an exact match reuses; an absent, empty, differently spaced or unknown schedule runs everything. `rust.yml` allows only the weekday cron. `ci.yml`'s single daily nightly passes no allowlist and reuses as before.
+
 ## [0.28.0] - 2026-12-05 — The Python package is deleted, so Rust is the only engine, and the installers, update and doctor refuse with a fix that works
 
 ### Fixed (2026-12-04 — update's Python-host hold and failed-backup messages say what happened and what to run) [#2064]
