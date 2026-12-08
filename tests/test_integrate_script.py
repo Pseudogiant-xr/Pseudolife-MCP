@@ -4805,8 +4805,17 @@ def test_harness_far_half_requires_every_unittest_command_to_execute_and_pass(ha
 # unittest's closing lines as each Python version prints them, emitted by a
 # direct unittest file so the case does not depend on the interpreter that
 # runs this test: 3.12+ exits 5 when nothing ran, 3.12 also exits 5 for a
-# setUpClass error, and a member may print its own "Ran N tests" line first.
-_UNIT_TAIL = "import sys\nsys.stderr.write('-' * 70 + '\\nRan {ran} tests in 0.000s\\n\\n{status}\\n')\nsys.exit({code})\n"
+# setUpClass error, and a member may print its own "Ran N tests" lines.
+# unittest writes its summary to stderr; member output goes to stdout.
+def _unit_summary(ran: int, status: str) -> str:
+    return "-" * 70 + f"\nRan {ran} test{'' if ran == 1 else 's'} in 0.000s\n\n{status}\n"
+
+
+def _unit_stub(code: int, err: str = "", out: str = "") -> str:
+    return (f"import sys\nsys.stderr.write({err!r})\nsys.stderr.flush()\n"
+            f"sys.stdout.write({out!r})\nsys.stdout.flush()\nsys.exit({code})\n")
+
+
 _UNIT_SETUP_ERROR = (
     "import unittest\n"
     "class UnitCase(unittest.TestCase):\n"
@@ -4816,23 +4825,34 @@ _UNIT_SETUP_ERROR = (
     "    def test_unit(self):\n"
     "        pass\n"
     "if __name__ == '__main__': unittest.main()\n")
+_NO_CASES = "no executed cases"
 
 
 @needs_pwsh
-@pytest.mark.parametrize("body,code", [
-    pytest.param(_UNIT_TAIL.format(ran=0, status="NO TESTS RAN", code=5), 3, id="exit-5-no-tests-ran"),
-    pytest.param("import sys\nsys.exit(5)\n", 3, id="exit-5-without-a-summary"),
-    pytest.param(_UNIT_TAIL.format(ran=0, status="OK", code=0), 3, id="exit-0-ran-0"),
-    pytest.param("print('Ran 3 tests in 0.001s')\n" + _UNIT_TAIL.format(ran=0, status="OK", code=0), 3,
-                 id="member-line-before-an-empty-run"),
-    pytest.param(_UNIT_TAIL.format(ran=0, status="FAILED (errors=1)", code=5), 5, id="exit-5-setup-error"),
-    pytest.param(_UNIT_TAIL.format(ran=0, status="FAILED (errors=1)", code=1), 1, id="exit-1-setup-error"),
-    pytest.param(_UNIT_TAIL.format(ran=2, status="OK", code=5), 5, id="exit-5-after-executed-cases"),
-    pytest.param(_UNIT_SETUP_ERROR, None, id="real-setup-class-error"),
-    pytest.param("print('Ran 0 tests in 0.000s')\n" + _UNIT_TAIL.format(ran=1, status="OK", code=0), 0,
-                 id="member-line-before-a-passing-run"),
+@pytest.mark.parametrize("body,code,said", [
+    pytest.param(_unit_stub(5, _unit_summary(0, "NO TESTS RAN")), 3, _NO_CASES, id="exit-5-no-tests-ran"),
+    pytest.param(_unit_stub(0, _unit_summary(0, "OK")), 3, _NO_CASES, id="exit-0-ran-0"),
+    pytest.param(_unit_stub(0, _unit_summary(0, "OK"), _unit_summary(3, "OK")), 3, _NO_CASES,
+                 id="member-stdout-after-an-empty-run"),
+    pytest.param(_unit_stub(0, _unit_summary(3, "OK") + _unit_summary(0, "OK")), 3, _NO_CASES,
+                 id="member-stderr-before-an-empty-run"),
+    pytest.param(_unit_stub(0, "-" * 70 + "\nRan 2 tests in 0.000s\n"), 3, "is not OK",
+                 id="exit-0-footer-without-a-status"),
+    pytest.param(_unit_stub(0, "Ran 2 tests in 0.000s\n\nOK\n"), 3, _NO_CASES, id="exit-0-ran-line-without-a-footer"),
+    pytest.param(_unit_stub(0, _unit_summary(1, "OK (skipped=1, expected failures=1)")), 3,
+                 "skipped every case", id="exit-0-skips-beside-expected-failures"),
+    pytest.param(_unit_stub(5), 5, None, id="exit-5-without-a-summary"),
+    pytest.param(_unit_stub(5, _unit_summary(0, "FAILED (errors=1)")), 5, None, id="exit-5-setup-error"),
+    pytest.param(_unit_stub(1, _unit_summary(0, "FAILED (errors=1)")), 1, None, id="exit-1-setup-error"),
+    pytest.param(_unit_stub(5, _unit_summary(2, "OK")), 5, None, id="exit-5-after-executed-cases"),
+    pytest.param(_unit_stub(0, _unit_summary(1, "FAILED (failures=1)")), 1, None, id="exit-0-failed-status"),
+    pytest.param(_UNIT_SETUP_ERROR, None, None, id="real-setup-class-error"),
+    pytest.param(_unit_stub(0, _unit_summary(1, "OK"), _unit_summary(0, "NO TESTS RAN")), 0, None,
+                 id="member-stdout-after-a-passing-run"),
+    pytest.param(_unit_stub(0, _unit_summary(1, "OK") + "Ran 0 tests in 0.000s\n"), 0, None,
+                 id="stray-ran-line-after-a-passing-footer"),
 ])
-def test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one(harness_far, body, code):
+def test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one(harness_far, body, code, said):
     head, ref, data = harness_far.batch(unit_body=body)
     units = [{"runner": "unittest-file", "paths": ["gate_tests/unit_gate.py"], "start": "", "pattern": ""}]
     encoded = base64.b64encode(json.dumps(units).encode()).decode()
@@ -4847,9 +4867,10 @@ def test_harness_far_half_tells_an_empty_unittest_run_from_a_failing_one(harness
     else:
         assert proc.returncode == code, output
     if code == 3:
-        assert "no executed cases" in _verdict(proc), output
+        assert said in _verdict(proc), output
     else:
-        assert "no executed cases" not in output
+        assert _verdict(proc) == f"rust-harness: pytest exit {proc.returncode}", output
+        assert _NO_CASES not in output
     assert harness_far.harness_leftovers() == []
 
 
@@ -4869,7 +4890,7 @@ def test_a_harness_result_that_passed_nothing_is_refused_without_naming_a_culpri
     path = _gate_result(world, summary="2 skipped in 0.10s")
     with pytest.raises(integrate.Refusal) as refused:
         integrate._gate_result_line(str(path), _git(world.work, "rev-parse", "HEAD"))
-    assert "passed no case" in str(refused.value) and "culprit" not in str(refused.value)
+    assert "every case skipped" in str(refused.value) and "culprit" not in str(refused.value)
 
 
 @needs_pwsh

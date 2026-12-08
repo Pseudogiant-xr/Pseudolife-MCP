@@ -403,27 +403,48 @@ try {
                         $unitArgs = @('-m', 'unittest', 'discover', '-s', $unit.start, '-p', $unit.pattern)
                     } else { $unitArgs = @($unitPaths[0]) }
                     $unitClock = [Diagnostics.Stopwatch]::StartNew()
-                    $unitOutput = [Collections.Generic.List[string]]::new()
+                    # unittest writes its summary to stderr, which arrives here as
+                    # error records. A member's stdout can arrive before or after
+                    # it, so only stderr lines are read for the summary.
+                    $unitErrors = [Collections.Generic.List[string]]::new()
                     & $py @unitArgs 2>&1 | ForEach-Object {
-                        $unitOutput.Add("$_")
+                        if ($_ -is [System.Management.Automation.ErrorRecord]) { $unitErrors.Add("$_") }
                         [Console]::Out.WriteLine("$_")
                     }
                     $verdict = $LASTEXITCODE
                     $unitClock.Stop()
-                    # The runner's own summary is its last "Ran N tests" line;
-                    # member output may print its own earlier.
-                    $text = $unitOutput -join "`n"
-                    $runs = [regex]::Matches($text, '(?m)^Ran ([0-9]+) tests? in ')
-                    $count = if ($runs.Count) { [int]$runs[$runs.Count - 1].Groups[1].Value } else { 0 }
-                    $summary = if ($runs.Count) { $text.Substring($runs[$runs.Count - 1].Index) } else { $text }
-                    # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits 5
-                    # for a setUpClass or setUpModule error ("Ran 0 tests",
-                    # "FAILED (errors=1)"), so only exit 5 without a FAILED status
-                    # is the empty selection; every other nonzero exit is a failure.
-                    $errored = $summary -match '(?m)^FAILED \('
-                    if ($verdict -ne 0 -and ($verdict -ne 5 -or $errored -or $count -gt 0)) { break }
-                    if ($count -lt 1) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
-                    $skip = [regex]::Match($summary, '(?m)^OK \(skipped=([0-9]+)\)')
+                    # The runner's footer is the last stderr "Ran N tests" line right
+                    # after its 70-dash separator, then the next non-blank line:
+                    # OK, OK (...), FAILED (...) or, on Python 3.12+, NO TESTS RAN.
+                    # A stray "Ran" line (a shutdown hook's, say) is not a footer.
+                    $count = $null
+                    $status = ''
+                    for ($i = $unitErrors.Count - 1; $i -ge 1; $i--) {
+                        $ranLine = [regex]::Match($unitErrors[$i], '^Ran ([0-9]+) tests? in ')
+                        if (-not $ranLine.Success -or $unitErrors[$i - 1] -cne ('-' * 70)) { continue }
+                        $count = [int]$ranLine.Groups[1].Value
+                        $status = "$($unitErrors | Select-Object -Skip ($i + 1) | Where-Object { $_.Trim() } | Select-Object -First 1)".Trim()
+                        break
+                    }
+                    # Python 3.12+ exits 5 when it ran nothing, but 3.12 also exits
+                    # 5 for a setUpClass or setUpModule error ("Ran 0 tests",
+                    # "FAILED (errors=1)"). Only exit 5 with NO TESTS RAN is the
+                    # empty selection; every other nonzero exit is a failure.
+                    if ($verdict -eq 5 -and $count -eq 0 -and $status -ceq 'NO TESTS RAN') {
+                        throw 'the unittest runner reported no executed cases; inspect its selection before retrying'
+                    }
+                    if ($verdict -ne 0) { break }
+                    if ($status -cmatch '^FAILED \(') {
+                        # unittest.main(exit=False) reports a failure with exit 0.
+                        [Console]::Out.WriteLine("the unittest runner reported $status with exit 0; counting it as a failure")
+                        $verdict = 1
+                        break
+                    }
+                    if ($null -eq $count -or $count -lt 1) { throw 'the unittest runner reported no executed cases; inspect its selection before retrying' }
+                    if ($status -cnotmatch '^OK( \(.*\))?$') {
+                        throw "the unittest runner's summary after 'Ran $count tests' is not OK but '$status'; inspect its output before retrying"
+                    }
+                    $skip = [regex]::Match($status, '\bskipped=([0-9]+)')
                     $skipped = if ($skip.Success) { [int]$skip.Groups[1].Value } else { 0 }
                     $passed = $count - $skipped
                     if ($passed -lt 1) { throw 'the unittest selection skipped every case; fix its prerequisites before retrying' }

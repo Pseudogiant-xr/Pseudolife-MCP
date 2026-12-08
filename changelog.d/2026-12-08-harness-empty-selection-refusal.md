@@ -5,14 +5,18 @@
   `python -m unittest` exit 5 when it ran nothing, and the far half
   (`ops/rust-harness-remote.ps1`) reported that as an ordinary failure
   (`pytest exit 5`). It now refuses it with "no executed cases", as it
-  already did on 3.11. A `setUpClass` or `setUpModule` error, which Python
-  3.12 also reports with exit 5 and `Ran 0 tests`, stays a failure because
-  its summary says `FAILED`. pytest's own exit 5 (nothing collected) is
-  refused the same way. The far half's harness environment is still
-  pinned to Python 3.11, so today this mainly changes what its tests see.
-- **The far half reads unittest's own summary line,** the last `Ran N tests`
-  line, so a line a member printed earlier can no longer stand in for an
-  empty run.
-- **`open` names a harness result that passed no case** (every case
-  skipped) as a selection or prerequisite problem, not as a culprit to
-  bisect.
+  already did on 3.11, but only when unittest's own footer says
+  `NO TESTS RAN`. Any other exit 5 stays a failure, including a
+  `setUpClass` or `setUpModule` error, which Python 3.12 also reports with
+  exit 5 and `Ran 0 tests` followed by `FAILED`. pytest's own exit 5
+  (nothing collected) is refused as not run too. The far half's harness
+  environment is still pinned to Python 3.11, so today this mainly changes
+  what its tests see.
+- **The far half reads unittest's footer, not any matching line.** It takes
+  the last `Ran N tests` line that follows unittest's separator on stderr,
+  plus the status line after it. A member's own output can no longer stand in
+  for the result: before, a printed `Ran 3 tests` line could make an empty run
+  pass. A `FAILED` footer with exit 0 (`unittest.main(exit=False)`) is now a
+  failure, and skips listed beside expected failures count as skips.
+- **`open` names a harness result whose summary shows only skips** as a
+  selection or prerequisite problem, not as a culprit to bisect.
