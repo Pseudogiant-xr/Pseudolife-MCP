@@ -513,7 +513,8 @@ def test_a_member_merging_into_a_definition_no_accept_covers_is_dropped(monkeypa
     reason = plan.dropped[0].reason
     assert reason.startswith("CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
                              "accept covers (ci.yml/test: the open batch at base's baseline is "), reason
-    assert "; #10 merged earlier in this batch changes it too, so each accept covers only its own definition" in reason
+    assert ("; #10 merged earlier in this batch changes ci.yml/test too, so each accept covers only its own "
+            "definition") in reason
     assert reason.endswith("; once this batch lands, merge master into the PR; if `python rust/ci/ci_budget.py "
                            "check` then names the lane, rerun `python rust/ci/ci_budget.py accept --workflow ci.yml "
                            "--job test --reason \"...\"`; push, then re-apply the label")
@@ -568,7 +569,8 @@ def test_an_unreadable_earlier_member_only_loses_its_name_in_the_reason(monkeypa
 
 def test_an_unreadable_accept_on_the_base_refuses_the_build_as_the_bases(monkeypatch, tmp_path):
     # The conductor's item 5: it skipped every per-merge check, and the
-    # backstop then blamed the member.
+    # backstop then blamed the member. The merged tree is still uncovered
+    # (the combined definition), so the base's unreadable accept is the cause.
     plan, member, _, records, calls = _merged(monkeypatch, tmp_path)
 
     def read(rev, module):
@@ -583,6 +585,42 @@ def test_an_unreadable_accept_on_the_base_refuses_the_build_as_the_bases(monkeyp
     assert calls == []
 
 
+@pytest.mark.parametrize("head", ["echo before", "echo other"])
+def test_a_member_repairing_an_unreadable_base_accept_is_not_refused(monkeypatch, tmp_path, head):
+    # Conductor round 3: the merged tree reads clean (no lane uncovered), so
+    # neither the per-merge check nor the backstop blames the base, which
+    # only a batch could repair.
+    plan, member, data, records, calls = _merged(monkeypatch, tmp_path, so_far="echo before", head=head)
+    records["HEAD"] = [_accept("echo before", "echo other")]
+
+    def read(rev, module):
+        if rev in ("before", "base"):
+            raise ValueError("invalid acceptance schema")
+        return records.get(rev, [])
+
+    monkeypatch.setattr(batch, "_budget_records", read)
+    assert batch._undo_merge_if_budget_unaccepted(plan, member, "before") is False
+    assert calls == [] and plan.dropped == []
+    data[("HEAD", batch.CI_BUDGET)] = data[("before", batch.CI_BUDGET)]
+    monkeypatch.setattr(batch, "_budget_member_evidence", lambda base, member: [])
+    plan.merged = [member]
+    assert batch._regenerate_budget(plan, tmp_path.resolve()) == {batch.CI_FINGERPRINTS}
+
+
+def test_the_backstop_refuses_an_unreadable_base_accept_when_the_head_is_uncovered(monkeypatch, tmp_path):
+    plan, member, data, records, _ = _merged(monkeypatch, tmp_path)
+
+    def read(rev, module):
+        if rev == "base":
+            raise ValueError("invalid acceptance schema")
+        return []
+
+    monkeypatch.setattr(batch, "_budget_records", read)
+    monkeypatch.setattr(batch, "_budget_member_evidence", lambda base, member: [])
+    with pytest.raises(batch.Refusal, match=r"the batch base base's CI budget accepts or workflows cannot be read"):
+        batch._regenerate_budget(plan, tmp_path.resolve())
+
+
 def test_a_judgement_is_remembered_by_the_budget_inputs_it_read(monkeypatch, tmp_path):
     plan, _, _, _, _ = _merged(monkeypatch, tmp_path)
     entries = {"one": "040000 tree " + "a" * 40 + "	.github/workflows", "two": "040000 tree " + "b" * 40
@@ -591,7 +629,7 @@ def test_a_judgement_is_remembered_by_the_budget_inputs_it_read(monkeypatch, tmp
     reads = []
     monkeypatch.setattr(batch, "_budget_unaccepted", lambda rev, recorded, module: reads.append(rev) or ({}, []))
     for rev in ("one", "one", "two", "one", "bare", "bare"):
-        batch._budget_uncovered(plan, rev, {}, ci_budget)
+        batch._budget_uncovered(plan, rev)
     # Read once per distinct input set; output that is not a tree listing is never remembered.
     assert reads == ["one", "two", "bare", "bare"]
 

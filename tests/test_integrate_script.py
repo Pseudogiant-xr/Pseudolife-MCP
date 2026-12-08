@@ -7384,7 +7384,7 @@ def test_two_members_combining_one_ci_lane_drop_the_second(world, capsys):
             f"accept covers (ci.yml/test: master ({base_sha})'s baseline is {_ci_lane(base)}, the merged "
             f"definition {combined}; its accepts bind "
             + ", ".join(sorted(f"{_ci_lane(base)} -> {_ci_lane(text)}" for text in (step, image)))
-            + "); #10 merged earlier in this batch changes it too, so each accept covers only its own "
+            + "); #10 merged earlier in this batch changes ci.yml/test too, so each accept covers only its own "
             "definition; once this batch lands, merge master into the PR; if `python rust/ci/ci_budget.py check` "
             "then names the lane, rerun `python rust/ci/ci_budget.py accept --workflow ci.yml --job test --reason "
             "\"...\"`; push, then re-apply the label") in out, out
@@ -7490,6 +7490,62 @@ def test_a_scope_helper_edit_that_moves_an_earlier_members_matrix_job_is_dropped
     assert "merged #10 " in out, out
     assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
             "accept covers (rust.yml/parity: master (") in out, out
+
+
+# Conductor round 3: each judgement is remembered by the object ids of the
+# budget inputs it read. A member whose merge changes only one of them must
+# still get a fresh judgement: each test below changes only one (the scope
+# helper's is the test above), and goes RED with that one left out of the key.
+
+def test_a_member_whose_only_change_removes_an_accept_another_needs_is_dropped(world, capsys):
+    base, step = _ci_workflow("echo base"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.advance_master(_ci_accept("held", base, step))     # master already holds this accept
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step})  # relies on it
+    sha11 = world.pr(11, {f"{integrate.CI_ACCEPT}/held.json": None})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out, out
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept "
+            "covers (ci.yml/test: the merge removes the accept binding master (") in out, out
+    assert "; restore the accept the PR removed for ci.yml/test, push, then re-apply the label" in out, out
+
+
+def test_a_member_whose_only_change_is_a_workflow_edit_is_judged_afresh(world, capsys):
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    world.advance_master(_ci_accept("held", base, image))     # #11's accept is already on master
+    sha10 = world.pr(10, {".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {".github/workflows/ci.yml": image})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and _COMBINED_DROP in out, out
+
+
+def test_a_member_whose_only_change_budgets_a_workflow_is_judged_afresh(world, capsys):
+    # Budgeting an existing workflow makes its jobs lanes from no baseline,
+    # which `ci_budget.py check` refuses without an accept.
+    _ci_master(world, _ci_workflow("echo base"))
+    world.advance_master({".github/workflows/w2.yml": json.dumps(
+        {"on": ["pull_request"], "jobs": {"w": {"runs-on": "ubuntu-latest", "steps": [{"run": "w"}]}}}) + "\n"})
+    budget = json.loads(_ci_budget())
+    budget["w2.yml"] = {"jobs": {"w": {"minutes": 1.0}}}
+    sha10 = world.pr(10, {integrate.CI_BUDGET: json.dumps(budget) + "\n"})
+    world.gh.add(10, sha10)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert ("dropped #10: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept "
+            "covers (w2.yml/w: master (") in out, out
 
 
 def test_sibling_children_carrying_one_parents_lane_change_both_merge(world, capsys):
