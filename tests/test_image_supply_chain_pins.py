@@ -2,7 +2,7 @@
 
 A floating base tag or an unverified download lets the bytes a user builds
 change under the same Dockerfile. (The Rust daemon's own base images are
-not pinned here.) Each guard has a near-miss test that feeds
+not pinned here; they only have to name one Debian release.) Each guard has a near-miss test that feeds
 it the unpinned form and expects a refusal.
 """
 import re
@@ -78,6 +78,69 @@ def assert_daemon_rust_ort_pinned(text):
     assert f"ORT_DYLIB_PATH=/opt/ort/libonnxruntime.so.{version}" in text, "ORT_DYLIB_PATH version"
 
 
+DEBIAN_FROM = re.compile(r"^FROM (?:rust:[0-9.]+-(?P<rust>[a-z]+)|debian:(?P<debian>[a-z]+)-slim)(?: AS \S+)?$")
+PGDG_SUITE = re.compile(r"https://apt\.postgresql\.org/pub/repos/apt (\S+) main")
+
+
+def assert_daemon_rust_one_debian_suite(text):
+    """Every stage and the PostgreSQL apt source name one Debian release.
+
+    A builder newer than the runtime links against a glibc the runtime lacks;
+    a PGDG suite other than the runtime's installs libraries built for
+    another release. A base this check cannot read is refused, not skipped.
+    """
+    suites = set()
+    froms = [line for line in _logical_lines(text) if line.startswith("FROM ")]
+    assert froms, "no FROM"
+    for line in froms:
+        match = DEBIAN_FROM.match(line)
+        assert match, f"base image names no Debian release this check reads: {line}"
+        suites.add(match.group("rust") or match.group("debian"))
+    sources = PGDG_SUITE.findall(text)
+    assert sources, "no PostgreSQL apt source"
+    for source in sources:
+        assert source.endswith("-pgdg"), f"PostgreSQL apt suite: {source}"
+        suites.add(source.removesuffix("-pgdg"))
+    # Cargo does not track glibc, so a target cache shared across releases
+    # returns objects linked against another one.
+    caches = re.findall(r"--mount=type=cache,id=([^,\s]+),target=/build/rust/target\b", text)
+    assert caches, "no cargo target cache mount this check reads"
+    for cache in caches:
+        assert cache.startswith("w3j-cargo-target-"), f"target cache not named for a release: {cache}"
+        suites.add(cache.removeprefix("w3j-cargo-target-"))
+    assert len(suites) == 1, f"stages and apt sources name several Debian releases: {sorted(suites)}"
+
+
+def test_daemon_rust_stages_share_one_debian_release():
+    assert_daemon_rust_one_debian_suite(DAEMON_RUST.read_text(encoding="utf-8"))
+
+
+SUITE_MUTATIONS = {
+    "builder-newer": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"FROM rust:\1-forky AS builder"),
+    "runtime-older": (r"FROM debian:\w+-slim\n", "FROM debian:bookworm-slim\n"),
+    "inputs-older": (r"FROM debian:\w+-slim AS runtime-inputs", "FROM debian:bookworm-slim AS runtime-inputs"),
+    "runtime-pgdg-older": (r"(/usr/share/keyrings/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
+                           r"\1bookworm-pgdg"),
+    "inputs-pgdg-older": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
+                          r"\1bookworm-pgdg"),
+    "pgdg-not-a-suite": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
+                         r"\1trixie"),
+    "shared-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target,"),
+    "stale-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target-bookworm,"),
+    "unreadable-base": (r"FROM debian:\w+-slim\n", "FROM debian:stable-slim@sha256:" + "0" * 64 + "\n"),
+}
+
+
+@pytest.mark.parametrize("mutation", SUITE_MUTATIONS)
+def test_one_debian_release_guard_rejects_mixed_releases(mutation):
+    pattern, replacement = SUITE_MUTATIONS[mutation]
+    text = DAEMON_RUST.read_text(encoding="utf-8")
+    mutated, count = re.subn(pattern, replacement, text, count=1)
+    assert count == 1, mutation
+    with pytest.raises(AssertionError):
+        assert_daemon_rust_one_debian_suite(mutated)
+
+
 def test_extractor_image_inputs_are_pinned():
     assert_extractor_pinned(EXTRACTOR.read_text(encoding="utf-8"))
 
@@ -117,7 +180,7 @@ def test_extractor_pin_guard_rejects_unpinned_inputs(mutation):
 
 DAEMON_MUTATIONS = {
     "pip-stage": (
-        r"FROM debian:bookworm-slim AS runtime-inputs",
+        r"FROM debian:\w+-slim AS runtime-inputs",
         "FROM python:3.12-slim-bookworm AS runtime-inputs\nRUN pip install onnxruntime==1.27.0",
     ),
     "no-check": (r"\n    && echo \"\$\{sha\}[^\n]*", ""),

@@ -13,19 +13,29 @@
 # GraphStore port — no Cypher/AGE dependency.
 FROM pgvector/pgvector:pg18
 
-# Patch base-image OS packages (security: perl / libsqlite3 / ncurses / ...).
-# Only updates Debian libraries — the Postgres server, the pgvector extension,
-# and the data (which lives in the external volume, not the image) are untouched.
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+# Patch base-image OS packages. Only updates Debian libraries — the Postgres
+# server, the pgvector extension, and the data (which lives in the external
+# volume, not the image) are untouched.
+# Then purge GnuPG, which the base image keeps from its own build and nothing
+# here runs (apt verifies with gpgv, a separate package). gpg is the only
+# user of libsqlite3-0, which goes with it, so the image carries no SQLite.
+RUN apt-get update && apt-get -y upgrade \
+ && apt-get purge -y --auto-remove gnupg gnupg-l10n gnupg-utils gpg gpg-agent \
+      gpgconf gpgsm dirmngr gpg-wks-client gpg-wks-server \
+ && rm -rf /var/lib/apt/lists/* \
+ && ! command -v gpg \
+ && ! ldconfig -p | grep -q libsqlite3
 
 # Drop gosu, the image's only Go binary (its bundled Go standard library is
-# what image scanners flag). The compose files start this container as the
-# postgres account (uid/gid 999), so the entrypoint never reaches its
-# `gosu postgres` re-exec. A root start (an older compose file pulling this
-# image) still works: the shim does the same privilege drop with util-linux
-# setpriv, which the base image already carries.
-RUN rm -f /usr/local/bin/gosu \
- && printf '%s\n' \
+# what image scanners flag). It is removed in a layer of its own: rewriting
+# the same path in the same layer leaves no deletion record, so an image
+# scanner keeps reporting the base layer's binary. The compose files start
+# this container as the postgres account (uid/gid 999), so the entrypoint
+# never reaches its `gosu postgres` re-exec. A root start (an older compose
+# file pulling this image) still works: the shim does the same privilege
+# drop with util-linux setpriv, which the base image already carries.
+RUN rm -f /usr/local/bin/gosu
+RUN printf '%s\n' \
       '#!/bin/sh' \
       '# gosu-compatible shim: gosu USER COMMAND [ARGS...]' \
       'set -e' \

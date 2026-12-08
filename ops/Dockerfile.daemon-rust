@@ -1,17 +1,25 @@
 # The Rust daemon image, the default Docker engine since 0.23.0. Build from the
 # repository root; publication is gated separately.
 # Models are provisioned on first start into the persistent model cache.
+# Every stage and the PostgreSQL apt suite name one Debian release, the
+# current stable (trixie): Bookworm, now oldstable, leaves many minor-rated
+# library CVEs unfixed, and the daemon keeps no on-disk state tied to the
+# distribution, so moving it needs no migration (the bank server's image,
+# ops/Dockerfile.pg, does: its collations come from its own glibc).
 # The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:pgNN).
 ARG PG_CLIENT_MAJOR=18
-FROM rust:1.94-bookworm AS builder
+FROM rust:1.94-trixie AS builder
 WORKDIR /build
 COPY rust /build/rust
 # Build settings for aws-lc (operating-system seeded random source, #1688).
 COPY .cargo /build/.cargo
 COPY evals/prompts/assistant_facts_provenance.txt /build/evals/prompts/assistant_facts_provenance.txt
 COPY evals/prompts/sonnet_extractor_v5.md /build/evals/prompts/sonnet_extractor_v5.md
+# The target cache is named for the Debian release: cargo does not track the
+# system C library, so a cache shared with a build on another release would
+# hand back objects linked against the wrong glibc.
 RUN --mount=type=cache,id=w3j-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=w3j-cargo-target,target=/build/rust/target,sharing=locked \
+    --mount=type=cache,id=w3j-cargo-target-trixie,target=/build/rust/target,sharing=locked \
     cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-daemon --bin pseudolife-stdio -j 3 \
     && cp rust/target/release/pseudolife-daemon /pseudolife-daemon \
     && cp rust/target/release/pseudolife-stdio /pseudolife-mcp
@@ -22,7 +30,7 @@ RUN --mount=type=cache,id=w3j-cargo-registry,target=/usr/local/cargo/registry,sh
 RUN PSEUDOLIFE_DAEMON_PDFIUM_DIR=/opt/pdfium /pseudolife-daemon provision pdfium \
     && chmod -R a+rX /opt/pdfium
 
-FROM debian:bookworm-slim AS runtime-inputs
+FROM debian:trixie-slim AS runtime-inputs
 # The ONNX Runtime 1.27.0 CPU wheel from PyPI is used only as a source of its
 # native library, never torch/CUDA, and needs no Python: a wheel is a zip.
 # Each hash is that wheel's PyPI SHA-256; bump both URLs, both hashes and
@@ -67,20 +75,20 @@ RUN apt-get update \
     && gpg --batch --export "$PGDG_FINGERPRINT" > /opt/pgdg/pgdg.gpg \
     && test "$(gpg --show-keys --with-colons /opt/pgdg/pgdg.gpg | awk -F: '$1 == "pub" { n++ } $1 == "fpr" && !f { f = $10 } END { print n " " f }')" = "1 $PGDG_FINGERPRINT" \
     && rm -rf "$GNUPGHOME" \
-    && echo "deb [signed-by=/opt/pgdg/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+    && echo "deb [signed-by=/opt/pgdg/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends "postgresql-client-${PG_CLIENT_MAJOR}" \
     && cp "/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin/pg_dump" /opt/pgdg/pg_dump \
     && rm -rf /tmp/pgdg.asc /var/lib/apt/lists/*
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 ARG PG_CLIENT_MAJOR
 COPY --from=runtime-inputs /opt/pgdg/pgdg.gpg /usr/share/keyrings/pgdg.gpg
 # libpq5 from the same repository: pg_dump needs at least its own major's.
 RUN apt-get update && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends ca-certificates curl libgomp1 libstdc++6 \
-    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends libpq5 \

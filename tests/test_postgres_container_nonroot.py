@@ -56,6 +56,34 @@ def test_image_replaces_gosu_with_a_setpriv_shim_and_prefers_real_clients():
     assert re.search(r"^ENV PATH=/usr/lib/postgresql/\$\{PG_MAJOR\}/bin:\$PATH$", dockerfile, re.M)
 
 
+def _instructions(dockerfile: str) -> list[str]:
+    """Dockerfile instructions with line continuations joined, comments dropped."""
+    joined = re.sub(r"\\\n", " ", dockerfile)
+    return [" ".join(line.split()) for line in joined.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def test_gosu_is_deleted_in_a_layer_of_its_own():
+    # An image scanner reads layers: a path rewritten in the layer that
+    # deletes it leaves no deletion record, so the base layer's Go binary
+    # (and its Go standard library CVEs) stays in every image-mode report.
+    steps = _instructions((ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8"))
+    assert "RUN rm -f /usr/local/bin/gosu" in steps
+    writes = [i for i, step in enumerate(steps) if "> /usr/local/bin/gosu" in step]
+    assert writes and min(writes) > steps.index("RUN rm -f /usr/local/bin/gosu")
+
+
+def test_image_purges_gnupg_and_with_it_sqlite():
+    # GnuPG stays in the base image from its own build; gpg is the only user
+    # of libsqlite3-0. The build fails if either is still there.
+    steps = _instructions((ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8"))
+    upgrade = next(step for step in steps if step.startswith("RUN apt-get update && apt-get -y upgrade"))
+    assert "apt-get purge -y --auto-remove gnupg " in upgrade
+    for package in ("gpg", "gpgconf", "dirmngr", "gpg-agent", "gpgsm"):
+        assert f" {package} " in upgrade, package
+    assert upgrade.endswith("&& ! command -v gpg && ! ldconfig -p | grep -q libsqlite3")
+
+
 def test_restore_sh_streams_the_backup_in_as_the_container_user():
     script = (ROOT / "ops/restore.sh").read_text(encoding="utf-8")
     assert 'docker cp "$BACKUP_FILE"' not in script

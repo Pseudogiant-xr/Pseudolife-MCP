@@ -706,7 +706,7 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
     # The bases of both daemon image families; PSEUDOLIFE_OWNERSHIP_TEST_IMAGES
     # names others (the published images) to check their tools too.
     IMAGES = os.environ.get("PSEUDOLIFE_OWNERSHIP_TEST_IMAGES",
-                            "debian:bookworm-slim python:3.12-slim-bookworm").split()
+                            "debian:trixie-slim python:3.12-slim-bookworm").split()
     ENTRY = ROOT / "ops/provision-daemon-models.sh"
 
     def setUp(self):
