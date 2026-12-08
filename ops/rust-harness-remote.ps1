@@ -434,7 +434,7 @@ try {
                         throw 'the unittest runner reported no executed cases; inspect its selection before retrying'
                     }
                     if ($verdict -ne 0) { break }
-                    if ($status -cmatch '^FAILED \(') {
+                    if ($status -cmatch '^FAILED\b') {
                         # unittest.main(exit=False) reports a failure with exit 0.
                         [Console]::Out.WriteLine("the unittest runner reported $status with exit 0; counting it as a failure")
                         $verdict = 1

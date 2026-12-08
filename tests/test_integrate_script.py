@@ -4846,6 +4846,7 @@ _NO_CASES = "no executed cases"
     pytest.param(_unit_stub(1, _unit_summary(0, "FAILED (errors=1)")), 1, None, id="exit-1-setup-error"),
     pytest.param(_unit_stub(5, _unit_summary(2, "OK")), 5, None, id="exit-5-after-executed-cases"),
     pytest.param(_unit_stub(0, _unit_summary(1, "FAILED (failures=1)")), 1, None, id="exit-0-failed-status"),
+    pytest.param(_unit_stub(0, _unit_summary(1, "FAILED")), 1, None, id="exit-0-bare-failed-status"),
     pytest.param(_UNIT_SETUP_ERROR, None, None, id="real-setup-class-error"),
     pytest.param(_unit_stub(0, _unit_summary(1, "OK"), _unit_summary(0, "NO TESTS RAN")), 0, None,
                  id="member-stdout-after-a-passing-run"),
