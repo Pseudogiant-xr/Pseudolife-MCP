@@ -6,7 +6,102 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.28.1] - 2026-12-08 — Update applies a release's PostgreSQL container definition, the dream extractor's outage notice names its cause and clears on recovery, and Claude extraction stops loading your hooks and paying for unread cache writes
+## [0.28.1] - 2026-12-09 — Update moves PostgreSQL onto each release's image after a backup and restarts the extractor shim onto its new runtime, the dream extractor's outage notice names its cause and clears on recovery, and Claude extraction stops loading your hooks and paying for unread cache writes
+
+### Fixed (2026-12-08 — `update` restarts a registered extractor shim onto the new runtime)
+- A running extractor shim kept its old code after `pseudolife-mcp update` installed a new shim runtime, so fixes to its Claude and Codex child calls (such as `--safe-mode --no-session-persistence` and `DISABLE_PROMPT_CACHING=1`) waited for the next logon. The client steps now restart each extractor autostart that `install-autostart` registered on the stable launcher, through its own systemd user unit or scheduled task, only when it runs an older runtime, and check that it answers, in one line per shim. A shim already current or not running is left alone, and so is one the registration did not start (run by hand, or orphaned when its task was stopped), which is reported with its pid. A host whose only registration is such an autostart now gets the new runtime too, whenever this release's client step runs (a client-only host updating from 0.28.0 or older runs the old client step, which does neither).
+- A failed restart fails the client step (exit 5) with its cause and, when nothing was stopped, the retry command, the new `pseudolife-mcp extractor-shim restart-autostart claude|codex`; when the shim was already stopped, it names the command that starts its registration. A registration pinned to a numbered runtime is reported with the `install-autostart ... --native-exe <launcher>` command that makes it follow updates, a disabled task or masked unit is reported as disabled, and `update` still succeeds.
+
+### Fixed (2026-12-08 — `pseudolife-mcp update` now delivers each release's PostgreSQL image) [#2224]
+
+- **Each release's Compose files name its own PostgreSQL image,
+  `pseudolife-pg:18-<version>`**, instead of the floating `pseudolife-pg:18`,
+  so release-mode `pseudolife-mcp update` recreates PostgreSQL once per
+  release on that release's image, through the existing backup, rollback
+  tag, health wait and restore. Before, the unchanged image name made the
+  step report PostgreSQL current, and a host kept whichever image it first
+  pulled, missing every OS-package fix since. The GHCR overlay names the
+  image literally (the version cut moves it, and
+  `rust/ci/release_version.py` checks it): update renders the files an
+  earlier update used under the new release's environment, where a variable
+  would stop them matching the running container. The stack-manager file
+  names it literally too, so a manager's stale `PSEUDOLIFE_IMAGE_TAG` never
+  moves a bank back, and a stack redeployed from a new release's file now
+  recreates PostgreSQL (back the bank up first). Each move keeps the previous
+  PostgreSQL image under its rollback tag, and nothing prunes those yet
+  (#2228), so a host gains one PostgreSQL image per release until then.
+- **Update never moves a bank onto other collation libraries.** Before the
+  backup, it compares the pulled image's OS release, C library, ICU library
+  and PostgreSQL major with the running server's. A bank's text indexes are
+  sorted by those collations, so on any difference, or a probe it cannot
+  read, PostgreSQL keeps its current container with one line saying why, and
+  the daemon update goes on. This leaves a host whose cluster was built on
+  Debian 13 (glibc 2.41, from the installer's floating base since
+  8 December 2026) on its own image instead of moving it to the Debian 12
+  release image. The `vector` extension keeps its installed version, and
+  update runs no `ALTER EXTENSION`, so a restore onto the previous image
+  still matches it.
+- **The release workflow refuses a PostgreSQL image on other collation
+  libraries.** It pushes the image by digest, checks it and the previous
+  release's against `ops/pg-image-identity.json` (Debian 12, glibc 2.36,
+  ICU 72, PostgreSQL 18) with the same probe
+  (`rust/ci/pg_image_identity.py`), and only then tags it, so a refused
+  image never carries a release's name. Moving banks to another line is the
+  migration in #2225.
+
+### Fixed (2026-12-08 — a batch no longer lands a CI lane change whose cost accept went stale) [#2210]
+- `python ops/integrate.py build` judged a member's CI budget accept against the baseline at the member's merge base, not the batch base. When an earlier batch had moved that job's baseline, the stale accept was admitted, and the batch's regenerated baseline then absorbed a lane definition nobody had accepted, with `ci_budget.py check` passing on the batch head. `build` now drops such a member and names the job, the accept's `before`, the base's baseline and the fix: merge master, rerun `ci_budget.py accept` for that job, and push. For a stacked build it says to wait for the open batch first.
+- The check also covers workflows only the batch base budgets, and skips a job the base already holds exactly as the member has it. After each member's merge, `build` judges the merged tree against the base's baseline and drops the member if it leaves a job no accept covers that the batch so far did not, such as two members whose edits to one job merge into a definition neither accepted. A stacked child of an older parent head, or a member whose change master already holds, stays in. A branch forked before generated baselines existed must merge master before it can change a job.
+- Before it regenerates the baseline, `build` refuses the whole batch if the merged head changes any job with no accept binding the base's baseline to the merged definition, naming the members that changed it, or the base itself when its own workflows already differ from its baseline. A base whose baseline or workflows cannot be read (a baseline file holding JSON `null` included) refuses the build rather than dropping members, and a member whose workflow or budget file is malformed (not YAML, a job that is not a mapping, a malformed job field, a budget that is not a JSON object) is dropped with the file named instead of stopping the build with a traceback.
+
+### Security (2026-12-08 — fewer known CVEs in the published images)
+- The Rust daemon image is built on Debian 13 (trixie) instead of Debian 12 (bookworm): the builder, both runtime stages and the PostgreSQL client repository move together. Trivy's count of distinct critical and high CVEs in the image drops from 27 to 13, with no criticals left. The daemon keeps no on-disk state tied to the distribution, so the update needs no migration. A test keeps every stage, the PostgreSQL apt suite and the cargo build cache on one Debian release, because a build cache shared across releases can return objects linked against the wrong glibc.
+- The PostgreSQL image (still PostgreSQL 18 on bookworm, so existing banks and their collations are untouched) purges GnuPG, which nothing in the container runs. libsqlite3-0, which only gpg used, goes with it. The image also deletes `gosu` in a layer of its own, so image scanners stop reporting the base layer's Go binary that the shell shim replaced. Trivy's count drops from 61 distinct critical and high CVEs to 29. Its base now names its pgvector release as well as its Debian release (`0.8.7-pg18-bookworm`), so pgvector 1.0.0, which upstream released on 8 December 2026 under the unversioned tags, does not reach new installs unannounced; CI and the test harnesses use the same tag. The two criticals left are libxml2 CVE-2026-6653, unfixed upstream and unreachable because Pseudolife runs no XML SQL, and zlib CVE-2023-45853, which affects MiniZip, a component Debian does not ship. `pseudolife-mcp update` moves an existing host onto it too, once per release, unless its cluster runs on other collation libraries (#2224, below).
+
+### Fixed (2026-12-08 — the batch harness refuses an empty selection instead of reporting a failure) [#2205]
+
+- **`python ops/integrate.py harness` reports a selection that ran no case
+  as not run, on every Python version.** Python 3.12 and newer make
+  `python -m unittest` exit 5 when it ran nothing, and the far half
+  (`ops/rust-harness-remote.ps1`) reported that as an ordinary failure
+  (`pytest exit 5`). It now refuses it with "no executed cases", as it
+  already did on 3.11, but only when unittest's own footer says
+  `NO TESTS RAN` (Python 3.12.0's `NO TESTS RAN (skipped=N)` is refused as
+  a selection that skipped every case). Any other exit 5 stays a failure, including a
+  `setUpClass` or `setUpModule` error, which Python 3.12 also reports with
+  exit 5 and `Ran 0 tests` followed by `FAILED`. pytest's own exit 5
+  (nothing collected) is refused as not run too. The far half's harness
+  environment is still pinned to Python 3.11, so today this mainly changes
+  what its tests see.
+- **The far half reads unittest's footer, not any matching line.** It takes
+  the last `Ran N tests` line that follows unittest's separator on stderr,
+  plus the status line after it. A footer found only on stdout (a runner
+  built on `sys.stdout`, or a nested run's output) is refused with that
+  cause rather than counted. A member's own output can no longer stand in
+  for the result: before, a printed `Ran 3 tests` line could make an empty run
+  pass. A `FAILED` footer with exit 0 (`unittest.main(exit=False)`) is now a
+  failure, and skips listed beside expected failures count as skips.
+- **`open` sends the operator to bisect only on a demonstrated failure.** A
+  harness result whose summary shows only skips is named a selection or
+  prerequisite problem, and a clean exit with no pass count is refused as
+  incomplete evidence to rerun, not as a culprit to drop.
+
+### Added (2026-12-08 — the Console shows which Pseudolife it is talking to)
+
+- **The Console's sidebar shows the daemon's version and build commit**
+  under the health card, read from `/health`, so checking that an update
+  took, or naming a version in a bug report, no longer needs a CLI command.
+  Only a release build shows as a plain version (`v0.28.1, build
+  fc78c490c`). A checkout build reads `checkout build <sha>, based on
+  <version>`, because it carries the last release's number. Every other
+  build leads with `reports <version>`: a plain-word source is named after
+  it (`reports 0.28.1, ci build <sha>`), while a source written like a
+  version or a release (`v0.28.1`, `release-1`), free text, or no source at
+  all reads just `reports <version>, build <sha>`. The line is
+  hidden while the daemon is unreachable, an older daemon that sends no
+  version shows nothing, and the Console rechecks `/health` when its tab
+  comes back into view or its window regains focus, so a Console left open
+  across an update shows the new build.
 
 ### Changed (2026-12-08 — the batch harness reader knows the CodeQL dep-info check)
 

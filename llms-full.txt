@@ -2254,6 +2254,9 @@ seeing and steering the memory a human otherwise can't observe:
 Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,
 `#/coordination`) land on the matching view.
 
+The sidebar shows the daemon's version and build commit under the health
+card, so checking that an update took needs no CLI command.
+
 The **Board** is the coordination view: active roster/status age, reported
 children, park needs/resume, resource holders and FIFO queues. It is
 read-only, except that a maintainer signed in with a passkey can also read
