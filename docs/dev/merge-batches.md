@@ -597,6 +597,8 @@ editing one job merge into a definition neither accepted, a member removes
 an accept an earlier one needs, or a scope helper edit moves another
 member's new matrix job. A stacked child, or a member whose change the
 base already holds, merges into a definition an accept covers and stays.
+On a base from before generated baselines there is no baseline to bind,
+so this check (and the head check below) is skipped there.
 The reader and legacy parity resolver come from the frozen
 master commit, never a member's executable code. Scope helper source from
 members is hashed as data. After merging, `build` derives the combined

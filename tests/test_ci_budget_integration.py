@@ -534,7 +534,66 @@ def test_a_member_removing_an_accept_an_earlier_member_needs_is_dropped(monkeypa
     records["before"] = [_accept("echo before", "echo other")]
     records["HEAD"] = []
     assert batch._undo_merge_if_budget_unaccepted(plan, member, "before") is True
-    assert "no accept names it" in plan.dropped[0].reason
+    reason = plan.dropped[0].reason
+    # The conductor's item 4: the fix is to restore it, not to re-accept.
+    assert "ci.yml/test: the merge removes the accept binding the open batch at base's baseline " in reason, reason
+    assert reason.endswith("; restore the accept the PR removed for ci.yml/test, push, then re-apply the label")
+    assert "merged earlier" not in reason and "rerun" not in reason
+
+
+def test_a_drop_lists_only_the_accepts_that_bear_on_the_lane(monkeypatch, tmp_path):
+    # The conductor's item 3: an accept between two other definitions says
+    # nothing about this one.
+    plan, member, _, records, _ = _merged(monkeypatch, tmp_path)
+    records["before"] = [_accept("echo before", "echo other")]
+    records["HEAD"] = [_accept("echo before", "echo other"), _accept("echo x", "echo y")]
+    assert batch._undo_merge_if_budget_unaccepted(plan, member, "before") is True
+    fingerprint = lambda run: ci_budget.definition_fingerprints("ci.yml", _workflow(run))["test"]
+    reason = plan.dropped[0].reason
+    assert f"{fingerprint('echo before')} -> {fingerprint('echo other')}" in reason
+    assert fingerprint("echo x") not in reason, reason
+
+
+def test_an_unreadable_earlier_member_only_loses_its_name_in_the_reason(monkeypatch, tmp_path):
+    # The conductor's item 4: naming earlier members is a courtesy, so an
+    # error there does not replace the uncovered lane as the reason.
+    plan, member, _, records, _ = _merged(monkeypatch, tmp_path)
+    records["before"] = [_accept("echo before", "echo other")]
+    records["HEAD"] = [_accept("echo before", "echo other"), _accept("echo before", "echo after")]
+    monkeypatch.setattr(batch, "_budget_changed_lanes", lambda *args: (_ for _ in ()).throw(ValueError("x")))
+    assert batch._undo_merge_if_budget_unaccepted(plan, member, "before") is True
+    reason = plan.dropped[0].reason
+    assert "it leaves a CI lane no accept covers (ci.yml/test:" in reason and "merged earlier" not in reason, reason
+
+
+def test_an_unreadable_accept_on_the_base_refuses_the_build_as_the_bases(monkeypatch, tmp_path):
+    # The conductor's item 5: it skipped every per-merge check, and the
+    # backstop then blamed the member.
+    plan, member, _, records, calls = _merged(monkeypatch, tmp_path)
+
+    def read(rev, module):
+        if rev in ("before", "base"):
+            raise ValueError("invalid acceptance schema")
+        return []
+
+    monkeypatch.setattr(batch, "_budget_records", read)
+    with pytest.raises(batch.Refusal, match=r"the batch base base's CI budget accepts or workflows cannot be "
+                                            r"read \(invalid acceptance schema\); fix them there"):
+        batch._undo_merge_if_budget_unaccepted(plan, member, "before")
+    assert calls == []
+
+
+def test_a_judgement_is_remembered_by_the_budget_inputs_it_read(monkeypatch, tmp_path):
+    plan, _, _, _, _ = _merged(monkeypatch, tmp_path)
+    entries = {"one": "040000 tree " + "a" * 40 + "	.github/workflows", "two": "040000 tree " + "b" * 40
+               + "	.github/workflows", "bare": str(tmp_path)}
+    monkeypatch.setattr(batch, "_out", lambda *args: entries[args[1]])
+    reads = []
+    monkeypatch.setattr(batch, "_budget_unaccepted", lambda rev, recorded, module: reads.append(rev) or ({}, []))
+    for rev in ("one", "one", "two", "one", "bare", "bare"):
+        batch._budget_uncovered(plan, rev, {}, ci_budget)
+    # Read once per distinct input set; output that is not a tree listing is never remembered.
+    assert reads == ["one", "two", "bare", "bare"]
 
 
 def test_a_scope_helper_edit_moving_a_new_matrix_job_drops_the_member(monkeypatch, tmp_path):

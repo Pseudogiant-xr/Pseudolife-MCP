@@ -7410,6 +7410,88 @@ def test_a_member_whose_lane_change_master_already_holds_leaves_the_next_member_
     assert "merged #10 " in out and "merged #11 " in out and "dropped #" not in out, out
 
 
+def _ci_budget(test: float = 1.0, lint: float = 1.0) -> str:
+    return json.dumps({"ci.yml": {"jobs": {"test": {"minutes": test}, "lint": {"minutes": lint}}}}) + "\n"
+
+
+_COMBINED_DROP = "dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no accept covers (ci.yml/test: "
+
+
+def test_a_census_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
+    # Conductor round 2: the census-conflict path keeps a merge, so it must
+    # run the per-merge check too. #11 conflicts only in the census, and its
+    # workflow edit merges with #10's into a definition neither accepted.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _with_census(world)
+    _ci_master(world, base)
+    sha10 = world.pr(10, {"ops/ten.sh": "10\n", "rust/producer-census.json": _census(tool="t\n", ten="10\n"),
+                          ".github/workflows/ci.yml": step, **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {"ops/eleven.sh": "11\n", "rust/producer-census.json": _census(tool="t\n", eleven="11\n"),
+                          ".github/workflows/ci.yml": image, **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "census conflict awaits" not in out, out
+    assert _COMBINED_DROP in out, out
+
+
+def test_a_budget_conflict_merge_is_judged_on_the_batch_so_far(world, capsys):
+    # The same through the normalized budget-only conflict path: the two
+    # authored budgets merge, the two workflow edits combine.
+    base, image, step = _ci_workflow("echo base"), _ci_workflow("echo base", "ubuntu-24.04"), _ci_workflow("echo P")
+    _ci_master(world, base)
+    sha10 = world.pr(10, {integrate.CI_BUDGET: _ci_budget(test=2.0), ".github/workflows/ci.yml": step,
+                          **_ci_accept("a", base, step)})
+    sha11 = world.pr(11, {integrate.CI_BUDGET: _ci_budget(lint=3.0), ".github/workflows/ci.yml": image,
+                          **_ci_accept("b", base, image)})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out and "normalizing derived CI budget metadata" not in out, out
+    assert _COMBINED_DROP in out, out
+
+
+def test_a_scope_helper_edit_that_moves_an_earlier_members_matrix_job_is_dropped(world, capsys):
+    # Conductor round 2: #11's only CI change is to parity_scope.py, which
+    # the fingerprint of #10's new matrix job hashes. It must be dropped by
+    # the per-merge check, not slip through to the whole-build refusal.
+    from rust.ci import ci_budget
+    rust = {"on": ["pull_request"], "jobs": {"build": {"runs-on": "ubuntu-latest", "steps": [{"run": "make"}]}}}
+    parity = dict(rust, jobs={**rust["jobs"], "parity": {
+        "runs-on": "ubuntu-latest", "needs": "scope", "steps": [{"run": "shard"}],
+        "strategy": {"matrix": {"shard": "${{ fromJSON(needs.scope.outputs.parity) }}"}}}})
+    scope, moved = "SCOPE = 1\n", "SCOPE = 2\n"
+    world.advance_master({
+        integrate.CI_BUDGET_CODE: (ROOT / integrate.CI_BUDGET_CODE).read_text(encoding="utf-8"),
+        integrate.CI_SCOPE_CODE: scope,
+        integrate.CI_BUDGET: json.dumps({"rust.yml": {"jobs": {"build": {"minutes": 1.0},
+                                                               "parity": {"minutes": 1.0}}}}) + "\n",
+        ".github/workflows/rust.yml": json.dumps(rust, indent=2) + "\n",
+        integrate.CI_FINGERPRINTS: json.dumps({"schema": 1, "workflows": {
+            "rust.yml": ci_budget.definition_fingerprints("rust.yml", rust, scope)}}) + "\n"})
+    sha10 = world.pr(10, {".github/workflows/rust.yml": json.dumps(parity, indent=2) + "\n",
+                          f"{integrate.CI_ACCEPT}/a.json": json.dumps({
+                              "schema": 1, "workflow": "rust.yml", "job": "parity", "before": None,
+                              "fingerprint": ci_budget.definition_fingerprints("rust.yml", parity, scope)["parity"],
+                              "reason": "a new shard"}) + "\n"})
+    sha11 = world.pr(11, {integrate.CI_SCOPE_CODE: moved})
+    world.gh.add(10, sha10)
+    world.gh.add(11, sha11)
+
+    assert _build("--dry-run") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "merged #10 " in out, out
+    assert ("dropped #11: CI budget metadata refused: merged onto the batch so far, it leaves a CI lane no "
+            "accept covers (rust.yml/parity: master (") in out, out
+
+
 def test_sibling_children_carrying_one_parents_lane_change_both_merge(world, capsys):
     # Near miss from the opener's review: two children of one parent, each
     # adding a file outside CI. Their merge is the parent's definition, which
