@@ -7,7 +7,16 @@ const NEW_HASH: &str = "2222222222222222bbbb";
 const IDENTITY_OK: &str = "7300000000000000001";
 const PGDATA: &str = "/var/lib/postgresql/18/docker";
 const BANK: &str = "pseudolife-mcp-bank-pg18";
-const IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg:18";
+const IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0";
+/// What [`IMAGE_FACTS`] prints in the published 0.28.0 image (measured on a
+/// Linux dev box, 8 December 2026).
+const BOOKWORM: &str = "os=debian
+os_version=12
+libc=glibc 2.36
+icu=libicuuc.so.72
+pg_major=18
+pg_version=18.7-1.pgdg12+2
+";
 
 /// How the recreated container behaves.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,6 +52,10 @@ struct HostState {
     /// A restore comes up on another cluster.
     restore_other_cluster: bool,
     image_pgdata: Option<String>,
+    /// What [`IMAGE_FACTS`] prints in the running container and in the
+    /// release's image; `None` fails the command.
+    running_facts: Option<String>,
+    image_facts: Option<String>,
     existing_tag: Option<String>,
     generation: u32,
 }
@@ -164,6 +177,8 @@ impl Host {
             restore_replaces_then_fails: 0,
             restore_other_cluster: false,
             image_pgdata: Some(PGDATA.into()),
+            running_facts: Some(BOOKWORM.into()),
+            image_facts: Some(BOOKWORM.into()),
             existing_tag: None,
             generation: 0,
         };
@@ -216,6 +231,33 @@ impl Host {
                 (0, json!([format!("PGDATA={}", s.pgdata)]).to_string())
             }
             ["exec", PG_CONTAINER, "stat", ..] => (0, s.owner.clone()),
+            ["exec", PG_CONTAINER, "sh", "-c", script] if *script == IMAGE_FACTS => s
+                .running_facts
+                .clone()
+                .map_or((1, "Error".into()), |f| (0, f)),
+            // Only the release's image, never started from a registry or
+            // with its own entrypoint: a probe of any other image (the
+            // running one) would compare the server with itself.
+            [
+                "run",
+                "--rm",
+                "--pull",
+                "never",
+                "--network",
+                "none",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges:true",
+                "--entrypoint",
+                "sh",
+                image,
+                "-c",
+                script,
+            ] if *script == IMAGE_FACTS && *image == IMAGE => s
+                .image_facts
+                .clone()
+                .map_or((126, "Error".into()), |f| (0, f)),
             ["exec", PG_CONTAINER, "sh", "-c", script, "sh", dir] if *script == IDENTITY => {
                 if *dir == s.pgdata {
                     (0, s.identity.clone())
@@ -351,7 +393,7 @@ fn daemon_healthy_only_on_restored(u: &mut Update, host: &Host) {
 fn recreated(host: &Host, layout: &Layout) -> (Update, Plan) {
     let mut u = update(host, layout);
     let plan = plan(&mut u, layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.postgres_apply(&plan, "daemon-id").unwrap();
     (u, plan)
 }
@@ -742,7 +784,7 @@ fn rollback_references_drop_digests_and_keep_registry_ports() {
 fn applied(host: &Host, layout: &Layout) -> (Update, Result<String>) {
     let mut u = update(host, layout);
     let plan = plan(&mut u, layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     let result = u.postgres_apply(&plan, "daemon-id");
     (u, result)
 }
@@ -1124,7 +1166,7 @@ fn a_real_container_moves_to_the_release_definition_and_a_failed_one_is_restored
     let before = label();
     let (mut u, plan) = probe(&layout.archive);
     let plan = plan.expect("an older definition plans a recreate");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.postgres_apply(&plan, "no-daemon").unwrap();
     let moved = label();
     assert_ne!(moved, before);
@@ -1150,7 +1192,7 @@ fn a_real_container_moves_to_the_release_definition_and_a_failed_one_is_restored
     // restored from its recorded definition, same cluster, row intact.
     let (mut u, plan) = probe(&failing);
     let plan = plan.expect("a differing definition plans a recreate");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     let error = u.postgres_apply(&plan, "no-daemon").unwrap_err();
     eprintln!("failed as expected: {}", error.message);
     assert_eq!(u.report.postgres.as_ref().unwrap()["state"], "restored");
@@ -1178,7 +1220,7 @@ fn a_real_container_moves_to_the_release_definition_and_a_failed_one_is_restored
     // and moves it off the rollback tag onto the release's definition.
     let (mut u, plan) = probe(&layout.archive);
     let plan = plan.expect("a restored container plans the release again");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.postgres_apply(&plan, "no-daemon").unwrap();
     assert_eq!(label(), moved);
     assert_eq!(identity(), cluster);
@@ -1214,7 +1256,7 @@ fn files_that_change_during_the_backup_stop_the_recreate() {
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     // An override edited while the backup ran.
     host.set(|s| s.release_hash = Some("3333333333333333cccc".into()));
     let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
@@ -1299,7 +1341,7 @@ fn a_recreate_that_succeeded_can_be_put_back_from_its_overlay() {
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.postgres_apply(&plan, "daemon-id").unwrap();
     assert_eq!(u.postgres_put_back(&plan, None), Ok(()));
     let ups = host.ups();
@@ -1369,7 +1411,7 @@ fn a_put_back_refuses_when_the_previous_files_changed() {
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.postgres_apply(&plan, "daemon-id").unwrap();
     host.set(|s| s.previous_hash = Some("3333333333333333cccc".into()));
     let refused = u.postgres_put_back(&plan, None).unwrap_err();
@@ -1387,7 +1429,7 @@ fn an_interrupt_after_a_healthy_recreate_checks_the_daemon() {
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.signal_probe = Some(2);
     let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
     assert_eq!(error.exit_code, 130);
@@ -1556,7 +1598,7 @@ fn an_interrupt_after_a_healthy_recreate_puts_postgres_back_when_the_daemon_is_n
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     daemon_healthy_only_on_restored(&mut u, &host);
     u.signal_probe = Some(2);
     let error = u.postgres_apply(&plan, "daemon-id").unwrap_err();
@@ -1714,7 +1756,7 @@ fn after_a_taken_interrupt_a_second_one_stops_the_put_back() {
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.health_probe = Some(|| None);
     u.signal_probe = Some(2);
     host.set(|s| s.restore_failures = 1);
@@ -1749,7 +1791,7 @@ fn after_a_taken_interrupt_a_second_one_during_the_daemon_check_keeps_postgres()
     let (layout, host) = standard();
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.health_probe = Some(|| None);
     u.signal_probe = Some(2);
     // The second interrupt comes once the daemon check restarted the daemon.
@@ -1842,7 +1884,7 @@ fn an_interrupted_daemon_check_after_the_forward_restore_is_recorded_as_interrup
     host.set(|s| s.comes = Comes::Unhealthy);
     let mut u = update(&host, &layout);
     let plan = plan(&mut u, &layout).unwrap().expect("a plan");
-    u.postgres_pull(&plan).unwrap();
+    assert!(u.postgres_pull(&plan).unwrap());
     u.health_probe = Some(|| None);
     // The interrupt comes once the daemon check restarted the daemon.
     let watched = host.clone();
@@ -1890,4 +1932,413 @@ fn a_cluster_check_cut_short_by_an_interrupt_reports_the_interrupt() {
     let report = u.report.postgres.as_ref().unwrap();
     assert_eq!(report["restore"], "the update was interrupted");
     assert_eq!(report["state"], "restore_unconfirmed");
+}
+
+/// What [`IMAGE_FACTS`] prints in `pgvector/pgvector:pg18` after its move
+/// to Debian 13 (Linux dev box, 8 December 2026).
+const TRIXIE: &str = "os=debian\nos_version=13\nlibc=glibc 2.41\nicu=libicuuc.so.76\npg_major=18\npg_version=18.7-1.pgdg13+5\n";
+
+/// Nothing past the pull: no backup-time step, rollback tag or recreate.
+fn nothing_changed(host: &Host) {
+    assert!(host.ups().is_empty(), "{:?}", host.calls());
+    assert!(
+        host.calls().iter().all(|c| c[0] != "tag"),
+        "{:?}",
+        host.calls()
+    );
+}
+
+#[test]
+fn a_release_image_on_other_collation_libraries_leaves_postgres_as_it_is() {
+    // A bank created on Debian 12's glibc 2.36 must not move to Debian 13's
+    // 2.41 in an update: its text indexes would be read in another order.
+    let (layout, host) = standard();
+    host.set(|s| s.image_facts = Some(TRIXIE.into()));
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(!u.postgres_pull(&plan).unwrap());
+    let line = left(&u);
+    for part in [
+        "OS release 13 (running: 12)",
+        "C library glibc 2.41 (running: glibc 2.36)",
+        "ICU library libicuuc.so.76 (running: libicuuc.so.72)",
+        "issue #2225",
+        IMAGE,
+    ] {
+        assert!(line.contains(part), "{part:?} missing from {line}");
+    }
+    assert!(!line.contains("PostgreSQL major"), "{line}");
+    assert_eq!(u.report.postgres.as_ref().unwrap()["state"], "left");
+    nothing_changed(&host);
+}
+
+#[test]
+fn a_host_already_on_other_libraries_is_not_moved_back() {
+    // An installer host built on Debian 13 (a floating base) is not moved to
+    // a Debian 12 release image either.
+    let (layout, host) = standard();
+    host.set(|s| s.running_facts = Some(TRIXIE.into()));
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(!u.postgres_pull(&plan).unwrap());
+    assert!(
+        left(&u).contains("C library glibc 2.36 (running: glibc 2.41)"),
+        "{}",
+        left(&u)
+    );
+    nothing_changed(&host);
+}
+
+#[test]
+fn a_new_minor_release_on_the_same_libraries_moves() {
+    // The near miss: PostgreSQL 18.8 built on the same Debian 12 libraries
+    // keeps every collation, so the update recreates as before.
+    let (layout, host) = standard();
+    host.set(|s| {
+        s.image_facts = Some(BOOKWORM.replace("18.7-1.pgdg12+2", "18.8-1.pgdg12+1"));
+    });
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(u.postgres_pull(&plan).unwrap());
+    assert!(
+        !u.report
+            .steps
+            .iter()
+            .any(|s| s.starts_with("PostgreSQL container left")),
+        "{:?}",
+        u.report.steps
+    );
+    u.postgres_apply(&plan, "daemon-id").unwrap();
+    assert_eq!(host.ups().len(), 1);
+}
+
+#[test]
+fn facts_that_cannot_be_read_leave_postgres_as_it_is() {
+    for (running, image, whose) in [
+        (
+            None,
+            Some(BOOKWORM),
+            "the running pseudolife-mcp-postgres container",
+        ),
+        (Some(BOOKWORM), None, "this release's PostgreSQL image"),
+    ] {
+        let (layout, host) = standard();
+        host.set(|s| {
+            s.running_facts = running.map(str::to_owned);
+            s.image_facts = image.map(str::to_owned);
+        });
+        let mut u = update(&host, &layout);
+        let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+        assert!(!u.postgres_pull(&plan).unwrap());
+        let line = left(&u);
+        assert!(line.contains("could not read"), "{line}");
+        assert!(line.contains(whose), "{whose:?} missing from {line}");
+        assert!(line.contains("rerun pseudolife-mcp update"), "{line}");
+        nothing_changed(&host);
+    }
+}
+
+#[test]
+fn a_fact_an_image_does_not_report_is_named_and_leaves_postgres() {
+    // The probe ran, so a rerun reads the same: the line names the missing
+    // fact instead of advising one (an image built without glibc or ICU).
+    let (layout, host) = standard();
+    host.set(|s| {
+        s.image_facts =
+            Some("os=debian\nos_version=12\nlibc=\nicu=\npg_major=18\npg_version=18.7\n".into());
+    });
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(!u.postgres_pull(&plan).unwrap());
+    let line = left(&u);
+    assert!(
+        line.contains(&format!(
+            "this release's PostgreSQL image {IMAGE} does not report its C library, ICU library"
+        )),
+        "{line}"
+    );
+    assert!(line.contains("issue #2225"), "{line}");
+    assert!(!line.contains("rerun"), "{line}");
+    nothing_changed(&host);
+}
+
+#[test]
+fn each_kept_fact_decides_on_its_own() {
+    let running = parse_facts(BOOKWORM);
+    assert_eq!(facts_differ(&running, &running.clone(), "img"), None);
+    for (key, value) in [
+        ("os", "ubuntu"),
+        ("os_version", "13"),
+        ("libc", "glibc 2.41"),
+        ("icu", "libicuuc.so.76"),
+        ("pg_major", "19"),
+    ] {
+        let mut release = running.clone();
+        release.insert(key.into(), value.into());
+        let why = facts_differ(&running, &release, "img").expect(key);
+        assert!(why.contains(value), "{key}: {why}");
+    }
+    // Shown, never compared: a minor release or a package revision.
+    let mut release = running.clone();
+    release.insert("pg_version".into(), "18.9-1.pgdg12+7".into());
+    assert_eq!(facts_differ(&running, &release, "img"), None);
+}
+
+#[test]
+fn the_facts_probe_ignores_other_output() {
+    let facts = parse_facts(&format!("WARNING: something\n{BOOKWORM}junk=1\n"));
+    assert_eq!(facts["libc"], "glibc 2.36");
+    assert!(!facts.contains_key("junk"));
+    assert!(!facts.contains_key("WARNING: something"));
+}
+
+/// Issue #2224 against a real Docker host, with the real Compose files:
+/// a PostgreSQL container created from the published 0.28.0 bundle moves
+/// once to the next release's per-release image, stays put when only the
+/// daemon changes, moves again on the release after (the files the first
+/// update used still render under the new release's environment), and a
+/// host whose cluster was created on Debian 13 is left as it is. Run by hand
+/// on a Linux dev box:
+///
+/// * `PSEUDOLIFE_PG_PROBE=1`;
+/// * `PSEUDOLIFE_PG_PROBE_BUNDLE`: a directory holding v0.28.0's
+///   `ops/docker-compose.yml` and `ops/docker-compose.ghcr.yml`;
+/// * `PSEUDOLIFE_PG_PROBE_REGISTRY`: a registry (`127.0.0.1:5055`) holding
+///   `pseudolife-pg:18-0.28.1` and `:18-0.28.2` (Debian 12 candidates) and
+///   `:trixie` (a Debian 13 build).
+///
+/// It refuses to start while a `pseudolife-mcp-postgres` container of any
+/// other project exists, and leaves its containers and volumes
+/// (`pl-pg-2224-bank`, `pl-pg-2224-trixie`) for the caller to remove.
+#[test]
+#[ignore = "drives a real Docker host; run by hand on a Linux dev box with PSEUDOLIFE_PG_PROBE=1 (#2224)"]
+fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
+    if std::env::var_os("PSEUDOLIFE_PG_PROBE").is_none() {
+        eprintln!("PSEUDOLIFE_PG_PROBE is not set; nothing was run");
+        return;
+    }
+    const PROJECT: &str = "pl-pg-2224";
+    let bundle = PathBuf::from(std::env::var("PSEUDOLIFE_PG_PROBE_BUNDLE").expect("bundle"));
+    let registry = std::env::var("PSEUDOLIFE_PG_PROBE_REGISTRY").expect("registry");
+    let docker = std::env::var("PSEUDOLIFE_DOCKER").unwrap_or_else(|_| "docker".into());
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&docker)
+            .args(args)
+            .output()
+            .expect("docker runs");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+        )
+    };
+    let (exists, owner) = run(&[
+        "inspect",
+        "-f",
+        "{{index .Config.Labels \"com.docker.compose.project\"}}",
+        PG_CONTAINER,
+    ]);
+    assert!(
+        !exists || owner == PROJECT,
+        "a {PG_CONTAINER} container of project {owner:?} exists: this probe only runs where it is its own"
+    );
+    let ops = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+    let layout = layout(&[]);
+    let compose = layout.archive.parent().unwrap().to_owned();
+    let published = compose.join("0.28.0");
+    fs::create_dir_all(&published).unwrap();
+    for name in release::COMPOSE_FILES {
+        fs::write(published.join(name), "services: {}\n").unwrap();
+    }
+    for name in ["docker-compose.yml", "docker-compose.ghcr.yml"] {
+        fs::copy(bundle.join(name), published.join(name)).unwrap();
+    }
+    // This checkout's bundle as a version cut would write it, its
+    // PostgreSQL image from the registry standing in for GHCR. `daemon` is
+    // the daemon's version, which only the daemon's definition names.
+    // The images this checkout names, read from its files so a version cut
+    // (which moves both) never turns the substitutions below into no-ops.
+    let named = |file: &str, prefix: &str| {
+        let text = fs::read_to_string(ops.join(file)).unwrap();
+        let found: Vec<String> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("image: "))
+            .filter(|image| image.starts_with(prefix))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(found.len(), 1, "one {prefix} image in {file}: {found:?}");
+        found[0].clone()
+    };
+    let pg_image = named(
+        "docker-compose.ghcr.yml",
+        "ghcr.io/pseudogiant-xr/pseudolife-pg:18-",
+    );
+    let daemon_image = named("docker-compose.yml", "pseudolife-daemon:");
+    let release = |directory: &str, pg: &str, daemon: &str| {
+        let directory = compose.join(directory);
+        fs::create_dir_all(&directory).unwrap();
+        let (mut pg_seen, mut daemon_seen) = (0, 0);
+        for name in release::COMPOSE_FILES {
+            let text = fs::read_to_string(ops.join(name)).unwrap();
+            pg_seen += text.matches(pg_image.as_str()).count();
+            daemon_seen += text.matches(daemon_image.as_str()).count();
+            let text = text
+                .replace(&pg_image, &format!("{registry}/pseudolife-pg:18-{pg}"))
+                .replace(&daemon_image, &format!("pseudolife-daemon:{daemon}"));
+            fs::write(directory.join(name), text).unwrap();
+        }
+        assert!(
+            pg_seen > 0 && daemon_seen > 0,
+            "{pg_image} or {daemon_image} was not replaced"
+        );
+        directory
+    };
+    let next = release("0.28.1", "0.28.1", "0.28.1");
+    let daemon_only = release("0.28.2", "0.28.1", "0.28.2");
+    let after = release("0.28.3", "0.28.2", "0.28.3");
+    let env_file = |volume: &str| {
+        let path = layout.root.join(format!("{volume}.env"));
+        fs::write(
+            &path,
+            format!("PSEUDOLIFE_BANK_VOLUME={volume}\nPOSTGRES_PASSWORD=probe\n"),
+        )
+        .unwrap();
+        path
+    };
+    let psql = |sql: &str| {
+        run(&[
+            "exec",
+            PG_CONTAINER,
+            "psql",
+            "-X",
+            "-U",
+            "pseudolife",
+            "-d",
+            "pseudolife_memory",
+            "-tAc",
+            sql,
+        ])
+    };
+    let label = |key: &str| {
+        run(&[
+            "inspect",
+            "-f",
+            &format!("{{{{index .Config.Labels \"{key}\"}}}}"),
+            PG_CONTAINER,
+        ])
+        .1
+    };
+    let image = || run(&["inspect", "-f", "{{.Config.Image}}", PG_CONTAINER]).1;
+    let start = |volume: &str, files: &[PathBuf]| {
+        let _ = run(&["rm", "-f", PG_CONTAINER]);
+        let _ = run(&["volume", "create", volume]);
+        let env = env_file(volume);
+        let mut up = vec![
+            "compose".to_owned(),
+            "-p".into(),
+            PROJECT.into(),
+            "--env-file".into(),
+            env.display().to_string(),
+        ];
+        for file in files {
+            up.extend(["-f".into(), file.display().to_string()]);
+        }
+        up.extend(["up", "-d", "--no-build", "--wait", "pseudolife-pg"].map(str::to_owned));
+        let up: Vec<&str> = up.iter().map(String::as_str).collect();
+        assert!(run(&up).0, "the 0.28.0 definition starts on {volume}");
+        assert!(
+            psql("CREATE EXTENSION IF NOT EXISTS vector; DROP TABLE IF EXISTS kept; CREATE TABLE kept (t text, e vector(3)); INSERT INTO kept SELECT md5(g::text) || ' Ärger', '[1,2,3]' FROM generate_series(1, 500) g; CREATE INDEX kept_t ON kept (t)").0
+        );
+        env
+    };
+    let probe = |archive: &Path, tag: &str, env_file: &Path| {
+        let mut u = Update::new(Options::parse(vec![]).unwrap());
+        u.o.as_json = true;
+        u.o.health_retries = 60;
+        u.o.health_delay_ms = 1000;
+        u.health_probe = Some(|| Some(json!({"status": "ok"})));
+        u.data_override = Some(layout.data.clone());
+        let env: Environment = [("PSEUDOLIFE_IMAGE_TAG".to_owned(), tag.to_owned())].into();
+        let plan = u
+            .postgres_plan(&Inputs {
+                project: PROJECT,
+                env_files: &[env_file.to_owned()],
+                env: &env,
+                archive,
+            })
+            .unwrap();
+        (u, plan)
+    };
+    let collation = || {
+        psql("SELECT datcollversion || '/' || pg_database_collation_actual_version(oid) FROM pg_database WHERE datname = current_database()").1
+    };
+    let intact = || {
+        assert_eq!(psql("SELECT count(*) FROM kept").1, "500");
+        assert_eq!(collation(), "2.36/2.36");
+    };
+
+    // 1. A host on the published 0.28.0 bundle: the first update moves it
+    //    once, onto the next release's image, on the same cluster.
+    let files = vec![
+        published.join("docker-compose.yml"),
+        published.join("docker-compose.ghcr.yml"),
+    ];
+    let env = start("pl-pg-2224-bank", &files);
+    assert_eq!(image(), "ghcr.io/pseudogiant-xr/pseudolife-pg:18");
+    let created = label(CONFIG_HASH);
+    let (mut u, plan) = probe(&next, "0.28.1", &env);
+    let plan = plan.expect("0.28.0's floating :18 differs from the next release's image");
+    assert!(u.postgres_pull(&plan).unwrap(), "{:?}", u.report.steps);
+    u.postgres_apply(&plan, "no-daemon").unwrap();
+    assert_eq!(image(), format!("{registry}/pseudolife-pg:18-0.28.1"));
+    let moved = label(CONFIG_HASH);
+    assert_ne!(moved, created);
+    intact();
+    eprintln!("0.28.0 -> 0.28.1: {:?}", u.report.postgres);
+
+    // 2. The near miss: a release that changes only the daemon (its image
+    //    and the environment's tag) leaves PostgreSQL alone.
+    let (u, plan) = probe(&daemon_only, "0.28.2", &env);
+    assert!(plan.is_none(), "{:?}", u.report.steps);
+    assert_eq!(u.report.postgres, Some(json!({"state": "current"})));
+    assert_eq!(label(CONFIG_HASH), moved);
+
+    // 3. The release after: the files the first update used still render
+    //    the running definition under its environment, so it moves again.
+    let (mut u, plan) = probe(&after, "0.28.3", &env);
+    let plan = plan.unwrap_or_else(|| panic!("left behind: {:?}", u.report.steps));
+    assert!(u.postgres_pull(&plan).unwrap(), "{:?}", u.report.steps);
+    u.postgres_apply(&plan, "no-daemon").unwrap();
+    assert_eq!(image(), format!("{registry}/pseudolife-pg:18-0.28.2"));
+    intact();
+
+    // 4. A host whose cluster was created on Debian 13 (an installer's
+    //    build on the floating base) is left on its own image.
+    let trixie = compose.join("0.27.9");
+    fs::create_dir_all(&trixie).unwrap();
+    for name in release::COMPOSE_FILES {
+        fs::write(trixie.join(name), "services: {}\n").unwrap();
+    }
+    let base = fs::read_to_string(bundle.join("docker-compose.yml"))
+        .unwrap()
+        .replace(
+            "image: pseudolife-pg:18\n",
+            &format!("image: {registry}/pseudolife-pg:trixie\n"),
+        );
+    fs::write(trixie.join("docker-compose.yml"), base).unwrap();
+    let env = start("pl-pg-2224-trixie", &[trixie.join("docker-compose.yml")]);
+    assert_eq!(image(), format!("{registry}/pseudolife-pg:trixie"));
+    assert_eq!(collation(), "2.41/2.41");
+    let id = run(&["inspect", "-f", "{{.Id}}", PG_CONTAINER]).1;
+    let (mut u, plan) = probe(&next, "0.28.1", &env);
+    let plan = plan.expect("the installer's definition differs from the release's");
+    assert!(!u.postgres_pull(&plan).unwrap());
+    let line = left(&u);
+    assert!(
+        line.contains("C library glibc 2.36 (running: glibc 2.41)"),
+        "{line}"
+    );
+    eprintln!("trixie host: {line}");
+    assert_eq!(run(&["inspect", "-f", "{{.Id}}", PG_CONTAINER]).1, id);
+    assert_eq!(image(), format!("{registry}/pseudolife-pg:trixie"));
+    assert_eq!(collation(), "2.41/2.41");
 }

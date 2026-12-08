@@ -46,6 +46,10 @@ def expected_stack():
     assert set(ghcr["services"]) == set(expected["services"]), "unhandled GHCR overlay services"
     for service in ghcr["services"].values():
         assert set(service) == {"image"}, "unhandled GHCR overlay runtime settings"
+    # The overlay and the stack both name this release's PostgreSQL image
+    # literally (issue #2224).
+    pg_release = ghcr["services"]["pseudolife-pg"]["image"].rsplit(":18-", 1)[1]
+    assert pg_release == release_version(), "the GHCR overlay names another release's PostgreSQL image"
     expected["services"]["pseudolife-pg"]["image"] = ghcr["services"]["pseudolife-pg"]["image"]
     daemon = expected["services"][DAEMON]
     daemon["image"] = ghcr["services"][DAEMON]["image"]

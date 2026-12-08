@@ -116,8 +116,26 @@ first:
   from the definition or the release image's default);
 - that the data directory is owned by UID 999.
 
+Each release's Compose files name its own PostgreSQL image,
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, so every release-mode
+update to a newer release recreates PostgreSQL once on that release's image
+(a short restart, beside the daemon's own); a rerun on the same release
+changes nothing. Releases before 0.28.1 named the
+floating `pseudolife-pg:18`, so a host kept the image it first pulled.
+
 It pulls the release's PostgreSQL image beside the daemon's, before the bank
-backup. After the backup it writes the command that brings the previous
+backup, and compares it with the running server's: the OS release, the C
+library and the ICU library its collations come from, and the PostgreSQL
+major. A bank's text indexes are sorted by those collations, so if any of
+them differs, or cannot be read, update leaves PostgreSQL's container as it
+is (its image and the rest of its definition), says why in one line, and
+goes on with the daemon. Moving a bank to
+another of them is a migration of its own (issue #2225), not an update. A
+new PostgreSQL minor release on the same libraries moves as usual. The
+bank's `vector` extension keeps its installed version: a newer pgvector
+library in the image serves it unchanged, and update never runs `ALTER
+EXTENSION`, so the restore path below can still bring back the previous
+image. After the backup it writes the command that brings the previous
 container back, recreates that one service and waits for it to be healthy
 on the same cluster (the system identifier in the data directory the
 running server itself names) before the daemon moves. If the new container

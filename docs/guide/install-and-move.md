@@ -513,7 +513,12 @@ pseudolife-mcp update --env-file "$HOME/pseudolife-stack/.env"
 It backs up, tags the previous image for rollback, recreates only the daemon,
 checks health, then updates clients. The PostgreSQL container belongs to the
 stack, so update leaves it as it is and says so; redeploy the stack from the
-release's `ops/docker-compose.stack.yml` to pick up a change to it. It
+release's `ops/docker-compose.stack.yml` to pick up a change to it. From
+0.28.1 that file names the release's own PostgreSQL image
+(`pseudolife-pg:18-<version>`, written out rather than read from
+`PSEUDOLIFE_IMAGE_TAG`, so a stale pin there never moves the bank back), so
+the redeploy recreates PostgreSQL on it, on the same volume, without update's
+backup: run `pseudolife-mcp backup` first. It
 recognizes the compose project from container labels when the original compose
 files exist on the host (for example, a plain compose folder or a manager with
 a shared compose directory). Keep that env file available and identical to the

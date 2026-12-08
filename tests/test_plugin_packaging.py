@@ -188,6 +188,56 @@ def test_compose_image_tags_match_the_native_release():
     assert match, "ops/docker-compose.stack.yml must default the Rust daemon image tag to a version"
     assert match.group(1) == release
 
+    # PostgreSQL runs this release's own image (issue #2224): the GHCR
+    # overlay names it literally, because `pseudolife-mcp update` renders the
+    # files an earlier update used under the new release's environment, and
+    # the stack file names it literally too, so a manager's stale
+    # PSEUDOLIFE_IMAGE_TAG never moves a bank back.
+    ghcr = _read("ops/docker-compose.ghcr.yml")
+    match = re.search(r"^\s*image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$", ghcr, re.M)
+    assert match, "ops/docker-compose.ghcr.yml must name this release's PostgreSQL image"
+    assert match.group(1) == release
+    match = re.search(r"^\s*image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$", stack, re.M)
+    assert match, "ops/docker-compose.stack.yml must name this release's PostgreSQL image literally"
+    assert match.group(1) == release
+
+
+def test_no_bundled_compose_file_interpolates_the_postgres_image():
+    """`pseudolife-mcp update` decides whether PostgreSQL differs by
+    rendering the files its container was created from, under the new
+    release's environment (PSEUDOLIFE_IMAGE_TAG is the new release), and
+    comparing the hash with the container's label. A variable in the
+    PostgreSQL image would make an earlier release's bundle render the new
+    tag, so from the second update on the step would stop matching the
+    container and leave PostgreSQL behind (issue #2224). Every Compose file
+    of the release bundle that defines the PostgreSQL image names it
+    literally, and none of its PostgreSQL service reads that variable."""
+    import yaml
+
+    from rust.ci.release_assets import BUNDLE_FILES
+
+    named = []
+    for name in BUNDLE_FILES:
+        if not name.endswith(".yml"):
+            continue
+        text = _read(f"ops/{name}")
+        # Compose's `!reset` tag (the Rust overlay) is not plain YAML.
+        document = yaml.safe_load(text.replace("!reset ", ""))
+        pg = ((document or {}).get("services") or {}).get("pseudolife-pg") or {}
+        # The class: the one variable update sets to the new release, read
+        # anywhere in the service (image, labels, environment) changes the
+        # hash an earlier bundle renders to.
+        assert "PSEUDOLIFE_IMAGE_TAG" not in json.dumps(pg), f"ops/{name}'s PostgreSQL service reads PSEUDOLIFE_IMAGE_TAG"
+        if "image" in pg:
+            named.append(name)
+            assert "$" not in pg["image"], f"ops/{name} interpolates the PostgreSQL image"
+    assert "docker-compose.ghcr.yml" in named
+    # The stack-manager file too: there the variable is the daemon's, and a
+    # manager's stale value would move the bank back to an older release's
+    # image with no check and no backup.
+    stack = yaml.safe_load(_read("ops/docker-compose.stack.yml"))["services"]["pseudolife-pg"]
+    assert "PSEUDOLIFE_IMAGE_TAG" not in json.dumps(stack) and "$" not in stack["image"], stack["image"]
+
 
 def test_the_native_crates_report_the_release_version():
     """The Rust daemon reports its crate version on /health, and the shims

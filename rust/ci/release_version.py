@@ -166,6 +166,17 @@ FIELDS: tuple[tuple[str, str, Callable[[str], str | None], bool], ...] = (
     ("plugin/release.json version", "plugin/release.json", _json("version"), True),
     ("ops/docker-compose.yml daemon image tag", "ops/docker-compose.yml",
      _regex(r"^\s*image:\s*pseudolife-daemon:(\S+)$"), True),
+    # The release's PostgreSQL image, named literally in the GHCR overlay
+    # (issue #2224): `pseudolife-mcp update` moves PostgreSQL to it.
+    ("ops/docker-compose.ghcr.yml PostgreSQL image tag", "ops/docker-compose.ghcr.yml",
+     _regex(r"^\s*image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$"), True),
+    # The stack-manager file: the daemon's default tag (that image is
+    # published under its release version only) and its PostgreSQL image,
+    # named literally so a stale PSEUDOLIFE_IMAGE_TAG never moves a bank back.
+    ("ops/docker-compose.stack.yml daemon default tag", "ops/docker-compose.stack.yml",
+     _regex(r"^\s*image:\s*ghcr\.io/pseudogiant-xr/pseudolife-daemon-rust:\$\{PSEUDOLIFE_IMAGE_TAG:-([^}]+)\}$"), True),
+    ("ops/docker-compose.stack.yml PostgreSQL image tag", "ops/docker-compose.stack.yml",
+     _regex(r"^\s*image:\s*ghcr\.io/pseudogiant-xr/pseudolife-pg:18-(\S+)$"), True),
     ("docs/atlas/atlas.json meta.version", "docs/atlas/atlas.json",
      _json("meta", "version"), True),
 )

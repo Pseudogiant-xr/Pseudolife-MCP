@@ -10,11 +10,17 @@
 #
 # Images are published by the release workflow (releases >= 0.14.0).
 # PSEUDOLIFE_IMAGE_TAG pins the daemon to a release (default: latest).
+# The PostgreSQL image is this release's own build, named literally (the
+# version cut moves it): `pseudolife-mcp update` compares the definition a
+# container was created from with the release's, rendering both under the
+# new release's environment, so an interpolated tag would make the files an
+# earlier update created PostgreSQL from render the new tag and stop matching
+# the container (issue #2224).
 # Update this path with `pseudolife-mcp update` (backup, the newest
 # release's tag, a rollback tag), not a bare `pull` + `up -d`. The
 # extractor sidecar is not published — it builds locally as before.
 services:
   pseudolife-pg:
-    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18
+    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0
   pseudolife-daemon:
     image: ghcr.io/pseudogiant-xr/pseudolife-daemon:${PSEUDOLIFE_IMAGE_TAG:-latest}
