@@ -15,7 +15,7 @@
     "docs/dev/glossary.md": "23d7e082465bdbb994f976a56e680da4e30aa49de87848b0fac41567254f1341",
     "docs/dev/hosted-acceptance.md": "fc9a67683640296cabbea3f4a89a60bad2660981b82140b96a50399e732676ba",
     "docs/dev/install-ux.md": "167dcf4b0b275720370b785f67726d6f499a7e7df06327ff097dfee1846fe590",
-    "docs/dev/merge-batches.md": "78d5c55c0bc03fb7d2660b26dff38436b63a2ea73e45efd98b708c1b55497c99",
+    "docs/dev/merge-batches.md": "4a2a4e50dd022b44e4ac86d552e4d741c52238e2f01912ac24801ba315583ea9",
     "docs/dev/native-client-updates.md": "bf67774de2c7e33f9910cb5475f5b266d63265a96d47fa252c927fece052af68",
     "docs/dev/native-runtimes.md": "5ecebf4f4496e960e633b3eeddff0c93e2805b5e94f0babf94bee9d52ed1cc4f",
     "docs/dev/python-retirement.md": "90ad3be14c5e8cec656e1dfcaa3b95729e4ee99eab983e448904858f43ce8de8",
@@ -260,7 +260,7 @@
     "ops/docker-compose.stack.yml": "f2e7b380ba9953ccc246815d03870a88f749d79a87bfea652b11d030e13f40ec",
     "ops/docker-compose.yml": "9ec8a500bcd86e217383f8f928cb518ee73f873ab6d6314da8aa2f283d2e0eff",
     "ops/gen_llms_txt.py": "2b9e37a9888c7c65f4c633f81161e35f7b0acf1b183852891c81528b40370223",
-    "ops/harness_selection.py": "d54c7a8491c67237a907408dca7752a104f0eca8ef63eaae32f8f0fb1ae743fb",
+    "ops/harness_selection.py": "eb396565851904715aface6cc04601c22ebb76b40ffcfe6436a992499f0be27e",
     "ops/install-backup-task.ps1": "b05d2f4045e9cc7c6eb3cd9c50c4a2d68cac19894c213cd6442dea57023461b8",
     "ops/install-cache-retention.ps1": "346d6fcfdf06bc8a4e74c5f96c16ebe0eda0ee5afe2fc2fc620c44681f9be0ae",
     "ops/install-codex-shim-autostart.ps1": "f802f37d797d58521a668359d9d12aad7706007c2fe3bdb37225b87d57df75b0",
@@ -91657,7 +91657,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:1087",
+      "location": "docs/dev/merge-batches.md:1089",
       "reason": "forwarded parameters"
     },
     {
