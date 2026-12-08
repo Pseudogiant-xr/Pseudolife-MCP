@@ -1934,8 +1934,8 @@ fn a_cluster_check_cut_short_by_an_interrupt_reports_the_interrupt() {
     assert_eq!(report["state"], "restore_unconfirmed");
 }
 
-/// What [`IMAGE_FACTS`] prints in `pgvector/pgvector:pg18` after its move
-/// to Debian 13 (Linux dev box, 8 December 2026).
+/// What [`IMAGE_FACTS`] prints in upstream pgvector's unversioned pg18 tag
+/// after its move to Debian 13 (Linux dev box, 8 December 2026).
 const TRIXIE: &str = "os=debian\nos_version=13\nlibc=glibc 2.41\nicu=libicuuc.so.76\npg_major=18\npg_version=18.7-1.pgdg13+5\n";
 
 /// Nothing past the pull: no backup-time step, rollback tag or recreate.

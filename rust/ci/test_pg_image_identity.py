@@ -9,8 +9,8 @@ import pg_image_identity as pii
 ROOT = Path(__file__).resolve().parents[2]
 
 # What the probe printed in the published pseudolife-pg:18-0.28.0 and in
-# pgvector/pgvector:pg18 after its move to Debian 13 (Linux dev box,
-# 8 December 2026).
+# upstream pgvector's unversioned pg18 tag after its move to Debian 13
+# (Linux dev box, 8 December 2026).
 BOOKWORM = ("os=debian\nos_version=12\nlibc=glibc 2.36\nicu=libicuuc.so.72\n"
             "pg_major=18\npg_version=18.7-1.pgdg12+2\n")
 TRIXIE = ("os=debian\nos_version=13\nlibc=glibc 2.41\nicu=libicuuc.so.76\n"
