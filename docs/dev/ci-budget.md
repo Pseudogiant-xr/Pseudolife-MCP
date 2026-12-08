@@ -74,7 +74,11 @@ the shared fingerprint baseline; an author branch does not regenerate it.
    workflows of both the head's and the merge base's budget. `check` names
    the same jobs: the baseline it reads is always the merge base's (the
    gate refuses a branch that edits it), and every commit on master is a
-   batch's census point, where that baseline matches the workflows.
+   batch's census point, where that baseline matches the workflows. A
+   record holds only while master leaves that job alone: once a batch
+   moves the job's baseline, the gate drops the pull request until it
+   merges master and records the job again with `accept`, whose `before`
+   is then master's baseline.
 
    Ordinary PRs can execute additional steps in an existing job that a
    full batch does not execute, such as early golden replay. Record those

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test",
+  "before": "370ae33367c26654",
+  "fingerprint": "16ed15d57786eb69",
+  "reason": "The PostgreSQL service moves from pgvector's floating pg18 tag to ops/Dockerfile.pg's pinned base (0.8.7-pg18-bookworm, same image size and pull), plus a comment; no step, matrix, timeout or dependency changes, so the job's measured cost holds."
+}

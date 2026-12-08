@@ -270,7 +270,7 @@ def throwaway_pg():
                                   "start Docker with Linux containers (on Windows, Docker Desktop "
                                   "switched to Linux containers) and rerun; this case needs a "
                                   "throwaway PostgreSQL it can administer")
-    image = os.environ.get("PSEUDOLIFE_MIRROR_TEST_PG_IMAGE", "pgvector/pgvector:pg18")
+    image = os.environ.get("PSEUDOLIFE_MIRROR_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg18-bookworm")
     name = f"plmirtest-{uuid.uuid4().hex[:10]}"
     subprocess.run(["docker", "network", "create", "--internal", name], check=True, capture_output=True)
     cid = subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "--network", name,
