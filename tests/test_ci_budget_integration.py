@@ -23,6 +23,7 @@ def setup_reader(monkeypatch, tmp_path, *, legacy=False):
         ("base", batch.CI_FINGERPRINTS): baseline,
         ("common", batch.CI_FINGERPRINTS): baseline,
         ("member", batch.CI_FINGERPRINTS): None if legacy else baseline,
+        ("base", ".github/workflows/ci.yml"): yaml.safe_dump(before),
         ("common", ".github/workflows/ci.yml"): yaml.safe_dump(before),
         ("member", ".github/workflows/ci.yml"): yaml.safe_dump(current),
         ("common", batch.CI_BUDGET): json.dumps(budget),
@@ -33,6 +34,9 @@ def setup_reader(monkeypatch, tmp_path, *, legacy=False):
         previous["ci.yml"]["fingerprints"] = old
         present["ci.yml"]["fingerprints"] = new
         present["ci.yml"]["accepted"] = [{"job": "test", "fingerprint": new["test"], "reason": "prints one line"}]
+        # Legacy reasons are judged only on a base from before generated
+        # baselines; on a later base the branch must merge it first.
+        data[("base", batch.CI_FINGERPRINTS)] = None
         data[("common", batch.CI_FINGERPRINTS)] = None
         data[("common", batch.CI_BUDGET)] = json.dumps(previous)
         data[("member", batch.CI_BUDGET)] = json.dumps(present)
@@ -89,7 +93,9 @@ def test_member_scope_source_is_hashed_without_being_executed(monkeypatch, tmp_p
         data[(rev, batch.CI_FINGERPRINTS)] = baseline
     for rev in ("common", "member"):
         data[(rev, batch.CI_BUDGET)] = json.dumps({"rust.yml": {"jobs": {}}})
+    for rev in ("base", "common", "member"):
         data[(rev, ".github/workflows/rust.yml")] = yaml.safe_dump(before)
+    data[("base", batch.CI_SCOPE_CODE)] = "original source"
     data[("common", batch.CI_SCOPE_CODE)] = "original source"
     data[("member", batch.CI_SCOPE_CODE)] = source
     records.append({"workflow": "rust.yml", "job": "test", "before": old["test"],
@@ -121,7 +127,9 @@ def test_unresolvable_generated_path_is_refused(monkeypatch, tmp_path):
 
 
 def test_regeneration_preserves_numeric_data_and_legacy_reasons(monkeypatch, tmp_path):
-    data, _, _, new = setup_reader(monkeypatch, tmp_path)
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
     data[("HEAD", batch.CI_BUDGET)] = data[("member", batch.CI_BUDGET)]
     data[("HEAD", ".github/workflows/ci.yml")] = data[("member", ".github/workflows/ci.yml")]
     target = tmp_path / batch.CI_BUDGET
@@ -157,7 +165,9 @@ def test_budget_loader_reads_only_master_code(monkeypatch):
 
 
 def test_cleanly_merged_legacy_fields_are_normalized_without_changing_prices(monkeypatch, tmp_path):
-    data, _, _, _ = setup_reader(monkeypatch, tmp_path)
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
     legacy = json.loads(data[("member", batch.CI_BUDGET)])
     legacy["ci.yml"].update({"fingerprints": {"test": "a" * 16}, "accepted": []})
     data[("HEAD", batch.CI_BUDGET)] = json.dumps(legacy)
@@ -220,6 +230,7 @@ def test_every_job_without_a_reason_is_named_at_once(monkeypatch, tmp_path):
     baseline = json.dumps({"schema": 1, "workflows": {"ci.yml": old}})
     data = {("base", batch.CI_FINGERPRINTS): baseline, ("common", batch.CI_FINGERPRINTS): baseline,
             ("member", batch.CI_FINGERPRINTS): baseline,
+            ("base", ".github/workflows/ci.yml"): yaml.safe_dump(before),
             ("common", ".github/workflows/ci.yml"): yaml.safe_dump(before),
             ("member", ".github/workflows/ci.yml"): yaml.safe_dump(current),
             ("common", batch.CI_BUDGET): json.dumps(budget), ("member", batch.CI_BUDGET): json.dumps(budget)}
@@ -230,3 +241,184 @@ def test_every_job_without_a_reason_is_named_at_once(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match=r"ci\.yml/lint, ci\.yml/test changed without a reviewed cost reason; "
                                          r"run ci_budget\.py accept for each"):
         batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+# #2210: an accept binds the baseline at the PR's merge base, but the member
+# lands on the batch base. A batch that moved the lane in between leaves the
+# accept stale, and the regenerated baseline would hide the unreviewed cost.
+
+def _moved_base(data, name="ci.yml", run="echo moved"):
+    moved = {"jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [{"run": run}]}}}
+    fingerprints = ci_budget.definition_fingerprints(name, moved)
+    data[("base", f".github/workflows/{name}")] = yaml.safe_dump(moved)
+    data[("base", batch.CI_FINGERPRINTS)] = json.dumps({"schema": 1, "workflows": {name: fingerprints}})
+    return fingerprints
+
+
+@pytest.mark.parametrize("repointed", [False, True])
+def test_an_accept_a_moved_base_made_stale_is_refused(monkeypatch, tmp_path, repointed):
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    moved = _moved_base(data)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: True)
+    # Re-pointing `before` by hand without merging master still lands a
+    # merged definition neither side accepted.
+    before = moved["test"] if repointed else old["test"]
+    records.append({"workflow": "ci.yml", "job": "test", "before": before,
+                    "fingerprint": new["test"], "reason": "prints one line"})
+    with pytest.raises(ValueError) as refused:
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+    message = str(refused.value)
+    assert f"ci.yml/test: its accept names before {before}; the base records {moved['test']}" in message
+    assert message.startswith("master (base) moved this lane since the PR's merge base")
+    assert message.endswith("merge master into the PR, rerun `python rust/ci/ci_budget.py accept "
+                            "--workflow ci.yml --job test --reason \"...\"`, and push")
+
+
+def test_a_stale_lane_with_no_accept_names_both_baselines(monkeypatch, tmp_path):
+    data, _, old, _ = setup_reader(monkeypatch, tmp_path)
+    moved = _moved_base(data)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: True)
+    with pytest.raises(ValueError, match=f"ci.yml/test: no accept; its merge base records {old['test']}; "
+                                         f"the base records {moved['test']}"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def test_a_definition_the_base_moved_under_the_same_baseline_is_refused(monkeypatch, tmp_path):
+    # The base's workflow moved while its baseline did not (a base from
+    # before generated baselines, or a hand-edited one): the merged lane is
+    # still not the one the accept named.
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    data[("base", ".github/workflows/ci.yml")] = yaml.safe_dump(
+        {"jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo moved"}]}}})
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
+    with pytest.raises(ValueError, match="and the base has since changed the job's definition"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def test_a_stacked_base_says_to_wait_for_the_open_batch(monkeypatch, tmp_path):
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    _moved_base(data)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: False)
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
+    with pytest.raises(ValueError, match=r"^the open batch at base moved this lane .*; once the open batch "
+                                         r"at base lands, merge master into the PR"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def test_a_base_that_moved_another_lane_still_admits_the_member(monkeypatch, tmp_path):
+    # Near miss: master moved job `lint`, the member changed only `test`.
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    lint = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo lint"}]}
+    for rev in ("common", "member"):
+        workflow = yaml.safe_load(data[(rev, ".github/workflows/ci.yml")])
+        workflow["jobs"]["lint"] = lint
+        data[(rev, ".github/workflows/ci.yml")] = yaml.safe_dump(workflow)
+    base = yaml.safe_load(data[("common", ".github/workflows/ci.yml")])
+    base["jobs"]["lint"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo lint moved"}]}
+    data[("base", ".github/workflows/ci.yml")] = yaml.safe_dump(base)
+    common = ci_budget.definition_fingerprints("ci.yml", yaml.safe_load(data[("common", ".github/workflows/ci.yml")]))
+    data[("common", batch.CI_FINGERPRINTS)] = data[("member", batch.CI_FINGERPRINTS)] = json.dumps(
+        {"schema": 1, "workflows": {"ci.yml": common}})
+    data[("base", batch.CI_FINGERPRINTS)] = json.dumps(
+        {"schema": 1, "workflows": {"ci.yml": ci_budget.definition_fingerprints("ci.yml", base)}})
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
+    assert batch._budget_member_evidence("base", SimpleNamespace(sha="member")) == []
+
+
+def test_a_member_changing_no_lane_is_admitted_on_a_moved_base(monkeypatch, tmp_path):
+    data, _, _, _ = setup_reader(monkeypatch, tmp_path)
+    data[("member", ".github/workflows/ci.yml")] = data[("common", ".github/workflows/ci.yml")]
+    _moved_base(data)
+    assert batch._budget_member_evidence("base", SimpleNamespace(sha="member")) == []
+
+
+def test_a_legacy_branch_onto_a_generated_baseline_must_merge_master(monkeypatch, tmp_path):
+    data, _, old, _ = setup_reader(monkeypatch, tmp_path, legacy=True)
+    data[("base", batch.CI_FINGERPRINTS)] = json.dumps({"schema": 1, "workflows": {"ci.yml": old}})
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: True)
+    with pytest.raises(ValueError, match=r"ci\.yml/test changed on a branch forked before CI budget baselines "
+                                         r"were generated.*merge master into the PR"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def test_an_unreadable_base_baseline_refuses_the_build_not_the_member(monkeypatch, tmp_path):
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    data[("base", batch.CI_FINGERPRINTS)] = "{not json"
+    with pytest.raises(batch.Refusal, match=r"the batch base base's CI budget baseline or workflows cannot be read"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def test_a_member_workflow_that_is_not_yaml_is_refused_with_its_name(monkeypatch, tmp_path):
+    data, _, _, _ = setup_reader(monkeypatch, tmp_path)
+    data[("member", ".github/workflows/ci.yml")] = "jobs: [unclosed\n"
+    with pytest.raises(ValueError, match=r"ci\.yml is not valid YAML at member"):
+        batch._budget_member_evidence("base", SimpleNamespace(sha="member"))
+
+
+def _two_members(monkeypatch, tmp_path):
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    data[("other", ".github/workflows/ci.yml")] = yaml.safe_dump(
+        {"jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo other"}]}}})
+    data[("other", batch.CI_BUDGET)] = data[("member", batch.CI_BUDGET)]
+    return SimpleNamespace(sha="member", number=11), SimpleNamespace(sha="other", number=10)
+
+
+def test_a_second_member_changing_the_same_lane_is_refused(monkeypatch, tmp_path):
+    member, other = _two_members(monkeypatch, tmp_path)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: False)
+    with pytest.raises(ValueError, match=r"^it changes a CI lane a member merged earlier in this batch also "
+                                         r"changes \(ci\.yml/test with #10\).*once they land, merge master "
+                                         r"into the PR, rerun `python rust/ci/ci_budget\.py accept "
+                                         r"--workflow ci\.yml --job test"):
+        batch._budget_collision("base", member, [other])
+
+
+@pytest.mark.parametrize("stacked", ["child", "parent"])
+def test_a_stacked_member_carrying_the_same_lane_is_no_collision(monkeypatch, tmp_path, stacked):
+    member, other = _two_members(monkeypatch, tmp_path)
+    holder = (other.sha, member.sha) if stacked == "child" else (member.sha, other.sha)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: (ancestor, descendant) == holder)
+    batch._budget_collision("base", member, [other])
+
+
+def test_members_changing_different_lanes_do_not_collide(monkeypatch, tmp_path):
+    member, other = _two_members(monkeypatch, tmp_path)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: False)
+    data = {}
+    original = batch._budget_text
+    data[("other", ".github/workflows/ci.yml")] = yaml.safe_dump(
+        {"jobs": {"test": yaml.safe_load(original("common", ".github/workflows/ci.yml"))["jobs"]["test"],
+                  "lint": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo lint"}]}}})
+    monkeypatch.setattr(batch, "_budget_text", lambda rev, path: data.get((rev, path), original(rev, path)))
+    batch._budget_collision("base", member, [other])
+
+
+def test_the_merged_head_backstop_refuses_an_unaccepted_lane(monkeypatch, tmp_path):
+    # Whatever path admitted it, the head never regenerates a baseline over
+    # a lane no accept binds to the base's baseline.
+    data, records, old, new = setup_reader(monkeypatch, tmp_path)
+    moved = _moved_base(data)
+    monkeypatch.setattr(batch, "_is_ancestor", lambda ancestor, descendant: True)
+    records.append({"workflow": "ci.yml", "job": "test", "before": old["test"],
+                    "fingerprint": new["test"], "reason": "prints one line"})
+    data[("HEAD", batch.CI_BUDGET)] = data[("member", batch.CI_BUDGET)]
+    data[("HEAD", ".github/workflows/ci.yml")] = yaml.safe_dump(
+        {"jobs": {"test": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo combined"}]}}})
+    monkeypatch.setattr(batch, "_budget_member_evidence", lambda base, member: [])
+    monkeypatch.setattr(batch, "_budget_changed_lanes", lambda base, sha: {"ci.yml/test"})
+    written = []
+    monkeypatch.setattr(batch, "git", lambda *args, **kwargs: written.append(args))
+    plan = SimpleNamespace(base_sha="base", merged=[SimpleNamespace(sha="member", number=11)])
+    with pytest.raises(batch.Refusal, match=r"the merged batch head changes ci\.yml/test with no accept binding "
+                                            r"master \(base\)'s baseline to the merged definition \(changed by "
+                                            r"#11\); nothing was committed"):
+        batch._regenerate_budget(plan, tmp_path.resolve())
+    assert written == [] and not (tmp_path / batch.CI_FINGERPRINTS).exists()
+    # Near miss: an accept from the base's baseline to the merged definition.
+    combined = ci_budget.definition_fingerprints("ci.yml", yaml.safe_load(data[("HEAD", ".github/workflows/ci.yml")]))
+    records.append({"workflow": "ci.yml", "job": "test", "before": moved["test"],
+                    "fingerprint": combined["test"], "reason": "re-accepted after merging master"})
+    assert batch._regenerate_budget(plan, tmp_path.resolve()) == {batch.CI_FINGERPRINTS}

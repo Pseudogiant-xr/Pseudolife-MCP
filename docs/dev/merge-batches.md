@@ -583,13 +583,25 @@ fragments, written by `python rust/ci/ci_budget.py accept`. Authors leave
 `rust/ci/ci_budget_fingerprints.json` unchanged. Before merging a member,
 `build` checks that each changed job has a reason binding its prior
 baseline and current definition; regenerating fingerprints cannot supply
-that reason. The reader and legacy parity resolver come from the frozen
+that reason. A reason binds the baseline at the pull request's merge base,
+so `build` also drops a member whose changed job the batch base (master,
+or the open batch a stacked build sits on) has moved since then, naming
+the job, the accept's `before`, the base's baseline and the fix: merge
+master, rerun `ci_budget.py accept` for that job, and push. It drops a
+member that changes a job an earlier member of the same batch changed,
+unless one head carries the other, since the batch would land a definition
+neither accepted. The reader and legacy parity resolver come from the frozen
 master commit, never a member's executable code. Scope helper source from
 members is hashed as data. After merging, `build` derives the combined
-baseline without changing authored minutes or limits.
+baseline without changing authored minutes or limits, and first refuses
+the build if the merged head changes any job with no accept binding the
+base's baseline to the merged definition.
 
-Branches using the former shared budget format can still join: verified
-legacy approvals are retained in an inert `imported-<head>.json` archive.
+Branches using the former shared budget format join only a base from
+before generated baselines (`rust/ci/ci_budget_fingerprints.json`); on a
+later base a legacy branch that changes a job must first merge master and
+record acceptance fragments. There, verified legacy approvals are retained
+in an inert `imported-<head>.json` archive.
 If only the old shared fingerprint/history fields conflict, `build`
 merges the authored budget data and regenerates the derived fields. A
 conflicting measured cost, limit or other authored value still drops the
