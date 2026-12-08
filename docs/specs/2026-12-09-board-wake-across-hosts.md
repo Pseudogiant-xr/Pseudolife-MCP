@@ -5,10 +5,11 @@ is waiting for. Today that wake lives inside the recipient's own process: a
 Claude Code Stop hook, a Codex doorbell, or a `wait-mail` command. Any host
 that reclaims idle sessions kills it, and T3 Code does so 120 s after every
 turn. This spec maps how each host we support keeps, kills and restarts
-sessions. It proposes that the board record how each session's host can be
-reached, and that a live Pseudolife client on the same machine carries out a
-ring through that host when the recipient's own listener is gone, so a
-sender's receipt says truthfully what will happen.
+sessions. It proposes that the board record which host each session runs
+in. For a T3 Code session, every ring goes through T3's own `t3 thread send`,
+which resumes a released thread. A Pseudolife client on the same machine
+runs it: usually the one whose own request caused the ring. A sender's
+receipt then says truthfully what will happen.
 
 Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
@@ -57,7 +58,7 @@ Evidence tags:
 | Claude Code Desktop, Code tab | The app, while the tab is open [repo: idle wake measured 23 September] [doc silent] | The same Stop hook [repo]. The host's session `send_message` [repo] | [unverified] | The app | Board ring, or Desktop `send_message` | Ring works |
 | Claude Agent SDK under T3 | T3's provider session, for 120 s after a turn unless pinned [t3 src][probe] | The Stop hook inside the 120 s window [probe]. `t3 thread send` / `t3_thread_send` at any time [probe] | `claude`, the shim, the Stop-hook watcher, background tasks, `ScheduleWakeup` and cron [t3 src][probe] | T3 resumes on any new message via SDK `resume` [t3 src]. About 12 s on a short thread [probe], 21 to 74 s on long ones (t3code #42123) | Ring inside the window. After it, only a T3 send | `listener_rearming` for about 20 s after a turn end even when the ring will fire [probe]. `listener_expired` after release [probe] |
 | Codex CLI (TUI) and Codex app | A subscribed client keeps the thread loaded. With no subscriber, Codex unloads it after 60 s by default [doc] | `codex queue` (the doorbell) while the thread is loaded [repo][doc]. No async-hook wake [doc] | Unload stops the thread's MCP servers and so the shim [repo] | `codex resume` | Ring via the doorbell | Doorbell row |
-| Codex app-server under T3 | T3 keeps the thread subscribed for 120 s after the last turn T3 started [repo][t3 src] | The doorbell inside the window, but T3 does not show that turn (t3code #23919) [repo]. `t3 thread send` at any time [t3 src] | The thread is unsubscribed, MCP servers stop, the shim exits [repo] | `thread/resume`, which restarts MCP servers [t3 src] | A T3 send | **Misclassified**: a T3 Codex probe row got `wake_disabled` with the Claude fallback text [probe] |
+| Codex app-server under T3 | T3 keeps the thread subscribed for 120 s after the last turn T3 started [repo][t3 src] | The doorbell inside the window, but T3 does not show that turn (t3code #23919) [repo]. `t3 thread send` at any time [t3 src] | The thread is unsubscribed, MCP servers stop, the shim exits [repo] | `thread/resume`, which restarts MCP servers [t3 src] | A T3 send | **Misclassified**: a T3 Codex probe row got `wake_disabled` with the Claude fallback text, although its shim's writer was `codex` [probe] |
 | Antigravity (IDE, App, `agy`) | Its language-server process, while a client holds it [doc][unverified] | No documented idle wake. Hooks are synchronous only [doc]. `agentapi send-message` exists, but its idle behaviour is undocumented [unverified] | The language server and its stdio MCP children [unverified] | `agy --resume <id>` [doc] | Nothing that starts a turn | Not on the board on this PC (§2.5) [probe] |
 | Antigravity under T3 (ACP) | T3, for 120 s, because the ACP agent advertises resume [t3 src]. t3code #50272 reports the same 120 s | `t3 thread send` (T3 sends ACP `session/prompt`) [t3 src] | The `agy` process group and its MCP servers [t3 src] | ACP `session/resume` [t3 src] | A T3 send | Not on the board (§2.5) [probe] |
 
@@ -90,9 +91,10 @@ Evidence tags:
   `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`,
   `CLAUDE_AGENT_SDK_VERSION`, `CLAUDE_CODE_MESSAGING_SOCKET`,
   `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH` and `T3CODE_DESKTOP_HOST_SCOPE`
-  [probe: names read from the shim process]. `CLAUDE_CODE_ENTRYPOINT`'s
-  values are undocumented. The binary contains `sdk-ts`, `sdk-py` and
-  `sdk-cli` [unverified].
+  [probe: names read from the shim process]. `CLAUDE_CODE_ENTRYPOINT` reads
+  `t3-code` in that shim, and `CLAUDE_CODE_CHILD_SESSION` is absent there
+  but set in the session's own tool shell [probe]. The variable's values are
+  undocumented [doc].
 
 ### 2.3 Codex
 
@@ -128,8 +130,9 @@ Evidence tags:
       thread on a shared server.
     - ACP: `session/close`, then kills the agent's process group.
   - The thread's T3 MCP credential is revoked.
-- **What pins a session.** A release is skipped and re-checked every 120 s
-  while any of these hold [t3 src]:
+- **What pins a session.** A release is skipped and re-checked after the
+  runtime's idle timeout (120 s for these providers) while any of these hold
+  [t3 src]:
   - a busy turn (pending approvals included);
   - provider-reported background work (Claude: the background-task roster,
     `ScheduleWakeup`, cron and `/loop`, running subagents; Codex: running
@@ -181,6 +184,9 @@ Evidence tags:
   - A `delegate_task` child's completion queues a wake to its parent, and a
     child awaiting delivery pins (capped at 4 hours).
   - `t3_thread_launch` threads have no parent link or completion wake.
+  - A child that is still running does not pin its parent. This work's own
+    thread was released while its three council children ran, and resumed
+    when the first one completed [probe].
 - **Environment** [probe, names only]:
   - `T3CODE_THREAD_ID` reaches the shim under all three providers.
   - `T3CODE_CLI_PATH` reaches it under Claude and Antigravity, not Codex.
@@ -203,9 +209,10 @@ Evidence tags:
 - Under T3, T3 owns the `agy acp` process and starts turns with ACP
   `session/prompt`. So a T3 send reaches it like any other T3 thread
   [t3 src].
-- **On this PC Antigravity is not on the board** [probe]:
-  - The T3 Antigravity probe reported that the `pseudolife-memory` server
-    exposed none of the board tools.
+- **On this PC a T3 Antigravity session did not reach the board** [probe]:
+  - The one T3 Antigravity probe reported that the `pseudolife-memory`
+    server exposed none of the board tools. Standalone Antigravity was not
+    probed, and the cause below is the likely one, not a traced one.
   - The installed `mcp_config.json` sets `PSEUDOLIFE_MCP_NO_SPAWN=1` with no
     daemon URL or bearer, and the server's own instructions file says the
     daemon "did not answer when this session started".
@@ -216,8 +223,9 @@ Evidence tags:
 
 ### 3.1 Listeners
 
-- **`plugin/hooks/stop-wake.sh`** (Windows: `lifecycle.ps1 -Event Stop`,
-  which runs only the park gate for Codex):
+- **`plugin/hooks/stop-wake.sh`** (Claude Code runs it on every platform,
+  through Git Bash on Windows; Codex on Windows runs `lifecycle.ps1 -Event
+  Stop` instead, which is only the park gate):
   - armed at every turn end, and after StopFailure since #1369;
   - polls the digest the shim writes on its 20 s heartbeat;
   - fires once per ring (exit 2, `asyncRewake`), then one watcher per
@@ -245,9 +253,21 @@ Evidence tags:
   - turns an attached non-Codex `listener_expired` into
     `listener_rearming`;
   - picks the fallback text by whether the row has a `codex` capability
-    key, which is the optional live-bridge flag, not the doorbell;
+    key. Every Codex-mode shim sends that key (its value is the optional
+    live bridge), so the key's presence means "a Codex row";
   - since the board does not know the host, the Claude fallback lists three
     host paths and says "the board cannot tell which host it is".
+- Other places treat a detached row as gone, which a released T3 session
+  always is:
+  - `lease::settle` passes over a waiter whose attachment and activity are
+    both older than 60 s (`rust/daemon/src/board/lease.rs`), so it never
+    grants to a released T3 waiter;
+  - `fanout_scope` (`rust/daemon/src/board/mail.rs`) sends `project:` and
+    `all` mail only to attached rows, so a released T3 session never
+    receives broadcast mail.
+- The daemon accepts only boolean capability values, at most eight
+  (`Store::fields`), and `Store::public` shows every capability to every
+  principal on `memory_agents list`.
 - Defects this work observed:
   1. **A T3 Claude row reads `no_path` / `listener_rearming` for about
      20 s after each turn end even when the ring will fire.** The watcher
@@ -255,9 +275,13 @@ Evidence tags:
      `ring_armed_until` at the next heartbeat. The ring then fired 14 s
      after the send [probe].
   2. **A T3 Codex probe row answered `wake_disabled` with the Claude
-     fallback text and `t3_thread_send` in its paths** [probe]. The
-     doorbell had not armed, and the row was not recognised as Codex.
-     Root cause not yet traced; a phase 1 PR item.
+     fallback text and `t3_thread_send` in its paths** [probe].
+     - The doorbell had not armed, and the row carried no `codex` key.
+     - The shim's writer was `codex` [probe], so the shim was in Codex mode.
+       The row the agent registered was therefore not the Codex-mode row,
+       which suggests the thread-id resolution under T3.
+     - Not traced yet. It is a bug of its own and gets its own PR (§8,
+       phase 1a).
   3. **The guide says only "a thread send from its parent or the
      maintainer" starts a T3 turn.** Any live T3 thread and the `t3` CLI
      can (§2.4).
@@ -283,18 +307,25 @@ Evidence tags:
   mail rings any live listener. With none it answers `no_path`, which this
   design extends.
 - `docs/specs/2026-11-02-coordination-roles-guards-onboarding.md`: the
-  exact "gone" signal (attachment lapsed), which this design reuses as the
-  trigger for a host send.
+  exact "gone" signal (attachment lapsed). Under T3 a detached row is a
+  parked session, not a dead one, so §4.5 narrows "gone" for rows with a
+  host route. That spec's coordinator-liveness guard (F4) is not built in
+  Rust yet; when it is, it uses the same predicate.
 
 ### 3.5 Open issues
 
 - **#2230:** this spec.
 - **#1906:** a doorbell row stays armed for up to a minute after its shim
-  stopped. Phase 1 adds the clean-shutdown detach it asks for, because the
-  host path waits on that lapse.
-- **#639:** `no_path` for a Codex bell that does wake. Settled here only as
-  receipt vocabulary (§4.5).
-- **#1262:** T3 host identity fields. This design reuses its field names
+  stopped.
+  - A clean shutdown already detaches: `main.rs` calls `board.close()`,
+    which posts a generation-bound `detach` that clears the attachment at
+    once.
+  - The gap is a shim killed with its process group, as T3's release does,
+    and `detach` not zeroing `ring_armed_until`.
+  - This design does not depend on #1906: a T3 row rings by host whether or
+    not it is attached (§4.3).
+- **#639:** `no_path` for a Codex bell that does wake. Not changed here.
+- **#1262:** T3 host identity fields. This design adds two of its columns
   (`host_kind`, `host_thread_id`) and leaves parent linking to #1262.
 
 ### 3.6 Memory versus code
@@ -311,252 +342,347 @@ hook, T3 idle release and listener.
 
 ## 4. Design
 
-### 4.1 Principle
+### 4.1 Principle: one ring path per session, chosen by its host
 
-A ring is carried out by the cheapest path that is alive:
+- **A T3 Code session, whatever its provider, rings only through T3.**
+  - The ring is a `t3 thread send` of a fixed notice into its thread.
+  - It is used whether the session is attached or released. T3 queues it
+    behind a busy turn and resumes a released thread (§2.4).
+  - Its in-process listeners do not ring it: its shim writes no Stop-hook
+    ring and arms no doorbell. One ring therefore produces one turn.
+- **Every other session rings as today:** the Stop hook while a Claude Code
+  session is open, the doorbell while a Codex thread is loaded, or
+  `wait-mail`.
+- **The daemon still decides whether to ring.** Park rules, clears,
+  urgency, caps and the 2 October 2026 ruling that plain mail never wakes
+  are unchanged. This design changes only who carries out a ring the daemon
+  has already decided, and what the receipt says.
 
-1. **The recipient's own listener**, while its session process is attached
-   and armed (Stop hook, doorbell, `wait-mail`). This is today's path,
-   unchanged.
-2. **The recipient's host**, when the session process is gone but the host
-   that owns it is not. Only T3 Code offers this today: `t3 thread send`
-   resumes a released thread. A live Pseudolife client on the same machine
-   runs the command.
-3. **Nothing.** The receipt says `no_path` with one action the sender can
-   take.
+Why every T3 ring goes through T3, not only after release:
 
-The daemon still decides *whether* to ring: park rules, clears, urgency,
-caps and the 2 October 2026 ruling that plain mail never wakes are
-unchanged. This design changes only *who carries out* a ring the daemon has
-already decided, and what the receipt says.
+- **No race.** It removes the race between a killed shim and a row that
+  still reads attached for up to 60 s. Mail sent in that gap would get a
+  listener forecast and never be re-routed.
+- **Visible turns.** A doorbell turn in a T3 Codex thread runs invisibly
+  (t3code #23919). A T3 send is an ordinary visible message.
+- **No special cases.** It needs no T3 Codex exception and no dependency on
+  #1906.
+- **The costs:**
+  - one CLI spawn per ring: 0.6 s [probe];
+  - one short extra turn when the recipient read the mail through a tool
+    result while the notice sat queued behind its busy turn. The claim
+    re-check in §4.4 skips the send when the mail is already acked or the
+    recipient was active after the ring.
 
-### 4.2 Host route
+### 4.2 Host identity
 
-At attach, the shim reports a host route as part of its capabilities, using
-#1262's names:
+**Storage.** Three columns on `coordination_agents`, using #1262's names
+where it has them, added by a schema bump that follows the `schema-bump`
+skill:
 
-```json
-"host": {"kind": "t3", "thread_id": "<T3CODE_THREAD_ID>", "env": "<T3 environment id>", "provider": "claude|codex|antigravity"}
-```
+- `host_kind` (`t3` or null);
+- `host_thread_id`;
+- `host_env`: the T3 environment id.
 
-The shim sets `kind: "t3"` only when all of these hold. Anything else
-reports no route, which is today's behaviour.
+How they are written and shown:
 
-- `T3CODE_THREAD_ID` is present and matches a recognised T3 thread-id shape:
-  `mcp:<uuid>`, `mcp:launch:<64 hex>`, or another shape added from T3's
-  source with a test.
-- The T3 environment id file exists under the T3 home (`T3CODE_HOME`,
-  otherwise `~/.t3`).
-- The shim's own host is the thread's provider, not a nested CLI started
-  from that thread's shell:
-  - Claude: `CLAUDE_CODE_ENTRYPOINT` is an SDK entrypoint and
-    `CLAUDE_CODE_CHILD_SESSION` is unset;
-  - Codex: the writer is `codex` and the MCP request's `_meta.threadId`
-    resolves;
-  - Antigravity: the T3 ACP bridge variables are present.
-- Once, at attach, the shim runs `t3 thread show <id> --json`. The returned
-  thread id must equal it, the thread must not be archived, and its
-  provider must match. The result is cached for the shim's life.
+- The shim sends them as a new `host` parameter of `attach`. Capabilities
+  cannot carry them: `Store::fields` accepts only booleans, and every
+  principal can read capabilities.
+- `Store::public` shows only `host_kind`.
+- The thread id and environment id go only to the row's own principal and
+  to an executor's claim (§4.3).
 
-### 4.3 Who rings: the decision table
+**Detection** happens in the shim at attach. It makes no network call and
+no T3 call. A route is reported only when all of these hold:
 
-| Recipient state (from the row) | Ring carried out by | Receipt |
+- **The thread id:** `T3CODE_THREAD_ID` is 1 to 256 characters from
+  `[A-Za-z0-9:%._-]`. There is no list of shapes. On this PC real ids
+  include:
+  - a bare UUID (threads created in the UI);
+  - `mcp:<uuid>`;
+  - `mcp:launch:<hex>`;
+  - `thread:delegated-task:…%3A…`.
+- **The environment id:** it is readable from the T3 userdata under
+  `T3CODE_HOME`, otherwise `~/.t3`, and passes the same charset check.
+- **The session is the T3 provider session itself, not a CLI started by
+  hand from that thread's shell:**
+  - Claude: `CLAUDE_CODE_ENTRYPOINT` is `t3-code` and
+    `CLAUDE_CODE_CHILD_SESSION` is unset [probe].
+  - Codex: the shim is in Codex mode, and neither `CLAUDECODE` nor
+    `CLAUDE_CODE_CHILD_SESSION` is set.
+  - Antigravity: T3's ACP bridge variable `T3_ACP_MCP_ENDPOINT` is present
+    [probe].
+
+When a T3 marker is present but a check fails, the row records
+`host_refused` with the reason (`thread_id_shape`, `no_env_id`,
+`nested_session`). The owner can then see why a session has no route,
+instead of the feature silently missing.
+
+**Verification at use.** The executor's `t3 thread send --json` must return
+the same thread id. A mismatch fails that send and marks the route stale
+until the shim attaches again.
+
+### 4.3 Who carries out a T3 ring
+
+An **executor** is a live Pseudolife shim, of any provider, that:
+
+- reads the same T3 environment id from its own machine, so it is on the
+  recipient's machine and talks to the same T3 server;
+- has an owner principal, as does the recipient. "Owner" means not listed
+  in `coordination.not_owner_principals`. Per-harness tokens (a
+  `claude-code` worker ringing a `codex` conductor) therefore qualify,
+  while a friend's principal does not;
+- has a T3 CLI it can run (§4.6).
+
+Who executes, in order:
+
+1. **The shim whose own request produced the ring.** This covers a peer's
+   `send`, a lease release that grants to a queued waiter, and an urgent or
+   clearing message.
+   - The daemon returns the claim in that request's response, once the ring
+     is due (`ring_at`, which the fan-out stagger can delay).
+   - The shim runs the send after the response arrives, and strips the
+     claim before the tool result reaches the model.
+   - In the usual case, one T3 thread mailing another on the same PC, the
+     ring needs no other process and no wait.
+2. **The recipient's own shim**, while it is attached, at its next 20 s
+   heartbeat. This covers a ring whose `ring_at` was not yet due, and
+   Console or daemon-originated mail inside the recipient's 120 s window.
+3. **Nobody else in phase 2a.** The ring stays pending, and the receipt
+   says `host_unattended` (§4.7).
+
+   Phase 2b adds claims by any other eligible shim at its heartbeat. It is
+   built only if `board-audit` shows `host_unattended` often enough to
+   matter (§4.9).
+
+### 4.4 Delivery states
+
+Each T3 ring is a `coordination_wakes` row with four new columns (same
+schema bump): `claimed_by`, `claim_until`, `host_state` and
+`host_attempts`.
+
+| State | Entered when | Next |
 | --- | --- | --- |
-| Attached, listener armed | Its own listener (today) | `rung`, `path: listener` |
-| Attached, listener not armed (mid-turn, or the first heartbeat after a turn end) | Its own listener at the next arm, or its next tool result shows the mail (today) | `rung`, `path: listener_pending` when the row has a Stop hook or doorbell that re-arms at turn end; otherwise today's `no_path` / `listener_rearming` |
-| Detached (attachment lapsed), `host.kind = t3`, a live executor exists (§4.4) | An executor's `t3 thread send` | `rung`, `path: host` |
-| Detached, `host.kind = t3`, no live executor | Pending until an executor attaches on that machine | `no_path`, `reason: host_unattended`, one action |
-| Detached, no host route | Nobody | `no_path`, today's reason, one action for the host the row names, or today's text when it names none |
+| `pending` | The daemon decides to ring a T3 row | `claimed` |
+| `claimed` | An executor takes it (`claim_until` = now + 60 s) | `spawning`, or back to `pending` if the claim lapses with no report |
+| `spawning` | The executor reports it is about to start the CLI | `sent`, `not_started` or `unknown` |
+| `sent` | The CLI exits 0 and its `--json` thread id matches. The T3 run id is recorded | Terminal |
+| `not_started` | The CLI is missing or refused, or the spawn failed, all before T3 was contacted | Back to `pending`, then `failed` after two attempts |
+| `unknown` | A timeout or lost reply after the spawn, or the claim lapsed in `spawning` | Terminal. Never retried |
+| `failed` | Two `not_started` attempts | Terminal. Logged as `host_send_failed` |
+| `satisfied` | At claim, the mail is already acked, or the recipient was active after the ring | Terminal |
 
-"Detached" is the exact signal from the 2 November spec: `lease_until` in
-the past. With phase 1's clean-shutdown detach it lapses as soon as the
-shim exits.
+Rules:
 
-A host send is never used for an attached row. The recipient's own path
-handles that row, so one ring never produces two turns.
+- **At most once.** The `t3` CLI has no idempotency key, and a second turn
+  is worse than a late one. An uncertain send is never repeated. The mail
+  itself always stays queued for `receive`.
+- **Re-check at every claim:**
+  - the mail is unacked and unexpired;
+  - a lease grant is still held by the recipient;
+  - `ring_at` is due;
+  - the recipient has had no activity since the ring.
+- **Caps.**
+  - The existing caps apply before the ring is decided.
+  - One new daemon cap limits host sends per recipient across all reasons,
+    maintainer, conductor and lease grants included. The default is 12 an
+    hour, because each send can resume a whole session.
+  - The Stop hook's own per-session cap does not apply, because the Stop
+    hook no longer rings T3 rows.
 
-### 4.4 The executor
+### 4.5 A parked T3 session is reachable, not gone
 
-The executor is any live Pseudolife shim that satisfies all three:
+One predicate replaces the bare "attached" test where the board decides
+whether a session is still there:
 
-- it has the same principal as the recipient row;
-- it reports the same T3 environment id;
-- it can run the T3 CLI.
+> **reachable**: the row is attached, or it has `host_kind = t3` and a
+> live park record.
 
-Every eligible shim is a candidate, including the sender's own and the
-recipient's own once it is resumed. No new process is started for this.
+- **`lease::settle`** grants to a reachable waiter. The grant's wake goes
+  through §4.3. If nobody carries it out within the grant window, today's
+  pass-over-once rule applies.
+- **`fanout_scope`** queues `project:` and `all` mail for reachable rows.
+  Broadcasts still never ring.
+- **The coordinator-liveness guard (F4 in the 2 November spec)** uses the
+  predicate when it is built.
+- A released T3 row with no park record is treated as gone, as today,
+  because it asked for nothing.
 
-- **Claim.** The daemon keeps the ring as today's pending wake row, with
-  `path: host`. An eligible shim claims it atomically: at its 20 s
-  heartbeat, through the same `serve_wake` offer that already serves rings,
-  or in the response to its own `send`, which takes the latency to zero in
-  the usual case of one T3 thread mailing another on the same PC. The claim
-  marks the wake served. A second claim gets nothing.
-- **Run.**
-  - The command is `<T3 CLI> thread send <thread_id> <notice>`.
-  - It is spawned with an argv array and no shell. Its timeout is 30 s.
-  - The CLI path is the executor's `T3CODE_CLI_PATH`, else `<T3 home>/bin/t3`
-    (`t3.cmd` on Windows). It must be a regular file under the T3 home.
+### 4.6 Launch contract
+
+- **The CLI.** `T3CODE_CLI_PATH` if set, otherwise `<T3 home>/bin/t3`
+  (`t3.cmd` on Windows).
+  - It must be a regular file under the T3 home, checked with the native
+    client's private-path rule (`rust/shim/src/private_path.rs`).
+  - The command is `thread send --json <thread id> -`. The fixed notice goes
+    on stdin, so no message text is ever parsed as an argument.
+- **Windows.** `t3.cmd` is a batch file, so `cmd.exe` parses its arguments,
+  and real thread ids contain `%`.
+  - The executor relies on Rust's batch-file argument escaping, which
+    escapes or refuses unsafe arguments.
+  - A Windows probe must pass a real `%3A` thread id through the installed
+    `t3.cmd` before phase 2a merges (§9).
+- **Process.**
+  - The spawn's environment drops every `PSEUDOLIFE_*` variable and the
+    bearer, as the doorbell does (`rust/shim/src/board/doorbell.rs`).
+  - It runs inside the doorbell's Windows job object
+    (`doorbell_windows.rs`).
+  - A 30 s timeout kills the whole tree.
 - **The notice is fixed and count-only:**
 
   > Pseudolife board: N addressed messages are waiting for this session.
   > Read them with memory_message receive. This notice is from the board,
   > not from the user.
 
-  It never carries peer text, a sender's name or a subject, because the
-  host delivers it as a user-role turn. This is the doorbell's rule from
+  It never carries peer text, a sender's name or a subject, because T3
+  delivers it as a user-role turn. This is the doorbell's rule from
   2026-09-12.
-- **Report.**
-  - The executor posts the CLI's exit status and the T3 run id to the
-    daemon, as the Stop hook's `woke` marker does.
-  - A failure clears the claim once, so another executor may retry.
-  - A second failure leaves the mail queued and logs `host_send_failed`
-    for `board-audit`.
-- **Caps.** The existing per-recipient, nightly and urgent caps apply
-  before the claim, and the Stop hook's 20 wakes an hour applies per
-  recipient on the executor side.
 
-### 4.5 Receipts
+### 4.7 Receipts
 
-- **Wake paths in `fallback_paths`:**
-  - `listener`: the recipient's own;
-  - `host:t3`: a T3 send;
-  - `codex_doorbell`;
-  - `claude_desktop_send_message`;
-  - `maintainer_types`.
-- **One action.** `fallback` names one action, the host's, instead of
-  listing three hosts the board "cannot tell apart". Examples:
-  - T3 row with no executor: "Mail is queued. The session's T3 thread is
-    released and no Pseudolife session on that machine is active to resume
-    it. It rings when one is. To reach it now from a T3 thread on that
-    machine, send to it with `t3_thread_send`."
-  - Closed Claude CLI session: "The session is closed. Mail waits for its
-    next start."
-  - Codex doorbell row whose shim has gone: "Mail waits for the thread's
-    next turn. The maintainer can type into it."
-- **`decision` values stay as they are.** `rung` means a path is armed or
-  claimable, never that the model read the mail. The new `path` field
-  carries the distinction #639 asks for, so stored `coordination_wakes`
-  values need no migration.
-- **Senders without the host tool.** A recipient's thread id appears in
-  `fallback` only to senders of the same principal. Others see "its host
-  can reach it; the maintainer can type into it".
+- **`decision` values are unchanged.** A new `wake.route` field says which
+  path carries the ring: `t3`, `listener` or `none`. The name avoids the
+  existing top-level `path` (`live` / `pull`) on the send result.
+- **When the sender is the executor**, its receipt carries the send's
+  outcome (`host_state`: `sent`, `unknown` or `failed`), because it ran the
+  CLI itself.
+- **A T3 row with no executor at decision time** (the sender is on another
+  machine, has a non-owner principal, or is the Console):
+  - `decision: no_path`, `reason: host_unattended`;
+  - the one action depends on the sender:
+    - an owner-principal sender: "Mail is queued. The recipient's T3 thread
+      is released and no Pseudolife session on its machine is running to
+      resume it. It rings when its own session next attaches. To reach it
+      now, the maintainer can type into the thread";
+    - any other sender gets the same text without the thread's identity.
+- **Rows on other hosts** keep today's reasons, with the text keyed on
+  `host_kind` where it is known. `listener_rearming` keeps its honest "no
+  resend needed" wording.
 
-### 4.6 Threat model
+### 4.8 Threat model
 
 A host send starts a turn with the maintainer's local T3 credentials, so it
 is a guard that acts for the maintainer.
 
 **What must never happen:**
 
-- peer-controlled text reaches a turn;
-- a thread is woken by a route its own session did not register;
-- an executor acts for another principal or another T3 environment;
-- a malformed thread id or CLI path reaches a process spawn;
-- one ring produces more than one turn;
-- the board's caps are bypassed.
+- peer text in a host turn;
+- a send to a thread on another machine or another T3 environment;
+- an executor acting for a non-owner principal;
+- any unvalidated value reaching a process spawn;
+- one ring producing two turns;
+- a host send outside the daemon's decision and caps.
 
 **Controls:**
 
-- the fixed notice;
-- the route reported by the recipient's own shim, never taken from a
-  sender's input;
-- principal and environment-id equality checked by both the daemon and the
-  executor;
-- a positive allowlist of thread-id shapes and the CLI path rule, with
-  anything else refused and logged;
-- an argv spawn;
-- an atomic claim;
-- the caps applied before the claim.
+- the fixed notice, sent on stdin;
+- the environment-id equality, checked by both the daemon and the executor;
+- the owner-principal rule;
+- the thread-id charset and the CLI path rule, with anything else refused
+  and logged;
+- the batch escaping, environment stripping and job object;
+- the atomic claim and at-most-once states;
+- a single ring path per row;
+- the caps.
 
 **Accepted gaps:**
 
-- A same-user process with a bearer could register any thread id as its own
-  route. The same process can already run `t3 thread send` itself, so the
-  board grants nothing new.
-- A woken thread that has since been reused for other work gets one notice
-  turn. It reads nothing addressed to it and ends.
-- T3's queue gives no proof of reading. `rung` keeps meaning "carried out",
-  not "read".
+- **Spoofed routes.** Any owner-principal bearer holder, on any machine,
+  could register a row naming one of the owner's T3 threads. It could then
+  cause fixed-notice turns there, up to the caps. The same holder can
+  already ring any owner session with urgent mail, so the board grants
+  nothing new.
+- **Queued behind a busy turn.** A notice queued behind a busy turn can
+  arrive after the mail was read, costing one short turn.
+- **No proof of reading.** `sent` proves T3 accepted the message, not that
+  the model read the mail.
 
-### 4.7 Ownership and upstream asks
+### 4.9 Executor population and upstream asks
 
-Pseudolife owns:
+- **Who covers what:**
+  - Sender-executes covers the common case: mail between T3 sessions on
+    one machine.
+  - The recipient's own shim covers the 120 s window.
+- **What stays uncovered:**
+  - Console mail, and lease grants made by a lease's expiry rather than by
+    a live holder's release, once every session on that machine is
+    released;
+  - every sender on another machine.
 
-- the host route;
-- the executor claim and the T3 CLI call;
-- the receipts;
-- the doorbell's T3 exception: under T3 a Codex shim reports the T3 route
-  and does not arm the doorbell, because a doorbell turn there is
-  invisible;
-- clean-shutdown detach;
-- the Antigravity install fix.
+  Nothing in Pseudolife can act on that machine then without a new
+  always-on process, which §5 rejects.
+- **The real fix is T3's.** The upstream ask below moves from "later" to
+  "file in parallel":
 
-T3 Code owns, and these are drafted for the maintainer to file or not:
+  > **A scoped wake capability that survives idle release.** External tools
+  > that coordinate agents (MCP servers, shared memory) need to start a
+  > turn in a T3 thread after T3 has released its provider session. Today
+  > the only path is the `t3` CLI with the user's full local credentials,
+  > which works only on the same machine. Please expose, per thread, a
+  > capability limited to queueing one message into that thread (for
+  > example a `T3CODE_WAKE_URL` with a revocable token scoped to that
+  > thread, stable across releases), and document `t3 thread send --json`'s
+  > output and exit codes as a stable interface in the meantime.
 
-> **A scoped wake capability that survives idle release.** External tools
-> that coordinate agents (MCP servers, shared memory) need to start a turn
-> in a T3 thread after T3 has released its provider session. Today the only
-> path is the `t3` CLI with the user's full local credentials, which works
-> only on the same machine. Please expose, per thread, a capability limited
-> to queueing one message into that thread (for example a
-> `T3CODE_WAKE_URL` with a token scoped to that thread, revocable, and
-> stable across releases), and document `t3 thread send --json`'s output
-> and exit codes as a stable interface in the meantime.
+  > **Show turns a provider starts on its own** (#23919), so a Codex thread
+  > woken by `codex queue` does not run invisibly.
 
-> **Show turns a provider starts on its own** (#23919), so a Codex thread
-> woken by `codex queue` does not run invisibly.
-
-**Not asked:** that T3 treat an `asyncRewake` Stop hook as pending work
-(#2230's third item). Our hook waits 14 days, so that would pin every
-Claude session forever and undo T3's release (§5).
+- **Not asked:** that T3 treat an `asyncRewake` Stop hook as pending work
+  (#2230's third item). Our hook waits 14 days, so this would pin every
+  Claude session forever.
+- **Until then**, a T3 session that must be reachable from another machine
+  overnight keeps the session pinned with a background task (§6.1). A
+  pinned session's shim is also a live executor for the other T3 sessions
+  on its machine once phase 2b exists.
 
 ## 5. Alternatives rejected
 
-1. **Keep every parked session pinned.** A background `wait-mail` per
+1. **A host send only after the row detaches** (this spec's first draft).
+   - It needs two ring paths per T3 session, plus a hand-off between them.
+   - A killed shim's row still reads attached for up to 60 s, so mail in
+     that gap is routed to a dead listener.
+   - Every council member found a failure in the hand-off.
+2. **Keep every parked session pinned.** A background `wait-mail` per
    session, or T3 treating the Stop hook as pending work.
-   - It works today (the conductor uses it).
-   - It keeps a `claude` process, a shim and a watcher alive per parked
-     session indefinitely, which is the memory T3 releases them to recover.
-   - It costs a re-arm turn every 2 hours under the background-task cap.
+   - It holds a `claude` process, a shim and a watcher per parked session
+     indefinitely, which is the memory T3 releases them to recover.
+   - It costs a re-arm turn every 2 hours.
    - Codex has no equivalent.
-   - Kept only as the phase 0 interim for a session that must stay
-     reachable.
-2. **A per-machine Pseudolife wake process.**
+   - Kept only for a session that must be reachable from another machine
+     (§4.9).
+3. **A per-machine Pseudolife wake process.**
+   - It is the only thing that would cover the uncovered cases in §4.9.
    - It is a surprise process and a new install, update and uninstall
-     surface.
-   - Live shims already fill the role.
-   - Revisit only if `host_unattended` proves common in `board-audit`.
-3. **The daemon calls T3's HTTP or WebSocket API.**
+     surface. The installers have no general client service today; the
+     tunnel's is opt-in.
+   - The upstream ask covers the same cases without one.
+   - Revisit if `host_unattended` proves common and T3 declines the ask.
+4. **The daemon calls T3's HTTP or WebSocket API.**
    - The daemon is often on another machine.
    - It would need a long-lived full-access T3 credential.
    - The WebSocket path rewrites the sender as `user` (#47523).
-4. **A T3 scheduled-task webhook per thread.**
+5. **A T3 scheduled-task webhook per thread.**
    - This is the right shape: a scoped capability URL.
-   - It needs T3 Connect and an agent action to create it per thread.
-   - It became the upstream ask instead.
-5. **Claude Code cross-session messaging as the Claude wake.**
-   - It is an official inbound path, but it lives in the `claude` process
-     and dies on release like the Stop hook.
-   - Inbound messages are held in sessions that bypass permissions, and
-     Desktop drops them.
-   - Claude only. No gain over the Stop hook.
-6. **Channels.** A research preview: a launch flag, ignored under the SDK,
+   - It needs T3 Connect and an agent action per thread.
+   - It became the upstream ask.
+6. **Claude Code cross-session messaging.**
+   - It lives in the `claude` process and dies on release.
+   - It holds messages in sessions that bypass permissions, and Desktop
+     drops them.
+   - It is Claude only.
+7. **Channels.** A research preview: a launch flag, ignored under the SDK,
    and refused on the newer MCP revision.
-7. **`codex queue` from an executor for a released Codex thread.** The
-   queue dispatches only to a loaded thread. Under T3 the turn would be
-   invisible anyway.
-8. **Receipt-only as the end state** (#2230's first item alone): the sender
-   calls `t3_thread_send` itself.
-   - Every sender has to learn host mechanics.
-   - Senders outside T3 cannot do it.
-   - It does nothing for daemon-originated wakes (lease grants, maintainer
-     mail).
-   - Kept as phase 1, because it is cheap and stands on its own.
-9. **Antigravity `agentapi send-message`.** Its behaviour on an idle
-   conversation is undocumented, and it needs the language server's address
-   and CSRF token. Revisit after a probe. Out of scope until Antigravity
-   joins the board.
+8. **`codex queue` for a released Codex thread.** The queue dispatches only
+   to a loaded thread, and under T3 the turn is invisible.
+9. **Receipt-only as the end state** (#2230's first item alone).
+   - Every sender has to learn host mechanics, and senders outside T3
+     cannot act on it.
+   - It does nothing for lease grants.
+   - Kept as phase 1, because it stands alone.
+10. **Antigravity `agentapi send-message`.** Its behaviour on an idle
+    conversation is undocumented, and Antigravity does not reach the board
+    yet.
 
 ## 6. Proposed policy text (for maintainer approval, word for word)
 
@@ -571,157 +697,182 @@ Replace these two bullets:
 
 > - A park record does not keep a wake listener alive, the host does: a
 >   session in T3 Code is released two minutes after its turn ends, which
->   ends its Stop hook, doorbell and any `wait-mail`, so a T3 session that
->   must be reachable while parked keeps a main-session background
->   `pseudolife-mcp wait-mail --timeout 7000` (re-armed after a ring or
->   timeout; it keeps T3 from releasing the session) and otherwise says
->   `next-turn-only`; elsewhere the Stop hook or Codex doorbell listens while
->   the session is open.
-> - **On a `no_path` receipt for a T3 Code recipient, send the same short
->   note with `t3_thread_send` to its thread** when you are a T3 thread on
->   the same machine, because the board cannot yet resume a released thread.
+>   ends its Stop hook, doorbell and any `wait-mail`, so a T3 Claude Code
+>   session that must stay reachable while parked keeps a main-session
+>   background `pseudolife-mcp wait-mail --timeout 7000` (re-armed after a
+>   ring or timeout; a running background task keeps T3 from releasing the
+>   session), any other T3 session says `next-turn-only`, and elsewhere the
+>   Stop hook or Codex doorbell listens while the session is open.
+> - **When a `no_path` receipt names a T3 Code recipient whose thread id you
+>   hold, send that thread with `t3_thread_send` only the fixed line
+>   "Pseudolife board: mail is waiting for you; read it with memory_message
+>   receive."**, because a host turn must never carry peer text.
 
-**Phase 3 (after the executor ships), with:**
+**Phase 3 (after phase 2a ships), with:**
 
-> - A park record does not keep a wake listener alive, the host does: a
->   session in T3 Code needs no listener of its own, because a ring the
->   board decides resumes its thread through T3 while any Pseudolife
->   session on that machine is active; elsewhere the Stop hook or Codex
->   doorbell listens while the session is open, and a host with neither
->   says `next-turn-only`.
+> - A park record does not keep a wake listener alive, the host does: the
+>   board rings a session in T3 Code through T3, which resumes a released
+>   thread, whenever a Pseudolife session on its machine sends or receives
+>   the ring; a T3 session that must be reachable from another machine
+>   keeps a main-session background `pseudolife-mcp wait-mail --timeout
+>   7000`; elsewhere the Stop hook or Codex doorbell listens while the
+>   session is open, and a host with neither says `next-turn-only`.
 > - **Follow a `no_path` receipt's one action**, because it names the
 >   recipient's host.
 
 ### 6.2 `examples/hook-instructions.md`, "Waiting and delivery"
 
-Phase 3 text (it must keep the file under 3,500 bytes):
+Phase 3 text, replacing that section's current wording:
 
 > A park does not arm a listener. Claude Code's Stop hook listens while the
-> session is open; Codex uses its doorbell; a T3 Code session is resumed
-> through T3 by the board. Otherwise say `next-turn-only`. `done` stays
-> reachable: urgent mail from the maintainer, the maintainer's conductor for
-> the project or the named clearer reopens it. `rung` means a path will
-> carry the ring, not that it was read. On `no_path`, take the receipt's one
-> action; tell the maintainer when urgent.
+> session is open; Codex uses its doorbell; the board rings a T3 Code
+> session through T3 when a session on its machine is active. Otherwise say
+> `next-turn-only`. `done` stays reachable: urgent mail from the maintainer,
+> the maintainer's conductor for the project or the named clearer reopens
+> it. `rung` means a path will carry the ring, not that it was read. On
+> `no_path`, take the receipt's one action; tell the maintainer when urgent.
 
 ### 6.3 Skills and the global instructions
 
 - No repo skill mentions wake paths.
 - The global instructions' exception for this task ("if your mail receipt
   says `no_path`, also send … with `t3_thread_send`") becomes unnecessary
-  after phase 2. That file is the maintainer's to edit.
+  after phase 2a, and its "same short note" should be the fixed line above
+  meanwhile. That file is the maintainer's to edit.
 
 ## 7. Regression tests
 
 Each test is watched RED before its fix. Near-miss cases are marked
 (near-miss).
 
-### Phase 1: daemon (`rust/daemon/src/board/wake.rs` unit tests and board integration)
+### Phase 1a: Codex rows under T3
 
-1. A detached T3 row (`host.kind = t3`) with a lapsed listener gets
-   `no_path` with the T3 action and `fallback_paths: ["host:t3"]`. A
-   detached row with no host route in the same state keeps today's reason
-   and text byte for byte (near-miss).
-2. A Codex doorbell row with no `codex` capability key gets the Codex text,
-   not the Claude text: the 9 December misclassification.
-3. A same-principal sender sees the thread id in `fallback`; another
-   principal does not.
+1. A Codex-mode shim under T3 (`T3CODE_THREAD_ID` set, writer `codex`, a
+   real T3 `_meta` shape) registers the row the agent's `memory_agents`
+   call names, and that row carries the `codex` key. A Codex CLI thread
+   keeps today's row (near-miss).
 
-### Phase 1: shim (`rust/shim` tests)
+### Phase 1: host identity and receipts
 
-4. With `T3CODE_THREAD_ID` set, an SDK entrypoint and an environment id
-   present, the shim reports the route.
-5. Not a T3 route (near-miss each):
+2. Detection admits each real id shape on this PC:
+   - a bare UUID;
+   - `mcp:<uuid>`;
+   - `mcp:launch:<hex>`;
+   - a `thread:delegated-task:…%3A…` id.
+
+   It refuses each of these with a recorded reason:
+   - an id with a space, quote, `&` or `^`, or over 256 characters;
+   - a missing environment id;
    - a Claude CLI started from a T3 thread's shell (`T3CODE_THREAD_ID` set,
-     CLI entrypoint, `CLAUDE_CODE_CHILD_SESSION=1`);
-   - a malformed thread id;
-   - a missing environment id file;
-   - `t3 thread show` returning another id, an archived thread or another
-     provider.
-6. A clean shutdown (stdin closed) detaches the row at once. A killed shim
-   lapses by the documented expiry (#1906's two cases).
+     entrypoint not `t3-code`, `CLAUDE_CODE_CHILD_SESSION=1`)
+     (near-miss);
+   - Codex nested under Claude (near-miss).
+3. `memory_agents list` from another principal shows `host_kind` but never
+   the thread or environment id. The owner sees `host_refused`.
+4. A T3 row with no executor gets `no_path` / `host_unattended` with the
+   sender-specific text. A Claude CLI row in the same state keeps today's
+   reason and text byte for byte (near-miss).
 
-### Phase 2: executor
+### Phase 2a: T3 rings
 
-7. Two eligible shims race for one host wake: exactly one runs the CLI,
-   which a fake `t3` records.
-8. The fake CLI receives exactly the fixed notice and the route's thread
-   id. A message whose text contains shell metacharacters, a sender name or
-   a URL never appears in argv.
-9. Refusals with no spawn:
-   - an executor with another environment id;
-   - another principal;
+5. A T3 recipient's shim writes no Stop-hook ring and arms no doorbell. A
+   CLI recipient's shim still does (near-miss).
+6. The sender's shim, as executor, receives the claim in its send response
+   only once `ring_at` is due. A fan-out with a staggered `ring_at` is
+   claimed by the recipient's heartbeat instead.
+7. The fake CLI receives exactly the fixed notice on stdin and the route's
+   thread id in argv. Message text with shell or batch metacharacters, a
+   sender name or a URL never appears in argv or the environment. No
+   `PSEUDOLIFE_*` variable or bearer reaches the child.
+8. Refusals with no spawn:
+   - a different environment id;
+   - a non-owner principal on either side;
    - a CLI path outside the T3 home;
-   - a thread id outside the allowlist.
-10. No eligible shim: the receipt is `no_path` / `host_unattended`. When a
-    shim on that machine attaches later, it claims the pending wake
-    (near-miss: one from another machine does not).
-11. An attached row whose listener is armed is never host-sent, even when
-    an executor is live (near-miss: the 20 s window after a turn end gets
-    `listener_pending`, not a host send).
-12. The caps: past the recipient's hourly cap the decision is `capped` and
-    nothing is claimable. A CLI failure releases the claim once, and a
-    second failure logs `host_send_failed` and leaves the mail queued.
-13. Plain mail to an unparked T3 row is never host-sent (the 2 October
+   - a stale route.
+9. The delivery states:
+   - a lapsed claim returns to `pending`;
+   - a lapse in `spawning` becomes `unknown` and is never retried;
+   - `not_started` retries once, then becomes `failed`;
+   - two racing claims produce one spawn;
+   - acked mail or a recipient active since the ring becomes `satisfied`
+     with no spawn.
+10. The daemon's host-send cap counts maintainer, conductor and lease-grant
+    reasons too.
+11. `lease::settle` grants to a parked released T3 waiter, and its grant is
+    carried out by the releasing holder's shim. A released T3 row with no
+    park is still passed over (near-miss). `fanout_scope` includes a parked
+    released T3 row and excludes an unparked one.
+12. Plain mail to an unparked T3 row creates no host ring (the 2 October
     ruling).
 
-### Live probes after deploy (CLAUDE.md "verify live")
+### Live probes, Windows, before phase 2a merges
 
-14. Repeat Appendix A's T3 Claude probe:
-    - a released thread is resumed by a ring with no hand-run CLI, and the
-      receipt reads `rung` / `path: host`;
-    - a probe on a CLI session's row is unchanged.
+13. Run the executor against the installed `t3.cmd` with a delegate-task
+    thread id containing `%3A`. The right thread receives exactly the
+    notice.
+14. Repeat Appendix A after deploy:
+    - a released T3 Claude thread and a released T3 Codex thread are each
+      resumed by a ring that no one ran by hand, with `route: t3` and
+      `host_state: sent`;
+    - a CLI session's ring is unchanged.
 
 ## 8. Phased implementation
 
-Each phase is one PR, or two where marked, and each can stop there.
+Each phase is one PR, and each can stop there.
 
 - **Phase 0. Docs and policy, no code.**
   - §6.1 phase 0 text, after approval.
   - Correct the configuration guide's host table and its "parent or the
     maintainer" claim.
-  - Note the T3 pin facts (§2.4) in the guide.
+  - Add the T3 pin facts (§2.4).
   - Docs-only.
-- **Phase 1. Host route and truthful receipts.** Shim plus daemon. The
-  route is a capability, so no schema change.
-  - The route report (§4.2).
-  - Clean-shutdown detach (#1906).
-  - One-action receipts and the `path` field (§4.5).
-  - The Codex misclassification fix.
-  - Tests 1 to 6.
+- **Phase 1a. Codex rows under T3 (bug fix).** Trace and fix the
+  misclassified row (§3.2, defect 2). Its own PR under CLAUDE.md's bug rule.
+  Test 1.
+- **Phase 1. Host identity and truthful receipts.**
+  - The schema bump: the agent columns, plus the wake columns of §4.4 so
+    phase 2a needs no second bump.
+  - The `attach` `host` parameter, detection and `host_refused`.
+  - Public redaction.
+  - Receipts keyed on `host_kind`, with T3 rows answering `host_unattended`
+    until phase 2a.
+  - Tests 2 to 4.
   - Changelog fragment.
-- **Phase 2. The executor.** Shim plus daemon; two PRs if the daemon claim
-  lands first.
-  - Claimable host wakes.
-  - The executor.
-  - The doorbell's T3 exception.
-  - Tests 7 to 13.
-  - Live probe 14.
+- **Phase 2a. T3 rings.**
+  - Single-path T3 rows.
+  - Sender and recipient executors.
+  - The delivery states and the host-send cap.
+  - The reachability predicate in `settle` and `fanout_scope`.
+  - The launch contract.
+  - Tests 5 to 12, then probes 13 and 14.
   - Changelog fragment.
-  - A board-audit counter for `host_unattended` and `host_send_failed`.
-- **Phase 3. Policy.** §6.1 phase 3 and §6.2 text, after approval. Retire
-  the interim rule.
-- **Not planned:**
-  - The upstream asks (§4.7). The maintainer files them or not. If T3 ships
-    a scoped wake URL, a later design may let the daemon call it directly
-    and retire the same-machine requirement.
-  - The Antigravity board fix, tracked as its own issue.
+- **Phase 2b. Other executors (conditional).** Claims by any eligible shim
+  at its heartbeat. Built only if `board-audit` shows `host_unattended` in
+  enough rings to matter. The threshold is set with the maintainer once
+  phase 2a has run for a week.
+- **Phase 3. Policy.** §6.1 phase 3 and §6.2 text, after approval.
+- **Outside this spec:**
+  - the Antigravity board fix (its own issue);
+  - #639;
+  - #1906's `ring_armed_until` on detach;
+  - the 20 s lag before a CLI row's listener shows as armed;
+  - the upstream asks, which the maintainer files or not.
 
 ## 9. Open questions and owed probes
 
-1. **What `CLAUDE_CODE_ENTRYPOINT` reads** under the T3 SDK, the CLI and
-   Desktop. Only the variable's presence was read. Needed for §4.2's
-   nested-CLI check.
-2. **Whether Codex under T3 passes `T3CODE_THREAD_ID`** to every MCP server
-   or only because of our config. Only presence was observed.
-3. **Why the T3 Codex probe's doorbell never armed** (`wake_disabled`, no
-   wake inside the window). Phase 1 traces it.
-4. **Antigravity install bug.** No daemon URL or bearer reaches the
-   Antigravity MCP config, so it never joins the board. File an issue with
-   the repro.
-5. **How often `host_unattended` happens**, meaning no live Pseudolife
-   session on the recipient's machine. Measure after phase 2 before
-   considering alternative 2.
+1. **Before phase 2a:** does the installed `t3.cmd` take a `%`-bearing
+   thread id through Rust's batch escaping intact (probe 13)? If not, the
+   executor runs the T3 executable and its bundled CLI script directly, as
+   the wrapper does, with no `cmd.exe`.
+2. **Before phase 1:** what `CLAUDE_CODE_ENTRYPOINT` reads for the CLI and
+   Desktop, to confirm the refusal near-miss. Does a Codex CLI started by
+   hand in a T3 Codex thread's shell inherit `T3CODE_THREAD_ID` into its own
+   MCP server?
+3. **Phase 1a:** the root cause of the misclassified T3 Codex row.
+4. **Separately:** the Antigravity install bug. No daemon URL or bearer
+   reaches the Antigravity MCP config, so it never joins the board. File an
+   issue with the repro.
+5. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
@@ -739,17 +890,19 @@ in a scratch workspace.
   - 00:39:12: T3 releases the session (120 s). `claude` and the shim are
     gone and the digest is removed.
   - 00:52:44: board mail with `clears` gets `no_path` / `listener_expired`.
-  - 00:52:48.6: `t3 thread send <thread> <fixed notice>` returns in 0.6 s
-    with `delivery: started`.
-  - 00:52:49.05: the run starts, with a new `claude` and shim.
+  - 00:52:48.6: `t3 thread send <thread> <fixed notice>` is started.
+  - 00:52:49.05: T3 starts the run, with a new `claude` and shim, before
+    the CLI returns (the CLI took 0.6 s in all).
   - 00:53:01: the model's first command.
   - 00:53:06: the run ends after receiving and acking the mail.
-- **Environment variables read from the shim processes** (names only):
-  - under T3 Claude: `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH`,
-    `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_ENTRYPOINT`;
-  - under T3 Codex: `T3CODE_THREAD_ID` only;
-  - under T3 Antigravity: `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH` and the T3
+- **Environment read from the shim processes:**
+  - Variable names under T3 Claude: `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH`,
+    `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_ENTRYPOINT`.
+  - Under T3 Codex: `T3CODE_THREAD_ID` only.
+  - Under T3 Antigravity: `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH` and the T3
     ACP bridge variables.
+  - Values read: `CLAUDE_CODE_ENTRYPOINT=t3-code` in the T3 Claude shim,
+    and `PSEUDOLIFE_WRITER_ID=codex` in a T3 Codex shim.
 - **T3 Codex (Luna, low):**
   - 00:53:57: first turn ends.
   - 00:54:32: board mail with `clears` gets `no_path` / `wake_disabled`
@@ -761,3 +914,5 @@ in a scratch workspace.
   - 00:59:12: the run ends.
 - **T3 Antigravity (Hydrogen, low):** the `pseudolife-memory` server exposed
   no board tools, so it could not register.
+- **This work's own T3 thread** was released while its three council
+  children ran, and resumed when the first one completed.
