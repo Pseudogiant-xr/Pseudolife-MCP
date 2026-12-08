@@ -18,9 +18,10 @@ Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
 maintainer approves it word for word. After three council rounds (scores 8
 to 8.5 out of 10), the maintainer asked for three more. Round 4 also
-scored 8 to 8.5, and so did round 5. This revision answers round 5's
-blocking lists in §4; §10 records where each item from rounds 3 to 5
-went.
+scored 8 to 8.5, and so did round 5. Round 6, the last, scored Fable 9,
+Astra 8 and Neon 8.5 on this text, so the target of 9 from every member
+was not reached. §10.5 lists what each member still needs; those items
+are recorded here, not yet folded into §4.
 
 ## 1. The problem
 
@@ -1878,6 +1879,30 @@ Corrections:
   verified in `console.rs`); §4.1 and test 8 now say so.
 - T3's release does not guarantee a detach either way (Neon; §3.5, §4.3).
 - The gate no longer "uses the message's `created_at`" (Neon).
+
+### 10.5 Round 6 items (open)
+
+Round 6 was the last round, so its findings are recorded rather than
+folded into §4. Scores on commit e46d6898d: Fable 5.2 9, Astra 6.2 8,
+Neon 8.5. Fable's 9 assumes item 1 below is made; without it, Fable
+scores 8.5. Items 1 and 2 were raised by two or more members.
+
+| Item (who) | What it needs |
+| --- | --- |
+| 1. A process's first turn can end before its first heartbeat (20 s), so the first relayed `turn_end` becomes the baseline and the finished turn reads open; with its post lost, a held ring waits for session-gone, after both executors have gone (Fable, Neon, Astra) | `attach` and `reattach` carry `turn` and `turn_end` as the attachment's baseline (stripped in the first tier); a relayed or posted end above it, or a post naming the attachment, closes the turn. Turn-end records, posts and relays carry the attachment id and generation. Test: first turn ends before the first heartbeat, post lost |
+| 2. A `claimed` ring returning to `pending` before its fence (a lapse, a refused originator fence, a gate block) leaves its held rings held; the gate defers only `claimed` rings, so a `pending` ring due for 60 s can be claimed during the continuation (Neon, Astra) | Release held rings on every such return, in the same transaction; the gate sets `retry_at` = max(`retry_at`, now + 60 s) on every pre-fence ring it blocks for, including rings it just released. Tests 18 and 19, both interleavings |
+| 3. A fence near the end of the claim window can stretch a cover to about 120 s after the claim (Astra) | One overall cover deadline from the original claim; refuse a fence that leaves too little time for the CLI. Late-fence case in test 18 |
+| 4. A resumed attachment is recognised by comparing its opening time with `spawned_at` on the daemon's wall clock, which a clock step can invert (Astra) | Snapshot the recipient's attachment generation at the fence and compare generations |
+| 5. `settle` grants to an attached waiter on heartbeat freshness alone, without a cap reservation, and to a released one without checking the settling executor's suspension; the `recipient_executor` receipt can promise an executor whose stored-owner eligibility lapsed (Astra) | Use the claim selector's role, owner and suspension checks in `settle` and receipts, and reserve capacity on both waiter paths, keeping the stale-store distinction of §4.1 |
+| 6. The asynchronous Stop hook can read a turn sequence a queued notice turn already raised (Fable) | Accepted gap in §4.10: the error is upward only and costs at most one empty turn; a test 19a line asserting its direction |
+
+Pre-existing, outside the lists (Fable): when an attached recipient's own
+shim ends a send `unknown` and T3 did not accept it, the gate lets the
+running turn end unread and the other rings stay covered until
+session-gone. Fable suggests blocking on `unknown` whatever the turn
+order, and applying the no-turn rule to an attached recipient after 60 s
+with no higher sequence. Fable also notes that the 60 s own-shim bound is
+a constant to revisit with `board-audit`.
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
