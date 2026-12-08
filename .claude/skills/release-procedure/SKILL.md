@@ -68,13 +68,18 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    with the cut. Fragments landed since 2026-10-09 exist only there until this
    runs.
 
-   **Version cut touches five files together**: the CHANGELOG (`## [N.N.N]`
+   **Version cut touches six files together**: the CHANGELOG (`## [N.N.N]`
    header over `[Unreleased]` — one fragile line; the tag↔section guard test
    exists because an adjacent edit once deleted it silently), the daemon
-   image tag in `ops/docker-compose.yml`,
-   the Rust daemon image's default tag in the stack-manager file
-   `ops/docker-compose.stack.yml` (`${PSEUDOLIFE_IMAGE_TAG:-N.N.N}`: that
-   image is published under its release version only),
+   image tag in `ops/docker-compose.yml`, the PostgreSQL image tag in
+   `ops/docker-compose.ghcr.yml` and in the stack-manager file
+   `ops/docker-compose.stack.yml` (`pseudolife-pg:18-N.N.N`, written
+   literally in both, because `pseudolife-mcp update` renders the files an
+   earlier release left under the new release's environment and a stack's
+   stale `PSEUDOLIFE_IMAGE_TAG` must not move its bank back), the Rust daemon
+   image's default tag in the stack-manager file
+   (`${PSEUDOLIFE_IMAGE_TAG:-N.N.N}`: that image is published under its
+   release version only),
    `plugin/release.json` (pinned to the release version by
    `tests/test_plugin_packaging.py`; the release the hooks report for the
    version handshake. `plugin/.claude-plugin/plugin.json` carries no
@@ -83,8 +88,9 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    `docs/atlas/atlas.json` `meta` (pinned by `tests/test_atlas_currency.py`;
    re-verify the map's claims, don't just renumber it — update
    `meta.verified` to the date you actually checked). The
-   `ops/docker-compose.yml` daemon image tag and the stack file's default
-   tag are also pinned locally by
+   `ops/docker-compose.yml` daemon image tag, the GHCR overlay's and the
+   stack file's PostgreSQL tags and the stack file's default tag are also
+   pinned locally by
    `tests/test_plugin_packaging.py::test_compose_image_tags_match_the_native_release`
    (issue #185) — run it as part of the cut, before tagging, so a missed
    field fails in the suite rather than mid-CI.
@@ -149,8 +155,12 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    install is separate work. No release job publishes to the registry; do
    not run `mcp-publisher` for a release.
 5. **GHCR images — automated.** The `images` job in `release.yml`
-   (downstream of the human-approved `approve` gate) builds and pushes
-   `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}` with the
+   (downstream of the human-approved `approve` gate) builds and pushes the
+   PostgreSQL image by digest, refuses it unless its OS release, C and ICU
+   libraries and PostgreSQL major match `ops/pg-image-identity.json` and the
+   previous release's image (`rust/ci/pg_image_identity.py`; a mismatch is a
+   bank migration, #2225, not a release), and only then tags it
+   `ghcr.io/pseudogiant-xr/pseudolife-pg:{18,18-<version>}`, all with the
    repo-scoped `GITHUB_TOKEN` — no stored secret. Since 0.26.0 no release
    publishes the retired Python daemon image
    `ghcr.io/pseudogiant-xr/pseudolife-daemon` (its earlier tags stay, and
