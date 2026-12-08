@@ -1,0 +1,286 @@
+{
+  "measured": "2026-12-07",
+  "claude_cli": "2.1.337",
+  "model": "claude-opus-5-5",
+  "login": "Claude subscription",
+  "method": "Five claims-extraction calls per setting, run back to back, each shaped as the Claude extractor shim sends it: the shim's argv including --safe-mode and --no-session-persistence, evals/prompts/sonnet_extractor_v5.md as the system prompt followed by a vocabulary hint and a known-facts hint that differ per call, and seven or eight synthetic numbered notes as the user message. A per-setting run line heads the system prompt so no setting reads another's cache. cost_usd is the CLI's own total_cost_usd for the call, at API prices; how a subscription's usage limits weigh cache writes was not measured.",
+  "settings": {
+    "default": {
+      "env": {},
+      "calls": [
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.6,
+          "claims": 7,
+          "cost_usd": 0.0482,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4803,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 479,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 4803,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.7,
+          "claims": 6,
+          "cost_usd": 0.046287999999999996,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4764,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 399,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 4764,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.2,
+          "claims": 9,
+          "cost_usd": 0.050672,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4802,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 603,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 4802,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.4,
+          "claims": 8,
+          "cost_usd": 0.051208,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4749,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 651,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 4749,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.1,
+          "claims": 6,
+          "cost_usd": 0.046200000000000005,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4753,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 399,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 4753,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        }
+      ],
+      "total_cost_usd": 0.242568
+    },
+    "ttl-5m": {
+      "env": {
+        "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"
+      },
+      "calls": [
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 4.6,
+          "claims": 6,
+          "cost_usd": 0.031311,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4811,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 353,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 4811
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.6,
+          "claims": 6,
+          "cost_usd": 0.032836,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4772,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 439,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 4772
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.1,
+          "claims": 9,
+          "cost_usd": 0.034646,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4810,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 520,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 4810
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.1,
+          "claims": 7,
+          "cost_usd": 0.032341,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4757,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 418,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 4757
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.2,
+          "claims": 6,
+          "cost_usd": 0.034381,
+          "usage": {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 4761,
+            "cache_read_input_tokens": 940,
+            "output_tokens": 519,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 4761
+            }
+          }
+        }
+      ],
+      "total_cost_usd": 0.165515
+    },
+    "off": {
+      "env": {
+        "DISABLE_PROMPT_CACHING": "1"
+      },
+      "calls": [
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.1,
+          "claims": 7,
+          "cost_usd": 0.03344,
+          "usage": {
+            "input_tokens": 5745,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 523,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.3,
+          "claims": 6,
+          "cost_usd": 0.031124,
+          "usage": {
+            "input_tokens": 5706,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 415,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 6.4,
+          "claims": 10,
+          "cost_usd": 0.036236,
+          "usage": {
+            "input_tokens": 5744,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 663,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.7,
+          "claims": 7,
+          "cost_usd": 0.031824,
+          "usage": {
+            "input_tokens": 5691,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 453,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        },
+        {
+          "rc": 0,
+          "is_error": false,
+          "seconds": 5.0,
+          "claims": 6,
+          "cost_usd": 0.03196,
+          "usage": {
+            "input_tokens": 5695,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 459,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            }
+          }
+        }
+      ],
+      "total_cost_usd": 0.164584
+    }
+  }
+}

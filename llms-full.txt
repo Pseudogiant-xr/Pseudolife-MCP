@@ -4528,7 +4528,32 @@ extractor and keep the bundled local sidecar as an automatic fallback. The
 installer does all of this in one go —
 `ops/install.sh --extractor claude-fallback` (or `claude-only` to skip the
 sidecar entirely; `ops\install.ps1 -Extractor ...` on Windows). The manual
-steps:
+steps are below.
+
+Each extraction is one `claude -p` call kept apart from your own Claude Code
+setup. The shim passes `--safe-mode`, so none of your own hooks, installed
+plugins (the Pseudolife plugin's own included), `CLAUDE.md` files or skills
+load into it, and `--no-session-persistence`, so the calls leave no session
+transcripts; MCP servers and tools are off too. Settings an administrator
+manages (policy settings and the hooks of organisation-managed plugins)
+still apply, as Claude Code's safe mode keeps them. Sign-in works as usual: your
+subscription login, `ANTHROPIC_API_KEY` or an `apiKeyHelper` in your
+settings. A Claude CLI too old to know one of those flags still serves: the
+shim drops the flag the CLI refused, logs one line saying what that costs,
+and offers it again every health interval (`--health-ttl`, 5 minutes by
+default), so `claude update` restores it without a restart.
+
+The shim also runs each call with prompt caching off
+(`DISABLE_PROMPT_CACHING=1`). Every extraction prompt ends in its own batch
+of notes and known facts, so a cached prompt is almost never read back, and
+on a Claude subscription the CLI writes each one at the one-hour cache rate,
+twice the price of plain input. Five measured claims calls cost $0.165
+with caching off against $0.243 with the default cache, and returned the
+same kind of replies
+(`evals/results/extractor-shim-prompt-cache-20261207.json`). Those are the
+CLI's own API-price figures; how a subscription's usage limits weigh cache
+writes was not measured. A Claude CLI that does not know the variable
+ignores it and caches as before.
 
 1. Register the CLI shim to start automatically. This requires a logged-in
    `claude` CLI. On a machine without Python, both scripts below register
@@ -9997,7 +10022,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   flipping the default.
 
 - **Compact MCP payloads on** (`memory.mcp.compact_payloads = true`,
-  `memory.mcp.entry_text_chars = 600`) — the payload an MCP client reads
+  `memory.mcp.entry_text_chars = 1200`) — the payload an MCP client reads
   *back* from a tool call, shaped for its context window:
 
   - A `memory_search` hit's `text` is truncated to `entry_text_chars` and
@@ -10024,17 +10049,22 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   Measured on the 2026-09-04 agent token ledger
   (`evals/agent_token_ledger.py`, r3, since deleted): a default `top_k=8`
-  search fell from 14,745 to 9,951 chars mean, `memory_fact_get` from
-  2,175 to 1,296. These are PROJECTIONS above the service layer: ranking,
-  `min_score` and every benchmark number are unaffected.
+  search fell from 14,745 to 9,951 chars mean at the 600 cut then in
+  force, `memory_fact_get` from 2,175 to 1,296. These are PROJECTIONS above
+  the service layer: ranking, `min_score` and every benchmark number are
+  unaffected.
 
   Set `compact_payloads: false` to restore the pre-2026-09-04 payloads
   verbatim. Four things do not follow the knob: superseded hits keep the
   `replaced_by` pointer; `memory_get` also serves that pointer for a
   superseded entry; `memory_episode_summary` still compacts its
   `recent_entries` like `memory_recent`; and every compact entry keeps its
-  write `date` (2026-09-25). Raise `entry_text_chars` for long-form corpora
-  where the tail of a note carries the answer.
+  write `date` (2026-09-25). The default entry cut was 600 until 7 December
+  2026 and is 1,200 since (about 300 tokens per entry): in long entries such
+  as assistant replies the answer often sat past the first 600. Lower
+  `entry_text_chars` to spend fewer tokens per search (600 restores the old
+  cut), or raise it for long-form corpora where the tail of a note carries
+  the answer. A config that already sets `entry_text_chars` keeps its value.
 
 ## Toolset tiers
 

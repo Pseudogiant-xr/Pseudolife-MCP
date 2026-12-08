@@ -489,6 +489,20 @@ mod tests {
     }
 
     #[test]
+    fn default_cap_serves_entries_up_to_1200_code_points_whole() {
+        let cap = crate::config::Config::default().memory.mcp.entry_text_chars;
+        let whole = json!({"id": 1, "text": "\u{e9}".repeat(1200)});
+        let out = compact_entry(&whole, Some(cap));
+        assert_eq!(out["text"], whole["text"]);
+        assert!(out.get("truncated").is_none());
+        let long = json!({"id": 2, "text": "\u{e9}".repeat(1201)});
+        let out = compact_entry(&long, Some(cap));
+        let served = out["text"].as_str().unwrap();
+        assert_eq!(served, format!("{}\u{2026}", "\u{e9}".repeat(1200)));
+        assert_eq!(out["truncated"], json!(true));
+    }
+
+    #[test]
     fn restated_values_need_a_bounded_dominant_match() {
         assert!(restates_fact("PostgreSQL 18", "postgresql 18"));
         assert!(!restates_fact("postgresql is the store", "postgres"));

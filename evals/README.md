@@ -112,7 +112,10 @@ run directory, and the maintainer commits a reviewed candidate as
 `tests/test_regression_gate_defaults.py` pins. The first one was established on
 25 November 2026 on the reproducible Qwen server. The historical
 `results/regression_gate.baseline.json` was measured on the Python engine and
-remains frozen. The gate builds and records
+remains frozen. The gate reads its search hits through REST `/api/search`
+(`regression_gate.py` `contexts_for`), which serves each entry's full text, so
+it does not observe the MCP `memory_search` projection, such as the entry text
+cut `memory.mcp.entry_text_chars`. The gate builds and records
 every context before it starts the model server, so the GPU is held only for
 answering and judging. It builds several cells at once (`-ContextWorkers`; the
 default 0 sizes the pool to free memory and cores, at most eight; a larger
@@ -5625,6 +5628,13 @@ one-liners, and 600 chars (~150 tokens) is enough to judge a hit and usually
 to act on it, with `memory_get` for the rest. `memory_recall` has capped its
 supporting texts at 200 since 2026-07-10 for the same reason; search entries
 are the primary answer rather than walk evidence, so they get the wider cap.
+
+The default moved from 600 to 1,200 on 7 December 2026 (maintainer
+decision): in long entries such as assistant replies the answer often
+sits past the first 600, and an agent that does not follow `truncated:
+true` with `memory_get` never sees it. The figures above describe the
+600 cut this ledger measured; no native ledger has measured the new
+default.
 
 ## `memory_recall` is the expensive one
 
