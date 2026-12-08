@@ -575,8 +575,10 @@ heartbeat.
   both the text and the structured copy of its tool result. A shim never
   writes receipt text of its own.
 - **Execution is the shim's, not the tool call's.** The CLI runs in a task
-  the shim owns, so a cancelled MCP request does not cancel it. The shim
-  waits up to 2 s for a final report. After that, the tool result carries
+  the shim owns, so a cancelled MCP request does not cancel it. Only a
+  `send` that carries its own ring's claim waits, up to 2 s, for a final
+  report. A `lease`, `release` or `agents` response and a heartbeat return
+  at once, and their claims run in the background. After that, the tool result carries
   the provisional receipt for the state reached (§4.8), and the final one
   is stored for replays.
 - **Replays.** A `send` replayed with the same `request_id` returns the
@@ -730,6 +732,12 @@ it is reachable only when an executor is in hand.
   (`rust/shim/src/cli/lease/board.rs`). It is never an executor, so its
   settle skips a released T3 waiter, as above. Wiring it in is out of
   scope. This answers §9 question 5.
+- **The ticket survives the release.** Settle's departure sweep drops a
+  waiter whose row has been inactive past its retention window, which is
+  one hour for a row whose capabilities say `resumable: false`
+  (`lease.rs`, the `lease_dequeue` / `departed` sweep). A waiter with
+  `ring_mode = t3` and a live park is exempt while the park lives, as in
+  the roster below.
 - **`ring_mode` outlives the attachment.** A released row keeps the mode its
   last attach recorded, until its next attach decides again.
 - **`Store::roster_read`** keeps listing a released row with `ring_mode =
@@ -847,34 +855,45 @@ the send's response or in a `host_report` response (§4.4).
    `sent`, but the turn errored before `receive`. T3 releases the session
    120 s later; 5 minutes after that, the held rings become `pending` and
    ring again through whichever executor can claim them.
-5. **A notice queued behind a 40-minute turn.** The send reached `sent` and
+5. **The first notice's fate is unknown.** A worker's send to the parked
+   conductor ends `unknown` (the CLI timed out after spawning), and its
+   sender got `rung` / `host_unconfirmed`, "do not resend". A second
+   worker's milestone arrives; its ring is held by the first, and its
+   sender gets `pending` / `held`, "nothing to do". If T3 did accept the
+   first notice, the conductor's turn reads both messages. If it did not,
+   the conductor never attaches, so 5 minutes after the first send the
+   held ring becomes `pending`, and the second worker's shim claims it at
+   its next request or heartbeat. If that session has ended, the audit
+   records `host_unattended`, as in case 2. Each sender got one accurate
+   action: none.
+6. **A notice queued behind a 40-minute turn.** The send reached `sent` and
    the recipient stays attached. Later rings are held. At 30 minutes the
    hold ends, and one more notice queues behind the same turn. When the
    turn ends, the first notice's turn reads all the mail, and the second
    notice costs one short turn. The cap bounds the worst case.
-6. **A hard kill 110 s after the turn.** A sender on another machine gets
+7. **A hard kill 110 s after the turn.** A sender on another machine gets
    `pending` / `recipient_executor`. If the recipient's heartbeat claims
    before the release, the send starts a turn. If not, the ring stays
    pending, and the audit records `host_unattended`.
-7. **A sender's fallback by hand.** A sender on another machine got
+8. **A sender's fallback by hand.** A sender on another machine got
    `host_unattended` and sent the fixed line with `t3_thread_send`. The
    thread resumes, its shim attaches, and the attach holds the pending
    ring. The turn reads the mail and satisfies it, so there is no second
    turn.
-8. **A broken local CLI.** Three local faults make the ring `failed`, and
+9. **A broken local CLI.** Three local faults make the ring `failed`, and
    `ring_mode` is withdrawn, so the session's next heartbeat reply has no
    `ring_via`. Its listeners re-arm, and its unclaimed T3 rings move to
    `route = listener`. If it is already released, the owner sender gets
    `host_send_failed` and the fallback.
-9. **Mixed versions.** See the table in §4.1. No combination produces both
-   a listener ring and a host send, and no combination drops today's
-   listener.
-10. **A conductor broadcast.** Fan-out and its per-recipient decisions are
+10. **Mixed versions.** See the table in §4.1. No combination produces both
+    a listener ring and a host send, and no combination drops today's
+    listener.
+11. **A conductor broadcast.** Fan-out and its per-recipient decisions are
     unchanged. Each T3 recipient's ring goes through §4.3, holds and the
     cap.
-11. **T3 closed.** The CLI cannot reach the server: `not_started`, retried
+12. **T3 closed.** The CLI cannot reach the server: `not_started`, retried
     with backoff until the ring is satisfied.
-12. **A lease freed while the only waiter is a released T3 session.** If
+13. **A lease freed while the only waiter is a released T3 session.** If
     the freeing request comes from an accepted executor on its machine, the
     grant is made and that executor carries its ring. A `lease check`
     release or a lease expiry skips the waiter and keeps its ticket until a
@@ -916,7 +935,7 @@ is a guard that acts for the maintainer.
   nothing.
 - A notice queued behind a busy turn can arrive after the mail was read,
   costing one short turn, and a turn longer than 30 minutes can collect a
-  second notice (§4.9 case 5).
+  second notice (§4.9 case 6).
 - `sent` proves T3 accepted the message, not that the model read the mail.
 
 ### 4.11 Executor population and upstream asks
@@ -1211,7 +1230,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
     settle runs from `lease check` or an expiry (near-miss: the old recency
     test would grant), and keeps its ticket. A released T3 row without a
     park is still passed over. The roster keeps a parked released T3 row
-    beyond an hour.
+    beyond an hour, and the departure sweep keeps its lease ticket while the
+    park lives (near-miss: an unparked `resumable: false` row still loses
+    its ticket after an hour).
 21. **`attention`.** Urgent mail to an unparked, recently active T3 row is
     `rung` with `route = t3`, not `hinted` (near-miss: urgent mail to an
     unparked, recently active Claude CLI row is still `hinted`). An
@@ -1322,7 +1343,7 @@ round 4. Each is now part of §4 to §9.
 | 1 | Coalescing must defer, not satisfy (all three) | Replaced by holds with a time bound: 5 minutes after the recipient detaches, 30 minutes at most, and released at once if the covering send fails (§4.5). `last_receive_at` moves only on a model's `receive`, tagged by the shim (§4.5). Receipt row `pending` / `held` (§4.8). Tests 16 and 17 |
 | 2 | Stand-down needs a working executor (Fable 5.2, Astra 6.2) | `ring_via` only with an accepted executor and a written binding, recorded as `ring_mode` per attachment. It is withdrawn on `rejected`, `failed` or a lost owner principal, and the listeners re-arm. Every T3 branch keys on `ring_mode` (§4.1). Tests 7 and 8 |
 | 3 | Host claims need their own selection (Fable 5.2) | A new `claim_host_wakes` reuses `serve_wake`'s mail join and order, applies the park filters to every row, and re-offers by `claim_until`, `retry_at` and holds. `serve_wake` skips T3 rings (§4.5). Test 13 |
-| 4 | The originator of a lease grant (all three) | Settle stamps its caller in the `lease_grant` event, and the drain copies it to the wake as `origin_agent_id` (§4.3). For T3 waiters, a T3 test replaces the 60 s recency test (§4.6). `lease check` and `lease hold` grants are skipped until an executor settles (§4.6, §9 question 5). Tests 12 and 20 |
+| 4 | The originator of a lease grant (all three) | Settle stamps its caller in the `lease_grant` event, and the drain copies it to the wake as `origin_agent_id` (§4.3). For T3 waiters, a T3 test replaces the 60 s recency test (§4.6). `lease check` and `lease hold` grants are skipped until an executor settles (§4.6, §9 question 5). The departure sweep keeps a parked T3 waiter's ticket (§4.6). Tests 12 and 20 |
 | 5 | Receipts owned by the daemon after the send (Fable 5.2, Neon) | `host_report` returns the final receipt; it is stored for replays and replaced in both copies of the tool result. New receipt rows for `not_started`, a claim unfenced at 2 s, a held ring and `unknown` (§4.4, §4.8). Test 22 |
 | 6 | The manual fallback must own its wake; a `rejected` route needs another action (Astra 6.2) | The fallback's resumed turn attaches, and the attach holds the pending ring (§4.5, §4.8). `rejected` gets `host_route_stale`, with no thread send (§4.8). Tests 17 and 22 |
 | 7 | State and cap details (Neon) | `claimed` → `not_started` for a refusal before the spawn; `not_started` outside the cap; `host_report` checks claimant, token, principal and transition (§4.4, §4.5). `park_gate` ignores T3 rings from `spawning` on (§4.5). `sent` sets `served_at`. Tests 11, 12, 15, 18 and 19 |
