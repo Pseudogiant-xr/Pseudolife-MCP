@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "3504772f1b785234",
+  "fingerprint": "7f902d4a7ee1932b",
+  "reason": "The PostgreSQL service moves from pgvector's floating pg18 tag to ops/Dockerfile.pg's pinned base (0.8.7-pg18-bookworm, same image size and pull), and the step for live tests that read rust/ files gains tests/test_image_supply_chain_pins.py, a static scan that takes about a second; no other step, timeout or dependency changes, so the job's measured cost holds."
+}
