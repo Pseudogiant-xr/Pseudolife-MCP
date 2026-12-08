@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "47340ff06168a257",
+  "fingerprint": "71458ea4f0067d7a",
+  "reason": "2026-12-08 (W191): adds tests/test_codeql_depinfo.py to the Windows pytest step (about 170 fixture tests that spawn no process, 1.6 s on the maintainer's Windows host), so the job's minutes and limit hold"
+}

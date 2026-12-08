@@ -9977,7 +9977,10 @@ def test_after_drop_merge_dismisses_nothing_outside_test_code(world, capsys):
 @pytest.mark.parametrize("decider", [".github/codeql/test-only-paths.json",
                                      ".github/codeql/codeql-config.yml",
                                      "ops/codeql_test_code.py", "tests/test_codeql_test_code.py",
-                                     "ops/integrate.py"])
+                                     "ops/integrate.py",
+                                     # The dep-info check and its pins on the
+                                     # workflow steps that run it.
+                                     "ops/codeql_depinfo.py", "tests/test_codeql_depinfo.py"])
 def test_merge_dismisses_nothing_when_the_batch_changes_what_counts_as_test_code(
         world, capsys, decider):
     # A member could widen the definition (or its reader or guard) to cover

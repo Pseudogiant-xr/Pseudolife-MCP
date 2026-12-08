@@ -786,9 +786,12 @@ def test_shards_cover_both_systems_and_build_once():
                 if "daemon-bind-fixture" in json.dumps(step)
                 or ("rust/target/debug" in json.dumps(step) and name != "rust")]
     assert jobs["parity-checks"]["strategy"]["matrix"]["suite"] == PARITY_SUITES
+    # The dep-info check after the build reruns its command and finds every
+    # unit fresh (ops/codeql_depinfo.py), so it builds nothing.
     builds = [step for name in ("rust", "candidate", "parity-checks")
               for step in jobs[name]["steps"]
-              if "cargo build --locked --release --bin pseudolife-stdio" in step.get("run", "")]
+              if "cargo build --locked --release --bin pseudolife-stdio" in step.get("run", "")
+              and "ops/codeql_depinfo.py" not in step["run"]]
     assert len(builds) == 1
     assert builds[0]["run"].strip() == "cargo build --locked --release --bin pseudolife-stdio --bin pseudolife-daemon -j 3"
     assert not any("schema_ci.py" in step.get("run", "")
@@ -925,7 +928,9 @@ def test_daemon_artifact_is_built_once_and_shared_with_graph():
     builds = [step for name, job in jobs.items() if not name.startswith("stress-")
               for step in job.get("steps", [])
               if "cargo build" in step.get("run", "") and
-              "-p pseudolife-daemon" in step["run"]]
+              "-p pseudolife-daemon" in step["run"]
+              # The dep-info check reruns the build all fresh (ops/codeql_depinfo.py).
+              and "ops/codeql_depinfo.py" not in step["run"]]
     assert len(builds) == 1
     assert builds[0] in jobs["candidate-harness"]["steps"]
     words = commands(builds[0]["run"])[0]

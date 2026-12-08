@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate-harness",
+  "before": "4d28002e304a369b",
+  "fingerprint": "72a82014ba55c4ce",
+  "reason": "2026-12-08 (W191): adds actions/setup-python (3.11, from the runner's tool cache, a few seconds) so the dep-info check step after the build can run as python; with the check's fresh rerun (0.4 s Linux, 2.2 s Windows dev VM) the job's minutes and limit hold; the check steps then moved to an explicit repository-root step (working-directory: .) with --cwd rust, so cargo still runs where the compile ran and the cost is unchanged"
+}
