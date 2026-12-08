@@ -7795,7 +7795,7 @@ def test_from_stacked_refuses_invalid_source(world, stacked, monkeypatch, capsys
     ("exit_code", "failed at"),
     ("started", "valid run timestamps"),
     ("machine", "known dev machine role"),
-    ("summary", "failed at"),
+    ("summary", "records no pass count"),
 ])
 def test_open_checks_stacked_results_against_their_source(world, stacked, capsys, bad_result, reason):
     parent, work, branch, source = stacked
