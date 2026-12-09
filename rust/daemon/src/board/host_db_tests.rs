@@ -397,12 +397,40 @@ async fn host_identity_through_dispatch() {
     .unwrap();
     let (_r4, r4h) = f.register("alice", "lock probe", claude()).await;
     let route2 = json!({"kind": "t3", "thread_id": thread2, "env": ENV});
+    let finished = std::sync::atomic::AtomicBool::new(false);
     let attach = async {
         let reply = f.attach(&r4h, "alice", 'g', Some(route2)).await;
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
         (reply, std::time::Instant::now())
     };
-    let release = async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // Release only once PostgreSQL shows the attach waiting on this route's
+    // lock (a bigint advisory key is classid = high and objid = low 32 bits),
+    // or as soon as the attach finishes without waiting, which the ordering
+    // assertion below then reports.
+    let release = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let waiting: bool = tx
+                .query_one(
+                    "WITH k AS (SELECT hashtextextended($1, 0) AS v) \
+                     SELECT EXISTS(SELECT 1 FROM pg_locks l, k \
+                     WHERE l.locktype = 'advisory' AND NOT l.granted AND l.objsubid = 1 \
+                     AND l.classid::bigint = ((k.v >> 32) & 4294967295) \
+                     AND l.objid::bigint = (k.v & 4294967295))",
+                    &[&key],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if waiting || finished.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the attach neither waited on the route lock nor finished"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         let at = std::time::Instant::now();
         tx.rollback().await.unwrap();
         at
