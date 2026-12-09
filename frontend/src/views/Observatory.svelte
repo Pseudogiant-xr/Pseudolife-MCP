@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import HeroArt from "../components/HeroArt.svelte";
   import InlineCode from "../components/insight/InlineCode.svelte";
   import ErrorState from "../components/ErrorState.svelte";
@@ -34,9 +35,18 @@
     shortId,
     words,
   } from "../lib/format";
-  import { describeDreamRun, stallNotice } from "../lib/dream";
+  import {
+    describeDreamRun,
+    dreamBacklogLines,
+    dreamHeadline,
+    dreamStateTag,
+    pollInterval,
+    stallNotice,
+    watchStep,
+    type Watch,
+  } from "../lib/dream";
   import { confirm } from "../lib/overlay.svelte";
-  import { loadBoard, refresh, store, ui } from "../lib/state.svelte";
+  import { loadBoard, loadDreamStatus, loadOverview, refresh, store, ui } from "../lib/state.svelte";
 
   // ---- data ----------------------------------------------------------------
   const ov = $derived(store.overview.data);
@@ -115,7 +125,7 @@
     if (!ov) return null;
     if (health?.status && health.status !== "ok") return { tone: "danger", text: `Daemon ${health.status}` };
     if (dream?.stall && !fallbackStall) return { tone: "danger", text: "Dreams are stalled" };
-    if (dream?.stall) return { tone: "warn", text: "Dreaming on the fallback" };
+    if (dream?.stall) return { tone: "warn", text: "Fallback serving dreams" };
     if (dreamUnknown) return { tone: "warn", text: "Dream status unavailable" };
     if (dream?.error) return { tone: "warn", text: "Dream tracking failed" };
     if (reasons.length) return { tone: "warn", text: "The review queue needs attention" };
@@ -127,31 +137,19 @@
     if (!ov) return "";
     if (health?.status && health.status !== "ok") return "The daemon reports a problem.";
     if (dream?.stall && !fallbackStall) return "Awake, but dreams are failing.";
-    if (dream?.stall) return "Awake, dreaming on the fallback.";
+    if (dream?.stall) return "Awake; the fallback extractor is serving dreams.";
     if (dreamUnknown) return "Awake, but dream status is unavailable.";
     if (dream?.error) return "Awake, but dream tracking failed.";
-    const backlog = dream?.backlog;
-    if (backlog === undefined) return "Awake.";
-    if (backlog === 0) return "Awake and up to date.";
-    return dream?.would_fire ? "Awake and consolidating." : "Awake, with memories waiting.";
+    return dreamHeadline(dream);
   });
 
   const summary = $derived.by(() => {
     if (!ov) return "";
     const s: string[] = [];
-    const backlog = dream?.backlog;
     if (dream?.error) {
       s.push(`Dream tracking failed: ${dream.error}. The backlog is unknown until it recovers.`);
-    } else if (backlog !== undefined) {
-      if (backlog === 0) s.push("Every memory has been through a dream.");
-      else {
-        s.push(`${plural(backlog, "memory", "memories")} ${backlog === 1 ? "has" : "have"} arrived since the last dream.`);
-        s.push(
-          dream?.would_fire
-            ? "A dream is due on the next sweep."
-            : "The next dream waits for a fuller batch or a longer idle spell.",
-        );
-      }
+    } else {
+      s.push(...dreamBacklogLines(dream, now));
     }
     if (dream?.stall) {
       const since = fmtDuration(now / 1000 - dream.stall.since);
@@ -192,8 +190,48 @@
   let dreamMsg = $state("");
   let dreamTone = $state<"ok" | "warn" | "danger">("ok");
 
+  // The dream this page waits on (lib/dream.ts watchStep): one it saw running
+  // or one a press raced into. When it ends, its result shows here, unless
+  // this page's own POST already reported it (`ownRun`, not reactive).
+  // Answers asked before the page's last POST returned (`staleBefore`) are
+  // skipped: one still in flight then shows the page's own run as running,
+  // and watching it would replace the POST's fuller report.
+  const running = $derived(dream?.running ?? null);
+  let watch = $state<Watch | null>(null);
+  let ownRun: number | null = null;
+  let staleBefore = 0;
+  $effect(() => {
+    const at = store.overview.at;
+    const d = dream;
+    untrack(() => {
+      if (store.overview.asked < staleBefore) return;
+      const step = watchStep(watch, d, at, ownRun);
+      watch = step.watch;
+      if (step.outcome && !dreaming) {
+        dreamTone = step.outcome.tone;
+        dreamMsg = step.outcome.message;
+      }
+      // The watched run ended, so the counts moved: one full re-read.
+      if (step.outcome) void loadOverview();
+    });
+  });
+
+  // Re-read the dream status (not the whole overview) while the page is
+  // visible: every 10 s while a dream runs or is awaited, else every 30 s to
+  // notice one starting. Each read probes the extractor, so not faster.
+  $effect(() => {
+    if (!dream || dream.read_only) return;
+    const every = pollInterval(dream, dreaming || watch !== null);
+    const id = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      now = Date.now();
+      void loadDreamStatus();
+    }, every);
+    return () => clearInterval(id);
+  });
+
   async function runDream() {
-    if (dreaming) return;
+    if (dreaming || running) return;
     const ok = await confirm({
       title: "Run a dream now?",
       message:
@@ -204,9 +242,19 @@
     dreaming = true;
     dreamMsg = "";
     try {
-      const outcome = describeDreamRun(await api.dreamRun());
+      const r = await api.dreamRun();
+      staleBefore = Date.now();
+      const outcome = describeDreamRun(r, Date.now());
       dreamTone = outcome.tone;
       dreamMsg = outcome.message;
+      // Raced into another dream: wait on it, so its result shows here.
+      // Otherwise this reply reported the run the page may have watched.
+      if (r.skipped === "dream_in_progress" && r.running) {
+        watch = { start: r.running.started_at, since: Date.now() };
+      } else {
+        ownRun = watch?.start ?? null;
+        watch = null;
+      }
       refresh();
     } catch (e) {
       const ex = explainError(e instanceof ApiError ? e : new ApiError(0, "client_error", null), "The dream");
@@ -306,8 +354,7 @@
     if (!dream) return null;
     if (dream.stall) return fallbackStall ? { tone: "warn", text: "on the fallback" } : { tone: "danger", text: "stalled" };
     if (dream.error) return { tone: "warn", text: "tracking failed" };
-    if (dream.would_fire) return { tone: "warn", text: "due on the next sweep" };
-    return { tone: "ok", text: "waiting" };
+    return dreamStateTag(dream);
   });
 
   const cursorLabel = $derived.by(() => {
@@ -403,8 +450,15 @@
           </div>
         {/if}
         <div class="actions">
-          <button type="button" class="btn btn-primary" onclick={runDream} disabled={dreaming} aria-busy={dreaming}>
-            {dreaming ? "Dreaming" : "Run a dream now"}
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={runDream}
+            disabled={dreaming || !!running}
+            aria-busy={dreaming || !!running}
+            title={running ? "A dream is running; its result shows here when it finishes." : undefined}
+          >
+            {dreaming || running ? "Dreaming now" : "Run a dream now"}
           </button>
           <a class="btn btn-secondary" href="#/review">Open the review queue</a>
         </div>

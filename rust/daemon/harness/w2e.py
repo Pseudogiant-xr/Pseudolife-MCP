@@ -280,7 +280,12 @@ DREAM_RUN_CURSORS = ("cursor_before", "cursor_after")
 # memory_dream answer keys holding wall-clock seconds (the stall record and
 # the last extractor record).
 DREAM_CLOCK_KEYS = ("since", "last_success_at", "recovered_at", "at", "finished_at",
-                    "rolled_back_at", "last_apply_at")
+                    "rolled_back_at", "last_apply_at", "started_at")
+# The dream status's in-flight and last-run records (``running``,
+# ``last_run``): their clocks keep null-or-not in a status read too.
+STATUS_RUN_CLOCK_KEYS = ("started_at", "finished_at")
+# The dream status's run records whose clocks those are.
+STATUS_RUN_RECORDS = ("running", "last_run")
 # A deep apply's snapshot file name (its UTC second differs by side).
 SNAPSHOT_NAME = re.compile(r"graph-\d{8}-\d{6}\.json")
 # memory_dream answer keys holding a dream cursor (an entry's ts).
@@ -5451,14 +5456,17 @@ def idle_diffs(py, rs, bound: float) -> list[str]:
     return out
 
 
-def idle_tokens(value):
-    """Only ``idle_seconds`` as ``dream_tokens`` leaves it (null-or-not), for
-    an answer such as the Console's dream status read whose other values
-    compare as they are. Idempotent, so a recorded answer can pass again."""
+def idle_tokens(value, run=False):
+    """Only ``idle_seconds`` and the clocks (``STATUS_RUN_CLOCK_KEYS``) of
+    the ``running`` and ``last_run`` records as ``dream_tokens`` leaves them
+    (null-or-not), for an answer such as the Console's dream status read
+    whose other values compare as they are. Idempotent, so a recorded answer
+    can pass again. ``run`` is true inside one of those records."""
     if isinstance(value, dict):
-        return {k: _clock(x) if k == "idle_seconds" else idle_tokens(x) for k, x in value.items()}
+        return {k: _clock(x) if k == "idle_seconds" or (run and k in STATUS_RUN_CLOCK_KEYS)
+                else idle_tokens(x, run or k in STATUS_RUN_RECORDS) for k, x in value.items()}
     if isinstance(value, list):
-        return [idle_tokens(x) for x in value]
+        return [idle_tokens(x, run) for x in value]
     return value
 
 

@@ -11,6 +11,26 @@ import threading
 from w2e_episodes import rest, run_rest
 
 PATH = "/api/dream/run"
+CLOCK = "<started_at>"
+SKIP_DETAIL = ("A dream started by the Console or the REST API is already running "
+               "(extracting 1 memory). Only one dream runs at a time, so this request "
+               "did not run and was not queued. The running dream's result shows as "
+               "last_run in memory_dream(action=\"status\") when it finishes; run again "
+               "after that if memories are still waiting.")
+
+
+def started(answer):
+    """The answer with the running dream's ``started_at`` checked to be a
+    clock reading and replaced by ``CLOCK``, so the rest compares exactly."""
+    import copy
+    import time
+    out = copy.deepcopy(answer)
+    running = (out.get("value") or {}).get("running")
+    if isinstance(running, dict):
+        at = running.get("started_at")
+        assert isinstance(at, (int, float)) and abs(at - time.time()) < 600, at
+        running["started_at"] = CLOCK
+    return out
 
 
 def concurrent(port, dsn, client, stub, h):
@@ -33,10 +53,17 @@ def concurrent(port, dsn, client, stub, h):
                     raise AssertionError("first Console dream never reached the extractor")
                 refused = run_rest(rest(PATH), port, dsn, h)
                 mcp = client.call("memory_dream", {"action": "run"}, [])
-                expected = {"skipped": "dream_in_progress", "pulled": 0,
-                            "claims": 0, "extractor": "primary"}
-                assert refused == {"isError": False, "status": 200, "value": expected}, refused
-                assert mcp == {"isError": False, "value": expected}, mcp
+                # The refusal names the dream holding the flight: the Console's
+                # first run, blocked in its one batch extract call.
+                running = {"trigger": "rest", "started_at": CLOCK, "phase": "extract",
+                           "pulled": 1, "extracted": 0, "done": 0, "claims": 0,
+                           "claims_done": 0}
+                expected = {"skipped": "dream_in_progress", "pulled": 0, "claims": 0,
+                            "running": running, "detail": SKIP_DETAIL,
+                            "extractor": "primary"}
+                assert started(refused) == {"isError": False, "status": 200,
+                                            "value": expected}, refused
+                assert started(mcp) == {"isError": False, "value": expected}, mcp
             finally:
                 release.set()
             result = first.result(timeout=60)
