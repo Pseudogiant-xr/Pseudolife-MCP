@@ -17,6 +17,9 @@ use std::sync::Arc;
 
 const THREAD: &str = "mcp:00000000-0000-4000-8000-000000000001";
 const ENV: &str = "00000000-0000-4000-8000-0000000000e1";
+/// What every parked recipient here waits on; every send clears it, so a
+/// send is decided on the recipient's listener, as a receipt is today.
+const NEED: &str = "a reply";
 const FIXED_LINE: &str =
     "`Pseudolife board: mail is waiting for you; read it with memory_message receive.`";
 
@@ -147,7 +150,17 @@ impl Fixture {
     async fn send(&self, h: &Headers, principal: &str, to: &str, request: &str) -> Value {
         self.call(
             "send",
-            json!({"to": to, "text": "host identity proof", "request_id": request}),
+            json!({"to": to, "text": "host identity proof", "request_id": request, "clears": NEED}),
+            h,
+            principal,
+        )
+        .await
+    }
+
+    async fn park(&self, h: &Headers, principal: &str) -> Value {
+        self.call(
+            "update",
+            json!({"park_reason": "waiting_peer", "park_needs": NEED, "park_clear_by": "anyone"}),
             h,
             principal,
         )
@@ -210,6 +223,11 @@ async fn host_identity_through_dispatch() {
         no_ids(&text, "the list");
     }
 
+    // The park result (test 6a). The park stands for the receipts below:
+    // only a parked recipient's mail is decided on its listener.
+    let parked = f.park(&rh, "alice").await;
+    assert_eq!(parked["warning"], json!(PARK_T3_CLAUDE), "{parked}");
+
     // Receipts (test 6): attached, today's forecast.
     f.idle(&r).await;
     let sent = f.send(&sh, "alice", &r, "attached").await;
@@ -247,22 +265,6 @@ async fn host_identity_through_dispatch() {
     // The non-owner's history of its own sent mail carries no ids either.
     let history = f.call("history", json!({}), &bh, "bob").await;
     no_ids(&history.to_string(), "a non-owner's history");
-
-    // The park result (test 6a).
-    let parked = f
-        .call(
-            "update",
-            json!({"park_reason": "waiting_peer", "park_needs": "a reply"}),
-            &rh,
-            "alice",
-        )
-        .await;
-    assert_eq!(parked["warning"], json!(PARK_T3_CLAUDE), "{parked}");
-    // Near-miss: a plain status update clearing it gets today's warning.
-    let cleared = f
-        .call("update", json!({"status": "working"}), &rh, "alice")
-        .await;
-    assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
 
     // Near-miss (ruling 3, same principal only): another principal's claim
     // on a detached holder's route is refused and displaces nothing; the
@@ -340,6 +342,9 @@ async fn host_identity_through_dispatch() {
     assert!(again.get("host").is_none(), "{again}");
     assert_eq!(f.route_of(&r2).await, (None, None, None, 1));
     f.detach(&r2h, "alice", &again, 'b').await;
+    // Near-miss (6a): a park on a row without a host gets no T3 line.
+    let plain_park = f.park(&r2h, "alice").await;
+    assert!(plain_park.get("warning").is_none(), "{plain_park}");
     f.idle(&r2).await;
     let older = f.send(&sh, "alice", &r2, "older").await;
     assert_eq!(
@@ -351,4 +356,11 @@ async fn host_identity_through_dispatch() {
     // Admitted again: a new generation (it never decreases).
     let back = f.attach(&r2h, "alice", 'e', Some(route())).await;
     assert_eq!(back["host"], json!({"kind": "t3", "generation": 2}));
+    // Near-miss (6a): a plain status update clearing a standing park gets
+    // today's cleared-park warning, not the T3 line.
+    let cleared = f
+        .call("update", json!({"status": "working"}), &rh, "alice")
+        .await;
+    assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
+    assert!(cleared.get("cleared_park").is_some(), "{cleared}");
 }
