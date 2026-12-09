@@ -1327,3 +1327,225 @@ async fn t3_park_result_says_the_board_rings_only_once_the_mode_is_on() {
     let withdrawn = f.call("update", park, &rh, "alice").await;
     assert_eq!(withdrawn["warning"], json!(PARK_T3_CLAUDE), "{withdrawn}");
 }
+
+impl Fixture {
+    /// The Stop hook's `park_gate` for `agent` of `alice`, with the tag the
+    /// hook would send for `turn` under `attachment`'s `generation`.
+    async fn gate(
+        &self,
+        agent: &str,
+        attachment: char,
+        turn: Option<i64>,
+        generation: Option<i64>,
+        since: Option<f64>,
+    ) -> Value {
+        let agent = agent.to_string();
+        let tag = crate::board::t3_ring::GateTag {
+            turn,
+            attachment: Some(tag(attachment)),
+            generation,
+        };
+        self.board
+            .with_store(move |store, client| {
+                Box::pin(async move { store.park_gate(client, &agent, "alice", since, &tag).await })
+            })
+            .await
+            .unwrap()
+    }
+
+    /// `(host_state, claim_token, retry_at, fence_turn, fence_generation)`
+    /// of the newest ring to `agent`.
+    async fn newest_ring(
+        &self,
+        agent: &str,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<f64>,
+        Option<i64>,
+        Option<i64>,
+    ) {
+        let rows = self
+            .rows(
+                "SELECT host_state,claim_token,retry_at,fence_turn,fence_generation \
+                 FROM coordination_wakes WHERE recipient_agent_id=$1 \
+                 ORDER BY wake_id DESC LIMIT 1",
+                &[&agent],
+            )
+            .await;
+        let r = &rows[0];
+        (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4))
+    }
+}
+
+/// Test 19 through the store: the Stop gate for a stood-down row blocks
+/// once for its unread T3 mail and takes the rings it blocks for, so the
+/// claimant's fence is refused and no claim is offered for 60 s (one turn,
+/// not two); after the send it applies the after-the-send rule; a T3 ring
+/// alone never trips `rung_since_park` (near-miss: a listener ring does);
+/// one block carries both asks. With tests 22 and 24: plain mail to an
+/// unparked T3 row creates no ring and urgent mail to an active one is
+/// `hinted`, as for any row.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000019";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'g').await;
+    park_and_release(&f, &rh, &attached, 'g').await;
+    let (_, sh) = executor(&f, "sender", '1').await;
+
+    // A claimed ring: the gate blocks, returns it to pending with its token
+    // cleared and a holdoff of at least 60 s, and the claimant's fence is
+    // then refused.
+    let sent = f.call("send", mail(&r, "gate-one"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    assert_eq!(f.newest_ring(&r).await.0.as_deref(), Some("claimed"));
+    let before = crate::board::store::now();
+    let blocked = f.gate(&r, 'g', Some(1), None, None).await;
+    assert_eq!(blocked, json!({"gate": "block", "reason": "t3_mail"}));
+    let (state, token, retry_at, _, _) = f.newest_ring(&r).await;
+    assert_eq!(state.as_deref(), Some("pending"));
+    assert_eq!(token, None);
+    assert!(retry_at.unwrap() >= before + 60.0, "{retry_at:?}");
+    let fence = json!({"wake_id": claim["wake_id"], "token": claim["token"],
+                       "state": "spawning"});
+    assert_eq!(
+        f.refused("host_report", fence, &sh, "alice").await,
+        "host_report_refused"
+    );
+    // No claim is offered inside the holdoff.
+    let listed = f.call("agents", json!({}), &sh, "alice").await;
+    assert!(listed.get("host_claims").is_none(), "{listed}");
+
+    // Past the holdoff the ring is offered again and sent.
+    f.rows(
+        "UPDATE coordination_wakes SET retry_at=$1 WHERE recipient_agent_id=$2",
+        &[&(crate::board::store::now() - 1.0), &r],
+    )
+    .await;
+    let listed = f.call("agents", json!({}), &sh, "alice").await;
+    let claim = listed["host_claims"][0].clone();
+    assert_eq!(claim["agent_id"], json!(r), "{listed}");
+    let report =
+        |state: &str| json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
+    let fence = f
+        .call("host_report", report("spawning"), &sh, "alice")
+        .await;
+    assert_eq!(fence["launch"], json!(true), "{fence}");
+    f.call("host_report", report("sent"), &sh, "alice").await;
+    let (state, _, _, fence_turn, fence_gen) = f.newest_ring(&r).await;
+    assert_eq!(state.as_deref(), Some("sent"));
+    let (fence_turn, fence_gen) = (fence_turn.unwrap(), fence_gen.unwrap_or(0));
+
+    // After the send: the turn open at the fence, and a later turn of the
+    // same detached generation, are not after it (near-miss); a later turn
+    // under a later generation is, and blocks.
+    let since = crate::board::store::now() - 3600.0;
+    for (turn, generation) in [(fence_turn, fence_gen), (fence_turn + 1, fence_gen)] {
+        let open = f
+            .gate(&r, 'g', Some(turn), Some(generation), Some(since))
+            .await;
+        // Parked, and its only rung mail is a T3 ring: not `rung_since_park`.
+        assert_eq!(
+            open,
+            json!({"gate": "allow", "reason": "parked"}),
+            "{turn}/{generation}"
+        );
+    }
+    let after = f
+        .gate(&r, 'g', Some(fence_turn + 1), Some(fence_gen + 1), None)
+        .await;
+    assert_eq!(after, json!({"gate": "block", "reason": "t3_mail"}));
+
+    // Near-miss: a listener ring since the park still trips the park ask.
+    let (l, lh) = f.register("alice", "listener", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('2')}), &lh, "alice")
+        .await;
+    f.call(
+        "update",
+        json!({"park_reason": "waiting_peer", "park_needs": "a review",
+               "park_clear_by": "anyone"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    f.rows(
+        "UPDATE coordination_agents SET wake_enabled=true WHERE agent_id=$1",
+        &[&l],
+    )
+    .await;
+    let rung = f
+        .call("send", mail(&l, "gate-listener"), &sh, "alice")
+        .await;
+    assert_eq!(rung["wake"]["decision"], json!("rung"), "{rung}");
+    let listener_gate = f
+        .board
+        .with_store({
+            let l = l.clone();
+            move |store, client| {
+                let tag = crate::board::t3_ring::GateTag {
+                    turn: None,
+                    attachment: None,
+                    generation: None,
+                };
+                Box::pin(async move {
+                    store
+                        .park_gate(client, &l, "alice", Some(since), &tag)
+                        .await
+                })
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        listener_gate,
+        json!({"gate": "block", "reason": "rung_since_park"})
+    );
+
+    // Tests 22 and 24 on an unparked T3 row: urgent mail while it is active
+    // is `hinted`, plain mail rings nothing, and urgent mail once it is
+    // idle makes one T3 ring; then one block carries both asks.
+    let (u, uh, _) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000022", 'u').await;
+    let hinted = f
+        .call(
+            "send",
+            json!({"to": u, "text": "t3 urgent", "request_id": "gate-urgent-active",
+                   "urgent": true}),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_eq!(hinted["wake"]["decision"], json!("hinted"), "{hinted}");
+    f.rows(
+        "UPDATE coordination_agents SET last_activity=$1 WHERE agent_id=$2",
+        &[&(crate::board::store::now() - 7200.0), &u],
+    )
+    .await;
+    let plain = f.call("send", mail(&u, "gate-plain"), &sh, "alice").await;
+    assert_eq!(plain["wake"]["decision"], json!("not_needed"), "{plain}");
+    assert!(f.rings(&u).await.is_empty());
+    let urgent = f
+        .call(
+            "send",
+            json!({"to": u, "text": "t3 urgent", "request_id": "gate-urgent-idle",
+                   "urgent": true}),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_eq!(urgent["wake"]["route"], json!("t3"), "{urgent}");
+    assert_eq!(f.rings(&u).await.len(), 1);
+    let both = f
+        .gate(
+            &u,
+            'u',
+            Some(1),
+            None,
+            Some(crate::board::store::now() - 1.0),
+        )
+        .await;
+    assert_eq!(both, json!({"gate": "block", "reason": "t3_mail_and_park"}));
+    let _ = uh;
+}
