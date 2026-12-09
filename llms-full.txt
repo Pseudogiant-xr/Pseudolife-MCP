@@ -8982,8 +8982,9 @@ that T3 Code releases the session two minutes after its turn ends and that
 mail then waits for its next turn: a Claude session's line names the
 main-session background `pseudolife-mcp wait-mail --timeout 7000` that keeps
 it open, and a Codex session's says Codex then stops its MCP servers, which
-ends the doorbell. A shim nested in another session's tool shell gets no
-line, since the line would describe the wrong process. A park field
+ends the doorbell. A shim nested in another session's tool shell, or a
+session refused its route because another holds the thread, gets no line,
+since the line would describe the wrong process. A park field
 on its own refines a standing park and is refused (`invalid_park`) on an
 unparked row or a lapsed park, as are an unknown reason and a bad expiry (the
 MCP tool's schema lists the six reasons and `""`, and refuses any other value
@@ -9321,8 +9322,9 @@ Pseudolife settings, and a T3 release can change them.
   another session's tool shell) or an Antigravity session. A Codex session
   is never given a route, because T3 Code does not yet mark its sessions.
   At most one board row holds a thread: a second session naming a thread
-  whose holder is attached gets no route, and one naming a thread whose
-  holder has gone takes the route over.
+  whose holder is attached gets no route, one naming a thread whose holder
+  has gone takes the route over when both run as the same principal, and a
+  session of another principal never takes a thread another row holds.
   - While such a session is released, a send to it answers `no_path` with
     reason `host_unattended`: the mail is queued for its next turn, and
     nothing on the board can start one. A sender with the recipient's own
@@ -9334,12 +9336,15 @@ Pseudolife settings, and a T3 release can change them.
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
     if it is urgent. A session that is still attached keeps the receipts
-    above.
+    above. A retried send (the same `request_id`) answers with its first
+    receipt, without the ids once the recipient no longer holds that
+    route.
   - `memory_agents` list shows `host_kind: t3` on such a row to everyone,
     and never the ids. A session that reads as T3's own but holds no route
     shows its own principal why, in `host_refused` (also in its attach
     reply): `nested_session` (a shim inside another session's tool shell),
-    `duplicate_route` (another attached session holds the thread),
+    `duplicate_route` (another session holds the thread: an attached one,
+    or one of another principal),
     `no_marker` (a Codex session), `not_resumable` (a session that would
     come back with a new board identity), `thread_id_shape` or `no_env_id`
     (T3's thread or environment id could not be read). Such a session keeps
