@@ -9,7 +9,7 @@ use super::db::{AgentRow, obj, opt_f64, opt_str};
 use super::error::{BoardError, Result};
 use super::secrets::refused as looks_like_secret;
 use super::text::{self, check_string, check_value};
-use super::{host, lease, mail, wake};
+use super::{host, lease, mail, t3, wake};
 use crate::storage::BANK_ID_META_KEY;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
@@ -665,6 +665,9 @@ impl Store {
             if reason == host::DUPLICATE_ROUTE {
                 m["host_refused_detail"] = json!(host::DUPLICATE_ROUTE_DETAIL);
             }
+        }
+        if viewer == Some(row.principal.as_str()) {
+            t3::owner_view(row, &mut m);
         }
         m
     }
@@ -1800,6 +1803,8 @@ impl Store {
         ring: Option<&Value>,
         ring_armed_until: Option<&Value>,
         host: Option<&Value>,
+        reports: t3::Reports,
+        owner: bool,
     ) -> Result<Value> {
         let attachment_id = check_value(attachment_id, 120, "attachment_id", false)?.to_string();
         let offered = host::parse(host)?;
@@ -1857,6 +1862,38 @@ impl Store {
             host::store(&tx, agent_id, &admission).await?;
         }
         let displaced = host::displace(&tx, &row, &admission, now).await?;
+        // Phase 2a (§4.1, §4.5): the liveness change and the admission
+        // first, then this attach's own reports, then the agreement.
+        let mut after = row.clone();
+        after.attachment_id = Some(attachment_id.clone());
+        after.generation = generation;
+        after.lease_until = Some(lease_until);
+        after.host_kind = admission.kind.map(str::to_string);
+        after.host_thread_id = admission.thread_id.clone();
+        after.host_env = admission.env.clone();
+        after.host_generation = admission.generation;
+        after.host_refused = admission.refused.map(str::to_string);
+        let mut t3_events = Vec::new();
+        let track = after.host_kind.is_some()
+            || reports.executor.is_some()
+            || row.t3 != super::db::T3Agent::default();
+        if track {
+            if admission.generation != row.host_generation || !after.t3_admitted() {
+                // Admission clears the turn-end record the offer needs, so
+                // "since admitted" is an order of events (§4.1).
+                after.t3.reported = false;
+            }
+            after.t3.executor_env = reports.executor.clone().filter(|_| owner);
+            after.t3.executor_suspended = false;
+            after.t3.stand_down = reports.stand_down == Some(true);
+            t3::start_attachment(&mut after.t3, &attachment_id, generation, now);
+            t3::apply_reports(&mut after.t3, &reports, now);
+            let agreement = t3::at_attach(&after, &reports);
+            t3::agree(&tx, &mut after, agreement, &mut t3_events).await?;
+            if after.t3 != row.t3 {
+                t3::store(&tx, agent_id, &after.t3).await?;
+            }
+        }
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
@@ -1869,18 +1906,14 @@ impl Store {
         if !displaced.is_empty() {
             payload["host_displaced"] = json!(displaced);
         }
-        append(
-            &tx,
-            vec![
-                Event::new("attach", &payload)
-                    .principal(principal)
-                    .agent(agent_id)
-                    .scope(&row.project, &row.task),
-            ],
-            now,
-            None,
-        )
-        .await?;
+        let mut events = vec![
+            Event::new("attach", &payload)
+                .principal(principal)
+                .agent(agent_id)
+                .scope(&row.project, &row.task),
+        ];
+        events.extend(t3_events);
+        append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
         let mut out = json!({"agent_id": agent_id, "generation": generation,
                              "lease_until": float_value(lease_until),
@@ -1890,6 +1923,7 @@ impl Store {
         if let Some(reply) = admission.reply() {
             out["host"] = reply;
         }
+        t3::reply_fields(&after, &mut out);
         Ok(out)
     }
 
@@ -1932,6 +1966,7 @@ impl Store {
         active: Option<&Value>,
         ring_armed_until: Option<&Value>,
         name: Option<&Value>,
+        reports: t3::Reports,
     ) -> Result<Value> {
         let active = active.cloned().unwrap_or(json!(false));
         let Some(active) = active.as_bool() else {
@@ -1982,6 +2017,25 @@ impl Store {
             .await?;
         }
         self.record_listener(&tx, &row, &armed_until).await?;
+        // Phase 2a (§4.1, §4.5): the liveness change first, then this
+        // heartbeat's reports, then the agreement.
+        let mut after = row.clone();
+        after.lease_until = Some(until);
+        if after.host_kind.is_some() || row.t3 != super::db::T3Agent::default() {
+            let mut t3_events = Vec::new();
+            t3::apply_reports(&mut after.t3, &reports, now);
+            if reports.stand_down == Some(false) {
+                after.t3.stand_down = false;
+            }
+            let agreement = t3::at_heartbeat(&after, &reports);
+            t3::agree(&tx, &mut after, agreement, &mut t3_events).await?;
+            if after.t3 != row.t3 {
+                t3::store(&tx, agent_id, &after.t3).await?;
+            }
+            if !t3_events.is_empty() {
+                append(&tx, t3_events, now, None).await?;
+            }
+        }
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         super::db::commit(tx).await?;
@@ -1990,6 +2044,7 @@ impl Store {
                              "ring_armed_until": Self::deadline_or_zero(&armed_until)});
         merge(&mut out, mailbox);
         out["wake"] = offer;
+        t3::reply_fields(&after, &mut out);
         Ok(out)
     }
 

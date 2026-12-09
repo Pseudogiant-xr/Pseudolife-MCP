@@ -68,6 +68,11 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "ring",
             "ring_armed_until",
             "host",
+            "stand_down",
+            "executor",
+            "binding",
+            "turn",
+            "turn_end",
         ],
         "heartbeat" => &[
             "attachment_id",
@@ -75,6 +80,10 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "active",
             "ring_armed_until",
             "name",
+            "stand_down",
+            "binding",
+            "turn",
+            "turn_end",
         ],
         "detach" => &["attachment_id", "generation"],
         "send" => &["to", "text", "request_id", "reply_to", "clears", "urgent"],
@@ -554,6 +563,8 @@ impl Board {
                         params.get("ring"),
                         params.get("ring_armed_until"),
                         params.get("host"),
+                        super::t3::parse(&params, "attach")?,
+                        self.owner(principal),
                     )
                     .await?
             }
@@ -569,6 +580,7 @@ impl Board {
                         params.get("active"),
                         params.get("ring_armed_until"),
                         params.get("name"),
+                        super::t3::parse(&params, "heartbeat")?,
                     )
                     .await?
             }

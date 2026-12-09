@@ -24,11 +24,21 @@ use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 /// A refusal that may name a parameter this daemon does not take: the
-/// generic `unexpected_parameter`, or `invalid_host` for a `host` shape a
-/// daemon does not recognise (a later shim's), which the attach retries
-/// without `host` instead of failing.
+/// generic `unexpected_parameter`, `invalid_host` for a `host` shape a
+/// daemon does not recognise (a later shim's), or a phase 2a field's shape
+/// refused, which the request retries without those fields instead of
+/// failing (spec 2026-12-09 board wake, §4.1, "Older daemons").
 fn refused_parameter(failure: &Failure) -> bool {
-    matches!(failure.code, "unexpected_parameter" | "invalid_host")
+    matches!(
+        failure.code,
+        "unexpected_parameter"
+            | "invalid_host"
+            | "invalid_stand_down"
+            | "invalid_executor"
+            | "invalid_binding"
+            | "invalid_turn"
+            | "invalid_turn_end"
+    )
 }
 static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
 

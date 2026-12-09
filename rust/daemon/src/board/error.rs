@@ -88,6 +88,11 @@ pub const PUBLIC_ERROR_CODES: &[&str] = &[
     "invalid_name",
     "invalid_ack",
     "invalid_host",
+    "invalid_binding",
+    "invalid_executor",
+    "invalid_stand_down",
+    "invalid_turn",
+    "invalid_turn_end",
 ];
 
 pub fn is_public(code: &str) -> bool {
