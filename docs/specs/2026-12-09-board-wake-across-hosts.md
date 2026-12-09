@@ -20,6 +20,7 @@ maintainer approves it word for word. Ten council rounds reviewed it, the
 last with an audit for over-engineering. The maintainer then took one
 member's audit verdicts: the one-time re-send of an `unknown` ring and the
 turn-counter floor are cut, with the rules that existed only for them.
+That member's confirming round then found two small defects, now fixed.
 Each round's items, and where they went, are recorded on the pull request.
 
 ## 1. The problem
@@ -830,12 +831,17 @@ comes from three counters, each with one writer:
   `subagent-board.sh`, `lifecycle.ps1`) see the same address they see
   today, only earlier. The agent address and the attachment id are then
   both there for any turn the process runs. Only the generation and the admitted flag
-  wait for the reply, and the rules above handle their absence. A clean
-  close removes `<key>.agent` and the marker only while the marker still
-  holds its own attachment id, so a predecessor that closes after its
-  successor started leaves the successor's files, and the successor
-  writes `<key>.agent` again after each attach reply, as today, which
-  repairs a removal that raced that check.
+  wait for the reply, and the rules above handle their absence. A shim
+  that wrote a marker removes `<key>.agent` and the marker at a clean
+  close only while the marker still holds its own attachment id, so a
+  predecessor that closes after its successor started leaves the
+  successor's files; a shim that wrote no marker removes `<key>.agent` as
+  today. The shim writes `<key>.agent` again whenever an attach,
+  re-attach or heartbeat reply finds it missing (`adapter.rs`,
+  `update_mailbox`), as today, and a shim that writes a marker rewrites a
+  missing marker at the same point, each file checked for its own
+  absence, with the attachment id, generation and admitted flag it holds.
+  That repairs a removal that raced the check.
 
 Reports reach the daemon three ways, all applied idempotently (a report
 the daemon already has changes nothing):
@@ -952,11 +958,18 @@ the same recipient covers it:
       at the fence, stops heartbeating (no longer attached in §4.3's
       sense), so its process died or was released without reporting.
 
-  These rules only release held rings; none sends anything. A cover is
-  judged at each read, not stored as ended, so a later attach that makes
-  the session-gone rule false again can hold a newly decided ring behind
-  the old send. That ring then waits for the new attachment's turn, which
-  is after the send (above), so the Stop gate makes that turn read it.
+  These rules only release held rings; none sends anything. A send whose
+  own ring would now test satisfied (its mail acknowledged or expired, its
+  grant gone) covers nothing. Otherwise a cover is judged at each read,
+  not stored as ended, and the daemon keeps only the current attachment's
+  ends, so a `sent` or `unknown` send younger than 30 minutes can cover
+  again: when a later attach makes the session-gone rule false, and when
+  a new attachment opens (the user types into a released thread), since
+  that attachment owns no end yet, a later attachment did open and the
+  session is heartbeating. Only a send whose mail is still unread can do
+  this, and a ring held behind it waits for the new attachment's turn,
+  which is after the send (above), so the Stop gate makes that turn read
+  it.
 - **Lapses apply when read.** Every query that reads a ring's state (claim
   selection, the fence, the Stop gate, receipts, `settle`), and every
   write that changes a recipient's liveness (`attach`, `detach`, a
@@ -1872,6 +1885,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
 18. **Holds.**
     - Three rings to one recipient produce one spawn; the other two are
       held, and acknowledging their mail satisfies them.
+    - A `sent` ring whose mail was acknowledged, its session released, does
+      not hold a ring decided during the next attachment's first turn
+      (near-miss: with that mail still unread, the new ring is held until
+      the turn ends).
     - The covering send ending `not_started`, `failed` or `rejected`
       releases the held rings at once.
     - Every return of a covering ring from `claimed` to `pending` releases
@@ -1984,8 +2001,12 @@ Each test is watched RED before its fix. Near-miss cases are marked
       Stop allowed does both).
     - A predecessor's clean close after its successor wrote its marker
       removes neither `<key>.agent` nor the marker (near-miss: a close
-      while the marker still holds its own id removes both), and the
-      successor's attach reply rewrites `<key>.agent`.
+      while the marker still holds its own id removes both). After a
+      removal that raced the check, the successor's next heartbeat reply
+      rewrites both files, each checked for its own absence, and its
+      ends are tagged again (near-miss: with only `<key>.agent` rewritten,
+      its ends are untagged and its turns read open); a shim that wrote
+      no marker removes `<key>.agent` at a clean close as today.
     - The post is sent only when the marker says the route is admitted,
       carries its attachment id, and is ignored for any other attachment; a disabled
       wake hook writes and posts nothing.
@@ -2099,7 +2120,8 @@ Each phase is one PR and can stop there.
     `POST /api/hook/turn-end` handler and post, the shim's `<key>.t3`
     marker and the early `<key>.agent` (both written before the first
     attach request, with the attachment id now generated once there,
-    the marker updated after each attach, swept
+    the marker updated after each attach and rewritten with
+    `<key>.agent` when missing, swept
     with the shim's other digest files), the attach's turn values,
     and `rung_since_park` narrowed to listener rings. These are `plugin/`
     and shim changes, so the deploy needs the client step (CLAUDE.md,
