@@ -133,10 +133,13 @@ export interface Resource<T> {
   loading: boolean;
   /** Local time (ms) the last successful answer arrived. */
   at: number;
+  /** Local time (ms) the request behind that answer was sent: an answer
+   *  asked before some event says nothing about what followed it. */
+  asked: number;
 }
 
 function resource<T>(): Resource<T> {
-  return { data: null, error: null, loading: false, at: 0 };
+  return { data: null, error: null, loading: false, at: 0, asked: 0 };
 }
 
 export const store = $state({
@@ -167,9 +170,11 @@ async function run<T>(r: Resource<T>, fetcher: () => Promise<T>): Promise<void> 
   }
   r.loading = true;
   try {
+    const asked = Date.now();
     r.data = await fetcher();
     r.error = null;
     r.at = Date.now();
+    r.asked = asked;
   } catch (e) {
     r.error = asApiError(e);
     // Keep the last good data only for transient failures; an auth refusal
@@ -186,5 +191,30 @@ async function run<T>(r: Resource<T>, fetcher: () => Promise<T>): Promise<void> 
 
 export const loadHealth = () => load(store.health, api.health);
 export const loadOverview = () => load(store.overview, api.overview);
+
+/**
+ * Re-reads only the dream status (GET /api/dream/status, the same answer as
+ * the overview's `dream` block) into the overview: the Observatory's poll,
+ * which would otherwise dump the whole cortex every few seconds. Dropped
+ * when a full overview load ran or is running meanwhile, since that answer
+ * is at least as new; errors wait for the next poll or a full load.
+ */
+export function loadDreamStatus(): Promise<void> {
+  return untrack(async () => {
+    const r = store.overview;
+    if (!r.data || r.loading) return;
+    const before = r.at;
+    const asked = Date.now();
+    try {
+      const dream = await api.dreamStatus();
+      if (!r.data || r.loading || r.at !== before) return;
+      r.data.dream = dream;
+      r.at = Date.now();
+      r.asked = asked;
+    } catch {
+      // The next poll retries; a full load reports a lasting failure.
+    }
+  });
+}
 /** GET only: refreshing the board never sends, receives or acks mail. */
 export const loadBoard = () => load(store.board, () => api.board(50));

@@ -332,6 +332,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                         caller,
                         identity.writer,
                         dream_limit,
+                        crate::dream::flight::Trigger::Rest,
                     )
                     .await
                 }

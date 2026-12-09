@@ -7,6 +7,7 @@ pub mod curation_judge;
 pub mod cursors;
 pub mod deep;
 pub mod extractor;
+pub mod flight;
 pub mod gates;
 pub mod judge;
 pub mod judge_agreement;

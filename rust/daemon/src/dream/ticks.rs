@@ -178,6 +178,7 @@ pub async fn sweep(
         background_caller(),
         background_writer(),
         None,
+        super::flight::Trigger::Sweep,
     );
     let mut rx = stop.clone();
     let stopped = async move {
@@ -377,7 +378,15 @@ pub fn fire_and_forget(svc: &Arc<Service>) {
         let done = ready
             .writes
             .spawn(async move {
-                super::run::run_auto(&me, r2, background_caller(), background_writer(), None).await
+                super::run::run_auto(
+                    &me,
+                    r2,
+                    background_caller(),
+                    background_writer(),
+                    None,
+                    super::flight::Trigger::SessionEnd,
+                )
+                .await
             })
             .await;
         match done {

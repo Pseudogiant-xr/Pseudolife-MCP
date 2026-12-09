@@ -21,12 +21,12 @@
 //! quarantine retype, and before the source backfill.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
 use super::extractor::{Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
+use super::flight::{Flight, Trigger};
 use super::gates;
 use crate::config::DreamConfig;
 use crate::episodes::Caller;
@@ -76,8 +76,9 @@ fn now() -> f64 {
 /// What Python keeps on the service instance between passes.
 #[derive(Default)]
 pub struct RunState {
-    /// `_dream_run_guard`: one pass at a time, non-blocking.
-    guard: AtomicBool,
+    /// `_dream_run_guard`: one pass at a time, non-blocking, with the
+    /// running pass's progress and how the last one ended.
+    pub flight: super::flight::Flights,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
     /// `_alias_name_memo`: entity display name -> normalized embedding.
@@ -135,15 +136,6 @@ impl Drop for InFlight<'_> {
         if let Ok(mut tracker) = self.0.lock() {
             tracker.pass_ended();
         }
-    }
-}
-
-/// Releases the single-flight guard however the pass ends.
-struct Flight<'a>(&'a AtomicBool);
-
-impl Drop for Flight<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -2166,6 +2158,7 @@ pub async fn run_auto(
     caller: Caller,
     writer: String,
     limit: Option<i64>,
+    trigger: Trigger,
 ) -> Result<Value, ToolError> {
     let cfg = &svc.config.dream;
     // Counted until the pass is recorded, so no probe closes the stall
@@ -2183,7 +2176,7 @@ pub async fn run_auto(
         .lock()
         .expect("extractor record") =
         Some(json!({"which": which, "base_url": base_url, "at": now()}));
-    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit).await?;
+    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, trigger).await?;
     result.insert("extractor".into(), json!(which));
     // No auto-mode probe ran (primary mode, or no fallback): a sign-in
     // failure asks the shim's /health once for who to sign in.
@@ -2232,21 +2225,17 @@ async fn dream_run(
     writer: &str,
     extractor: &Extractor,
     limit: Option<i64>,
+    trigger: Trigger,
 ) -> Result<Map<String, Value>, ToolError> {
-    if ready
-        .dream_run
-        .guard
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        let mut m = Map::new();
-        m.insert("skipped".into(), json!("dream_in_progress"));
-        m.insert("pulled".into(), json!(0));
-        m.insert("claims".into(), json!(0));
-        return Ok(m);
-    }
-    let _flight = Flight(&ready.dream_run.guard);
-    run_locked(svc, ready, caller, writer, extractor, limit).await
+    // The flight and its record are taken together; the guard's drop clears
+    // the record however the pass ends (`dream::flight`).
+    let flight = match ready.dream_run.flight.begin(trigger, now()) {
+        Ok(flight) => flight,
+        Err(running) => return Ok(super::flight::skipped_reply(&running)),
+    };
+    let result = run_locked(svc, ready, caller, writer, extractor, limit, &flight).await;
+    flight.finish(&result);
+    result
 }
 
 /// `_dream_run_locked` (`service_dream.py:1510-2394`).
@@ -2257,6 +2246,7 @@ async fn run_locked(
     writer: &str,
     extractor: &Extractor,
     limit: Option<i64>,
+    flight: &Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
     let config = &svc.config;
     let cfg = &config.dream;
@@ -2277,6 +2267,14 @@ async fn run_locked(
         return Ok(m);
     }
     let entries = parse_entries(&pulled);
+    flight.advance(|p| {
+        p.pulled = Some(entries.len() as u64);
+        p.phase = if entries.is_empty() {
+            "follow_up"
+        } else {
+            "extract"
+        };
+    });
     if entries.is_empty() {
         // No new memories, but pending signals and closed sessions may
         // still wait: the stages run regardless, in Python's order.
@@ -2371,6 +2369,7 @@ async fn run_locked(
                 let src_id = src.and_then(|i| pass.entries[i].db_id);
                 pairs.push(Pair { item, src_id, src });
             }
+            flight.advance(|p| p.extracted = n as u64);
             ready
                 .dream_run
                 .batch_failures
@@ -2398,6 +2397,7 @@ async fn run_locked(
             let mut succeeded = 0;
             let mut failed = 0;
             let mut last = failure.clone();
+            flight.advance(|p| p.phase = "extract_each");
             for (i, key) in batch_key.iter().enumerate() {
                 let one = vec![pass.entries[i].text.clone()];
                 let (e_vocab, e_kf) = hints(ready, &one, kf_n).await;
@@ -2420,6 +2420,7 @@ async fn run_locked(
                         last = e2;
                     }
                 }
+                flight.advance(|p| p.extracted += 1);
             }
             if succeeded == 0 && pass.entries.len() > 1 {
                 return Ok(pass.held("extract", Some(classify(&failure))));
@@ -2461,8 +2462,18 @@ async fn run_locked(
             Some(start_run(ready, cursor_before, pulled_n, &extractor_label(extractor)).await?);
     }
 
+    let points = super::flight::finish_points(pairs.iter().map(|p| p.src), pass.entries.len());
+    let claim_pairs = pairs
+        .iter()
+        .filter(|p| matches!(p.item, Extracted::Claim(_)))
+        .count() as u64;
+    flight.advance(|p| {
+        p.phase = "write";
+        p.claims = claim_pairs;
+        p.done = super::flight::done_after(&points, 0);
+    });
     let body: Result<Vec<Value>, ToolError> = async {
-        for p in &pairs {
+        for (k, p) in pairs.iter().enumerate() {
             match &p.item {
                 Extracted::Event(ev) => {
                     if chronicle_on {
@@ -2474,8 +2485,16 @@ async fn run_locked(
                         .await?;
                 }
             }
+            let is_claim = matches!(p.item, Extracted::Claim(_));
+            flight.advance(|pr| {
+                pr.done = super::flight::done_after(&points, k + 1);
+                if is_claim {
+                    pr.claims_done += 1;
+                }
+            });
         }
         if chronicle_on && let Some(compat) = extractor.as_compat() {
+            flight.advance(|pr| pr.phase = "events");
             let items = match compat.extract_events(&texts).await {
                 Ok(items) => items,
                 Err(e) => {
@@ -2518,6 +2537,7 @@ async fn run_locked(
     };
 
     let token = pulled["commit_token"].as_str().unwrap_or("").to_string();
+    flight.advance(|p| p.phase = "commit");
     if crate::mutants::active("mcp-dream-run-stamp-before-commit") {
         let before = ready.cortex.snapshot().dream_cursor;
         pass.finish_run("committed", Some(before)).await;
@@ -2554,6 +2574,7 @@ async fn run_locked(
     }
     let _ = c;
     let newest = ack.get("dream_cursor").cloned().unwrap_or(Value::Null);
+    flight.advance(|p| p.phase = "follow_up");
     if !crate::mutants::active("mcp-dream-run-stamp-before-commit") {
         pass.finish_run("committed", newest.as_f64()).await;
     }
