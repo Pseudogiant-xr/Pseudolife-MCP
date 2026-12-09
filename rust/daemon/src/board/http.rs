@@ -53,6 +53,36 @@ pub const PARK_GATE_RUNG_MESSAGE: &str = "Before ending: board mail rang for you
 board status and park to match (memory_agents update park_reason=... park_needs=... \
 park_clear_by=... park_resume=...), or set a done status if nothing is left.";
 
+/// `PARK_GATE_T3_MESSAGE`: the block for unread mail with a T3 ring this
+/// turn must read (reasons `t3_mail` and, with the park ask after it,
+/// `t3_mail_and_park`; spec 2026-12-09 board wake, §4.5).
+pub const PARK_GATE_T3_MESSAGE: &str = "Before ending: board mail that rang this session is unread. \
+Read it with memory_message receive and ack: true, and act on it.";
+
+/// The Stop gate's turn tag (§4.5): `turn` (up to 12 digits), the marker's
+/// `attachment` (32 lowercase hex) and its `generation` (a positive
+/// integer, only beside an attachment). A malformed value is left out.
+fn gate_tag(query: &HashMap<String, String>) -> crate::board::t3_ring::GateTag {
+    let digits = |s: &String| {
+        (!s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let attachment = query
+        .get("attachment")
+        .filter(|a| crate::board::t3::attachment_tag(a))
+        .cloned();
+    let generation = attachment
+        .as_ref()
+        .and(query.get("generation").and_then(digits))
+        .filter(|g| *g >= 1);
+    crate::board::t3_ring::GateTag {
+        turn: query.get("turn").and_then(digits),
+        attachment,
+        generation,
+    }
+}
+
 /// The request headers as `web/api.py` hands them to the board: names
 /// lower-cased, values latin-1, the last of a repeated header winning.
 pub fn header_dict(h: &HeaderMap) -> HashMap<String, String> {
@@ -269,16 +299,24 @@ pub async fn hook_park_gate(app: &App, h: &HeaderMap, query: &HashMap<String, St
     let Ok(principal) = authenticated_principal(app, &headers) else {
         return allow();
     };
+    let tag = gate_tag(query);
     let verdict = app.board.with_store(|store, client| {
         let agent = agent.to_string();
-        Box::pin(async move { store.park_gate(&*client, &agent, &principal, since).await })
+        Box::pin(async move {
+            store
+                .park_gate(client, &agent, &principal, since, &tag)
+                .await
+        })
     });
     match verdict.await {
         Ok(v) if v["gate"] == "block" => {
-            let message = if v["reason"] == "rung_since_park" {
-                PARK_GATE_RUNG_MESSAGE
-            } else {
-                PARK_GATE_MESSAGE
+            let message = match v["reason"].as_str() {
+                Some("rung_since_park") => PARK_GATE_RUNG_MESSAGE.to_string(),
+                Some("t3_mail") => PARK_GATE_T3_MESSAGE.to_string(),
+                Some("t3_mail_and_park") => {
+                    format!("{PARK_GATE_T3_MESSAGE} Then: {PARK_GATE_MESSAGE}")
+                }
+                _ => PARK_GATE_MESSAGE.to_string(),
             };
             text(format!("block\n{message}\n"), None)
         }

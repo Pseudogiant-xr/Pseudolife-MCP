@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod notice;
 pub mod store;
 pub mod t3;
+pub mod t3_ring;
 pub mod text;
 pub mod wake;
 
@@ -108,6 +109,17 @@ impl Board {
             store: Store {
                 wake,
                 maintainer_principals: config.maintainer_principals.clone(),
+                owners: {
+                    let config = config.clone();
+                    let principals = principals.clone();
+                    store::Owners::new(move || {
+                        console::owner_principals(
+                            &config,
+                            &crate::auth::EnvTokens::from_env(),
+                            &principals,
+                        )
+                    })
+                },
             },
             config,
             conn: tokio::sync::Mutex::new(

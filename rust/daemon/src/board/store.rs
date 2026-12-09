@@ -326,6 +326,24 @@ pub struct WakePolicy {
 pub struct Store {
     pub wake: WakePolicy,
     pub maintainer_principals: Vec<String>,
+    /// The owner principals now (§4.3 of the board wake spec): who may
+    /// execute a T3 ring. Empty when unset.
+    pub owners: Owners,
+}
+
+/// The owner principals as `console::owner_principals` computes them at the
+/// moment of asking, since the principal store's freshness changes.
+#[derive(Clone, Default)]
+pub struct Owners(Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>);
+
+impl Owners {
+    pub fn new(f: impl Fn() -> Vec<String> + Send + Sync + 'static) -> Owners {
+        Owners(Some(std::sync::Arc::new(f)))
+    }
+
+    pub fn list(&self) -> Vec<String> {
+        self.0.as_ref().map(|f| f()).unwrap_or_default()
+    }
 }
 
 pub fn random_hex(bytes: usize) -> String {
@@ -2105,11 +2123,14 @@ impl Store {
     /// `park_gate`.
     pub async fn park_gate(
         &self,
-        c: &impl GenericClient,
+        client: &mut tokio_postgres::Client,
         agent_id: &str,
         principal: &str,
         since: Option<f64>,
+        tag: &super::t3_ring::GateTag,
     ) -> Result<Value> {
+        let tx = client.transaction().await?;
+        let c = &tx;
         let Some(row) = c
             .query_opt(
                 "SELECT * FROM coordination_agents WHERE agent_id=$1 AND principal=$2 \
@@ -2122,7 +2143,37 @@ impl Store {
             return Ok(json!({"gate": "allow", "reason": "unknown_agent"}));
         };
         let now = now();
-        if let Some(park) = wake::live_park(&row, now) {
+        // A row on the T3 path asks the ring predicate first, parked or
+        // not (spec 2026-12-09 board wake, §4.5 "The Stop gate"); its block
+        // takes the rings it blocks for, so it commits.
+        let mut events = Vec::new();
+        let t3_block = super::t3_ring::gate(c, &row, tag, &self.owners.list(), now, &mut events)
+            .await?
+            == Some(true);
+        append(c, events, now, None).await?;
+        let verdict = self.park_verdict(c, &row, since, now).await?;
+        super::db::commit(tx).await?;
+        if !t3_block {
+            return Ok(verdict);
+        }
+        let reason = if verdict["gate"] == "block" && verdict["reason"] != "rung_since_park" {
+            "t3_mail_and_park"
+        } else {
+            "t3_mail"
+        };
+        Ok(json!({"gate": "block", "reason": reason}))
+    }
+
+    /// The park gate's verdict for listener rings and the park ask.
+    async fn park_verdict(
+        &self,
+        c: &impl GenericClient,
+        row: &AgentRow,
+        since: Option<f64>,
+        now: f64,
+    ) -> Result<Value> {
+        let agent_id = row.agent_id.as_str();
+        if let Some(park) = wake::live_park(row, now) {
             if let Some(since) = since {
                 let latest: Option<f64> = c
                     .query_one(
@@ -2242,6 +2293,13 @@ impl Store {
         let new = t3::apply_end(&mut t3, end, now);
         if new {
             t3::store(&tx, agent_id, &t3).await?;
+            // The post's own report first, then the lapses it makes due
+            // (§4.5 "Lapses apply when read").
+            let mut after = row.clone();
+            after.t3 = t3;
+            let mut events = Vec::new();
+            super::t3_ring::apply_due(&tx, &after, &self.owners.list(), now, &mut events).await?;
+            append(&tx, events, now, None).await?;
         }
         super::db::commit(tx).await?;
         Ok(json!({"recorded": new}))

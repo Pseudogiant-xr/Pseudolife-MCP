@@ -16,7 +16,7 @@ pub const AUTHORITY_REASONS: [&str; 2] = ["maintainer", "conductor"];
 // authority budget and are still served: `delegate` (until 2026-10-31) and
 // `coordinator` (0.16.0, renamed 2026-10-04).
 const AUTHORITY_ROW_REASONS: [&str; 4] = ["maintainer", "conductor", "delegate", "coordinator"];
-const REOPEN_ROW_REASONS: [&str; 5] = [
+pub const REOPEN_ROW_REASONS: [&str; 5] = [
     "maintainer",
     "conductor",
     "clearer",
@@ -24,7 +24,7 @@ const REOPEN_ROW_REASONS: [&str; 5] = [
     "coordinator",
 ];
 pub const MAINTAINER_WAKE_REASON: &str = "maintainer_message";
-const PRIVILEGED_WAKE_REASONS: [&str; 3] = [MAINTAINER_WAKE_REASON, "conductor", "lease_grant"];
+pub const PRIVILEGED_WAKE_REASONS: [&str; 3] = [MAINTAINER_WAKE_REASON, "conductor", "lease_grant"];
 const ROLE_ACTORS: [&str; 2] = ["operator", "maintainer"];
 const WAKE_SERVE_REPEAT: f64 = 25.0;
 const LEASE_CLEAR_GRACE: f64 = 60.0;
@@ -217,7 +217,12 @@ fn count(row: &tokio_postgres::Row) -> i64 {
 /// detached admitted T3 row's (§4.8). `owner` says whether the sender has the
 /// recipient row's own principal, which alone gets the route's ids and the
 /// fallback line that names them.
-fn no_path(recipient: &AgentRow, missing: &str, now: f64, owner: bool) -> Map<String, Value> {
+pub(super) fn no_path(
+    recipient: &AgentRow,
+    missing: &str,
+    now: f64,
+    owner: bool,
+) -> Map<String, Value> {
     let codex = recipient.has_capability("codex");
     let attached = recipient.attachment_id.is_some() && recipient.lease_until.unwrap_or(0.0) > now;
     if !attached && recipient.t3_admitted() {
@@ -491,9 +496,12 @@ pub async fn wake_decision(
     if let Some(burst) = burst {
         ring_at = now.max(burst + policy.fan_out_stagger_seconds as f64);
     }
+    let (route, host_state, origin) =
+        super::t3_ring::decide_columns(recipient, Some(&sender.agent_id));
     c.execute(
         "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
-         decision,reason,urgent,ring_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+         decision,reason,urgent,ring_at,created_at,route,host_state,origin_agent_id) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
         &[
             &recipient.agent_id,
             &sender.agent_id,
@@ -503,6 +511,9 @@ pub async fn wake_decision(
             &counts_urgent,
             &ring_at,
             &now,
+            &route,
+            &host_state,
+            &origin,
         ],
     )
     .await?;
@@ -514,6 +525,13 @@ pub async fn wake_decision(
         m.insert("ring_at".into(), float_value(ring_at));
         m.insert("fallback".into(), json!(ATTENTION_FALLBACK));
         m.insert("_ring".into(), json!(reason));
+        return Ok(m);
+    }
+    if route.is_some() {
+        let mut m = with_need(t3_ring_wake(reason, ring_at), &need);
+        if done {
+            m.insert("reopened".into(), json!(true));
+        }
         return Ok(m);
     }
     if let Some(missing) = listener_path(recipient, now) {
@@ -542,13 +560,26 @@ pub async fn lease_grant_wake(
     message_id: &str,
     owner: bool,
 ) -> Result<Map<String, Value>> {
+    // The grant's sender is the daemon's own identity, never an executor:
+    // its originator comes from the settle's caller (§4.3).
+    let (route, host_state, _) = super::t3_ring::decide_columns(recipient, None);
     c.execute(
         "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
-         decision,reason,urgent,ring_at,created_at) \
-         VALUES ($1,$2,$3,'rung','lease_grant',false,$4,$4)",
-        &[&recipient.agent_id, &sender.agent_id, &message_id, &now],
+         decision,reason,urgent,ring_at,created_at,route,host_state) \
+         VALUES ($1,$2,$3,'rung','lease_grant',false,$4,$4,$5,$6)",
+        &[
+            &recipient.agent_id,
+            &sender.agent_id,
+            &message_id,
+            &now,
+            &route,
+            &host_state,
+        ],
     )
     .await?;
+    if route.is_some() {
+        return Ok(t3_ring_wake("lease_grant", now));
+    }
     let mut decision = if let Some(missing) = listener_path(recipient, now) {
         no_path(recipient, missing, now, owner)
     } else {
@@ -614,9 +645,12 @@ async fn maintainer_wake(
                 "authority_sender_hour" } else { "maintainer_hour" }}),
         ));
     }
+    let (route, host_state, origin) =
+        super::t3_ring::decide_columns(recipient, Some(&sender.agent_id));
     c.execute(
         "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
-         decision,reason,urgent,ring_at,created_at) VALUES ($1,$2,$3,'rung',$4,false,$5,$6)",
+         decision,reason,urgent,ring_at,created_at,route,host_state,origin_agent_id) \
+         VALUES ($1,$2,$3,'rung',$4,false,$5,$6,$7,$8,$9)",
         &[
             &recipient.agent_id,
             &sender.agent_id,
@@ -624,10 +658,17 @@ async fn maintainer_wake(
             &reason,
             &now,
             &now,
+            &route,
+            &host_state,
+            &origin,
         ],
     )
     .await?;
-    let mut m = if let Some(missing) = listener_path(recipient, now) {
+    let mut m = if route.is_some() {
+        let mut m = t3_ring_wake(reason, now);
+        m.remove("_ring");
+        m
+    } else if let Some(missing) = listener_path(recipient, now) {
         no_path(recipient, missing, now, owner)
     } else {
         let mut m = obj_map(json!({"decision": "rung", "reason": reason}));
@@ -639,6 +680,16 @@ async fn maintainer_wake(
         m.insert("reopened".into(), json!(true));
     }
     Ok(m)
+}
+
+/// The stored decision of a T3 ring (§4.5): `rung`, never `queued`, so the
+/// delivery read keeps returning its mail if the row falls back to
+/// listening. The send stores the sender's receipt under `receipt`.
+fn t3_ring_wake(reason: &str, ring_at: f64) -> Map<String, Value> {
+    let mut m = obj_map(json!({"decision": "rung", "reason": reason, "route": super::t3::T3}));
+    m.insert("ring_at".into(), float_value(ring_at));
+    m.insert("_ring".into(), json!(reason));
+    m
 }
 
 fn obj_map(v: Value) -> Map<String, Value> {
@@ -662,7 +713,39 @@ struct Offerable {
     park_authorized: bool,
 }
 
-/// `_serve_wake`: the newest pending ring for this address, or null.
+/// The event sequence of the update that set the live park, when its stamp
+/// matches the park: mail sent after it is `park_authorized`.
+async fn park_event_seq(
+    c: &impl GenericClient,
+    agent_id: &str,
+    park: &Park,
+) -> Result<Option<i64>> {
+    let event = c
+        .query_opt(
+            "SELECT seq,payload::jsonb->'fields'->'park_set_at' AS park_set_at \
+             FROM coordination_events WHERE agent_id=$1 AND event='update' \
+             AND payload::jsonb->'fields' ? 'park_set_at' ORDER BY seq DESC LIMIT 1",
+            &[&agent_id],
+        )
+        .await?;
+    let Some(event) = event else {
+        return Ok(None);
+    };
+    let stamp = event.get::<_, Option<super::db::JsonValue>>(1).map(|v| v.0);
+    let stamp = stamp.as_ref().and_then(canon::as_f64);
+    Ok((stamp == park.park_set_at).then(|| event.get(0)))
+}
+
+/// [`park_event_seq`] for any row with a live park, `None` without one.
+pub async fn park_seq(c: &impl GenericClient, row: &AgentRow, now: f64) -> Result<Option<i64>> {
+    match live_park(row, now) {
+        Some(p) => park_event_seq(c, &row.agent_id, &p).await,
+        None => Ok(None),
+    }
+}
+
+/// `_serve_wake`: the newest pending ring for this address, or null. T3
+/// rings are an executor's to claim, never a listener's (§4.5).
 pub async fn serve_wake(c: &impl GenericClient, agent_id: &str, now: f64) -> Result<Value> {
     let row = c
         .query_one(
@@ -674,25 +757,10 @@ pub async fn serve_wake(c: &impl GenericClient, agent_id: &str, now: f64) -> Res
     let codex = row.has_capability("codex");
     let park = if codex { live_park(&row, now) } else { None };
     let reopen_only = park.as_ref().is_some_and(|p| p.park_reason == "done");
-    let park_since = park.as_ref().and_then(|p| p.park_set_at);
-    let mut park_seq: Option<i64> = None;
-    if park.is_some() {
-        let event = c
-            .query_opt(
-                "SELECT seq,payload::jsonb->'fields'->'park_set_at' AS park_set_at \
-                 FROM coordination_events WHERE agent_id=$1 AND event='update' \
-                 AND payload::jsonb->'fields' ? 'park_set_at' ORDER BY seq DESC LIMIT 1",
-                &[&agent_id],
-            )
-            .await?;
-        if let Some(event) = event {
-            let stamp = event.get::<_, Option<super::db::JsonValue>>(1).map(|v| v.0);
-            let stamp = stamp.as_ref().and_then(canon::as_f64);
-            if stamp == park_since {
-                park_seq = Some(event.get(0));
-            }
-        }
-    }
+    let park_seq = match park.as_ref() {
+        Some(p) => park_event_seq(c, agent_id, p).await?,
+        None => None,
+    };
     let listening = listener_path(&row, now).is_none();
     let ring_allowed = park_seq.is_some() && listening;
     if !codex && !listening {
@@ -708,7 +776,7 @@ pub async fn serve_wake(c: &impl GenericClient, agent_id: &str, now: f64) -> Res
              AND s.message_id=w.message_id AND s.seq>$1) AS park_authorized FROM coordination_wakes w \
              JOIN coordination_messages m ON m.message_id=w.message_id \
              AND m.recipient_agent_id=w.recipient_agent_id WHERE w.recipient_agent_id=$2 \
-             AND w.decision IN ('rung','attention') \
+             AND w.decision IN ('rung','attention') AND coalesce(w.route,'listener')='listener' \
              AND m.acknowledged_at IS NULL AND m.expires_at>$3 \
              AND (w.reason<>'lease_grant' OR EXISTS (SELECT 1 FROM coordination_leases l \
              WHERE l.holder_agent_id=m.recipient_agent_id AND l.expires_at>$3 \

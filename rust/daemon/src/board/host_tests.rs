@@ -246,6 +246,7 @@ fn store() -> Store {
             maintainer_per_recipient_per_hour: 1,
         },
         maintainer_principals: vec![],
+        owners: Default::default(),
     }
 }
 

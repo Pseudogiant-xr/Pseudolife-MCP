@@ -451,3 +451,187 @@ async fn t3_turn_end_post_through_the_store() {
         json!(false)
     );
 }
+
+/// A recipient of `alice` on the T3 path for `thread`: attached, its first
+/// turn ended, the offer confirmed. Returns its id, headers and attach reply.
+async fn on_t3_path(f: &Fixture, thread: &str, attachment: char) -> (String, Headers, Value) {
+    let (r, rh) = f.register("alice", "recipient", claude()).await;
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let attached = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag(attachment), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}, "turn": 1,
+                   "turn_end": {"turn": 1, "attachment": tag(attachment)}}),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        attached["ring_offer"],
+        json!({"generation": 1}),
+        "{attached}"
+    );
+    let on = f
+        .call(
+            "heartbeat",
+            beat(&attached, attachment, json!({"binding": 1})),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_eq!(on["ring_via"], json!("t3"), "{on}");
+    (r, rh, attached)
+}
+
+fn mail(to: &str, request: &str) -> Value {
+    json!({"to": to, "text": format!("t3 ring test {request}"), "request_id": request})
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_ring_from_send_to_sent() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000002";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'e').await;
+    // Parked for anyone, so plain mail rings (an unparked row takes only
+    // urgent mail, test 24), then released.
+    f.call(
+        "update",
+        json!({"park_reason": "waiting_peer", "park_needs": "a review", "park_clear_by": "anyone"}),
+        &rh,
+        "alice",
+    )
+    .await;
+    f.call(
+        "detach",
+        json!({"attachment_id": tag('e'), "generation": attached["generation"]}),
+        &rh,
+        "alice",
+    )
+    .await;
+
+    // A session of the same principal on the same machine declared an
+    // executor, so its send carries the claim (§4.3 the originator).
+    let (s, sh) = f.register("alice", "sender", claude()).await;
+    f.call(
+        "attach",
+        json!({"attachment_id": tag('f'), "executor": {"env": ENV}}),
+        &sh,
+        "alice",
+    )
+    .await;
+    let sent = f.call("send", mail(&r, "ring-one"), &sh, "alice").await;
+    assert_eq!(sent["wake"]["route"], json!("t3"), "{sent}");
+    assert_eq!(sent["wake"]["decision"], json!("pending"), "{sent}");
+    assert_eq!(sent["wake"]["reason"], json!("host_starting"), "{sent}");
+    let claims = sent["host_claims"].as_array().expect("the sender's claim");
+    assert_eq!(claims.len(), 1, "{sent}");
+    let claim = &claims[0];
+    assert_eq!(claim["agent_id"], json!(r));
+    assert_eq!(claim["thread_id"], json!(thread));
+    assert_eq!(claim["env"], json!(ENV));
+    assert_eq!(claim["generation"], json!(1));
+    assert_eq!(claim["count"], json!(1));
+    let report = |state: &str, extra: Value| {
+        let mut p = json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+
+    // Refused and changing nothing: another principal, another session of
+    // the same principal, an old token, a transition the table forbids.
+    let (_, bh) = f.register("bob", "friend", claude()).await;
+    assert_eq!(
+        f.refused("host_report", report("spawning", json!({})), &bh, "bob")
+            .await,
+        "host_report_refused"
+    );
+    let (_, oh) = f.register("alice", "other", claude()).await;
+    assert_eq!(
+        f.refused("host_report", report("spawning", json!({})), &oh, "alice")
+            .await,
+        "host_report_refused"
+    );
+    let mut old = report("spawning", json!({}));
+    old["token"] = json!(tag('0'));
+    assert_eq!(
+        f.refused("host_report", old, &sh, "alice").await,
+        "host_report_refused"
+    );
+    assert_eq!(
+        f.refused("host_report", report("sent", json!({})), &sh, "alice")
+            .await,
+        "host_report_refused"
+    );
+
+    // The fence, then the CLI's answer.
+    let fence = f
+        .call("host_report", report("spawning", json!({})), &sh, "alice")
+        .await;
+    assert_eq!(fence["launch"], json!(true), "{fence}");
+    assert_eq!(fence["receipt"]["reason"], json!("host_starting"));
+    let done = f
+        .call(
+            "host_report",
+            report("sent", json!({"run_id": "run-1"})),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_eq!(done["state"], json!("sent"), "{done}");
+    assert_eq!(done["receipt"]["decision"], json!("rung"));
+    assert_eq!(done["receipt"]["reason"], json!("host_sent"));
+
+    // A replay issues no claim and returns the receipt the ring has now; the
+    // stored decision stays `rung` without `queued`.
+    let replay = f.call("send", mail(&r, "ring-one"), &sh, "alice").await;
+    assert_eq!(replay["wake"]["reason"], json!("host_sent"), "{replay}");
+    assert!(replay.get("host_claims").is_none());
+    let storage = f.service.snapshot().storage.unwrap();
+    let stored: tokio_postgres::types::Json<Value> = storage
+        .client()
+        .query_one(
+            "SELECT wake FROM coordination_messages WHERE message_id=$1",
+            &[&sent["message_id"].as_str().unwrap()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stored.0["decision"], json!("rung"));
+    assert!(stored.0.get("queued").is_none(), "{}", stored.0);
+    assert_eq!(stored.0["receipt"]["reason"], json!("host_sent"));
+
+    // A second ring while the first covers: held, no claim; acknowledging
+    // its mail satisfies it.
+    let second = f.call("send", mail(&r, "ring-two"), &sh, "alice").await;
+    assert_eq!(second["wake"]["reason"], json!("held"), "{second}");
+    assert!(second.get("host_claims").is_none(), "{second}");
+    f.call(
+        "ack",
+        json!({"message_id": second["message_id"]}),
+        &rh,
+        "alice",
+    )
+    .await;
+    let again = f.call("send", mail(&r, "ring-two"), &sh, "alice").await;
+    assert_eq!(again["wake"]["decision"], json!("not_needed"), "{again}");
+    assert_eq!(again["wake"]["reason"], json!("host_satisfied"), "{again}");
+
+    // The listener never serves a T3 ring.
+    let wake: i64 = storage
+        .client()
+        .query_one(
+            "SELECT count(*) FROM coordination_wakes WHERE recipient_agent_id=$1 \
+             AND served_at IS NOT NULL AND coalesce(route,'listener')='listener'",
+            &[&r],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(wake, 0);
+    let _ = s;
+}

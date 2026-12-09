@@ -79,6 +79,7 @@ async fn board_send(
                 notice: false,
                 lease_grant: false,
                 maintainer_proof: Some(proof.clone()),
+                claim: false,
             },
         )
         .await
