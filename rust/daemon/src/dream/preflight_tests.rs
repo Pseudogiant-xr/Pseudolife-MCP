@@ -1,4 +1,4 @@
-//! `run_auto`'s pre-flight (`start`): the single flight is taken before the
+//! `run_auto`'s pre-flight (`pre_flight`): the single flight is taken before the
 //! extractor is built, so a caller the flight refuses never builds (in
 //! `auto` mode with a fallback, never probes the primary's `/health`) and
 //! never overwrites the running dream's `last_dream_extractor`; and the
@@ -44,7 +44,7 @@ async fn a_refused_pass_builds_nothing_and_keeps_the_extractor_record() {
     *state.last_dream_extractor.lock().unwrap() = Some(running_record.clone());
     let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
     let calls = AtomicUsize::new(0);
-    let Start::Refused(reply) = start(&state, Trigger::Rest, counted(&calls)).await else {
+    let Start::Refused(reply) = pre_flight(&state, Trigger::Rest, counted(&calls)).await else {
         panic!("a second flight was granted");
     };
     assert_eq!(
@@ -67,12 +67,19 @@ async fn a_refused_pass_builds_nothing_and_keeps_the_extractor_record() {
     };
     assert_eq!(reply, expected);
     assert_eq!(reply["running"], running);
+    // The refused call never shows as running: the record is the holder's.
+    assert_eq!(running["trigger"], json!("sweep"));
+    assert_eq!(running["started_at"], json!(5.0));
     assert_eq!(
         reply.keys().collect::<Vec<_>>(),
         ["skipped", "pulled", "claims", "running", "detail"],
         "no extractor key: the refused call chose none"
     );
     drop(held);
+    assert!(
+        state.flight.view().0.is_null(),
+        "running outlived its holder"
+    );
 }
 
 /// The near miss: a lone pass still builds once, records the extractor it
@@ -87,7 +94,7 @@ async fn a_lone_pass_builds_records_and_holds_the_flight() {
         let compat = Compat::new(url, "stub-model", None, 256, 5.0, None);
         std::future::ready(Ok((Extractor::Compat(Box::new(compat)), "primary", None)))
     };
-    let (flight, (_, which, _), base_url) = flying(start(&state, Trigger::Mcp, build).await);
+    let (flight, (_, which, _), base_url) = flying(pre_flight(&state, Trigger::Mcp, build).await);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(which, "primary");
     assert_eq!(base_url.as_deref(), Some(url));
@@ -110,7 +117,7 @@ async fn two_sequential_passes_both_run() {
     let state = RunState::default();
     let calls = AtomicUsize::new(0);
     for _ in 0..2 {
-        let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&calls)).await);
+        let (flight, ..) = flying(pre_flight(&state, Trigger::Sweep, counted(&calls)).await);
         flight.finish(&Ok(Map::new()));
     }
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -122,7 +129,8 @@ async fn two_sequential_passes_both_run() {
 #[tokio::test]
 async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let state = RunState::default();
-    let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+    let (flight, ..) =
+        flying(pre_flight(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
     flight.finish(&Ok(json!({"pulled": 2, "claims": 3})
         .as_object()
         .unwrap()
@@ -130,7 +138,7 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let (_, last_before) = state.flight.view();
     let record_before = record(&state);
     let failing = || std::future::ready(Err::<Built, _>("no fallback endpoint".to_string()));
-    let Start::NoExtractor(e) = start(&state, Trigger::Rest, failing).await else {
+    let Start::NoExtractor(e) = pre_flight(&state, Trigger::Rest, failing).await else {
         panic!("the build failure was not reported");
     };
     assert_eq!(e, "no fallback endpoint");
@@ -146,7 +154,8 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
 #[tokio::test]
 async fn an_error_inside_the_pass_frees_the_flight() {
     let state = RunState::default();
-    let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+    let (flight, ..) =
+        flying(pre_flight(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
     flight.finish(&Err(ToolError::Internal(anyhow::anyhow!("boom"))));
     let (running, last) = state.flight.view();
     assert!(running.is_null());
@@ -168,7 +177,7 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
             let _ = entered_tx.send(());
             std::future::pending::<Result<Built, String>>().await
         };
-        let _ = start(&s2, Trigger::Sweep, build).await;
+        let _ = pre_flight(&s2, Trigger::Sweep, build).await;
     });
     entered_rx.await.unwrap();
     let (running, _) = state.flight.view();
@@ -176,7 +185,7 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
     assert_eq!(running["phase"], json!("pull"));
     let calls = AtomicUsize::new(0);
     assert!(matches!(
-        start(&state, Trigger::Rest, counted(&calls)).await,
+        pre_flight(&state, Trigger::Rest, counted(&calls)).await,
         Start::Refused(_)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);

@@ -718,7 +718,13 @@ refused request did not run and was not queued. The reply also names the
 dream holding the guard: `running` (the same record the status shows,
 below) and `detail`, a sentence saying who started it, where it has got
 to, that its result shows as `last_run` in the status when it finishes,
-and to run again after that if memories are still waiting.
+and to run again after that if memories are still waiting. The guard is
+taken before the extractor is chosen, so a refused request answers at
+once, probes no endpoint, carries no `extractor` key and leaves the status's
+`last_dream_extractor` naming the running dream's extractor. For the few
+seconds a run spends choosing its extractor (in `auto` mode with a fallback
+it probes the primary first), the status already shows it as running, in
+the phase "pulling the backlog".
 
 ### Is a dream running?
 
