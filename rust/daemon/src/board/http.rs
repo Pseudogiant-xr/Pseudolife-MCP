@@ -308,6 +308,66 @@ pub async fn hook_woke(app: &App, h: &HeaderMap, query: &HashMap<String, String>
     recorded(result)
 }
 
+/// `POST /api/hook/turn-end` for an authorized caller: the Stop hook's
+/// fast path for a turn end (spec 2026-12-09 board wake, §4.5), sent only
+/// when the marker says the row's T3 route is admitted. The daemon applies
+/// it only for the row's current attachment; a lost or refused post is
+/// repaired by the next heartbeat's relay, so the answer is ignored.
+pub async fn hook_turn_end(app: &App, h: &HeaderMap, query: &HashMap<String, String>) -> Response {
+    let headers = header_dict(h);
+    if unavailable_reason(app, &headers).is_some() {
+        return text(String::new(), None);
+    }
+    let Some(agent) = agent_param(query.get("agent")) else {
+        return text(String::new(), None);
+    };
+    let Some(end) = turn_end_param(query) else {
+        return text(String::new(), None);
+    };
+    let Ok(principal) = authenticated_principal(app, &headers) else {
+        return text(String::new(), None);
+    };
+    let agent = agent.to_string();
+    let result = app
+        .board
+        .with_store(|store, client| {
+            Box::pin(async move { store.turn_end(client, &agent, &principal, &end).await })
+        })
+        .await;
+    recorded(result)
+}
+
+/// The post's turn end: `attachment` (32 lowercase hex), `turn` (up to 12
+/// digits), an optional `generation` (a positive integer) and `failure=1`.
+/// Anything else is no record.
+fn turn_end_param(query: &HashMap<String, String>) -> Option<crate::board::t3::TurnEnd> {
+    let digits = |s: &String| {
+        (!s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let attachment = query
+        .get("attachment")
+        .filter(|a| crate::board::t3::attachment_tag(a))?
+        .clone();
+    let turn = digits(query.get("turn")?)?;
+    let generation = match query.get("generation") {
+        None => None,
+        Some(g) => Some(digits(g).filter(|g| *g >= 1)?),
+    };
+    let failure = match query.get("failure").map(String::as_str) {
+        None => false,
+        Some("1") => true,
+        Some(_) => return None,
+    };
+    Some(crate::board::t3::TurnEnd {
+        turn,
+        attachment: Some(attachment),
+        generation,
+        failure,
+    })
+}
+
 /// `POST /api/hook/subagent` for an authorized caller.
 pub async fn hook_subagent(app: &App, h: &HeaderMap, query: &HashMap<String, String>) -> Response {
     let headers = header_dict(h);

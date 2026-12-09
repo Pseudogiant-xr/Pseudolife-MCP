@@ -2130,11 +2130,14 @@ impl Store {
                          m.wake->>'queued'='true' THEN w.served_at ELSE w.created_at END AS delivered_at \
                          FROM coordination_wakes w LEFT JOIN coordination_messages m \
                          ON m.message_id=w.message_id AND m.recipient_agent_id=w.recipient_agent_id \
-                         WHERE w.recipient_agent_id=$1 AND w.decision='rung') delivered WHERE delivered_at>$2",
+                         WHERE w.recipient_agent_id=$1 AND w.decision='rung'                          AND coalesce(w.route,'listener')='listener') delivered WHERE delivered_at>$2",
                         &[&agent_id, &since],
                     )
                     .await?
                     .get(0);
+                // Only listener rings: a T3 ring started (or will start) a
+                // notice turn of its own, and blocking for it too would give
+                // one ring two turns (spec 2026-12-09 board wake, §4.5).
                 if let Some(latest) = latest
                     && park.park_set_at.is_none_or(|s| s <= latest)
                 {
@@ -2207,6 +2210,41 @@ impl Store {
         .await?;
         super::db::commit(tx).await?;
         Ok(json!({"recorded": true, "rings": rings}))
+    }
+}
+
+impl Store {
+    /// A turn end the Stop hook posted (§4.5): applied only for the row's
+    /// current attachment and only when the daemon does not have it.
+    pub async fn turn_end(
+        &self,
+        client: &mut tokio_postgres::Client,
+        agent_id: &str,
+        principal: &str,
+        end: &t3::TurnEnd,
+    ) -> Result<Value> {
+        let tx = client.transaction().await?;
+        let Some(row) = tx
+            .query_opt(
+                "SELECT * FROM coordination_agents WHERE agent_id=$1 AND principal=$2                  AND credential_hash IS NOT NULL FOR UPDATE",
+                &[&agent_id, &principal],
+            )
+            .await?
+            .map(|r| AgentRow::from_row(&r))
+        else {
+            return Ok(json!({"recorded": false, "reason": "unknown_agent"}));
+        };
+        if row.attachment_id.is_none() || row.attachment_id != end.attachment {
+            return Ok(json!({"recorded": false, "reason": "not_current"}));
+        }
+        let now = now();
+        let mut t3 = row.t3.clone();
+        let new = t3::apply_end(&mut t3, end, now);
+        if new {
+            t3::store(&tx, agent_id, &t3).await?;
+        }
+        super::db::commit(tx).await?;
+        Ok(json!({"recorded": new}))
     }
 }
 

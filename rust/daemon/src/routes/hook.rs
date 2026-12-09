@@ -14,7 +14,7 @@ const SESSION_END_BODY_LIMIT: usize = 16 * 1024;
 
 /// The hook paths `web/api.py` routes here; any other `/api/hook/` path
 /// falls through to the Console routes.
-pub(crate) const PATHS: [&str; 8] = [
+pub(crate) const PATHS: [&str; 9] = [
     "/api/hook/session-start",
     "/api/hook/memory-policy",
     "/api/hook/memory-changes",
@@ -23,10 +23,12 @@ pub(crate) const PATHS: [&str; 8] = [
     "/api/hook/park-gate",
     "/api/hook/woke",
     "/api/hook/subagent",
+    "/api/hook/turn-end",
 ];
 
 /// Hooks that intentionally answer 200 without reading a rejected body.
-pub(crate) const BODYLESS_OK_PATHS: [&str; 6] = [
+pub(crate) const BODYLESS_OK_PATHS: [&str; 7] = [
+    "/api/hook/turn-end",
     "/api/hook/memory-policy",
     "/api/hook/memory-changes",
     "/api/hook/park-gate",
@@ -68,7 +70,10 @@ pub(crate) async fn route(
         Ok(None) => {}
     }
     let want = match path {
-        "/api/hook/session-end" | "/api/hook/woke" | "/api/hook/subagent" => "POST",
+        "/api/hook/session-end"
+        | "/api/hook/woke"
+        | "/api/hook/subagent"
+        | "/api/hook/turn-end" => "POST",
         _ => "GET",
     };
     if method != want {
@@ -95,7 +100,7 @@ pub(crate) async fn route(
             .await;
             hook_text(&text)
         }
-        "/api/hook/park-gate" | "/api/hook/woke" | "/api/hook/subagent" => {
+        "/api/hook/park-gate" | "/api/hook/woke" | "/api/hook/subagent" | "/api/hook/turn-end" => {
             if !authorized(app, h) {
                 return hook_text("");
             }
@@ -103,6 +108,7 @@ pub(crate) async fn route(
             match path {
                 "/api/hook/park-gate" => crate::board::http::hook_park_gate(app, h, &query).await,
                 "/api/hook/woke" => crate::board::http::hook_woke(app, h, &query).await,
+                "/api/hook/turn-end" => crate::board::http::hook_turn_end(app, h, &query).await,
                 _ => crate::board::http::hook_subagent(app, h, &query).await,
             }
         }

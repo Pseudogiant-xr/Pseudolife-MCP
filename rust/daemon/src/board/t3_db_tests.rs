@@ -128,7 +128,8 @@ impl Fixture {
             )
             .await
             .unwrap();
-        row.get::<_, tokio_postgres::types::Json<Value>>(0).0
+        row.get::<_, Option<tokio_postgres::types::Json<Value>>>(0)
+            .map_or(Value::Null, |j| j.0)
     }
 
     async fn listed(&self, h: &Headers, principal: &str, agent: &str) -> Value {
@@ -376,5 +377,74 @@ async fn t3_agreement_through_dispatch() {
         )
         .await,
         "unexpected_parameter"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_turn_end_post_through_the_store() {
+    use crate::board::t3::TurnEnd;
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let (r, rh) = f.register("alice", "poster", claude()).await;
+    let route = json!({"kind": "t3", "thread_id": "post-thread", "env": ENV});
+    let attached = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('a'), "host": route, "stand_down": true,
+                   "executor": {"env": ENV}, "turn": 7}),
+            &rh,
+            "alice",
+        )
+        .await;
+    let post = |end: TurnEnd, principal: &'static str| {
+        let agent = r.clone();
+        f.board.with_store(move |store, client| {
+            Box::pin(async move { store.turn_end(client, &agent, principal, &end).await })
+        })
+    };
+    let end = |turn: i64, c: char| TurnEnd {
+        turn,
+        attachment: Some(tag(c)),
+        generation: None,
+        failure: false,
+    };
+    // Another principal, or another attachment's tag, records nothing.
+    assert_eq!(
+        post(end(7, 'a'), "bob").await.unwrap()["recorded"],
+        json!(false)
+    );
+    assert_eq!(
+        post(end(7, 'b'), "alice").await.unwrap()["recorded"],
+        json!(false)
+    );
+    assert_eq!(f.column(&r, "t3_end_turn").await, Value::Null);
+    // The current attachment's end is recorded once; the offer then rides on
+    // the next heartbeat.
+    assert_eq!(
+        post(end(7, 'a'), "alice").await.unwrap()["recorded"],
+        json!(true)
+    );
+    assert_eq!(
+        post(end(7, 'a'), "alice").await.unwrap()["recorded"],
+        json!(false)
+    );
+    assert_eq!(f.column(&r, "t3_end_turn").await, json!(7));
+    assert_eq!(f.column(&r, "t3_reported").await, json!(true));
+    let offered = f
+        .call("heartbeat", beat(&attached, 'a', json!({})), &rh, "alice")
+        .await;
+    assert_eq!(offered["ring_offer"], json!({"generation": 1}), "{offered}");
+    // Detached, the post is refused: no attachment is current.
+    f.call(
+        "detach",
+        json!({"attachment_id": tag('a'), "generation": attached["generation"]}),
+        &rh,
+        "alice",
+    )
+    .await;
+    assert_eq!(
+        post(end(8, 'a'), "alice").await.unwrap()["recorded"],
+        json!(false)
     );
 }
