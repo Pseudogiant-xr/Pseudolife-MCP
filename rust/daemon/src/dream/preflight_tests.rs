@@ -151,10 +151,11 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
     assert!(state.flight.begin(Trigger::Rest, 1.0).is_ok());
 }
 
-/// An error inside the pass (a `?` in `run_locked`, or the run's own
-/// error result) ends the flight as failed and frees it.
+/// The flight `pre_flight` hands over, finished with an error as
+/// `dream_run` finishes it when `run_locked` fails (`run_locked` itself
+/// needs a bank, so this stops at the hand-over), ends as failed and frees.
 #[tokio::test]
-async fn an_error_inside_the_pass_frees_the_flight() {
+async fn a_handed_over_flight_finished_with_an_error_frees() {
     let state = RunState::default();
     let (flight, ..) =
         flying(pre_flight(&state, Trigger::Sweep, None, counted(&AtomicUsize::new(0))).await);
@@ -237,7 +238,7 @@ async fn an_unbuildable_extractor_answers_its_error_before_the_flight() {
 /// with no fallback endpoint, and nothing else.
 #[tokio::test]
 async fn unbuildable_is_the_builders_configuration_error() {
-    use crate::dream::extractor::{build_extractor_with_fallback_using, resolve_endpoints_with};
+    use crate::dream::extractor::{build_extractor_with_fallback_using, unbuildable};
     let none = |_: &str| None;
     for (mode, fallback, want) in [
         ("fallback", false, true),
@@ -252,12 +253,19 @@ async fn unbuildable_is_the_builders_configuration_error() {
             fallback_model: fallback.then(|| "stub".into()),
             ..Default::default()
         };
-        let r = resolve_endpoints_with(&cfg, &none);
-        let got = crate::dream::extractor::unbuildable_endpoints(&r);
+        // `extractor_source: config`: the endpoints come from `cfg` alone,
+        // so the process environment `unbuildable` reads cannot leak in.
+        // `run_auto`'s check, against what the builder then does (no row
+        // here dials anything: no probe without an auto-mode fallback).
+        let got = unbuildable(&cfg);
         assert_eq!(got.is_some(), want, "{mode} fallback={fallback}");
-        if want {
-            let built = build_extractor_with_fallback_using(&cfg, &none, 0.0).await;
-            assert_eq!(built.err(), got, "{mode}: the same error as the builder's");
+        let built = build_extractor_with_fallback_using(&cfg, &none, 0.0).await;
+        match got {
+            Some(e) => assert_eq!(built.err(), Some(e), "{mode}: the builder's own error"),
+            None => assert!(
+                built.is_ok(),
+                "{mode} fallback={fallback}: the builder failed"
+            ),
         }
     }
 }

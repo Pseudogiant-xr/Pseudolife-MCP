@@ -2597,7 +2597,7 @@ pub async fn build_extractor_with_fallback_using(
 /// The error [`build_extractor_with_fallback`] returns for settings no
 /// extractor can be built from (`extractor_mode` `fallback` with no
 /// fallback endpoint), decided from the settings alone.
-pub(crate) fn unbuildable_endpoints(r: &Endpoints) -> Option<String> {
+fn unbuildable_endpoints(r: &Endpoints) -> Option<String> {
     (r.mode == "fallback" && !r.has_fallback()).then(|| {
         "extractor_mode=fallback but no fallback endpoint is configured \
          (fallback_base_url/fallback_model)"
