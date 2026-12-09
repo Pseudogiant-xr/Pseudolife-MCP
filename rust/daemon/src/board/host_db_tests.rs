@@ -284,6 +284,10 @@ async fn host_identity_through_dispatch() {
     let kept = f.send(&sh, "alice", &r, "kept").await;
     assert_eq!(kept["wake"]["reason"], json!("host_unattended"), "{kept}");
     assert_eq!(kept["wake"]["host_thread_id"], json!(THREAD));
+    // Near-miss: the owner's retry while the route is unchanged replays the
+    // receipt with its ids.
+    let kept_again = f.send(&sh, "alice", &r, "kept").await;
+    assert_eq!(kept_again["wake"], kept["wake"]);
 
     // Takeover (ruling 3): a new row naming the route of a detached holder
     // takes it, and the old row's next receipt is today's, without ids.
@@ -291,6 +295,12 @@ async fn host_identity_through_dispatch() {
     let attached2 = f.attach(&r2h, "alice", 'b', Some(route())).await;
     assert_eq!(attached2["host"], json!({"kind": "t3", "generation": 1}));
     assert_eq!(f.route_of(&r).await, (None, None, None, 1));
+    // The owner's retry of a send from before the takeover replays its
+    // decision without the ids, which would now reach r2's session.
+    let replayed = f.send(&sh, "alice", &r, "owner").await;
+    assert_eq!(replayed["wake"]["reason"], json!("host_unattended"));
+    assert_eq!(replayed["wake"]["fallback_paths"], json!([]));
+    no_ids(&replayed.to_string(), "a replay after the takeover");
     let event = f
         .sql(
             "SELECT payload FROM coordination_events WHERE agent_id=$1 AND event='attach' \
@@ -367,4 +377,40 @@ async fn host_identity_through_dispatch() {
         .await;
     assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
     assert!(cleared.get("cleared_park").is_some(), "{cleared}");
+
+    // The route lock serialises admission: while another transaction holds
+    // a route's lock, an attach naming that route waits for it, so two
+    // attaches can never both find the route free.
+    let thread2 = "mcp:00000000-0000-4000-8000-000000000002";
+    let dsn = std::env::var("PL_W2F_BOARD_DSN").unwrap();
+    let (mut holder, connection) = tokio_postgres::connect(&dsn, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    let tx = holder.transaction().await.unwrap();
+    let key = format!("coordination-host-route:{ENV}:{thread2}");
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        &[&key],
+    )
+    .await
+    .unwrap();
+    let (_r4, r4h) = f.register("alice", "lock probe", claude()).await;
+    let route2 = json!({"kind": "t3", "thread_id": thread2, "env": ENV});
+    let attach = async {
+        let reply = f.attach(&r4h, "alice", 'g', Some(route2)).await;
+        (reply, std::time::Instant::now())
+    };
+    let release = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let at = std::time::Instant::now();
+        tx.rollback().await.unwrap();
+        at
+    };
+    let ((reply, done), released) = tokio::join!(attach, release);
+    assert!(
+        done >= released,
+        "the attach did not wait for the route lock"
+    );
+    assert_eq!(reply["host"], json!({"kind": "t3", "generation": 1}));
 }

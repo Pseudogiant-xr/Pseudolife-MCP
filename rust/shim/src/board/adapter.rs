@@ -29,6 +29,16 @@ fn refused_parameter(failure: &Failure) -> bool {
     matches!(failure.code, "unexpected_parameter" | "invalid_host")
 }
 static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// A binding that could not be saved is reported once per process.
+fn report_binding_failure(code: &str) {
+    if !BINDING_FAILURE_REPORTED.swap(true, Ordering::AcqRel) {
+        crate::stderrln!(
+            "pseudolife-mcp: could not save this session's T3 Code route binding ({code}); nothing reads it yet, and board mail is unaffected."
+        );
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub code: &'static str,
@@ -195,6 +205,10 @@ pub struct Adapter {
     /// daemon refuses it, so a daemon from before host identity keeps the
     /// ring fields it does take.
     host_attach: AtomicBool,
+    /// The newest route generation whose binding was written: binding
+    /// writes run as tracked tasks, and this orders them so an older
+    /// generation never replaces a newer one.
+    bound_generation: Arc<Mutex<i64>>,
     ring_listener: std::sync::RwLock<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     #[cfg(feature = "codex-delivery")]
     inbox_active: AtomicBool,
@@ -836,6 +850,7 @@ impl Adapter {
             ring_liveness: AtomicBool::new(ring_liveness),
             ring_attach: AtomicBool::new(ring_attach),
             host_attach: AtomicBool::new(host_attach),
+            bound_generation: Arc::new(Mutex::new(0)),
             ring_listener: std::sync::RwLock::new(None),
             #[cfg(feature = "codex-delivery")]
             inbox_active: AtomicBool::new(false),
@@ -1100,7 +1115,9 @@ impl Adapter {
     /// 2026-12-09 board wake, §4.2): `<bindings>/<bank id>/<agent id>`. A
     /// refusal, an older daemon or a non-T3 session writes nothing. Phase 1
     /// has no reader of the file, so a failed write changes nothing else and
-    /// is reported once.
+    /// is reported once. The write runs as a tracked task, because a slow
+    /// filesystem (a Windows `sync_all` has taken 3.1 s on this path) must
+    /// not spend the attach's startup deadline after the daemon committed it.
     async fn bind_route(&self, reply: &Value) {
         let super::host::Detected::Route { thread_id, env } = &self.config.host else {
             return;
@@ -1122,18 +1139,22 @@ impl Adapter {
             )
         };
         let Some(path) = super::host::binding_path(root, &bank, &agent) else {
+            report_binding_failure("invalid_id");
             return;
         };
         let bytes = super::host::binding_bytes(&agent, thread_id, env, generation);
-        let target = path.clone();
-        if let Err(code) =
-            state::offload(&path, move || super::host::write_binding(&target, &bytes)).await
-            && !BINDING_FAILURE_REPORTED.swap(true, Ordering::AcqRel)
-        {
-            crate::stderrln!(
-                "pseudolife-mcp: could not save this session's T3 Code route binding ({code}); nothing reads it yet, and board mail is unaffected."
-            );
-        }
+        let bound = self.bound_generation.clone();
+        self.tasks.spawn(async move {
+            let mut written = bound.lock().await;
+            if generation <= *written {
+                return;
+            }
+            let target = path.clone();
+            match state::offload(&path, move || super::host::write_binding(&target, &bytes)).await {
+                Ok(()) => *written = generation,
+                Err(code) => report_binding_failure(code),
+            }
+        });
     }
     pub async fn downgrade_to_pull(&self) -> bool {
         self.wake.store(false, Ordering::Release);

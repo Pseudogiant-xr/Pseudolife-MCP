@@ -226,7 +226,11 @@ pub async fn lock_route(c: &impl GenericClient, offered: &Offered) -> Result<()>
 }
 
 /// Another row's attachment is live: phase 1's reachability (§4.6), the
-/// same test `wake::no_path` makes.
+/// attachment-and-lease test `wake::no_path` makes, plus a credential,
+/// because a row whose credential was cleared can never heartbeat or resume
+/// that attachment. Every path that clears a credential today (coordination
+/// recovery) clears the attachment with it, so the two tests agree on every
+/// row that can exist.
 const LIVE: &str = "credential_hash IS NOT NULL AND attachment_id IS NOT NULL \
                     AND coalesce(lease_until,0)>$4";
 

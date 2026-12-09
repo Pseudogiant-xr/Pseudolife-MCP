@@ -504,8 +504,14 @@ impl Store {
                 let a = AgentRow::from_row(r);
                 (a.agent_id.clone(), a)
             })
-            .collect();
-        Ok(send_result(to, fanout, existing, &agents, now))
+            .collect::<std::collections::HashMap<String, AgentRow>>();
+        let mut existing = existing.to_vec();
+        for row in &mut existing {
+            if let Some(wake) = row.wake.as_mut() {
+                wake::replay_route(wake, agents.get(&row.recipient_agent_id));
+            }
+        }
+        Ok(send_result(to, fanout, &existing, &agents, now))
     }
 
     /// `send` (spec BS6).

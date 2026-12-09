@@ -273,6 +273,36 @@ fn host_unattended(recipient: &AgentRow, owner: bool) -> Map<String, Value> {
     m
 }
 
+/// A replayed send returns the receipt stored with the message. When that
+/// receipt names a T3 route the recipient no longer holds (another row took
+/// it over, or an attach without `host` cleared it), its ids would now start
+/// a turn in a session that reads a different mailbox, so the replay keeps
+/// the decision and gives the text a sender without ids gets (§4.8, §4.2).
+pub fn replay_route(wake: &mut Value, recipient: Option<&AgentRow>) {
+    let Some(m) = wake.as_object_mut() else {
+        return;
+    };
+    let Some(thread) = m.get("host_thread_id").and_then(Value::as_str) else {
+        return;
+    };
+    let env = m.get("host_env").and_then(Value::as_str);
+    let held = recipient.is_some_and(|r| {
+        r.t3_admitted()
+            && r.host_thread_id.as_deref() == Some(thread)
+            && r.host_env.as_deref() == env
+    });
+    if held {
+        return;
+    }
+    m.remove("host_thread_id");
+    m.remove("host_env");
+    m.insert(
+        "fallback".into(),
+        json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OTHER}")),
+    );
+    m.insert("fallback_paths".into(), json!([]));
+}
+
 #[cfg(test)]
 pub(super) fn no_path_for_test(
     recipient: &AgentRow,

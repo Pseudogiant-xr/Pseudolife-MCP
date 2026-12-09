@@ -348,6 +348,45 @@ fn a_detached_admitted_t3_row_answers_host_unattended() {
 }
 
 #[test]
+fn a_replay_names_a_route_only_while_the_recipient_still_holds_it() {
+    let held = admitted(false);
+    let stored = Value::Object(receipt(&held, true).unwrap());
+    // Near-miss: the route is unchanged, so the replay is the stored receipt.
+    let mut same = stored.clone();
+    wake::replay_route(&mut same, Some(&held));
+    assert_eq!(same, stored);
+    let mut attached = stored.clone();
+    wake::replay_route(&mut attached, Some(&admitted(true)));
+    assert_eq!(attached, stored);
+    // Taken over, cleared, moved to another thread, or the row is gone: the
+    // decision stays and the text is the one without ids.
+    let mut cleared = held.clone();
+    cleared.host_kind = None;
+    cleared.host_thread_id = None;
+    cleared.host_env = None;
+    let mut moved = held.clone();
+    moved.host_thread_id = Some("mcp:launch:0123abcd".into());
+    let mut other_env = held.clone();
+    other_env.host_env = Some("env-other".into());
+    let other = Value::Object(receipt(&held, false).unwrap());
+    for recipient in [Some(&cleared), Some(&moved), Some(&other_env), None] {
+        let mut replayed = stored.clone();
+        wake::replay_route(&mut replayed, recipient);
+        assert_eq!(replayed["decision"], stored["decision"]);
+        assert_eq!(replayed["reason"], json!("host_unattended"));
+        assert_eq!(replayed["fallback"], other["fallback"]);
+        assert_eq!(replayed["fallback_paths"], json!([]));
+        let text = replayed.to_string();
+        assert!(!text.contains(THREAD) && !text.contains(ENV), "{text}");
+    }
+    // A receipt without ids is never touched.
+    let mut plain = Value::Object(receipt(&row(false, claude()), true).unwrap());
+    let before = plain.clone();
+    wake::replay_route(&mut plain, None);
+    assert_eq!(plain, before);
+}
+
+#[test]
 fn an_attached_t3_claude_row_keeps_todays_receipt_byte_for_byte() {
     // Near-miss: admitted, but attached, so its listener forecast stands.
     let plain = row(true, claude());

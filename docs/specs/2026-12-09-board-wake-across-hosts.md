@@ -641,6 +641,13 @@ under the maintainer's delegation of 10 December 2026):
   delegation of 10 December 2026, made during the phase 1 build).
 - **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
   today's attachment test: an attachment is set and `lease_until > now`.
+  A holder also needs its credential to count as live here, since a row
+  whose credential was cleared can never renew that attachment; every path
+  that clears a credential today clears the attachment with it.
+- **Replays.** A retried send (the same `request_id`) answers with its
+  first receipt, but without the ids and with the receipt a sender without
+  ids gets once the recipient no longer holds that route, because the ids
+  would then start a turn in a session that reads another mailbox.
 - **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
   within 45 s). §4.6 also keeps `ring_mode = t3` on a released row under
   a live park, and the takeover as written would clear that row's route
@@ -2490,6 +2497,13 @@ Each phase is one PR and can stop there.
     claimant gets `duplicate_route` until the park lapses), or take it
     over and withdraw its mode in the same transaction. This needs a
     ruling.
+11. **Before phase 2a is built:** under the one-principal rule (§4.2), a
+    row of another principal that holds a thread and never comes back (its
+    machine's principal was renamed, or its session was abandoned) keeps
+    that thread from every later session, which gets `duplicate_route`:
+    only the holder's own attach without `host` clears it. That costs
+    nothing in phase 1, where nothing calls T3; phase 2a needs a way to
+    clear such a row (the Console, an operator command, or route expiry).
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 

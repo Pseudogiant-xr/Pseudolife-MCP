@@ -74,7 +74,10 @@ async fn a_refused_host_is_retried_without_it() {
     config.host = Detected::Refused("no_env_id");
     let adapter = Adapter::enter(config).await.unwrap();
     let attach = attaches(&fixture);
-    assert_eq!(attach[0]["host"], json!({"kind":"t3","refused":"no_env_id"}));
+    assert_eq!(
+        attach[0]["host"],
+        json!({"kind":"t3","refused":"no_env_id"})
+    );
     assert!(attach[1].get("host").is_none());
     assert_eq!(attach.len(), 2);
     adapter.close().await;
@@ -100,7 +103,10 @@ async fn enter_with_reply(host_reply: serde_json::Value, detected: Detected) -> 
     let fixture = Fixture::new(0);
     fixture.answer(
         "register",
-        Answer::json(200, json!({"agent_id":AGENT,"credential":"fixture-agent-key"})),
+        Answer::json(
+            200,
+            json!({"agent_id":AGENT,"credential":"fixture-agent-key"}),
+        ),
     );
     fixture.answer(
         "attach",
@@ -121,8 +127,7 @@ async fn enter_with_reply(host_reply: serde_json::Value, detected: Detected) -> 
 #[tokio::test]
 #[cfg_attr(windows, ignore = "atomic replace: run on the Windows dev VM")]
 async fn an_admitted_route_is_bound_under_the_bank() {
-    let (_fixture, home) =
-        enter_with_reply(json!({"kind":"t3","generation":3}), route()).await;
+    let (_fixture, home) = enter_with_reply(json!({"kind":"t3","generation":3}), route()).await;
     let bytes = std::fs::read(bound(&home)).expect("the binding");
     assert_eq!(bytes, host::binding_bytes(AGENT, THREAD, ENV, 3));
 }
@@ -130,13 +135,9 @@ async fn an_admitted_route_is_bound_under_the_bank() {
 #[tokio::test]
 async fn a_refused_or_absent_route_binds_nothing() {
     // Near-misses: the daemon refused the route; the session sent none.
-    let (_f, home) = enter_with_reply(
-        json!({"kind":"t3","refused":"duplicate_route"}),
-        route(),
-    )
-    .await;
-    assert!(!bound(&home).exists());
     let (_f, home) =
-        enter_with_reply(json!({"kind":"t3","generation":1}), Detected::None).await;
+        enter_with_reply(json!({"kind":"t3","refused":"duplicate_route"}), route()).await;
+    assert!(!bound(&home).exists());
+    let (_f, home) = enter_with_reply(json!({"kind":"t3","generation":1}), Detected::None).await;
     assert!(!home.0.join("routes").exists());
 }
