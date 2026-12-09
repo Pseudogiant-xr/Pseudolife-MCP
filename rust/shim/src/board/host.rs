@@ -193,6 +193,54 @@ pub fn write_binding(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     super::state::atomic_write(path, bytes, None)
 }
 
+/// A route binding as written: the agent id, thread id, environment id and
+/// the route's generation (`host_generation`, never an attachment
+/// generation).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub agent_id: String,
+    pub thread_id: String,
+    pub env: String,
+    pub generation: i64,
+}
+
+/// Parse a binding file's bytes, refusing every shape [`binding_bytes`]
+/// does not write: a reader acts only on what it positively recognises
+/// (§4.10).
+pub fn parse_binding(bytes: &[u8]) -> Option<Binding> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let map = value.as_object()?;
+    if map.len() != 5 || map.get("version") != Some(&json!(1)) {
+        return None;
+    }
+    let text = |key: &str| map.get(key).and_then(Value::as_str);
+    let binding = Binding {
+        agent_id: text("agent_id").filter(|id| agent_id(id))?.to_string(),
+        thread_id: text("thread_id").filter(|id| route_id(id))?.to_string(),
+        env: text("env").filter(|id| route_id(id))?.to_string(),
+        generation: map
+            .get("generation")
+            .and_then(Value::as_i64)
+            .filter(|g| *g >= 1)?,
+    };
+    (binding_bytes(
+        &binding.agent_id,
+        &binding.thread_id,
+        &binding.env,
+        binding.generation,
+    ) == bytes)
+        .then_some(binding)
+}
+
+/// Read the binding at `path` under the private-path rule, or `None` when it
+/// is missing, unsafe or malformed.
+pub fn read_binding(path: &Path) -> Option<Binding> {
+    if !super::state::exists(path) {
+        return None;
+    }
+    parse_binding(&super::state::read(path, 4096).ok()?)
+}
+
 /// The generation an attach reply admitted for this shim's route, or `None`
 /// when the reply admitted none (a refusal, no `host`, an older daemon).
 pub fn admitted_generation(reply: &Value) -> Option<i64> {
@@ -201,6 +249,21 @@ pub fn admitted_generation(reply: &Value) -> Option<i64> {
         .then(|| host.get("generation").and_then(Value::as_i64))
         .flatten()
         .filter(|generation| *generation >= 1)
+}
+
+/// The route generation an attach or heartbeat reply offers (§4.1 step 1:
+/// `ring_offer: {generation}`), or `None`.
+pub fn offered_generation(reply: &Value) -> Option<i64> {
+    reply
+        .get("ring_offer")?
+        .get("generation")?
+        .as_i64()
+        .filter(|generation| *generation >= 1)
+}
+
+/// Whether a reply confirms the T3 ring path (§4.1 step 2: `ring_via: "t3"`).
+pub fn rings_via_t3(reply: &Value) -> bool {
+    reply.get("ring_via").and_then(Value::as_str) == Some("t3")
 }
 
 #[cfg(test)]

@@ -33,10 +33,14 @@ fn attaches(fixture: &Fixture) -> Vec<serde_json::Value> {
 #[tokio::test]
 async fn an_older_daemon_refusing_host_keeps_ring_and_its_deadline() {
     let fixture = Fixture::new(0);
-    fixture.answer(
-        "attach",
-        Answer::json(400, json!({"error":"unexpected_parameter"})),
-    );
+    // A daemon from before host identity refuses phase 2a's fields first,
+    // then `host` (phase 2a's first skew tier, spec §4.1).
+    for _ in 0..2 {
+        fixture.answer(
+            "attach",
+            Answer::json(400, json!({"error":"unexpected_parameter"})),
+        );
+    }
     let home = Home::new();
     let mut config = adapter_config(&fixture, &home);
     config.ring = true;
@@ -49,13 +53,16 @@ async fn an_older_daemon_refusing_host_keeps_ring_and_its_deadline() {
         json!({"kind":"t3","thread_id":THREAD,"env":ENV})
     );
     assert_eq!(attach[0]["ring"], true);
-    // Only `host` is dropped: the daemon took ring and its deadline before.
-    assert!(attach[1].get("host").is_none());
-    assert_eq!(attach[1]["ring"], true);
-    assert!(attach[1].get("ring_armed_until").is_some());
-    // Remembered: a re-attach never sends it again.
+    assert!(attach[1].get("stand_down").is_none());
+    assert!(attach[1].get("host").is_some());
+    // Then only `host` is dropped: the daemon took ring and its deadline before.
     assert!(attach[2].get("host").is_none());
     assert_eq!(attach[2]["ring"], true);
+    assert!(attach[2].get("ring_armed_until").is_some());
+    // Remembered: a re-attach never sends it again.
+    assert!(attach[3].get("host").is_none());
+    assert_eq!(attach[3]["ring"], true);
+    assert_eq!(attach.len(), 4);
     adapter.close().await;
 }
 

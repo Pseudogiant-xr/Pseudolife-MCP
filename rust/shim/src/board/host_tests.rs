@@ -358,3 +358,59 @@ fn a_binding_is_written_privately_and_rewritten_only_when_it_changes() {
         assert_eq!(mode(a.parent().unwrap()), 0o700);
     }
 }
+
+#[test]
+fn a_binding_parses_only_in_the_shape_it_was_written() {
+    const AGENT: &str = "0123456789abcdef0123456789abcdef";
+    let written = binding_bytes(AGENT, "mcp:a%3Ab", ENV, 4);
+    assert_eq!(
+        parse_binding(&written),
+        Some(Binding {
+            agent_id: AGENT.into(),
+            thread_id: "mcp:a%3Ab".into(),
+            env: ENV.into(),
+            generation: 4,
+        })
+    );
+    let shapes = [
+        // Re-serialised with other spacing, or no final newline.
+        written[..written.len() - 1].to_vec(),
+        format!(
+            "{{ \"version\": 1, \"agent_id\": \"{AGENT}\", \"thread_id\": \"t\", \"env\": \"{ENV}\", \"generation\": 4 }}\n"
+        )
+        .into_bytes(),
+        binding_bytes(AGENT, "-t", ENV, 4),
+        binding_bytes(AGENT, "a b", ENV, 4),
+        binding_bytes("ABC", "t", ENV, 4),
+        binding_bytes(AGENT, "t", ENV, 0),
+        br#"{"version":2,"agent_id":"x"}"#.to_vec(),
+        b"not json".to_vec(),
+    ];
+    for bytes in shapes {
+        assert_eq!(
+            parse_binding(&bytes),
+            None,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+}
+
+#[test]
+fn offers_and_ring_via_are_read_only_in_their_shapes() {
+    assert_eq!(
+        offered_generation(&json!({"ring_offer": {"generation": 3}})),
+        Some(3)
+    );
+    for reply in [
+        json!({}),
+        json!({"ring_offer": 3}),
+        json!({"ring_offer": {"generation": 0}}),
+        json!({"ring_offer": {"generation": "3"}}),
+    ] {
+        assert_eq!(offered_generation(&reply), None, "{reply}");
+    }
+    assert!(rings_via_t3(&json!({"ring_via": "t3"})));
+    assert!(!rings_via_t3(&json!({"ring_via": "listener"})));
+    assert!(!rings_via_t3(&json!({})));
+}

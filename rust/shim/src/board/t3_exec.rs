@@ -22,6 +22,29 @@ use std::{
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+/// What a shim declares at attach as `executor: {env}` (§4.3): a usable CLI
+/// (§4.7) and the T3 environment this machine's T3 Code serves. A shim that
+/// finds either missing declares nothing and never receives a claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Executor {
+    pub cli: PathBuf,
+    pub env: String,
+}
+
+impl Executor {
+    /// `cli` resolves the CLI; `env` reads the environment id.
+    pub fn detect(
+        cli: impl FnOnce() -> Option<PathBuf>,
+        env: impl FnOnce() -> Option<String>,
+    ) -> Option<Self> {
+        let cli = cli()?;
+        Some(Self { cli, env: env()? })
+    }
+    pub fn parameter(&self) -> serde_json::Value {
+        serde_json::json!({"env": self.env})
+    }
+}
+
 /// The CLI's own time limit (§4.7): it starts at most 20 s after the claim,
 /// so it always ends inside the claim plus 60 s that `spawning` allows.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
