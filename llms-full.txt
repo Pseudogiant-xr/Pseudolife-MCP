@@ -4186,7 +4186,7 @@ instead of by hand, point a scheduled agent/cron job at the same prompt.
 **Tier 0 — no extractor.** With no endpoint configured the cortex has no
 automatic writer: `memory_dream(action="run")` still drains the backlog,
 prunes outcome signals and acknowledges its input batch, but extracts no facts, and
-the daemon logs a startup warning. Populate the cortex with deliberate
+`/health` reports `"extractor": "none"`. Populate the cortex with deliberate
 `memory_fact_set` calls, or configure tier 1 or 2.
 
 ## Tier 2 — headless auto-sweep
@@ -4370,7 +4370,7 @@ below for the lighter E2B bake), and `ops/docker-compose.yml` starts it by
 default and routes dream consolidation to it. It's internal-only (never
 published to the host). Single-writer cortex relies on it: with no
 extractor configured, the cortex is populated only by `memory_fact_set` and
-the daemon logs a startup warning. Reasoning models work too — the
+`/health` reports `"extractor": "none"`. Reasoning models work too — the
 extractor disables their `<think>` trace so they return structured output
 instead of an empty budget. The `evals/` extractor-ladder benchmark is how
 the default was chosen (even the smallest bake, Gemma 4 E2B, beats
@@ -4691,10 +4691,10 @@ ignores it and caches as before.
    `memory_dream(action="status")` should show `fallback_url` populated
    and, with the shim up, `primary_healthy: true`; after the next dream,
    `last_dream_extractor.which` should read `primary` against the `:8082`
-   URL. The daemon also logs a startup warning for the common
-   half-configurations (unresolvable `host.docker.internal`, `auto` without
-   a fallback, primary == fallback, a fallback whose host does not
-   resolve).
+   URL. The daemon does not check these settings at startup, so this
+   status check is how a half-configuration shows: `fallback_warning`
+   names a fallback whose host does not resolve from the daemon, and the
+   daemon logs one line the first time a dream skips such a fallback.
 
 When the shim is unreachable or the CLI is logged out, dreams automatically
 use the fallback; the Console's Observatory shows which extractor is
@@ -4718,8 +4718,10 @@ example `https` rather than an `http` address that redirects to it).
 
 ## OpenAI primary — the Codex CLI shim
 
-The same pattern works on an OpenAI subscription: `evals/codex_shim.py` is
-the ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
+The same pattern works on an OpenAI subscription: the Codex CLI shim
+(`pseudolife-mcp extractor-shim codex`, which the installers register;
+`evals/codex_shim.py` is its Python runner in a checkout) is the
+ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
 (the signed-in Codex CLI's included usage — no API key) as an
 OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-5.6-terra` by
 default. The one-shot installer wires the whole mode:
@@ -7423,9 +7425,9 @@ identity while separate clones, even of the same remote, do not. Filesystems
 without a nonzero file ID are unsupported. IDs are local to the filesystem
 view: cross-host or Windows/WSL identity equivalence is not guaranteed.
 The daemon receives a hashed `repository_id` and a relative path; it
-never opens the checkout. Direct HTTP tool clients must call
-`pseudolife_memory.repository_claims.prepare_file_claim(worktree, path)` on
-their own host and pass its `repository_id`/`path` fields. Raw `worktree`
+never opens the checkout. The stdio shim is the only client that computes
+that identity (the Python helper direct HTTP clients once called went with
+the Python package), so make file claims through the shim. Raw `worktree`
 inputs sent directly to the daemon return `file_claim_requires_local_client`.
 
 Paths accept `/` or `\`, repeated separators and `.` components, and use
@@ -10875,8 +10877,10 @@ admission, and client-only installs.
 **Containerized / daemon mode.** The durable source of truth is
 **Postgres**, which lives in an *external* Docker volume:
 `pseudolife-mcp-bank` by default (entries + facts + graph). A second
-external volume, `pseudolife-mcp-state`, holds the cortex snapshot, and
-any pre-v57 ChromaDB document store and counter file `weights.pt`. Both of
+external volume, `pseudolife-mcp-state`, is the daemon's data directory
+(`/data`): its `config.yaml`, the deep dream's graph snapshots, and any
+pre-v57 ChromaDB document store and counter file `weights.pt`. The cortex
+itself is in the bank. Both of
 those are kept on disk after their one-time import, the file as
 `weights.pt.imported`; ingested documents and the CMS counters live in the
 bank since v57.
@@ -11329,9 +11333,9 @@ directory keeps its mode.
 `ops\backup.ps1` (Windows) / `ops/backup.sh` (Linux/macOS) runs `pg_dump`
 inside the container into `data\backups\` with 7-day rotation. It also
 tars the daemon **state volume** into a sibling `pseudolife_state-*.tgz`:
-the cortex snapshot, graph snapshots and any pre-v57 chromadb document
-store live only in that volume (ingested documents are in Postgres since
-v57).
+the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
+document store live only in that volume (the cortex, and ingested
+documents since v57, are in Postgres).
 
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or

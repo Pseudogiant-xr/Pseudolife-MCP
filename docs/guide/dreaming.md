@@ -75,7 +75,7 @@ instead of by hand, point a scheduled agent/cron job at the same prompt.
 **Tier 0 — no extractor.** With no endpoint configured the cortex has no
 automatic writer: `memory_dream(action="run")` still drains the backlog,
 prunes outcome signals and acknowledges its input batch, but extracts no facts, and
-the daemon logs a startup warning. Populate the cortex with deliberate
+`/health` reports `"extractor": "none"`. Populate the cortex with deliberate
 `memory_fact_set` calls, or configure tier 1 or 2.
 
 ## Tier 2 — headless auto-sweep
@@ -259,7 +259,7 @@ below for the lighter E2B bake), and `ops/docker-compose.yml` starts it by
 default and routes dream consolidation to it. It's internal-only (never
 published to the host). Single-writer cortex relies on it: with no
 extractor configured, the cortex is populated only by `memory_fact_set` and
-the daemon logs a startup warning. Reasoning models work too — the
+`/health` reports `"extractor": "none"`. Reasoning models work too — the
 extractor disables their `<think>` trace so they return structured output
 instead of an empty budget. The `evals/` extractor-ladder benchmark is how
 the default was chosen (even the smallest bake, Gemma 4 E2B, beats
@@ -580,10 +580,10 @@ ignores it and caches as before.
    `memory_dream(action="status")` should show `fallback_url` populated
    and, with the shim up, `primary_healthy: true`; after the next dream,
    `last_dream_extractor.which` should read `primary` against the `:8082`
-   URL. The daemon also logs a startup warning for the common
-   half-configurations (unresolvable `host.docker.internal`, `auto` without
-   a fallback, primary == fallback, a fallback whose host does not
-   resolve).
+   URL. The daemon does not check these settings at startup, so this
+   status check is how a half-configuration shows: `fallback_warning`
+   names a fallback whose host does not resolve from the daemon, and the
+   daemon logs one line the first time a dream skips such a fallback.
 
 When the shim is unreachable or the CLI is logged out, dreams automatically
 use the fallback; the Console's Observatory shows which extractor is
@@ -607,8 +607,10 @@ example `https` rather than an `http` address that redirects to it).
 
 ## OpenAI primary — the Codex CLI shim
 
-The same pattern works on an OpenAI subscription: `evals/codex_shim.py` is
-the ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
+The same pattern works on an OpenAI subscription: the Codex CLI shim
+(`pseudolife-mcp extractor-shim codex`, which the installers register;
+`evals/codex_shim.py` is its Python runner in a checkout) is the
+ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
 (the signed-in Codex CLI's included usage — no API key) as an
 OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-5.6-terra` by
 default. The one-shot installer wires the whole mode:

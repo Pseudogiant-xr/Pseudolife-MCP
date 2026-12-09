@@ -269,8 +269,10 @@ deploy's rollback tag or an image a running container uses. It warns
 the project.
 
 Any other rollback tag (a legacy `-pre-` tag from the retired Python
-updater, or one with an operator suffix such as `-keep`) is never removed by
-a deploy, and each keeps the build-cache layers it holds pinned, so the age
+updater, one with an operator suffix such as `-keep`, or the PostgreSQL
+rollback tag `…pseudolife-pg:18-<version>-pre-update-<stamp>` that `update`
+makes each time it recreates the PostgreSQL container, which nothing prunes
+yet, #2228) is never removed by a deploy, and each keeps the build-cache layers it holds pinned, so the age
 pass deletes their records without freeing those bytes. List them with
 `docker image ls --filter reference='*:*-pre-*'`, and remove the ones you no
 longer need with `docker image rm <tag>`, keeping the newest last-good one.
