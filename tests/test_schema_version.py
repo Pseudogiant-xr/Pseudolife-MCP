@@ -29,7 +29,7 @@ from rust.daemon.harness.gen_schema_sql import load_schema_plan
 SCHEMA_META_VERSION = load_schema_plan()["schema_version"]
 
 # Bump this literal in the same commit that bumps SCHEMA_META_VERSION.
-CURRENT_SCHEMA = 59
+CURRENT_SCHEMA = 60
 
 _CHECKLIST = """\
 SCHEMA_META_VERSION is v{actual}, this pin says v{pinned}.

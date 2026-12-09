@@ -1,4 +1,1549 @@
 {
+ "cases": [
+  {
+   "diffs": [],
+   "index": 0,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {
+      "1": [
+       "first"
+      ]
+     },
+     "edges": [],
+     "entities": [
+      {
+       "canonical": "node-a",
+       "created_at": 1.0,
+       "display": "Node A",
+       "etype": null,
+       "id": 1
+      },
+      {
+       "canonical": "node-b",
+       "created_at": 1.0,
+       "display": "Node B",
+       "etype": "runtime",
+       "id": 2
+      },
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      }
+     ]
+    }
+   },
+   "state_sha256": "5ac13c6347996d302999d1fa9c6fc79bd9f58c9c42d09442f67f2232b48cf635"
+  },
+  {
+   "diffs": [],
+   "index": 1,
+   "op": "load_relations",
+   "response": {
+    "value": [
+     {
+      "builtin": true,
+      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "avoids",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src sets configuration for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "configures",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src requires dst to function",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "depends-on",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src is the host/platform for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "hosts",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src (a source file) realizes concept/role dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "implements",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src is a component of dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "part-of",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "prefers",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "untyped catch-all association",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "related-to",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src executes on host/platform dst",
+      "dst_type": null,
+      "inverse_of": "hosts",
+      "name": "runs-on",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src persists its data in dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "stores-data-in",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src makes use of dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "uses",
+      "src_type": null,
+      "transitive": false
+     }
+    ]
+   },
+   "state_sha256": "5ac13c6347996d302999d1fa9c6fc79bd9f58c9c42d09442f67f2232b48cf635"
+  },
+  {
+   "diffs": [],
+   "index": 2,
+   "op": "find_entity",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "5ac13c6347996d302999d1fa9c6fc79bd9f58c9c42d09442f67f2232b48cf635"
+  },
+  {
+   "diffs": [],
+   "index": 3,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [
+      "first"
+     ],
+     "canonical": "node-a",
+     "created_at": 1.0,
+     "display": "Node A",
+     "etype": null,
+     "id": 1
+    }
+   },
+   "state_sha256": "5ac13c6347996d302999d1fa9c6fc79bd9f58c9c42d09442f67f2232b48cf635"
+  },
+  {
+   "diffs": [],
+   "index": 4,
+   "op": "ensure_entity",
+   "response": {
+    "value": 1
+   },
+   "state_sha256": "69d7b401e9ec87128e8f05db28b224e5a1d0f44dadce9b0ddeb003935b43418d"
+  },
+  {
+   "diffs": [],
+   "index": 5,
+   "op": "ensure_entity",
+   "response": {
+    "value": 1
+   },
+   "state_sha256": "a5d97b7a0ad65a9879abd2ff28bbce592be27f9211fdeb9deccd9086a318d9c1"
+  },
+  {
+   "diffs": [],
+   "index": 6,
+   "op": "add_alias",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "9fc4fbbdeeea193b285e0071629fe731503e10c735b1d9cecf4cb5417929c795"
+  },
+  {
+   "diffs": [],
+   "index": 7,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [],
+     "canonical": "node-b",
+     "created_at": 1.0,
+     "display": "Node B",
+     "etype": "runtime",
+     "id": 2
+    }
+   },
+   "state_sha256": "9fc4fbbdeeea193b285e0071629fe731503e10c735b1d9cecf4cb5417929c795"
+  },
+  {
+   "diffs": [],
+   "index": 8,
+   "op": "entity_id_map",
+   "response": {
+    "value": {
+     "first": 1,
+     "node-a": 1,
+     "node-b": 2,
+     "node-c": 3
+    }
+   },
+   "state_sha256": "9fc4fbbdeeea193b285e0071629fe731503e10c735b1d9cecf4cb5417929c795"
+  },
+  {
+   "diffs": [],
+   "index": 9,
+   "op": "add_alias",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "0e907318879c4d2acc67b1bb16e0a2def12752eebc483f21cfb214531f65571c"
+  },
+  {
+   "diffs": [],
+   "index": 10,
+   "op": "add_alias",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "ec925505b05daab94cdb5029cbfdfc739d2bab034eb61098e3702dec5ae494e3"
+  },
+  {
+   "diffs": [],
+   "index": 11,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [
+      "first"
+     ],
+     "canonical": "node-b",
+     "created_at": 1.0,
+     "display": "Node B",
+     "etype": "runtime",
+     "id": 2
+    }
+   },
+   "state_sha256": "ec925505b05daab94cdb5029cbfdfc739d2bab034eb61098e3702dec5ae494e3"
+  },
+  {
+   "diffs": [],
+   "index": 12,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [
+      "node-b",
+      "z-last"
+     ],
+     "canonical": "node-a",
+     "created_at": 1.0,
+     "display": "Node A",
+     "etype": "service",
+     "id": 1
+    }
+   },
+   "state_sha256": "ec925505b05daab94cdb5029cbfdfc739d2bab034eb61098e3702dec5ae494e3"
+  },
+  {
+   "diffs": [],
+   "index": 13,
+   "op": "upsert_relation",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "83dd647cb1abf58159a5e40af28f00aed80daefe69a6dc01e6c9144f64833a0b"
+  },
+  {
+   "diffs": [],
+   "index": 14,
+   "op": "upsert_relation",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "8746693aaca7752b31ce141b39e40118db7c92313c6f0aa96866e61a80633752"
+  },
+  {
+   "diffs": [],
+   "index": 15,
+   "op": "upsert_relation",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "2d75cad8cba9d9d94881bfae71b6ff1ea5d5f588e82471c09e4f6b186f915e00"
+  },
+  {
+   "diffs": [],
+   "index": 16,
+   "op": "load_relations",
+   "response": {
+    "value": [
+     {
+      "builtin": true,
+      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "avoids",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src sets configuration for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "configures",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": false,
+      "description": "updated",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "custom",
+      "src_type": "service",
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src requires dst to function",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "depends-on",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src is the host/platform for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "hosts",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src (a source file) realizes concept/role dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "implements",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src is a component of dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "part-of",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "prefers",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "untyped catch-all association",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "related-to",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src executes on host/platform dst",
+      "dst_type": null,
+      "inverse_of": "hosts",
+      "name": "runs-on",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src persists its data in dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "stores-data-in",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "updated builtin",
+      "dst_type": "runtime",
+      "inverse_of": null,
+      "name": "uses",
+      "src_type": null,
+      "transitive": false
+     }
+    ]
+   },
+   "state_sha256": "2d75cad8cba9d9d94881bfae71b6ff1ea5d5f588e82471c09e4f6b186f915e00"
+  },
+  {
+   "diffs": [],
+   "index": 17,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.65,
+     "id": 1
+    }
+   },
+   "state_sha256": "c087fa792e478c5680dce009b06f2f9fd9f486aa7d194e8005cd8ce089357803"
+  },
+  {
+   "diffs": [],
+   "index": 18,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.7,
+     "id": 1
+    }
+   },
+   "state_sha256": "e13166252a2b8e830ba4b61d918679513250eb5fec07b3423146cdbead6e7d63"
+  },
+  {
+   "diffs": [],
+   "index": 19,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.95,
+     "id": 1
+    }
+   },
+   "state_sha256": "0df884e6049796211693132eeb47e82cdb729301c4a73fbb8f5c09e0dd406607"
+  },
+  {
+   "diffs": [],
+   "index": 20,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.99,
+     "id": 1
+    }
+   },
+   "state_sha256": "63fd717dbe6b4733980a639f927f459f75d80914776407ea2f3a3e5e71ac9611"
+  },
+  {
+   "diffs": [],
+   "index": 21,
+   "op": "supersede_edge",
+   "response": {
+    "value": true
+   },
+   "state_sha256": "488cd6a208ff8322c4bf754cee3e08e0f55091c539497d74956537d7e41d7c52"
+  },
+  {
+   "diffs": [],
+   "index": 22,
+   "op": "supersede_edge",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "488cd6a208ff8322c4bf754cee3e08e0f55091c539497d74956537d7e41d7c52"
+  },
+  {
+   "diffs": [],
+   "index": 23,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.99,
+     "id": 1
+    }
+   },
+   "state_sha256": "8b80c8748257f84c017f7ba33e5d8eb685cf1e0a1ffed825daf16f360e8e6e8f"
+  },
+  {
+   "diffs": [],
+   "index": 24,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {
+      "1": [
+       "node-b",
+       "z-last"
+      ],
+      "2": [
+       "first"
+      ]
+     },
+     "edges": [],
+     "entities": [
+      {
+       "canonical": "node-a",
+       "created_at": 1.0,
+       "display": "Node A",
+       "etype": "service",
+       "id": 1
+      },
+      {
+       "canonical": "node-b",
+       "created_at": 1.0,
+       "display": "Node B",
+       "etype": "runtime",
+       "id": 2
+      },
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      }
+     ]
+    }
+   },
+   "state_sha256": "8b80c8748257f84c017f7ba33e5d8eb685cf1e0a1ffed825daf16f360e8e6e8f"
+  },
+  {
+   "diffs": [],
+   "index": 25,
+   "op": "bless_edge",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "8b80c8748257f84c017f7ba33e5d8eb685cf1e0a1ffed825daf16f360e8e6e8f"
+  },
+  {
+   "diffs": [],
+   "index": 26,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.99,
+     "id": 1
+    }
+   },
+   "state_sha256": "956cd14568fa20ec5faf8b8703bc4a4e06401837675de65409d3502b6effd067"
+  },
+  {
+   "diffs": [],
+   "index": 27,
+   "op": "bless_edge",
+   "response": {
+    "value": true
+   },
+   "state_sha256": "f588a960a40b4edefde5d4459c9fea8ed74e88d1dc2c9e1d7500f7860bc7626f"
+  },
+  {
+   "diffs": [],
+   "index": 28,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {
+      "1": [
+       "node-b",
+       "z-last"
+      ],
+      "2": [
+       "first"
+      ]
+     },
+     "edges": [
+      {
+       "asserted_at": "<clock:27>",
+       "confidence": 0.99,
+       "dst_id": 2,
+       "id": 1,
+       "origin": "user",
+       "relation": "uses",
+       "src_id": 1
+      }
+     ],
+     "entities": [
+      {
+       "canonical": "node-a",
+       "created_at": 1.0,
+       "display": "Node A",
+       "etype": "service",
+       "id": 1
+      },
+      {
+       "canonical": "node-b",
+       "created_at": 1.0,
+       "display": "Node B",
+       "etype": "runtime",
+       "id": 2
+      },
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      }
+     ]
+    }
+   },
+   "state_sha256": "f588a960a40b4edefde5d4459c9fea8ed74e88d1dc2c9e1d7500f7860bc7626f"
+  },
+  {
+   "diffs": [],
+   "index": 29,
+   "op": "bless_edge",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "f588a960a40b4edefde5d4459c9fea8ed74e88d1dc2c9e1d7500f7860bc7626f"
+  },
+  {
+   "diffs": [],
+   "index": 30,
+   "op": "supersede_edge",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "f588a960a40b4edefde5d4459c9fea8ed74e88d1dc2c9e1d7500f7860bc7626f"
+  },
+  {
+   "diffs": [],
+   "index": 31,
+   "op": "upsert_edge",
+   "response": {
+    "value": null
+   },
+   "state_sha256": "f588a960a40b4edefde5d4459c9fea8ed74e88d1dc2c9e1d7500f7860bc7626f"
+  },
+  {
+   "diffs": [],
+   "index": 32,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 7
+    }
+   },
+   "state_sha256": "fc58efaa4ccbc657b3deb4d8a0dcc4a0aa04500f19d63d359067b67ef4884df3"
+  },
+  {
+   "diffs": [],
+   "index": 33,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.85,
+     "id": 7
+    }
+   },
+   "state_sha256": "5a59ae04e8aeded92bd55cb4502036e62257b725d3ee6f318c8f47721df13ac1"
+  },
+  {
+   "diffs": [],
+   "index": 34,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.90000004,
+     "id": 7
+    }
+   },
+   "state_sha256": "eaffc8cf29f956d8cdd5d1c9962d9038e497295495b7ae1db5ca5cb6a9c250c1"
+  },
+  {
+   "diffs": [],
+   "index": 35,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.95000005,
+     "id": 7
+    }
+   },
+   "state_sha256": "4f8acb0aa075f87f03ab4b557d21041548e772aeb7d61578d1fd0f4633cea98a"
+  },
+  {
+   "diffs": [],
+   "index": 36,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.99,
+     "id": 7
+    }
+   },
+   "state_sha256": "f54e87e4b1764214dfe1a7a5a3cb3db33d835f40fbf2b7507f7951601a821970"
+  },
+  {
+   "diffs": [],
+   "index": 37,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.99,
+     "id": 7
+    }
+   },
+   "state_sha256": "780699afac1f40ee169786c7f09d4aadb7db46344b5fbba76e554b95f73f31cf"
+  },
+  {
+   "diffs": [],
+   "index": 38,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 13
+    }
+   },
+   "state_sha256": "08ce2a0000c50a24f22d367681e7b1151405ac38e10d12ff734d60557f722129"
+  },
+  {
+   "diffs": [],
+   "index": 39,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 14
+    }
+   },
+   "state_sha256": "9ff2fc5dc34d635199fd19ac4946945598b2d9dcb115ca7d96d67512efa6ed27"
+  },
+  {
+   "diffs": [],
+   "index": 40,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 15
+    }
+   },
+   "state_sha256": "54a63be61b45bb62630a678bf4c16a5fdb110d780c3afaba7764bea55b5f1a58"
+  },
+  {
+   "diffs": [],
+   "index": 41,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 16
+    }
+   },
+   "state_sha256": "42275718ca9f822ad0f9a2e48e82f06e3bfd3531603fc99d2dc9424ce3e6cbec"
+  },
+  {
+   "diffs": [],
+   "index": 42,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 17
+    }
+   },
+   "state_sha256": "e42e91e1458e916edf4544ef050a4e227e4e3c82295e64a60e532ebb85589048"
+  },
+  {
+   "diffs": [],
+   "index": 43,
+   "op": "upsert_edge",
+   "response": {
+    "value": {
+     "confidence": 0.8,
+     "id": 18
+    }
+   },
+   "state_sha256": "83500b57823c19bfb063628f10b12f6447a416485658a0f61bf4bfc0bd753016"
+  },
+  {
+   "diffs": [],
+   "index": 44,
+   "op": "merge_entity",
+   "response": {
+    "value": true
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 45,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {
+      "2": [
+       "first",
+       "node-a",
+       "node-b",
+       "z-last"
+      ]
+     },
+     "edges": [
+      {
+       "asserted_at": "<clock:37>",
+       "confidence": 0.99,
+       "dst_id": 2,
+       "id": 7,
+       "origin": "user",
+       "relation": "uses",
+       "src_id": 3
+      },
+      {
+       "asserted_at": "<clock:38>",
+       "confidence": 0.8,
+       "dst_id": 3,
+       "id": 13,
+       "origin": null,
+       "relation": "uses",
+       "src_id": 2
+      },
+      {
+       "asserted_at": "<clock:42>",
+       "confidence": 0.8,
+       "dst_id": 2,
+       "id": 17,
+       "origin": null,
+       "relation": "uses",
+       "src_id": 2
+      }
+     ],
+     "entities": [
+      {
+       "canonical": "node-b",
+       "created_at": 1.0,
+       "display": "Node B",
+       "etype": "runtime",
+       "id": 2
+      },
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      }
+     ]
+    }
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 46,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [
+      "first",
+      "node-a",
+      "node-b",
+      "z-last"
+     ],
+     "canonical": "node-b",
+     "created_at": 1.0,
+     "display": "Node B",
+     "etype": "runtime",
+     "id": 2
+    }
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 47,
+   "op": "entity_id_map",
+   "response": {
+    "value": {
+     "first": 2,
+     "node-a": 2,
+     "node-b": 2,
+     "node-c": 3,
+     "z-last": 2
+    }
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 48,
+   "op": "merge_entity",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 49,
+   "op": "merge_entity",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 50,
+   "op": "merge_entity",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "117d97a8643ef59697610fd67a6d203cd1a7a072317da23aff9d8d727405b8b9"
+  },
+  {
+   "diffs": [],
+   "index": 51,
+   "op": "delete_entity",
+   "response": {
+    "value": true
+   },
+   "state_sha256": "ced26cc56578bd04594b6466a580ddfd94e01f61d01111339ec273bb29c51f02"
+  },
+  {
+   "diffs": [],
+   "index": 52,
+   "op": "delete_entity",
+   "response": {
+    "value": false
+   },
+   "state_sha256": "ced26cc56578bd04594b6466a580ddfd94e01f61d01111339ec273bb29c51f02"
+  },
+  {
+   "diffs": [],
+   "index": 53,
+   "op": "ensure_entity",
+   "response": {
+    "value": 6
+   },
+   "state_sha256": "978319db05dbdb5d25f1e3209f5960defc02620116bd9226fa9e531b6b99211d"
+  },
+  {
+   "diffs": [],
+   "index": 54,
+   "op": "ensure_entity",
+   "response": {
+    "value": 7
+   },
+   "state_sha256": "41c2a203af94cdc808abd8107012f62b457ae426e86f642e2e84eea5355978b9"
+  },
+  {
+   "diffs": [],
+   "index": 55,
+   "op": "ensure_entity",
+   "response": {
+    "value": 8
+   },
+   "state_sha256": "377e000020984191b1b915d76aa708800603ebda51fdf51b520db68d8f834101"
+  },
+  {
+   "diffs": [],
+   "index": 56,
+   "op": "ensure_entity",
+   "response": {
+    "value": 9
+   },
+   "state_sha256": "6d390a121347f29cdcf0fbb58985575ae8786b868331c1e94e6190b5a3a2e294"
+  },
+  {
+   "diffs": [],
+   "index": 57,
+   "op": "ensure_entity",
+   "response": {
+    "value": 10
+   },
+   "state_sha256": "63dcac559cf4b261135bee094b5dbb65188541bfefd4a9ec8016809ed28cbb08"
+  },
+  {
+   "diffs": [],
+   "index": 58,
+   "op": "ensure_entity",
+   "response": {
+    "value": 11
+   },
+   "state_sha256": "3ed081d0b43049b483993c225517de32b3185f0b3f5c57dcf9c7c540d54097cb"
+  },
+  {
+   "diffs": [],
+   "index": 59,
+   "op": "ensure_entity",
+   "response": {
+    "value": 12
+   },
+   "state_sha256": "520ddba1478807d39baa96f05c6222eacbbf879d3c9c44c9bfa4ea243b7650e8"
+  },
+  {
+   "diffs": [],
+   "index": 60,
+   "op": "ensure_entity",
+   "response": {
+    "value": 13
+   },
+   "state_sha256": "243412de566ec7c7450a8240f88e8e02e2e65c8be8a490e9e870a7ff10f3730e"
+  },
+  {
+   "diffs": [],
+   "index": 61,
+   "op": "ensure_entity",
+   "response": {
+    "value": 14
+   },
+   "state_sha256": "ae06389775e7efeb53ed1605086d811e9f48a83f6debd0cbe4508524f98e95d2"
+  },
+  {
+   "diffs": [],
+   "index": 62,
+   "op": "ensure_entity",
+   "response": {
+    "value": 15
+   },
+   "state_sha256": "c209d5079f51f7e8412454d78d7ac541b8ebeda5b64a20de5d47f0950a07675b"
+  },
+  {
+   "diffs": [],
+   "index": 63,
+   "op": "ensure_entity",
+   "response": {
+    "value": 16
+   },
+   "state_sha256": "20667e8990bd782fbcaf92ffe28286cc95bce7b8b16b0676d7570723ec1f47af"
+  },
+  {
+   "diffs": [],
+   "index": 64,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {},
+     "edges": [],
+     "entities": [
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      },
+      {
+       "canonical": "node-a",
+       "created_at": "<clock:53>",
+       "display": "Node A",
+       "etype": null,
+       "id": 6
+      },
+      {
+       "canonical": "node-b",
+       "created_at": "<clock:54>",
+       "display": "Node B",
+       "etype": null,
+       "id": 7
+      },
+      {
+       "canonical": "g",
+       "created_at": "<clock:55>",
+       "display": "G:",
+       "etype": null,
+       "id": 8
+      },
+      {
+       "canonical": "alphabeta",
+       "created_at": "<clock:56>",
+       "display": "alphabeta",
+       "etype": null,
+       "id": 9
+      },
+      {
+       "canonical": "\u03bf\u03c2",
+       "created_at": "<clock:57>",
+       "display": "\u039f\u03a3",
+       "etype": null,
+       "id": 10
+      },
+      {
+       "canonical": "100%-done",
+       "created_at": "<clock:58>",
+       "display": "100%_done",
+       "etype": null,
+       "id": 11
+      },
+      {
+       "canonical": "",
+       "created_at": "<clock:59>",
+       "display": "",
+       "etype": null,
+       "id": 12
+      },
+      {
+       "canonical": "aa-i\u0307",
+       "created_at": "<clock:60>",
+       "display": "aa-i\u0307",
+       "etype": null,
+       "id": 13
+      },
+      {
+       "canonical": "prefix-\ua7cb",
+       "created_at": "<clock:61>",
+       "display": "prefix-\ua7cb",
+       "etype": null,
+       "id": 14
+      },
+      {
+       "canonical": "prefix-\u1c89",
+       "created_at": "<clock:62>",
+       "display": "prefix-\u1c89",
+       "etype": null,
+       "id": 15
+      },
+      {
+       "canonical": "prefix-\ua7cc",
+       "created_at": "<clock:63>",
+       "display": "prefix-\ua7cc",
+       "etype": null,
+       "id": 16
+      }
+     ]
+    }
+   },
+   "state_sha256": "20667e8990bd782fbcaf92ffe28286cc95bce7b8b16b0676d7570723ec1f47af"
+  },
+  {
+   "diffs": [],
+   "index": 65,
+   "op": "find_entity",
+   "response": {
+    "value": {
+     "aliases": [],
+     "canonical": "g",
+     "created_at": "<clock:55>",
+     "display": "G:",
+     "etype": null,
+     "id": 8
+    }
+   },
+   "state_sha256": "20667e8990bd782fbcaf92ffe28286cc95bce7b8b16b0676d7570723ec1f47af"
+  },
+  {
+   "diffs": [],
+   "index": 66,
+   "op": "add_alias",
+   "response": {
+    "sqlstate": "23503"
+   },
+   "state_sha256": "20667e8990bd782fbcaf92ffe28286cc95bce7b8b16b0676d7570723ec1f47af"
+  },
+  {
+   "diffs": [],
+   "index": 67,
+   "op": "upsert_relation",
+   "response": {
+    "sqlstate": "23503"
+   },
+   "state_sha256": "20667e8990bd782fbcaf92ffe28286cc95bce7b8b16b0676d7570723ec1f47af"
+  },
+  {
+   "diffs": [],
+   "index": 68,
+   "op": "upsert_edge",
+   "response": {
+    "sqlstate": "23503"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 69,
+   "op": "load_graph",
+   "response": {
+    "value": {
+     "aliases": {},
+     "edges": [],
+     "entities": [
+      {
+       "canonical": "node-c",
+       "created_at": 1.0,
+       "display": "Node C",
+       "etype": null,
+       "id": 3
+      },
+      {
+       "canonical": "node-a",
+       "created_at": "<clock:53>",
+       "display": "Node A",
+       "etype": null,
+       "id": 6
+      },
+      {
+       "canonical": "node-b",
+       "created_at": "<clock:54>",
+       "display": "Node B",
+       "etype": null,
+       "id": 7
+      },
+      {
+       "canonical": "g",
+       "created_at": "<clock:55>",
+       "display": "G:",
+       "etype": null,
+       "id": 8
+      },
+      {
+       "canonical": "alphabeta",
+       "created_at": "<clock:56>",
+       "display": "alphabeta",
+       "etype": null,
+       "id": 9
+      },
+      {
+       "canonical": "\u03bf\u03c2",
+       "created_at": "<clock:57>",
+       "display": "\u039f\u03a3",
+       "etype": null,
+       "id": 10
+      },
+      {
+       "canonical": "100%-done",
+       "created_at": "<clock:58>",
+       "display": "100%_done",
+       "etype": null,
+       "id": 11
+      },
+      {
+       "canonical": "",
+       "created_at": "<clock:59>",
+       "display": "",
+       "etype": null,
+       "id": 12
+      },
+      {
+       "canonical": "aa-i\u0307",
+       "created_at": "<clock:60>",
+       "display": "aa-i\u0307",
+       "etype": null,
+       "id": 13
+      },
+      {
+       "canonical": "prefix-\ua7cb",
+       "created_at": "<clock:61>",
+       "display": "prefix-\ua7cb",
+       "etype": null,
+       "id": 14
+      },
+      {
+       "canonical": "prefix-\u1c89",
+       "created_at": "<clock:62>",
+       "display": "prefix-\u1c89",
+       "etype": null,
+       "id": 15
+      },
+      {
+       "canonical": "prefix-\ua7cc",
+       "created_at": "<clock:63>",
+       "display": "prefix-\ua7cc",
+       "etype": null,
+       "id": 16
+      }
+     ]
+    }
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 70,
+   "op": "load_relations",
+   "response": {
+    "value": [
+     {
+      "builtin": true,
+      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "avoids",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src sets configuration for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "configures",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": false,
+      "description": "updated",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "custom",
+      "src_type": "service",
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src requires dst to function",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "depends-on",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src is the host/platform for dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "hosts",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src (a source file) realizes concept/role dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "implements",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src is a component of dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "part-of",
+      "src_type": null,
+      "transitive": true
+     },
+     {
+      "builtin": true,
+      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "prefers",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "untyped catch-all association",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "related-to",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src executes on host/platform dst",
+      "dst_type": null,
+      "inverse_of": "hosts",
+      "name": "runs-on",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "src persists its data in dst",
+      "dst_type": null,
+      "inverse_of": null,
+      "name": "stores-data-in",
+      "src_type": null,
+      "transitive": false
+     },
+     {
+      "builtin": true,
+      "description": "updated builtin",
+      "dst_type": "runtime",
+      "inverse_of": null,
+      "name": "uses",
+      "src_type": null,
+      "transitive": false
+     }
+    ]
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 71,
+   "op": "norm_name",
+   "response": {
+    "value": "depends-on"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 72,
+   "op": "norm_name",
+   "response": {
+    "value": "a-b-c-d-e"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 73,
+   "op": "norm_name",
+   "response": {
+    "value": "alpha-beta"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 74,
+   "op": "norm_name",
+   "response": {
+    "value": ""
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 75,
+   "op": "norm_name",
+   "response": {
+    "value": "\u03b3\u03c3-a\u03c3-\u0301b"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 76,
+   "op": "norm_name",
+   "response": {
+    "value": "i\u0307-\u00f6-caf\u00e9"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 77,
+   "op": "norm_name",
+   "response": {
+    "value": "a-b-c-d"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 78,
+   "op": "norm_name",
+   "response": {
+    "value": "a-b"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 79,
+   "op": "norm_name",
+   "response": {
+    "value": ""
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 80,
+   "op": "norm_name",
+   "response": {
+    "value": "a-b-c"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 81,
+   "op": "norm_name",
+   "response": {
+    "value": "aa-i\u0307"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 82,
+   "op": "norm_name",
+   "response": {
+    "value": "\u03c3\u0345"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 83,
+   "op": "norm_name",
+   "response": {
+    "value": "a\u03c2\u0345-a"
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  },
+  {
+   "diffs": [],
+   "index": 84,
+   "op": "norm_name",
+   "response": {
+    "value": ""
+   },
+   "state_sha256": "73e1c727e3ba132a932b90fcfe0291fe0e40d694d49f9d0da727c977fe136045"
+  }
+ ],
+ "normalizers": "ClockState in graph_store.py; operation-specific windows; JSON object order free",
  "operations": [
   {
    "op": "load_graph"
@@ -7,374 +1552,374 @@
    "op": "load_relations"
   },
   {
-   "op": "find_entity",
-   "name_norm": "missing"
+   "name_norm": "missing",
+   "op": "find_entity"
   },
   {
-   "op": "find_entity",
-   "name_norm": "first"
+   "name_norm": "first",
+   "op": "find_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "node-a",
    "display": "Changed",
-   "etype": "service"
+   "etype": "service",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "node-a",
-   "etype": "person"
+   "etype": "person",
+   "op": "ensure_entity"
   },
   {
-   "op": "add_alias",
    "alias_norm": "node-b",
-   "entity_id": 1
+   "entity_id": 1,
+   "op": "add_alias"
   },
   {
-   "op": "find_entity",
-   "name_norm": "node-b"
+   "name_norm": "node-b",
+   "op": "find_entity"
   },
   {
    "op": "entity_id_map"
   },
   {
-   "op": "add_alias",
    "alias_norm": "z-last",
-   "entity_id": 1
+   "entity_id": 1,
+   "op": "add_alias"
   },
   {
-   "op": "add_alias",
    "alias_norm": "first",
-   "entity_id": 2
+   "entity_id": 2,
+   "op": "add_alias"
   },
   {
-   "op": "find_entity",
-   "name_norm": "first"
+   "name_norm": "first",
+   "op": "find_entity"
   },
   {
-   "op": "find_entity",
-   "name_norm": "node-a"
+   "name_norm": "node-a",
+   "op": "find_entity"
   },
   {
-   "op": "upsert_relation",
-   "name": "custom",
    "description": "new",
-   "transitive": true,
-   "inverse_of": "uses"
+   "inverse_of": "uses",
+   "name": "custom",
+   "op": "upsert_relation",
+   "transitive": true
   },
   {
-   "op": "upsert_relation",
-   "name": "custom",
    "description": "updated",
+   "name": "custom",
+   "op": "upsert_relation",
    "src_type": "service"
   },
   {
-   "op": "upsert_relation",
-   "name": "uses",
    "description": "updated builtin",
-   "dst_type": "runtime"
+   "dst_type": "runtime",
+   "name": "uses",
+   "op": "upsert_relation"
   },
   {
    "op": "load_relations"
   },
   {
-   "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2,
    "confidence": 0.65,
-   "origin": "user"
+   "dst_id": 2,
+   "op": "upsert_edge",
+   "origin": "user",
+   "relation": "uses",
+   "src_id": 1
   },
   {
-   "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2,
    "confidence": 0.1,
-   "origin": "agent"
-  },
-  {
-   "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
    "dst_id": 2,
-   "confidence": 0.95,
-   "origin": "action"
-  },
-  {
    "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2,
-   "confidence": 0.1
-  },
-  {
-   "op": "supersede_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2
-  },
-  {
-   "op": "supersede_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2
-  },
-  {
-   "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
-   "dst_id": 2,
-   "confidence": 0.1,
    "origin": "agent",
-   "revive": false
-  },
-  {
-   "op": "load_graph"
-  },
-  {
-   "op": "bless_edge",
-   "src_id": 1,
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 1
   },
   {
-   "op": "upsert_edge",
-   "src_id": 1,
-   "relation": "uses",
+   "confidence": 0.95,
    "dst_id": 2,
-   "origin": "action"
-  },
-  {
-   "op": "bless_edge",
-   "src_id": 1,
+   "op": "upsert_edge",
+   "origin": "action",
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 1
   },
   {
-   "op": "load_graph"
-  },
-  {
-   "op": "bless_edge",
-   "src_id": 3,
+   "confidence": 0.1,
+   "dst_id": 2,
+   "op": "upsert_edge",
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 1
   },
   {
+   "dst_id": 2,
    "op": "supersede_edge",
-   "src_id": 3,
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 1
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
+   "op": "supersede_edge",
+   "relation": "uses",
+   "src_id": 1
+  },
+  {
+   "confidence": 0.1,
+   "dst_id": 2,
+   "op": "upsert_edge",
+   "origin": "agent",
+   "relation": "uses",
+   "revive": false,
+   "src_id": 1
+  },
+  {
+   "op": "load_graph"
+  },
+  {
+   "dst_id": 2,
+   "op": "bless_edge",
+   "relation": "uses",
+   "src_id": 1
+  },
+  {
+   "dst_id": 2,
+   "op": "upsert_edge",
+   "origin": "action",
+   "relation": "uses",
+   "src_id": 1
+  },
+  {
+   "dst_id": 2,
+   "op": "bless_edge",
+   "relation": "uses",
+   "src_id": 1
+  },
+  {
+   "op": "load_graph"
+  },
+  {
+   "dst_id": 2,
+   "op": "bless_edge",
+   "relation": "uses",
+   "src_id": 3
+  },
+  {
+   "dst_id": 2,
+   "op": "supersede_edge",
+   "relation": "uses",
+   "src_id": 3
+  },
+  {
+   "dst_id": 2,
+   "op": "upsert_edge",
+   "relation": "uses",
+   "revive": false,
    "source_entry_ids": [
     2,
     999
    ],
-   "revive": false
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
+   "op": "upsert_edge",
+   "origin": "agent",
+   "relation": "uses",
+   "revive": false,
    "source_entry_ids": [
     1,
     2,
     1
    ],
-   "origin": "agent",
-   "revive": false
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
+   "op": "upsert_edge",
+   "origin": "action",
+   "relation": "uses",
    "source_entry_ids": [
     1
    ],
-   "origin": "action"
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
-   "origin": "other"
+   "op": "upsert_edge",
+   "origin": "other",
+   "relation": "uses",
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
-   "origin": "new-other"
+   "op": "upsert_edge",
+   "origin": "new-other",
+   "relation": "uses",
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
-   "origin": "user"
+   "op": "upsert_edge",
+   "origin": "user",
+   "relation": "uses",
+   "src_id": 3
   },
   {
-   "op": "upsert_edge",
-   "src_id": 3,
-   "relation": "uses",
    "dst_id": 2,
-   "origin": "action"
-  },
-  {
    "op": "upsert_edge",
-   "src_id": 2,
+   "origin": "action",
    "relation": "uses",
-   "dst_id": 3
+   "src_id": 3
   },
   {
+   "dst_id": 3,
    "op": "upsert_edge",
-   "src_id": 1,
    "relation": "uses",
-   "dst_id": 3
+   "src_id": 2
   },
   {
+   "dst_id": 3,
    "op": "upsert_edge",
-   "src_id": 3,
    "relation": "uses",
-   "dst_id": 1
+   "src_id": 1
   },
   {
+   "dst_id": 1,
    "op": "upsert_edge",
-   "src_id": 1,
    "relation": "uses",
-   "dst_id": 1
+   "src_id": 3
   },
   {
+   "dst_id": 1,
    "op": "upsert_edge",
-   "src_id": 2,
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 1
   },
   {
+   "dst_id": 2,
    "op": "upsert_edge",
-   "src_id": 2,
    "relation": "uses",
-   "dst_id": 1
+   "src_id": 2
   },
   {
-   "op": "merge_entity",
+   "dst_id": 1,
+   "op": "upsert_edge",
+   "relation": "uses",
+   "src_id": 2
+  },
+  {
    "from_id": 1,
-   "into_id": 2
+   "into_id": 2,
+   "op": "merge_entity"
   },
   {
    "op": "load_graph"
   },
   {
-   "op": "find_entity",
-   "name_norm": "node-a"
+   "name_norm": "node-a",
+   "op": "find_entity"
   },
   {
    "op": "entity_id_map"
   },
   {
-   "op": "merge_entity",
    "from_id": 2,
-   "into_id": 2
+   "into_id": 2,
+   "op": "merge_entity"
   },
   {
-   "op": "merge_entity",
    "from_id": 1,
-   "into_id": 3
+   "into_id": 3,
+   "op": "merge_entity"
   },
   {
-   "op": "merge_entity",
    "from_id": 2,
-   "into_id": 999
+   "into_id": 999,
+   "op": "merge_entity"
   },
   {
-   "op": "delete_entity",
-   "entity_id": 2
+   "entity_id": 2,
+   "op": "delete_entity"
   },
   {
-   "op": "delete_entity",
-   "entity_id": 2
+   "entity_id": 2,
+   "op": "delete_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "node-a",
-   "display": "Node A"
+   "display": "Node A",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "node-b",
-   "display": "Node B"
+   "display": "Node B",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "g",
-   "display": "G:"
+   "display": "G:",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
-   "canonical": "alphabeta"
+   "canonical": "alphabeta",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "\u03bf\u03c2",
-   "display": "\u039f\u03a3"
+   "display": "\u039f\u03a3",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "100%-done",
-   "display": "100%_done"
+   "display": "100%_done",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
    "canonical": "",
-   "display": ""
+   "display": "",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
-   "canonical": "aa-i\u0307"
+   "canonical": "aa-i\u0307",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
-   "canonical": "prefix-\ua7cb"
+   "canonical": "prefix-\ua7cb",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
-   "canonical": "prefix-\u1c89"
+   "canonical": "prefix-\u1c89",
+   "op": "ensure_entity"
   },
   {
-   "op": "ensure_entity",
-   "canonical": "prefix-\ua7cc"
+   "canonical": "prefix-\ua7cc",
+   "op": "ensure_entity"
   },
   {
    "op": "load_graph"
   },
   {
-   "op": "find_entity",
-   "name_norm": "g"
+   "name_norm": "g",
+   "op": "find_entity"
   },
   {
-   "op": "add_alias",
    "alias_norm": "bad",
-   "entity_id": 999
+   "entity_id": 999,
+   "op": "add_alias"
   },
   {
-   "op": "upsert_relation",
-   "name": "bad-relation",
    "description": "invalid",
-   "inverse_of": "missing"
+   "inverse_of": "missing",
+   "name": "bad-relation",
+   "op": "upsert_relation"
   },
   {
+   "dst_id": 2,
    "op": "upsert_edge",
-   "src_id": 999,
    "relation": "uses",
-   "dst_id": 2
+   "src_id": 999
   },
   {
    "op": "load_graph"
@@ -439,1549 +1984,12 @@
    "raw": ""
   }
  ],
- "cases": [
-  {
-   "index": 0,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 1,
-       "canonical": "node-a",
-       "display": "Node A",
-       "etype": null,
-       "created_at": 1.0
-      },
-      {
-       "id": 2,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": "runtime",
-       "created_at": 1.0
-      },
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      }
-     ],
-     "aliases": {
-      "1": [
-       "first"
-      ]
-     },
-     "edges": []
-    }
-   },
-   "state_sha256": "502039cdb05e7406e2c8f89b2d4e304a4e5fbb1bfd6c9092236723cf23039a7e",
-   "diffs": []
-  },
-  {
-   "index": 1,
-   "op": "load_relations",
-   "response": {
-    "value": [
-     {
-      "name": "avoids",
-      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "configures",
-      "description": "src sets configuration for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "depends-on",
-      "description": "src requires dst to function",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "hosts",
-      "description": "src is the host/platform for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "implements",
-      "description": "src (a source file) realizes concept/role dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "part-of",
-      "description": "src is a component of dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "prefers",
-      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "related-to",
-      "description": "untyped catch-all association",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "runs-on",
-      "description": "src executes on host/platform dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": "hosts",
-      "builtin": true
-     },
-     {
-      "name": "stores-data-in",
-      "description": "src persists its data in dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "uses",
-      "description": "src makes use of dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     }
-    ]
-   },
-   "state_sha256": "502039cdb05e7406e2c8f89b2d4e304a4e5fbb1bfd6c9092236723cf23039a7e",
-   "diffs": []
-  },
-  {
-   "index": 2,
-   "op": "find_entity",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "502039cdb05e7406e2c8f89b2d4e304a4e5fbb1bfd6c9092236723cf23039a7e",
-   "diffs": []
-  },
-  {
-   "index": 3,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 1,
-     "canonical": "node-a",
-     "display": "Node A",
-     "etype": null,
-     "created_at": 1.0,
-     "aliases": [
-      "first"
-     ]
-    }
-   },
-   "state_sha256": "502039cdb05e7406e2c8f89b2d4e304a4e5fbb1bfd6c9092236723cf23039a7e",
-   "diffs": []
-  },
-  {
-   "index": 4,
-   "op": "ensure_entity",
-   "response": {
-    "value": 1
-   },
-   "state_sha256": "cf1fd9c854a288a607d93104132ac27d7b9805e0143f2c1e11b0f9457c216bf9",
-   "diffs": []
-  },
-  {
-   "index": 5,
-   "op": "ensure_entity",
-   "response": {
-    "value": 1
-   },
-   "state_sha256": "9cb57b5632ca409a2539b9fe04ce202eebf0f66ecffb5f3d98dfe0ed72e0767e",
-   "diffs": []
-  },
-  {
-   "index": 6,
-   "op": "add_alias",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "d62ad23c5048bb258e9334f82aaa40d644f21a142a3d42ee7d04752ca4afa3fc",
-   "diffs": []
-  },
-  {
-   "index": 7,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 2,
-     "canonical": "node-b",
-     "display": "Node B",
-     "etype": "runtime",
-     "created_at": 1.0,
-     "aliases": []
-    }
-   },
-   "state_sha256": "d62ad23c5048bb258e9334f82aaa40d644f21a142a3d42ee7d04752ca4afa3fc",
-   "diffs": []
-  },
-  {
-   "index": 8,
-   "op": "entity_id_map",
-   "response": {
-    "value": {
-     "first": 1,
-     "node-b": 2,
-     "node-c": 3,
-     "node-a": 1
-    }
-   },
-   "state_sha256": "d62ad23c5048bb258e9334f82aaa40d644f21a142a3d42ee7d04752ca4afa3fc",
-   "diffs": []
-  },
-  {
-   "index": 9,
-   "op": "add_alias",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "f8e383245c693dfb64f6f0b878e459dcfbcc3e5d018b16f90be65943c547fbff",
-   "diffs": []
-  },
-  {
-   "index": 10,
-   "op": "add_alias",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "1c673b09c6ee9d1f99ed471086fd82e2502c9fd31c748e5cbeed241c221fd7de",
-   "diffs": []
-  },
-  {
-   "index": 11,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 2,
-     "canonical": "node-b",
-     "display": "Node B",
-     "etype": "runtime",
-     "created_at": 1.0,
-     "aliases": [
-      "first"
-     ]
-    }
-   },
-   "state_sha256": "1c673b09c6ee9d1f99ed471086fd82e2502c9fd31c748e5cbeed241c221fd7de",
-   "diffs": []
-  },
-  {
-   "index": 12,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 1,
-     "canonical": "node-a",
-     "display": "Node A",
-     "etype": "service",
-     "created_at": 1.0,
-     "aliases": [
-      "node-b",
-      "z-last"
-     ]
-    }
-   },
-   "state_sha256": "1c673b09c6ee9d1f99ed471086fd82e2502c9fd31c748e5cbeed241c221fd7de",
-   "diffs": []
-  },
-  {
-   "index": 13,
-   "op": "upsert_relation",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "be9fedddba9bc8dbd77051c6419ad47a5524e2960a34896a0ab102db0af55ddd",
-   "diffs": []
-  },
-  {
-   "index": 14,
-   "op": "upsert_relation",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "0ba1ec8e076e74af85e9b2c1a69066f1f771fc1addf72492be93e4d1188ed155",
-   "diffs": []
-  },
-  {
-   "index": 15,
-   "op": "upsert_relation",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "e8ec7d707a28d571e46b32e22e998eef889c7132c02415e91d6283c862a63081",
-   "diffs": []
-  },
-  {
-   "index": 16,
-   "op": "load_relations",
-   "response": {
-    "value": [
-     {
-      "name": "avoids",
-      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "configures",
-      "description": "src sets configuration for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "custom",
-      "description": "updated",
-      "src_type": "service",
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": false
-     },
-     {
-      "name": "depends-on",
-      "description": "src requires dst to function",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "hosts",
-      "description": "src is the host/platform for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "implements",
-      "description": "src (a source file) realizes concept/role dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "part-of",
-      "description": "src is a component of dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "prefers",
-      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "related-to",
-      "description": "untyped catch-all association",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "runs-on",
-      "description": "src executes on host/platform dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": "hosts",
-      "builtin": true
-     },
-     {
-      "name": "stores-data-in",
-      "description": "src persists its data in dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "uses",
-      "description": "updated builtin",
-      "src_type": null,
-      "dst_type": "runtime",
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     }
-    ]
-   },
-   "state_sha256": "e8ec7d707a28d571e46b32e22e998eef889c7132c02415e91d6283c862a63081",
-   "diffs": []
-  },
-  {
-   "index": 17,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.65
-    }
-   },
-   "state_sha256": "d25acbbd130f8668a4586a320dc07e3eba01b2cbdef516d6fc23c0b0623a4896",
-   "diffs": []
-  },
-  {
-   "index": 18,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.7
-    }
-   },
-   "state_sha256": "38a090ad011b12b8344cd951ac6f8b7d000361474e1d1e5a72f1a80df3a356c0",
-   "diffs": []
-  },
-  {
-   "index": 19,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.95
-    }
-   },
-   "state_sha256": "b4918742494f1fbca9d74cf211dfcc1424d9f0ecc0b4b457c59c4ed9cce95713",
-   "diffs": []
-  },
-  {
-   "index": 20,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.99
-    }
-   },
-   "state_sha256": "e396016042d2c50ae1a6a1167eac7b0585db14ba0ffbd50dce74d7f4732b6032",
-   "diffs": []
-  },
-  {
-   "index": 21,
-   "op": "supersede_edge",
-   "response": {
-    "value": true
-   },
-   "state_sha256": "8ad4a7a54331289e133fb90753b85a93fc0f4d2c3419f847affb8d1658898805",
-   "diffs": []
-  },
-  {
-   "index": 22,
-   "op": "supersede_edge",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "8ad4a7a54331289e133fb90753b85a93fc0f4d2c3419f847affb8d1658898805",
-   "diffs": []
-  },
-  {
-   "index": 23,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.99
-    }
-   },
-   "state_sha256": "bff5d93353011d1ed8bc33c321691092a1dc6817d6b3a8f8ad8f12c04cc8b095",
-   "diffs": []
-  },
-  {
-   "index": 24,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 1,
-       "canonical": "node-a",
-       "display": "Node A",
-       "etype": "service",
-       "created_at": 1.0
-      },
-      {
-       "id": 2,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": "runtime",
-       "created_at": 1.0
-      },
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      }
-     ],
-     "aliases": {
-      "2": [
-       "first"
-      ],
-      "1": [
-       "node-b",
-       "z-last"
-      ]
-     },
-     "edges": []
-    }
-   },
-   "state_sha256": "bff5d93353011d1ed8bc33c321691092a1dc6817d6b3a8f8ad8f12c04cc8b095",
-   "diffs": []
-  },
-  {
-   "index": 25,
-   "op": "bless_edge",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "bff5d93353011d1ed8bc33c321691092a1dc6817d6b3a8f8ad8f12c04cc8b095",
-   "diffs": []
-  },
-  {
-   "index": 26,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 1,
-     "confidence": 0.99
-    }
-   },
-   "state_sha256": "0bdf956236e1adee18c773d16fd7ad4e715bda233b77a328709e55519fa2fee5",
-   "diffs": []
-  },
-  {
-   "index": 27,
-   "op": "bless_edge",
-   "response": {
-    "value": true
-   },
-   "state_sha256": "fb1697e6114a2b694978a7c20b3b1b68233c2eda2f0fbcb89ad2791acfd184a6",
-   "diffs": []
-  },
-  {
-   "index": 28,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 1,
-       "canonical": "node-a",
-       "display": "Node A",
-       "etype": "service",
-       "created_at": 1.0
-      },
-      {
-       "id": 2,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": "runtime",
-       "created_at": 1.0
-      },
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      }
-     ],
-     "aliases": {
-      "2": [
-       "first"
-      ],
-      "1": [
-       "node-b",
-       "z-last"
-      ]
-     },
-     "edges": [
-      {
-       "id": 1,
-       "src_id": 1,
-       "relation": "uses",
-       "dst_id": 2,
-       "confidence": 0.99,
-       "origin": "user",
-       "asserted_at": "<clock:27>"
-      }
-     ]
-    }
-   },
-   "state_sha256": "fb1697e6114a2b694978a7c20b3b1b68233c2eda2f0fbcb89ad2791acfd184a6",
-   "diffs": []
-  },
-  {
-   "index": 29,
-   "op": "bless_edge",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "fb1697e6114a2b694978a7c20b3b1b68233c2eda2f0fbcb89ad2791acfd184a6",
-   "diffs": []
-  },
-  {
-   "index": 30,
-   "op": "supersede_edge",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "fb1697e6114a2b694978a7c20b3b1b68233c2eda2f0fbcb89ad2791acfd184a6",
-   "diffs": []
-  },
-  {
-   "index": 31,
-   "op": "upsert_edge",
-   "response": {
-    "value": null
-   },
-   "state_sha256": "fb1697e6114a2b694978a7c20b3b1b68233c2eda2f0fbcb89ad2791acfd184a6",
-   "diffs": []
-  },
-  {
-   "index": 32,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "4ea4ca4ddb8f6b64a1bc6bd02854c47ddf60d7d32a1d2a3b2765379affc65c4a",
-   "diffs": []
-  },
-  {
-   "index": 33,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.85
-    }
-   },
-   "state_sha256": "cf8b10bb8fa2eac3abc4deb7be9df264dde5263a388ff5af910f653803998816",
-   "diffs": []
-  },
-  {
-   "index": 34,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.90000004
-    }
-   },
-   "state_sha256": "be83ab826aaee6ce95e8a268ebc4e971c6de8701e145310d5bfcbd8230465a52",
-   "diffs": []
-  },
-  {
-   "index": 35,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.95000005
-    }
-   },
-   "state_sha256": "198df453d815af5ea046995752dc656ab701995eea32a81313a87c46bca43102",
-   "diffs": []
-  },
-  {
-   "index": 36,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.99
-    }
-   },
-   "state_sha256": "b2e505713ab497a94403c010c2e8652ec5b0e51b420241b9806ab5540c65ec90",
-   "diffs": []
-  },
-  {
-   "index": 37,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 7,
-     "confidence": 0.99
-    }
-   },
-   "state_sha256": "5e71d29f79af4f93e96e23cbbfe643cd231470eaf1909d1bb508a54163391960",
-   "diffs": []
-  },
-  {
-   "index": 38,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 13,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "08ffe30591f4ec69dfff39e4edc3bb84536cc45682b8c54a9c43fef86120c055",
-   "diffs": []
-  },
-  {
-   "index": 39,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 14,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "def798a294eae982f374f3a95fe19e60cf3f5453b10fbce7b5aedb8868efa523",
-   "diffs": []
-  },
-  {
-   "index": 40,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 15,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "64e0166e029893b889ed1d6bf5ae6c78a3680ef518dbced506f739eebddbf04f",
-   "diffs": []
-  },
-  {
-   "index": 41,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 16,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "d566d48d2b68420c69243d4c43af2dcbc9f430280a29a99004e44f60fbda21b2",
-   "diffs": []
-  },
-  {
-   "index": 42,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 17,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "e326759cab67f584e302de3759330562dbddb8190314603b7b9ea5ce7d83970f",
-   "diffs": []
-  },
-  {
-   "index": 43,
-   "op": "upsert_edge",
-   "response": {
-    "value": {
-     "id": 18,
-     "confidence": 0.8
-    }
-   },
-   "state_sha256": "05b6485f7fa06c0b507722802e8629e646a562bd35bbbb96c345c01b76ec05f4",
-   "diffs": []
-  },
-  {
-   "index": 44,
-   "op": "merge_entity",
-   "response": {
-    "value": true
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 45,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 2,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": "runtime",
-       "created_at": 1.0
-      },
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      }
-     ],
-     "aliases": {
-      "2": [
-       "first",
-       "node-a",
-       "node-b",
-       "z-last"
-      ]
-     },
-     "edges": [
-      {
-       "id": 7,
-       "src_id": 3,
-       "relation": "uses",
-       "dst_id": 2,
-       "confidence": 0.99,
-       "origin": "user",
-       "asserted_at": "<clock:37>"
-      },
-      {
-       "id": 13,
-       "src_id": 2,
-       "relation": "uses",
-       "dst_id": 3,
-       "confidence": 0.8,
-       "origin": null,
-       "asserted_at": "<clock:38>"
-      },
-      {
-       "id": 17,
-       "src_id": 2,
-       "relation": "uses",
-       "dst_id": 2,
-       "confidence": 0.8,
-       "origin": null,
-       "asserted_at": "<clock:42>"
-      }
-     ]
-    }
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 46,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 2,
-     "canonical": "node-b",
-     "display": "Node B",
-     "etype": "runtime",
-     "created_at": 1.0,
-     "aliases": [
-      "first",
-      "node-a",
-      "node-b",
-      "z-last"
-     ]
-    }
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 47,
-   "op": "entity_id_map",
-   "response": {
-    "value": {
-     "first": 2,
-     "node-a": 2,
-     "node-b": 2,
-     "z-last": 2,
-     "node-c": 3
-    }
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 48,
-   "op": "merge_entity",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 49,
-   "op": "merge_entity",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 50,
-   "op": "merge_entity",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "443aa91a27a23f0ac15cbba905a3144abfac5d0bdccb3fa074f98387edf3b64c",
-   "diffs": []
-  },
-  {
-   "index": 51,
-   "op": "delete_entity",
-   "response": {
-    "value": true
-   },
-   "state_sha256": "ce63d191e90ddaf933c13b5824bcbe333ebfef9ae033509da3632c0d1c2ef317",
-   "diffs": []
-  },
-  {
-   "index": 52,
-   "op": "delete_entity",
-   "response": {
-    "value": false
-   },
-   "state_sha256": "ce63d191e90ddaf933c13b5824bcbe333ebfef9ae033509da3632c0d1c2ef317",
-   "diffs": []
-  },
-  {
-   "index": 53,
-   "op": "ensure_entity",
-   "response": {
-    "value": 6
-   },
-   "state_sha256": "b1c6894e64484fb8111ac976f010f6f59e4d3fac732c42f0ea819178f73a70c2",
-   "diffs": []
-  },
-  {
-   "index": 54,
-   "op": "ensure_entity",
-   "response": {
-    "value": 7
-   },
-   "state_sha256": "213fae1535431a9d84de366a33947f07cae1b461b58c0272d1f16f3e10ae73f7",
-   "diffs": []
-  },
-  {
-   "index": 55,
-   "op": "ensure_entity",
-   "response": {
-    "value": 8
-   },
-   "state_sha256": "8d4c3c6e1e5018c2a8393185d5eb192ed3bda7154c89f09fcee6a980c1ff7af7",
-   "diffs": []
-  },
-  {
-   "index": 56,
-   "op": "ensure_entity",
-   "response": {
-    "value": 9
-   },
-   "state_sha256": "4cfd851a3ce6ea1b86b95f231aa8ba62ad48abbe571ef6030f621f52ced1be88",
-   "diffs": []
-  },
-  {
-   "index": 57,
-   "op": "ensure_entity",
-   "response": {
-    "value": 10
-   },
-   "state_sha256": "40a11aa1d1810bfe7403f7041e870ddc75c8fd2549b3ac148b347632ef94ca13",
-   "diffs": []
-  },
-  {
-   "index": 58,
-   "op": "ensure_entity",
-   "response": {
-    "value": 11
-   },
-   "state_sha256": "4d164470c47956111bb9cf6e66acfee3848f6987020921da9d0578624f97f199",
-   "diffs": []
-  },
-  {
-   "index": 59,
-   "op": "ensure_entity",
-   "response": {
-    "value": 12
-   },
-   "state_sha256": "2c46eab8d0372a4d10aeee0fbaef5380d968b97a09f72d3ecc90dcb94ea47418",
-   "diffs": []
-  },
-  {
-   "index": 60,
-   "op": "ensure_entity",
-   "response": {
-    "value": 13
-   },
-   "state_sha256": "06b174d3110677de656390ae6590986309ae8532c674b04c0e0e47ec9308554f",
-   "diffs": []
-  },
-  {
-   "index": 61,
-   "op": "ensure_entity",
-   "response": {
-    "value": 14
-   },
-   "state_sha256": "c122a0483544398bbc0dc44db22e165ba0e577c7438f8d103839012807e3bc05",
-   "diffs": []
-  },
-  {
-   "index": 62,
-   "op": "ensure_entity",
-   "response": {
-    "value": 15
-   },
-   "state_sha256": "e314ce18cdbde62ce26d8fb523fa8761daedf00c189893183aed1735814e0efd",
-   "diffs": []
-  },
-  {
-   "index": 63,
-   "op": "ensure_entity",
-   "response": {
-    "value": 16
-   },
-   "state_sha256": "512a41ea8fc49d3d0a89ca445da23f73672ca7a2a409fe23424f8446221ffa7f",
-   "diffs": []
-  },
-  {
-   "index": 64,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      },
-      {
-       "id": 6,
-       "canonical": "node-a",
-       "display": "Node A",
-       "etype": null,
-       "created_at": "<clock:53>"
-      },
-      {
-       "id": 7,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": null,
-       "created_at": "<clock:54>"
-      },
-      {
-       "id": 8,
-       "canonical": "g",
-       "display": "G:",
-       "etype": null,
-       "created_at": "<clock:55>"
-      },
-      {
-       "id": 9,
-       "canonical": "alphabeta",
-       "display": "alphabeta",
-       "etype": null,
-       "created_at": "<clock:56>"
-      },
-      {
-       "id": 10,
-       "canonical": "\u03bf\u03c2",
-       "display": "\u039f\u03a3",
-       "etype": null,
-       "created_at": "<clock:57>"
-      },
-      {
-       "id": 11,
-       "canonical": "100%-done",
-       "display": "100%_done",
-       "etype": null,
-       "created_at": "<clock:58>"
-      },
-      {
-       "id": 12,
-       "canonical": "",
-       "display": "",
-       "etype": null,
-       "created_at": "<clock:59>"
-      },
-      {
-       "id": 13,
-       "canonical": "aa-i\u0307",
-       "display": "aa-i\u0307",
-       "etype": null,
-       "created_at": "<clock:60>"
-      },
-      {
-       "id": 14,
-       "canonical": "prefix-\ua7cb",
-       "display": "prefix-\ua7cb",
-       "etype": null,
-       "created_at": "<clock:61>"
-      },
-      {
-       "id": 15,
-       "canonical": "prefix-\u1c89",
-       "display": "prefix-\u1c89",
-       "etype": null,
-       "created_at": "<clock:62>"
-      },
-      {
-       "id": 16,
-       "canonical": "prefix-\ua7cc",
-       "display": "prefix-\ua7cc",
-       "etype": null,
-       "created_at": "<clock:63>"
-      }
-     ],
-     "aliases": {},
-     "edges": []
-    }
-   },
-   "state_sha256": "512a41ea8fc49d3d0a89ca445da23f73672ca7a2a409fe23424f8446221ffa7f",
-   "diffs": []
-  },
-  {
-   "index": 65,
-   "op": "find_entity",
-   "response": {
-    "value": {
-     "id": 8,
-     "canonical": "g",
-     "display": "G:",
-     "etype": null,
-     "created_at": "<clock:55>",
-     "aliases": []
-    }
-   },
-   "state_sha256": "512a41ea8fc49d3d0a89ca445da23f73672ca7a2a409fe23424f8446221ffa7f",
-   "diffs": []
-  },
-  {
-   "index": 66,
-   "op": "add_alias",
-   "response": {
-    "sqlstate": "23503"
-   },
-   "state_sha256": "512a41ea8fc49d3d0a89ca445da23f73672ca7a2a409fe23424f8446221ffa7f",
-   "diffs": []
-  },
-  {
-   "index": 67,
-   "op": "upsert_relation",
-   "response": {
-    "sqlstate": "23503"
-   },
-   "state_sha256": "512a41ea8fc49d3d0a89ca445da23f73672ca7a2a409fe23424f8446221ffa7f",
-   "diffs": []
-  },
-  {
-   "index": 68,
-   "op": "upsert_edge",
-   "response": {
-    "sqlstate": "23503"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 69,
-   "op": "load_graph",
-   "response": {
-    "value": {
-     "entities": [
-      {
-       "id": 3,
-       "canonical": "node-c",
-       "display": "Node C",
-       "etype": null,
-       "created_at": 1.0
-      },
-      {
-       "id": 6,
-       "canonical": "node-a",
-       "display": "Node A",
-       "etype": null,
-       "created_at": "<clock:53>"
-      },
-      {
-       "id": 7,
-       "canonical": "node-b",
-       "display": "Node B",
-       "etype": null,
-       "created_at": "<clock:54>"
-      },
-      {
-       "id": 8,
-       "canonical": "g",
-       "display": "G:",
-       "etype": null,
-       "created_at": "<clock:55>"
-      },
-      {
-       "id": 9,
-       "canonical": "alphabeta",
-       "display": "alphabeta",
-       "etype": null,
-       "created_at": "<clock:56>"
-      },
-      {
-       "id": 10,
-       "canonical": "\u03bf\u03c2",
-       "display": "\u039f\u03a3",
-       "etype": null,
-       "created_at": "<clock:57>"
-      },
-      {
-       "id": 11,
-       "canonical": "100%-done",
-       "display": "100%_done",
-       "etype": null,
-       "created_at": "<clock:58>"
-      },
-      {
-       "id": 12,
-       "canonical": "",
-       "display": "",
-       "etype": null,
-       "created_at": "<clock:59>"
-      },
-      {
-       "id": 13,
-       "canonical": "aa-i\u0307",
-       "display": "aa-i\u0307",
-       "etype": null,
-       "created_at": "<clock:60>"
-      },
-      {
-       "id": 14,
-       "canonical": "prefix-\ua7cb",
-       "display": "prefix-\ua7cb",
-       "etype": null,
-       "created_at": "<clock:61>"
-      },
-      {
-       "id": 15,
-       "canonical": "prefix-\u1c89",
-       "display": "prefix-\u1c89",
-       "etype": null,
-       "created_at": "<clock:62>"
-      },
-      {
-       "id": 16,
-       "canonical": "prefix-\ua7cc",
-       "display": "prefix-\ua7cc",
-       "etype": null,
-       "created_at": "<clock:63>"
-      }
-     ],
-     "aliases": {},
-     "edges": []
-    }
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 70,
-   "op": "load_relations",
-   "response": {
-    "value": [
-     {
-      "name": "avoids",
-      "description": "src (a task-type) should avoid dead-end dst (negative lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "configures",
-      "description": "src sets configuration for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "custom",
-      "description": "updated",
-      "src_type": "service",
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": false
-     },
-     {
-      "name": "depends-on",
-      "description": "src requires dst to function",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "hosts",
-      "description": "src is the host/platform for dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "implements",
-      "description": "src (a source file) realizes concept/role dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "part-of",
-      "description": "src is a component of dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": true,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "prefers",
-      "description": "src (a task-type) prefers approach/tool dst (positive lesson)",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "related-to",
-      "description": "untyped catch-all association",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "runs-on",
-      "description": "src executes on host/platform dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": "hosts",
-      "builtin": true
-     },
-     {
-      "name": "stores-data-in",
-      "description": "src persists its data in dst",
-      "src_type": null,
-      "dst_type": null,
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     },
-     {
-      "name": "uses",
-      "description": "updated builtin",
-      "src_type": null,
-      "dst_type": "runtime",
-      "transitive": false,
-      "inverse_of": null,
-      "builtin": true
-     }
-    ]
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 71,
-   "op": "norm_name",
-   "response": {
-    "value": "depends-on"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 72,
-   "op": "norm_name",
-   "response": {
-    "value": "a-b-c-d-e"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 73,
-   "op": "norm_name",
-   "response": {
-    "value": "alpha-beta"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 74,
-   "op": "norm_name",
-   "response": {
-    "value": ""
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 75,
-   "op": "norm_name",
-   "response": {
-    "value": "\u03b3\u03c3-a\u03c3-\u0301b"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 76,
-   "op": "norm_name",
-   "response": {
-    "value": "i\u0307-\u00f6-caf\u00e9"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 77,
-   "op": "norm_name",
-   "response": {
-    "value": "a-b-c-d"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 78,
-   "op": "norm_name",
-   "response": {
-    "value": "a-b"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 79,
-   "op": "norm_name",
-   "response": {
-    "value": ""
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 80,
-   "op": "norm_name",
-   "response": {
-    "value": "a-b-c"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 81,
-   "op": "norm_name",
-   "response": {
-    "value": "aa-i\u0307"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 82,
-   "op": "norm_name",
-   "response": {
-    "value": "\u03c3\u0345"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 83,
-   "op": "norm_name",
-   "response": {
-    "value": "a\u03c2\u0345-a"
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
-  },
-  {
-   "index": 84,
-   "op": "norm_name",
-   "response": {
-    "value": ""
-   },
-   "state_sha256": "c840fae25eef33a97d04186806172918785cf1d74764a5a418eb61d30f7c8e17",
-   "diffs": []
+ "recorded_from_candidate": {
+  "store": {
+   "candidate_sha256": "3f4625288e836a9da3bc8253519f0dfc8f39c2a9c46448afe176aafe96d7889d",
+   "commit": "3f71e95eec0fba7d9ddafbf5704f26690f0f493a",
+   "platform": "linux",
+   "rust_tree": "clean"
   }
- ],
- "normalizers": "ClockState in graph_store.py; operation-specific windows; JSON object order free"
+ }
 }

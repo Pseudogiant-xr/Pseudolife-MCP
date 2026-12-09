@@ -4,16 +4,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -171,7 +171,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -684,7 +689,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -964,16 +969,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -1131,7 +1136,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -1644,7 +1654,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -5298,16 +5308,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -5465,7 +5475,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -5978,7 +5993,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -6258,16 +6273,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -6425,7 +6440,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -6938,7 +6958,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -7552,16 +7572,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -7719,7 +7739,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -8232,7 +8257,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -8512,16 +8537,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -8679,7 +8704,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -9192,7 +9222,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -9474,16 +9504,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -9641,7 +9671,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -10154,7 +10189,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -10434,16 +10469,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -10601,7 +10636,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -11114,7 +11154,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -12062,16 +12102,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -12229,7 +12269,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -12742,7 +12787,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -13022,16 +13067,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -13189,7 +13234,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -13702,7 +13752,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -13984,16 +14034,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -14151,7 +14201,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -14664,7 +14719,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -14944,16 +14999,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -15111,7 +15166,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -15624,7 +15684,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -16380,16 +16440,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -16547,7 +16607,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -17060,7 +17125,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -17340,16 +17405,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -17507,7 +17572,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -18020,7 +18090,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -18302,16 +18372,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "6763b981d0d1fc66bf0c3055"
+      "rows": 546,
+      "sha256": "d95c89e2c0e8eef1676a3e98"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "b2dcabc24c9e3e2fe1ded544"
+      "rows": 546,
+      "sha256": "622e7ba86a3fbf8a3039dd44"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -18469,7 +18539,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -18982,7 +19057,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -19262,16 +19337,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "6763b981d0d1fc66bf0c3055"
+      "rows": 546,
+      "sha256": "d95c89e2c0e8eef1676a3e98"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "b2dcabc24c9e3e2fe1ded544"
+      "rows": 546,
+      "sha256": "622e7ba86a3fbf8a3039dd44"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -19429,7 +19504,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -19942,7 +20022,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -20224,16 +20304,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -20391,7 +20471,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -20904,7 +20989,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -21184,16 +21269,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -21351,7 +21436,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -21864,7 +21954,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -22146,16 +22236,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -22313,7 +22403,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -22826,7 +22921,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -23106,16 +23201,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -23273,7 +23368,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -23786,7 +23886,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -25392,16 +25492,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -25559,7 +25659,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -26072,7 +26177,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -26352,16 +26457,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -26519,7 +26624,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -27032,7 +27142,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -27314,16 +27424,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -27481,7 +27591,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -27994,7 +28109,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -28274,16 +28389,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -28441,7 +28556,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -28954,7 +29074,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -29902,16 +30022,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -30069,7 +30189,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -30582,7 +30707,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -30862,16 +30987,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -31029,7 +31154,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -31542,7 +31672,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -31824,16 +31954,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -31991,7 +32121,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -32504,7 +32639,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -32784,16 +32919,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -32951,7 +33086,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -33464,7 +33604,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -34428,16 +34568,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -34595,7 +34735,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -35108,7 +35253,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -35388,16 +35533,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -35555,7 +35700,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -36068,7 +36218,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -36350,16 +36500,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "9982bec45eb94ac8965e5e3e"
+      "rows": 546,
+      "sha256": "77887a2ac5054698ef4b335c"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "1cd1cb10321121b04e24d8b2"
+      "rows": 546,
+      "sha256": "5240637fd9af21a4b701d08a"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -36517,7 +36667,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -37030,7 +37185,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -37310,16 +37465,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "9982bec45eb94ac8965e5e3e"
+      "rows": 546,
+      "sha256": "77887a2ac5054698ef4b335c"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "1cd1cb10321121b04e24d8b2"
+      "rows": 546,
+      "sha256": "5240637fd9af21a4b701d08a"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -37477,7 +37632,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -37990,7 +38150,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -38272,16 +38432,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -38439,7 +38599,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -38952,7 +39117,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -39232,16 +39397,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -39399,7 +39564,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -39912,7 +40082,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -40194,16 +40364,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -40361,7 +40531,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -40874,7 +41049,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -41154,16 +41329,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -41321,7 +41496,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -41834,7 +42014,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -42116,16 +42296,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -42283,7 +42463,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -42796,7 +42981,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -43076,16 +43261,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -43243,7 +43428,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -43756,7 +43946,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -45016,16 +45206,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -45183,7 +45373,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -45696,7 +45891,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -45976,16 +46171,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -46143,7 +46338,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -46656,7 +46856,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -46938,16 +47138,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -47105,7 +47305,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -47618,7 +47823,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -47898,16 +48103,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -48065,7 +48270,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -48578,7 +48788,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -49450,16 +49660,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -49617,7 +49827,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -50130,7 +50345,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -50410,16 +50625,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -50577,7 +50792,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -51090,7 +51310,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -51372,16 +51592,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -51539,7 +51759,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -52052,7 +52277,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -52332,16 +52557,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "fea437c258340f18db03a367"
+      "rows": 546,
+      "sha256": "ee67af3199c2fe667611ccd1"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "4afe2e1360c843265abcfd63"
+      "rows": 546,
+      "sha256": "1f6e0b13f0058faec2a5dc64"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -52499,7 +52724,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -53012,7 +53242,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -53294,16 +53524,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -53461,7 +53691,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -53974,7 +54209,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -54254,16 +54489,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -54421,7 +54656,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -54934,7 +55174,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -55216,16 +55456,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -55383,7 +55623,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -55896,7 +56141,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -56176,16 +56421,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -56343,7 +56588,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -56856,7 +57106,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -57138,16 +57388,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -57305,7 +57555,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -57818,7 +58073,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -58098,16 +58353,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "13201a52142b0c7c0d45125b"
+      "rows": 546,
+      "sha256": "c2546ad4c08325bf7fca7ad5"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "bcaaa818949675614005e0c4"
+      "rows": 546,
+      "sha256": "6c51639351883b653f6c95c6"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -58265,7 +58520,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -58778,7 +59038,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -59060,16 +59320,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -59227,7 +59487,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -59740,7 +60005,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -60020,16 +60285,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -60187,7 +60452,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -60700,7 +60970,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -61512,16 +61782,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -61679,7 +61949,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -62192,7 +62467,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -62472,16 +62747,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -62639,7 +62914,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -63152,7 +63432,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -63434,16 +63714,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "6763b981d0d1fc66bf0c3055"
+      "rows": 546,
+      "sha256": "d95c89e2c0e8eef1676a3e98"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "b2dcabc24c9e3e2fe1ded544"
+      "rows": 546,
+      "sha256": "622e7ba86a3fbf8a3039dd44"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -63601,7 +63881,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -64114,7 +64399,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -64394,16 +64679,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "6763b981d0d1fc66bf0c3055"
+      "rows": 546,
+      "sha256": "d95c89e2c0e8eef1676a3e98"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "b2dcabc24c9e3e2fe1ded544"
+      "rows": 546,
+      "sha256": "622e7ba86a3fbf8a3039dd44"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -64561,7 +64846,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -65074,7 +65364,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -65356,16 +65646,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -65523,7 +65813,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -66036,7 +66331,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -66316,16 +66611,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -66483,7 +66778,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -66996,7 +67296,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -67278,16 +67578,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -67445,7 +67745,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -67958,7 +68263,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -68238,16 +68543,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -68405,7 +68710,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -68918,7 +69228,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -69786,16 +70096,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -69953,7 +70263,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -70466,7 +70781,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -70746,16 +71061,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -70913,7 +71228,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -71426,7 +71746,1939 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
+       ],
+       [
+        "writer_lease_epoch",
+        2
+       ]
+      ]
+     },
+     "public.outcome_signals": {
+      "columns": [
+       "id",
+       "task",
+       "outcome",
+       "about",
+       "detail",
+       "polarity",
+       "origin",
+       "episode_id",
+       "created_at",
+       "consumed_at",
+       "used_ids"
+      ],
+      "rows": []
+     },
+     "public.principal_activity": {
+      "columns": [
+       "principal",
+       "last_seen_at"
+      ],
+      "rows": []
+     },
+     "public.principals": {
+      "columns": [
+       "principal",
+       "token_hash",
+       "tier",
+       "board",
+       "code_hash",
+       "code_expires_at",
+       "paired_code_hash",
+       "created_at",
+       "paired_at",
+       "revoked_at",
+       "owned"
+      ],
+      "rows": []
+     },
+     "public.reference_chunks": {
+      "columns": [
+       "id",
+       "source",
+       "chunk_index",
+       "text",
+       "embedding",
+       "metadata",
+       "ingested_at",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.rejected_bearers": {
+      "columns": [
+       "hash_prefix",
+       "rejections",
+       "first_seen_at",
+       "last_seen_at"
+      ],
+      "rows": []
+     },
+     "public.relations": {
+      "columns": [
+       "name",
+       "description",
+       "src_type",
+       "dst_type",
+       "transitive",
+       "inverse_of",
+       "builtin",
+       "created_at"
+      ],
+      "rows": [
+       [
+        "avoids",
+        "src (a task-type) should avoid dead-end dst (negative lesson)",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "configures",
+        "src sets configuration for dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "depends-on",
+        "src requires dst to function",
+        null,
+        null,
+        true,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "hosts",
+        "src is the host/platform for dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "implements",
+        "src (a source file) realizes concept/role dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "part-of",
+        "src is a component of dst",
+        null,
+        null,
+        true,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "prefers",
+        "src (a task-type) prefers approach/tool dst (positive lesson)",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "related-to",
+        "untyped catch-all association",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "runs-on",
+        "src executes on host/platform dst",
+        null,
+        null,
+        false,
+        "hosts",
+        true,
+        "<created_at>"
+       ],
+       [
+        "stores-data-in",
+        "src persists its data in dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "uses",
+        "src makes use of dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ]
+      ]
+     },
+     "public.retrieval_events": {
+      "columns": [
+       "id",
+       "query_text",
+       "origin",
+       "session_id",
+       "episode_id",
+       "served",
+       "created_at",
+       "params",
+       "served_facts"
+      ],
+      "rows": []
+     },
+     "public.retrieval_uses": {
+      "columns": [
+       "event_id",
+       "entry_id",
+       "used_via",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.slot_reads": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "read_count",
+       "last_read_at"
+      ],
+      "rows": []
+     },
+     "public.store_decisions": {
+      "columns": [
+       "id",
+       "store",
+       "entity_norm",
+       "attribute_norm",
+       "action",
+       "decided_by",
+       "reason",
+       "record",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.world_facts": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "polarity",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "source_url",
+       "source_quote",
+       "retrieved_at",
+       "freshness_class",
+       "content_hash",
+       "source_doc_id",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     }
+    }
+   }
+  ],
+  "f5a944b0640acd60fed7dfce02a062e6205ccef5": [
+   {
+    "catalog": {
+     "column_types": {
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
+     },
+     "columns": {
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
+     },
+     "constraints": {
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
+     },
+     "extensions": {
+      "rows": 2,
+      "sha256": "571b948c38bd5754f1861b6c"
+     },
+     "functions": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     },
+     "indexes": {
+      "rows": 107,
+      "sha256": "23d2a0af007401704066aaf5"
+     },
+     "owners_and_comments": {
+      "rows": 175,
+      "sha256": "dc54134521168c387634b8bb"
+     },
+     "schemas": {
+      "rows": 1,
+      "sha256": "7bc06edb30fe47a6a1afd841"
+     },
+     "sequence_bounds": {
+      "rows": 19,
+      "sha256": "39772a7c4953e87dab66f88a"
+     },
+     "sequences": {
+      "rows": 19,
+      "sha256": "62e2c919c4ada0e8138a969a"
+     },
+     "triggers": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     },
+     "views": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     }
+    },
+    "rows": {
+     "public.chronicle_events": {
+      "columns": [
+       "id",
+       "occurred_at",
+       "occurred_phrase",
+       "recorded_at",
+       "actor",
+       "actor_norm",
+       "description",
+       "description_norm",
+       "episode",
+       "src_entry_id",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "invalidated_at"
+      ],
+      "rows": []
+     },
+     "public.client_sessions": {
+      "columns": [
+       "session_key",
+       "registered_via",
+       "principal",
+       "started_at",
+       "ended_at",
+       "end_reason",
+       "policy_variant",
+       "episode_ids",
+       "start_times"
+      ],
+      "rows": []
+     },
+     "public.cms_counters": {
+      "columns": [
+       "id",
+       "preset_name",
+       "interaction_count",
+       "logical_turn_count",
+       "tier_queries",
+       "tier_hits",
+       "surprise_history",
+       "consolidation_events",
+       "updated_at"
+      ],
+      "rows": []
+     },
+     "public.communities": {
+      "columns": [
+       "id",
+       "label",
+       "size",
+       "cohesion",
+       "computed_at"
+      ],
+      "rows": []
+     },
+     "public.console_sessions": {
+      "columns": [
+       "session_id",
+       "token_hash",
+       "principal",
+       "source",
+       "issuer",
+       "method",
+       "label",
+       "created_at",
+       "last_used_at",
+       "expires_at",
+       "revoked_at"
+      ],
+      "rows": []
+     },
+     "public.console_signin_codes": {
+      "columns": [
+       "code_hash",
+       "principal",
+       "source",
+       "issuer",
+       "origin",
+       "expires_at",
+       "used_at",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_agents": {
+      "columns": [
+       "agent_id",
+       "principal",
+       "credential_hash",
+       "label",
+       "project",
+       "task",
+       "status",
+       "episode",
+       "capabilities",
+       "wake_enabled",
+       "created_at",
+       "last_activity",
+       "lifecycle",
+       "next_sequence",
+       "attachment_id",
+       "generation",
+       "lease_until",
+       "status_expires_at",
+       "children",
+       "park_reason",
+       "park_needs",
+       "park_clear_by",
+       "park_resume",
+       "park_expires",
+       "park_set_at",
+       "parent_agent_id",
+       "parent_thread",
+       "name",
+       "name_source",
+       "name_set_at",
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
+      ],
+      "rows": []
+     },
+     "public.coordination_events": {
+      "columns": [
+       "seq",
+       "event",
+       "actor",
+       "principal",
+       "agent_id",
+       "recipient_agent_id",
+       "project",
+       "task",
+       "message_id",
+       "payload",
+       "created_at",
+       "hlc",
+       "prev_hash",
+       "hash",
+       "body",
+       "body_salt"
+      ],
+      "rows": []
+     },
+     "public.coordination_lease_waiters": {
+      "columns": [
+       "name",
+       "agent_id",
+       "ticket",
+       "principal",
+       "purpose",
+       "ttl",
+       "expect",
+       "enqueued_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_leases": {
+      "columns": [
+       "name",
+       "holder_agent_id",
+       "holder_principal",
+       "purpose",
+       "fence",
+       "acquired_at",
+       "expires_at",
+       "expect",
+       "expected_end",
+       "freed_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_messages": {
+      "columns": [
+       "message_id",
+       "sender_agent_id",
+       "recipient_agent_id",
+       "sender_principal",
+       "project",
+       "task",
+       "text",
+       "reply_to",
+       "request_id",
+       "fingerprint",
+       "recipient_sequence",
+       "hlc",
+       "created_at",
+       "expires_at",
+       "attempt_at",
+       "attempt_generation",
+       "attempts",
+       "acknowledged_at",
+       "first_read_at",
+       "wake",
+       "origin",
+       "maintainer_proof",
+       "repudiated_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_wakes": {
+      "columns": [
+       "wake_id",
+       "recipient_agent_id",
+       "sender_agent_id",
+       "message_id",
+       "decision",
+       "reason",
+       "urgent",
+       "ring_at",
+       "created_at",
+       "served_at"
+      ],
+      "rows": []
+     },
+     "public.curation_judgments": {
+      "columns": [
+       "store",
+       "a_key",
+       "b_key",
+       "verdict",
+       "keep",
+       "fold",
+       "confidence",
+       "note",
+       "model",
+       "judged_at"
+      ],
+      "rows": []
+     },
+     "public.dismissed_pairs": {
+      "columns": [
+       "a_norm",
+       "b_norm",
+       "dismissed_at"
+      ],
+      "rows": []
+     },
+     "public.dream_run_slots": {
+      "columns": [
+       "id",
+       "run_id",
+       "seq",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "kind",
+       "op",
+       "prev_kind",
+       "prev_value",
+       "prev_status",
+       "prev_confidence",
+       "prev_support",
+       "new_value",
+       "action",
+       "src_entry_id",
+       "at",
+       "chronicle_event_id"
+      ],
+      "rows": []
+     },
+     "public.dream_runs": {
+      "columns": [
+       "id",
+       "started_at",
+       "finished_at",
+       "cursor_before",
+       "cursor_after",
+       "pulled",
+       "claims",
+       "tallies",
+       "status",
+       "extractor",
+       "writer_id",
+       "rolled_back_at"
+      ],
+      "rows": []
+     },
+     "public.edge_evidence": {
+      "columns": [
+       "edge_id",
+       "entry_id"
+      ],
+      "rows": []
+     },
+     "public.edge_proposals": {
+      "columns": [
+       "id",
+       "src_id",
+       "relation",
+       "dst_id",
+       "confidence",
+       "similarity",
+       "rationale",
+       "source",
+       "created_at",
+       "status",
+       "judge_verdict",
+       "judge_confidence",
+       "judge_note",
+       "judge_model",
+       "judged_at",
+       "judge_relation",
+       "decided_by",
+       "decided_at",
+       "judge_served_model",
+       "judge2_verdict",
+       "judge2_confidence",
+       "judge2_model",
+       "judged2_at",
+       "judge2_relation",
+       "judge2_served_model",
+       "judge2_policy"
+      ],
+      "rows": []
+     },
+     "public.edges": {
+      "columns": [
+       "id",
+       "src_id",
+       "relation",
+       "dst_id",
+       "confidence",
+       "origin",
+       "asserted_at",
+       "superseded_at",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.entities": {
+      "columns": [
+       "id",
+       "canonical",
+       "display",
+       "etype",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.entity_aliases": {
+      "columns": [
+       "alias",
+       "entity_id"
+      ],
+      "rows": []
+     },
+     "public.entity_communities": {
+      "columns": [
+       "entity_id",
+       "community_id",
+       "computed_at"
+      ],
+      "rows": []
+     },
+     "public.entity_kinds": {
+      "columns": [
+       "entity_norm",
+       "kind",
+       "origin",
+       "confidence",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.entity_proposals": {
+      "columns": [
+       "id",
+       "kind",
+       "entity_id",
+       "into_id",
+       "score",
+       "reason",
+       "status",
+       "created_at",
+       "decided_by",
+       "decided_at",
+       "judge_verdict",
+       "judge_confidence",
+       "judge_note",
+       "judge_model",
+       "judged_at",
+       "judge2_verdict",
+       "judge2_confidence",
+       "judge2_model",
+       "judged2_at",
+       "judge_served_model",
+       "judge2_served_model",
+       "judge2_policy",
+       "judge3_verdict",
+       "judge3_confidence",
+       "judge3_model",
+       "judged3_at",
+       "judge3_served_model",
+       "judge3_policy"
+      ],
+      "rows": []
+     },
+     "public.entity_sources": {
+      "columns": [
+       "entity_id",
+       "source",
+       "count",
+       "origin",
+       "updated_at"
+      ],
+      "rows": []
+     },
+     "public.entries": {
+      "columns": [
+       "id",
+       "band",
+       "text",
+       "embedding",
+       "surprise",
+       "ts",
+       "access_count",
+       "source",
+       "superseded_at",
+       "superseded_by_text",
+       "last_logical_turn",
+       "episode_id",
+       "episode_title",
+       "tags",
+       "slots",
+       "authority",
+       "distortion_tolerance",
+       "dream_state",
+       "reinforcements",
+       "explicit_reinforcements"
+      ],
+      "rows": []
+     },
+     "public.entry_reinstatement_decisions": {
+      "columns": [
+       "operation_id",
+       "entry_id",
+       "request_sha256",
+       "entry_text_sha256",
+       "entry_source_sha256",
+       "prior_superseded_at",
+       "prior_superseded_by_text",
+       "prior_superseded_by_text_sha256",
+       "evidence_packet_sha256",
+       "reviewer_ids",
+       "reason",
+       "decided_by",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.episodes": {
+      "columns": [
+       "id",
+       "title",
+       "hint",
+       "started_at",
+       "ended_at",
+       "closed_by_new_start",
+       "session_key",
+       "parent_id"
+      ],
+      "rows": []
+     },
+     "public.facts": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "polarity",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "entity_id",
+       "object_entity_id",
+       "freshness_class",
+       "kind",
+       "value_norm",
+       "stance",
+       "authority",
+       "distortion_tolerance",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.lesson_search_events": {
+      "columns": [
+       "id",
+       "query_text",
+       "session_id",
+       "episode_id",
+       "served",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.lessons": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "about",
+       "polarity",
+       "outcome",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "entity_id",
+       "object_entity_id",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.maintainer_bootstrap": {
+      "columns": [
+       "code_hash",
+       "expires_at",
+       "used_at",
+       "credential_id",
+       "failed_attempts"
+      ],
+      "rows": []
+     },
+     "public.maintainer_nonces": {
+      "columns": [
+       "nonce",
+       "expires_at"
+      ],
+      "rows": []
+     },
+     "public.maintainer_passkeys": {
+      "columns": [
+       "credential_id",
+       "public_key",
+       "alg",
+       "sign_count",
+       "label",
+       "enrolled_by",
+       "state",
+       "active_from",
+       "created_at",
+       "last_used_at",
+       "revoked_at",
+       "revoked_by",
+       "flagged_at",
+       "signs_in_as"
+      ],
+      "rows": []
+     },
+     "public.memory_trace_invalidations": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "source_entry_id",
+       "invalidated_at",
+       "cause"
+      ],
+      "rows": []
+     },
+     "public.memory_traces": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "entry_id",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.merge_decisions": {
+      "columns": [
+       "id",
+       "proposal_id",
+       "entity_display",
+       "into_display",
+       "status",
+       "score",
+       "reason",
+       "decided_by",
+       "decided_at",
+       "votes"
+      ],
+      "rows": []
+     },
+     "public.meta": {
+      "columns": [
+       "key",
+       "value"
+      ],
+      "rows": [
+       [
+        "schema_version",
+        60
+       ],
+       [
+        "writer_lease_epoch",
+        1
+       ]
+      ]
+     },
+     "public.outcome_signals": {
+      "columns": [
+       "id",
+       "task",
+       "outcome",
+       "about",
+       "detail",
+       "polarity",
+       "origin",
+       "episode_id",
+       "created_at",
+       "consumed_at",
+       "used_ids"
+      ],
+      "rows": []
+     },
+     "public.principal_activity": {
+      "columns": [
+       "principal",
+       "last_seen_at"
+      ],
+      "rows": []
+     },
+     "public.principals": {
+      "columns": [
+       "principal",
+       "token_hash",
+       "tier",
+       "board",
+       "code_hash",
+       "code_expires_at",
+       "paired_code_hash",
+       "created_at",
+       "paired_at",
+       "revoked_at",
+       "owned"
+      ],
+      "rows": []
+     },
+     "public.reference_chunks": {
+      "columns": [
+       "id",
+       "source",
+       "chunk_index",
+       "text",
+       "embedding",
+       "metadata",
+       "ingested_at",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.rejected_bearers": {
+      "columns": [
+       "hash_prefix",
+       "rejections",
+       "first_seen_at",
+       "last_seen_at"
+      ],
+      "rows": []
+     },
+     "public.relations": {
+      "columns": [
+       "name",
+       "description",
+       "src_type",
+       "dst_type",
+       "transitive",
+       "inverse_of",
+       "builtin",
+       "created_at"
+      ],
+      "rows": [
+       [
+        "avoids",
+        "src (a task-type) should avoid dead-end dst (negative lesson)",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "configures",
+        "src sets configuration for dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "depends-on",
+        "src requires dst to function",
+        null,
+        null,
+        true,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "hosts",
+        "src is the host/platform for dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "implements",
+        "src (a source file) realizes concept/role dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "part-of",
+        "src is a component of dst",
+        null,
+        null,
+        true,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "prefers",
+        "src (a task-type) prefers approach/tool dst (positive lesson)",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "related-to",
+        "untyped catch-all association",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "runs-on",
+        "src executes on host/platform dst",
+        null,
+        null,
+        false,
+        "hosts",
+        true,
+        "<created_at>"
+       ],
+       [
+        "stores-data-in",
+        "src persists its data in dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ],
+       [
+        "uses",
+        "src makes use of dst",
+        null,
+        null,
+        false,
+        null,
+        true,
+        "<created_at>"
+       ]
+      ]
+     },
+     "public.retrieval_events": {
+      "columns": [
+       "id",
+       "query_text",
+       "origin",
+       "session_id",
+       "episode_id",
+       "served",
+       "created_at",
+       "params",
+       "served_facts"
+      ],
+      "rows": []
+     },
+     "public.retrieval_uses": {
+      "columns": [
+       "event_id",
+       "entry_id",
+       "used_via",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.slot_reads": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "read_count",
+       "last_read_at"
+      ],
+      "rows": []
+     },
+     "public.store_decisions": {
+      "columns": [
+       "id",
+       "store",
+       "entity_norm",
+       "attribute_norm",
+       "action",
+       "decided_by",
+       "reason",
+       "record",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.world_facts": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "polarity",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "source_url",
+       "source_quote",
+       "retrieved_at",
+       "freshness_class",
+       "content_hash",
+       "source_doc_id",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     }
+    }
+   },
+   {
+    "catalog": {
+     "column_types": {
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
+     },
+     "columns": {
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
+     },
+     "constraints": {
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
+     },
+     "extensions": {
+      "rows": 2,
+      "sha256": "571b948c38bd5754f1861b6c"
+     },
+     "functions": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     },
+     "indexes": {
+      "rows": 107,
+      "sha256": "23d2a0af007401704066aaf5"
+     },
+     "owners_and_comments": {
+      "rows": 175,
+      "sha256": "dc54134521168c387634b8bb"
+     },
+     "schemas": {
+      "rows": 1,
+      "sha256": "7bc06edb30fe47a6a1afd841"
+     },
+     "sequence_bounds": {
+      "rows": 19,
+      "sha256": "39772a7c4953e87dab66f88a"
+     },
+     "sequences": {
+      "rows": 19,
+      "sha256": "62e2c919c4ada0e8138a969a"
+     },
+     "triggers": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     },
+     "views": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f"
+     }
+    },
+    "rows": {
+     "public.chronicle_events": {
+      "columns": [
+       "id",
+       "occurred_at",
+       "occurred_phrase",
+       "recorded_at",
+       "actor",
+       "actor_norm",
+       "description",
+       "description_norm",
+       "episode",
+       "src_entry_id",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "invalidated_at"
+      ],
+      "rows": []
+     },
+     "public.client_sessions": {
+      "columns": [
+       "session_key",
+       "registered_via",
+       "principal",
+       "started_at",
+       "ended_at",
+       "end_reason",
+       "policy_variant",
+       "episode_ids",
+       "start_times"
+      ],
+      "rows": []
+     },
+     "public.cms_counters": {
+      "columns": [
+       "id",
+       "preset_name",
+       "interaction_count",
+       "logical_turn_count",
+       "tier_queries",
+       "tier_hits",
+       "surprise_history",
+       "consolidation_events",
+       "updated_at"
+      ],
+      "rows": []
+     },
+     "public.communities": {
+      "columns": [
+       "id",
+       "label",
+       "size",
+       "cohesion",
+       "computed_at"
+      ],
+      "rows": []
+     },
+     "public.console_sessions": {
+      "columns": [
+       "session_id",
+       "token_hash",
+       "principal",
+       "source",
+       "issuer",
+       "method",
+       "label",
+       "created_at",
+       "last_used_at",
+       "expires_at",
+       "revoked_at"
+      ],
+      "rows": []
+     },
+     "public.console_signin_codes": {
+      "columns": [
+       "code_hash",
+       "principal",
+       "source",
+       "issuer",
+       "origin",
+       "expires_at",
+       "used_at",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_agents": {
+      "columns": [
+       "agent_id",
+       "principal",
+       "credential_hash",
+       "label",
+       "project",
+       "task",
+       "status",
+       "episode",
+       "capabilities",
+       "wake_enabled",
+       "created_at",
+       "last_activity",
+       "lifecycle",
+       "next_sequence",
+       "attachment_id",
+       "generation",
+       "lease_until",
+       "status_expires_at",
+       "children",
+       "park_reason",
+       "park_needs",
+       "park_clear_by",
+       "park_resume",
+       "park_expires",
+       "park_set_at",
+       "parent_agent_id",
+       "parent_thread",
+       "name",
+       "name_source",
+       "name_set_at",
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
+      ],
+      "rows": []
+     },
+     "public.coordination_events": {
+      "columns": [
+       "seq",
+       "event",
+       "actor",
+       "principal",
+       "agent_id",
+       "recipient_agent_id",
+       "project",
+       "task",
+       "message_id",
+       "payload",
+       "created_at",
+       "hlc",
+       "prev_hash",
+       "hash",
+       "body",
+       "body_salt"
+      ],
+      "rows": []
+     },
+     "public.coordination_lease_waiters": {
+      "columns": [
+       "name",
+       "agent_id",
+       "ticket",
+       "principal",
+       "purpose",
+       "ttl",
+       "expect",
+       "enqueued_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_leases": {
+      "columns": [
+       "name",
+       "holder_agent_id",
+       "holder_principal",
+       "purpose",
+       "fence",
+       "acquired_at",
+       "expires_at",
+       "expect",
+       "expected_end",
+       "freed_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_messages": {
+      "columns": [
+       "message_id",
+       "sender_agent_id",
+       "recipient_agent_id",
+       "sender_principal",
+       "project",
+       "task",
+       "text",
+       "reply_to",
+       "request_id",
+       "fingerprint",
+       "recipient_sequence",
+       "hlc",
+       "created_at",
+       "expires_at",
+       "attempt_at",
+       "attempt_generation",
+       "attempts",
+       "acknowledged_at",
+       "first_read_at",
+       "wake",
+       "origin",
+       "maintainer_proof",
+       "repudiated_at"
+      ],
+      "rows": []
+     },
+     "public.coordination_wakes": {
+      "columns": [
+       "wake_id",
+       "recipient_agent_id",
+       "sender_agent_id",
+       "message_id",
+       "decision",
+       "reason",
+       "urgent",
+       "ring_at",
+       "created_at",
+       "served_at"
+      ],
+      "rows": []
+     },
+     "public.curation_judgments": {
+      "columns": [
+       "store",
+       "a_key",
+       "b_key",
+       "verdict",
+       "keep",
+       "fold",
+       "confidence",
+       "note",
+       "model",
+       "judged_at"
+      ],
+      "rows": []
+     },
+     "public.dismissed_pairs": {
+      "columns": [
+       "a_norm",
+       "b_norm",
+       "dismissed_at"
+      ],
+      "rows": []
+     },
+     "public.dream_run_slots": {
+      "columns": [
+       "id",
+       "run_id",
+       "seq",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "kind",
+       "op",
+       "prev_kind",
+       "prev_value",
+       "prev_status",
+       "prev_confidence",
+       "prev_support",
+       "new_value",
+       "action",
+       "src_entry_id",
+       "at",
+       "chronicle_event_id"
+      ],
+      "rows": []
+     },
+     "public.dream_runs": {
+      "columns": [
+       "id",
+       "started_at",
+       "finished_at",
+       "cursor_before",
+       "cursor_after",
+       "pulled",
+       "claims",
+       "tallies",
+       "status",
+       "extractor",
+       "writer_id",
+       "rolled_back_at"
+      ],
+      "rows": []
+     },
+     "public.edge_evidence": {
+      "columns": [
+       "edge_id",
+       "entry_id"
+      ],
+      "rows": []
+     },
+     "public.edge_proposals": {
+      "columns": [
+       "id",
+       "src_id",
+       "relation",
+       "dst_id",
+       "confidence",
+       "similarity",
+       "rationale",
+       "source",
+       "created_at",
+       "status",
+       "judge_verdict",
+       "judge_confidence",
+       "judge_note",
+       "judge_model",
+       "judged_at",
+       "judge_relation",
+       "decided_by",
+       "decided_at",
+       "judge_served_model",
+       "judge2_verdict",
+       "judge2_confidence",
+       "judge2_model",
+       "judged2_at",
+       "judge2_relation",
+       "judge2_served_model",
+       "judge2_policy"
+      ],
+      "rows": []
+     },
+     "public.edges": {
+      "columns": [
+       "id",
+       "src_id",
+       "relation",
+       "dst_id",
+       "confidence",
+       "origin",
+       "asserted_at",
+       "superseded_at",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.entities": {
+      "columns": [
+       "id",
+       "canonical",
+       "display",
+       "etype",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.entity_aliases": {
+      "columns": [
+       "alias",
+       "entity_id"
+      ],
+      "rows": []
+     },
+     "public.entity_communities": {
+      "columns": [
+       "entity_id",
+       "community_id",
+       "computed_at"
+      ],
+      "rows": []
+     },
+     "public.entity_kinds": {
+      "columns": [
+       "entity_norm",
+       "kind",
+       "origin",
+       "confidence",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.entity_proposals": {
+      "columns": [
+       "id",
+       "kind",
+       "entity_id",
+       "into_id",
+       "score",
+       "reason",
+       "status",
+       "created_at",
+       "decided_by",
+       "decided_at",
+       "judge_verdict",
+       "judge_confidence",
+       "judge_note",
+       "judge_model",
+       "judged_at",
+       "judge2_verdict",
+       "judge2_confidence",
+       "judge2_model",
+       "judged2_at",
+       "judge_served_model",
+       "judge2_served_model",
+       "judge2_policy",
+       "judge3_verdict",
+       "judge3_confidence",
+       "judge3_model",
+       "judged3_at",
+       "judge3_served_model",
+       "judge3_policy"
+      ],
+      "rows": []
+     },
+     "public.entity_sources": {
+      "columns": [
+       "entity_id",
+       "source",
+       "count",
+       "origin",
+       "updated_at"
+      ],
+      "rows": []
+     },
+     "public.entries": {
+      "columns": [
+       "id",
+       "band",
+       "text",
+       "embedding",
+       "surprise",
+       "ts",
+       "access_count",
+       "source",
+       "superseded_at",
+       "superseded_by_text",
+       "last_logical_turn",
+       "episode_id",
+       "episode_title",
+       "tags",
+       "slots",
+       "authority",
+       "distortion_tolerance",
+       "dream_state",
+       "reinforcements",
+       "explicit_reinforcements"
+      ],
+      "rows": []
+     },
+     "public.entry_reinstatement_decisions": {
+      "columns": [
+       "operation_id",
+       "entry_id",
+       "request_sha256",
+       "entry_text_sha256",
+       "entry_source_sha256",
+       "prior_superseded_at",
+       "prior_superseded_by_text",
+       "prior_superseded_by_text_sha256",
+       "evidence_packet_sha256",
+       "reviewer_ids",
+       "reason",
+       "decided_by",
+       "decided_at"
+      ],
+      "rows": []
+     },
+     "public.episodes": {
+      "columns": [
+       "id",
+       "title",
+       "hint",
+       "started_at",
+       "ended_at",
+       "closed_by_new_start",
+       "session_key",
+       "parent_id"
+      ],
+      "rows": []
+     },
+     "public.facts": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "polarity",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "entity_id",
+       "object_entity_id",
+       "freshness_class",
+       "kind",
+       "value_norm",
+       "stance",
+       "authority",
+       "distortion_tolerance",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.lesson_search_events": {
+      "columns": [
+       "id",
+       "query_text",
+       "session_id",
+       "episode_id",
+       "served",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.lessons": {
+      "columns": [
+       "id",
+       "entity",
+       "attribute",
+       "entity_norm",
+       "attribute_norm",
+       "value",
+       "about",
+       "polarity",
+       "outcome",
+       "status",
+       "confidence",
+       "origin",
+       "support",
+       "provenance",
+       "asserted_at",
+       "last_confirmed",
+       "supersedes_value",
+       "superseded_by_value",
+       "superseded_at",
+       "embedding",
+       "entity_id",
+       "object_entity_id",
+       "tx_time",
+       "valid_time",
+       "hlc_phys",
+       "hlc_logical",
+       "writer_id",
+       "session_id",
+       "version"
+      ],
+      "rows": []
+     },
+     "public.maintainer_bootstrap": {
+      "columns": [
+       "code_hash",
+       "expires_at",
+       "used_at",
+       "credential_id",
+       "failed_attempts"
+      ],
+      "rows": []
+     },
+     "public.maintainer_nonces": {
+      "columns": [
+       "nonce",
+       "expires_at"
+      ],
+      "rows": []
+     },
+     "public.maintainer_passkeys": {
+      "columns": [
+       "credential_id",
+       "public_key",
+       "alg",
+       "sign_count",
+       "label",
+       "enrolled_by",
+       "state",
+       "active_from",
+       "created_at",
+       "last_used_at",
+       "revoked_at",
+       "revoked_by",
+       "flagged_at",
+       "signs_in_as"
+      ],
+      "rows": []
+     },
+     "public.memory_trace_invalidations": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "source_entry_id",
+       "invalidated_at",
+       "cause"
+      ],
+      "rows": []
+     },
+     "public.memory_traces": {
+      "columns": [
+       "entity_norm",
+       "attribute_norm",
+       "entry_id",
+       "created_at"
+      ],
+      "rows": []
+     },
+     "public.merge_decisions": {
+      "columns": [
+       "id",
+       "proposal_id",
+       "entity_display",
+       "into_display",
+       "status",
+       "score",
+       "reason",
+       "decided_by",
+       "decided_at",
+       "votes"
+      ],
+      "rows": []
+     },
+     "public.meta": {
+      "columns": [
+       "key",
+       "value"
+      ],
+      "rows": [
+       [
+        "schema_version",
+        60
        ],
        [
         "writer_lease_epoch",
@@ -71708,16 +73960,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -71875,7 +74127,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -72388,7 +74645,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -72668,16 +74925,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "ab7052d31a991e7add45e223"
+      "rows": 546,
+      "sha256": "67745fe6f87659cbfdda32a6"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "ea1565795f57d1e560c82e9d"
+      "rows": 546,
+      "sha256": "ee56aff3b452b65dff2f0be5"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -72835,7 +75092,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -73348,7 +75610,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -73630,16 +75892,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -73797,7 +76059,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -74310,7 +76577,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -74590,16 +76857,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -74757,7 +77024,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -75270,7 +77542,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -75552,16 +77824,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -75719,7 +77991,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -76232,7 +78509,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -76512,16 +78789,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 541,
-      "sha256": "5466b0d4d226295898f2e558"
+      "rows": 546,
+      "sha256": "9e5fdd10e258c593f8448110"
      },
      "columns": {
-      "rows": 541,
-      "sha256": "672d325c753f7a389cc837ff"
+      "rows": 546,
+      "sha256": "75efa4058899d829096b5966"
      },
      "constraints": {
-      "rows": 404,
-      "sha256": "78bbad5a658bd6be9542ff4b"
+      "rows": 405,
+      "sha256": "474069dbb04c5f79b6b601ab"
      },
      "extensions": {
       "rows": 2,
@@ -76679,7 +78956,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -77192,7 +79474,7 @@
       "rows": [
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",
@@ -77476,5 +79758,223 @@
   "catalog.extensions.extversion": "server-provided version; exact in live Python/Rust diff",
   "relations.created_at": "newly seeded rows only, against the common template"
  },
- "oracle_head": "9de1e0fa3c65b078a042318724d0a5b34d5d94b8"
+ "oracle_head": "9de1e0fa3c65b078a042318724d0a5b34d5d94b8",
+ "recorded_from_candidate": {
+  "029e6a6ba81a6882dc87506bea410aab14a3f00f": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "2caa40b4bf203f3419799f42763079590030cc83": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "3d9311bf8203c79b46b5373b3c440d0b1a54fcbf": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "468470071edfe9bfd7e526678864ac8fab92403b": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "474c6b44f332baafc9c98e6fb536b01213abef93": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "47d7daa1c4834ef17094451c87e42d5fb0aa749f": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "4a855c2cb555a203cf441ffadea3d775fdce3467": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "533491e00ee704bfe99ec63138ba629ef5288b60": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "5767ab84d8e7b0078e964d55a153cb4d9a001757": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "58517ab986e7e7f1d8f31c072bc2b9674eabdfcd": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "643e6b587ee6d411870b2dcb1a8d775489c443a8": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "700a674ca3839009324f1b0b58811e83dd8c4712": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "75af7fd7fe9a3b1da7464be851d89ee1da0b5a7f": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "78fd2696e67d07d2ebb73b367a1d0485f504c680": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "9321ee9f1e9009317a08d53538b5689ebbde67c9": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "95d954971160ed867e62a55a19039562aa0a4243": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "962369d76242e0e42b8586ad65c0a490adc24951": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "978f9ec86ae271155462fd6ffd9d693a965fc6ba": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "9e52443b8cbefd341fc0f6003c78bb7866d04f5b": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "a6c2c3c72e329c21a82a877e861dcbcbeca81772": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "a8562bdb6ff28cdee57dc04071392669cbcfdf0c": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "af8e9c11d0543519fd568437baf04909a10174d6": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "b22a8e09064e539931d97f9029d5a4c95077aa4b": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "b37e7d6e6a66c138b72e862f2e1fd8fe6bd19a34": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "b81942cf0245757f240d6b48ab7409cba030f012": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "b9b9ad569478a250321009d749fb1266d88c2a9b": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "c2837cd6ccae1d2d6b5a0e6fcd55a008f9f6af39": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "d483f72de7235f9daa1769f9b3e5c771284c3883": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "d5333d4b35d21d7e9be98a3ca0157c79a93def06": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "d7fcbd8a3d2637abb2df134e1dcee1e2f9989f34": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "ddc24b74b362c623cd68afe271993e7f262d3f48": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "f32c71d395149a6d7d738083eba15fd03561750b": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "f5a944b0640acd60fed7dfce02a062e6205ccef5": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "f723306e63123a1c0d1267ac9f9c9340b7c71603": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "f981be7912610eb38e1cca51b5b709750c6d3f4a": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  },
+  "fresh": {
+   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
+   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "platform": "linux",
+   "rust_tree": "clean"
+  }
+ }
 }

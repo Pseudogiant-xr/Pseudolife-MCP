@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 STORAGE = Path(__file__).resolve().parents[1] / "src" / "storage"
-PLAN_SHA256 = "364fb0dc2ad0b9f6d336f92f32b1f37c3ab2ef56067ce35d383bf65fdad7849f"
+PLAN_SHA256 = "0f50e5724309a81c650763cdc1c4e522ab50e403783b6ca011447e65a8ab6066"
 
 
 def load_schema_plan(storage: Path = STORAGE) -> dict:

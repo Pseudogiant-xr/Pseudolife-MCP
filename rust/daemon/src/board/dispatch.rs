@@ -62,7 +62,13 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
         "lease" => &["name", "ttl", "expect", "purpose"],
         "release" => &["name"],
         "leases" => &["name", "limit"],
-        "attach" => &["attachment_id", "wake_enabled", "ring", "ring_armed_until"],
+        "attach" => &[
+            "attachment_id",
+            "wake_enabled",
+            "ring",
+            "ring_armed_until",
+            "host",
+        ],
         "heartbeat" => &[
             "attachment_id",
             "generation",
@@ -547,6 +553,7 @@ impl Board {
                         params.get("wake_enabled"),
                         params.get("ring"),
                         params.get("ring_armed_until"),
+                        params.get("host"),
                     )
                     .await?
             }

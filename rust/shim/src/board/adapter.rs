@@ -21,6 +21,24 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+/// A refusal that may name a parameter this daemon does not take: the
+/// generic `unexpected_parameter`, or `invalid_host` for a `host` shape a
+/// daemon does not recognise (a later shim's), which the attach retries
+/// without `host` instead of failing.
+fn refused_parameter(failure: &Failure) -> bool {
+    matches!(failure.code, "unexpected_parameter" | "invalid_host")
+}
+static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// A binding that could not be saved is reported once per process.
+fn report_binding_failure(code: &str) {
+    if !BINDING_FAILURE_REPORTED.swap(true, Ordering::AcqRel) {
+        crate::stderrln!(
+            "pseudolife-mcp: could not save this session's T3 Code route binding ({code}); nothing reads it yet, and board mail is unaffected."
+        );
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub code: &'static str,
@@ -131,6 +149,11 @@ pub struct Config {
     pub parent: Option<String>,
     pub initial_snapshot: Option<CredentialSnapshot>,
     pub legacy_state: Option<PathBuf>,
+    /// The host route this shim offers at attach (spec 2026-12-09 board
+    /// wake, §4.2).
+    pub host: super::host::Detected,
+    /// Where admitted routes' local bindings are written; `None` writes none.
+    pub bindings: Option<PathBuf>,
 }
 struct Mailbox {
     identity: Value,
@@ -178,6 +201,14 @@ pub struct Adapter {
     turn_flag: AtomicBool,
     ring_liveness: AtomicBool,
     ring_attach: AtomicBool,
+    /// Whether attach still sends `host`: cleared for this process once a
+    /// daemon refuses it, so a daemon from before host identity keeps the
+    /// ring fields it does take.
+    host_attach: AtomicBool,
+    /// The newest route generation whose binding was written: binding
+    /// writes run as tracked tasks, and this orders them so an older
+    /// generation never replaces a newer one.
+    bound_generation: Arc<Mutex<i64>>,
     ring_listener: std::sync::RwLock<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     #[cfg(feature = "codex-delivery")]
     inbox_active: AtomicBool,
@@ -675,9 +706,13 @@ impl Adapter {
             json!({"attachment_id":attachment,"wake_enabled":config.wake,"ring":config.ring});
         let mut ring_liveness = true;
         let mut ring_attach = true;
+        let mut host_attach = true;
         if config.ring {
             body["ring_armed_until"] =
                 json!(super::liveness::armed_until(config.digest.as_deref()));
+        }
+        if let Some(host) = config.host.parameter() {
+            body["host"] = host;
         }
         let mut attached = request(
             &client,
@@ -688,11 +723,18 @@ impl Adapter {
             bound_headers(&snapshot, &context, &identity, true)?,
         )
         .await;
-        while attached
-            .as_ref()
-            .is_err_and(|failure| failure.code == "unexpected_parameter")
-        {
-            if body.get("ring_armed_until").is_some() {
+        while attached.as_ref().is_err_and(refused_parameter) {
+            // The newest field goes first: a daemon from before host
+            // identity refuses `host` and still takes the ring fields.
+            if body.get("host").is_some() {
+                body.as_object_mut().unwrap().remove("host");
+                host_attach = false;
+            } else if attached
+                .as_ref()
+                .is_err_and(|failure| failure.code != "unexpected_parameter")
+            {
+                break;
+            } else if body.get("ring_armed_until").is_some() {
                 body.as_object_mut().unwrap().remove("ring_armed_until");
                 ring_liveness = false;
             } else if body.get("ring").is_some() {
@@ -807,11 +849,14 @@ impl Adapter {
             turn_flag: AtomicBool::new(true),
             ring_liveness: AtomicBool::new(ring_liveness),
             ring_attach: AtomicBool::new(ring_attach),
+            host_attach: AtomicBool::new(host_attach),
+            bound_generation: Arc::new(Mutex::new(0)),
             ring_listener: std::sync::RwLock::new(None),
             #[cfg(feature = "codex-delivery")]
             inbox_active: AtomicBool::new(false),
         });
         adapter.update_mailbox(&attached).await;
+        adapter.bind_route(&attached).await;
         let owned = adapter.clone();
         adapter.tasks.spawn(async move {
             owned.renew().await;
@@ -1022,12 +1067,22 @@ impl Adapter {
         if self.config.ring && self.ring_liveness.load(Ordering::Acquire) {
             body["ring_armed_until"] = json!(self.ring_armed_until());
         }
-        let mut result = self.post_retry("attach", &body).await;
-        while result
-            .as_ref()
-            .is_err_and(|failure| failure.code == "unexpected_parameter")
+        if self.host_attach.load(Ordering::Acquire)
+            && let Some(host) = self.config.host.parameter()
         {
-            if body.get("ring_armed_until").is_some() {
+            body["host"] = host;
+        }
+        let mut result = self.post_retry("attach", &body).await;
+        while result.as_ref().is_err_and(refused_parameter) {
+            if body.get("host").is_some() {
+                body.as_object_mut().unwrap().remove("host");
+                self.host_attach.store(false, Ordering::Release);
+            } else if result
+                .as_ref()
+                .is_err_and(|failure| failure.code != "unexpected_parameter")
+            {
+                break;
+            } else if body.get("ring_armed_until").is_some() {
                 body.as_object_mut().unwrap().remove("ring_armed_until");
                 self.ring_liveness.store(false, Ordering::Release);
             } else if body.get("ring").is_some() {
@@ -1053,7 +1108,53 @@ impl Adapter {
             mailbox.failure = None;
         }
         self.update_mailbox(&value).await;
+        self.bind_route(&value).await;
         Ok(())
+    }
+    /// Write the local binding for a route the attach reply admitted (spec
+    /// 2026-12-09 board wake, §4.2): `<bindings>/<bank id>/<agent id>`. A
+    /// refusal, an older daemon or a non-T3 session writes nothing. Phase 1
+    /// has no reader of the file, so a failed write changes nothing else and
+    /// is reported once. The write runs as a tracked task, because a slow
+    /// filesystem (a Windows `sync_all` has taken 3.1 s on this path) must
+    /// not spend the attach's startup deadline after the daemon committed it.
+    async fn bind_route(&self, reply: &Value) {
+        let super::host::Detected::Route { thread_id, env } = &self.config.host else {
+            return;
+        };
+        let (Some(root), Some(generation)) = (
+            self.config.bindings.as_ref(),
+            super::host::admitted_generation(reply),
+        ) else {
+            return;
+        };
+        let (bank, agent) = {
+            let mailbox = self.mailbox.lock().await;
+            (
+                mailbox.context.bank_id.clone(),
+                mailbox.identity["agent_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        };
+        let Some(path) = super::host::binding_path(root, &bank, &agent) else {
+            report_binding_failure("invalid_id");
+            return;
+        };
+        let bytes = super::host::binding_bytes(&agent, thread_id, env, generation);
+        let bound = self.bound_generation.clone();
+        self.tasks.spawn(async move {
+            let mut written = bound.lock().await;
+            if generation <= *written {
+                return;
+            }
+            let target = path.clone();
+            match state::offload(&path, move || super::host::write_binding(&target, &bytes)).await {
+                Ok(()) => *written = generation,
+                Err(code) => report_binding_failure(code),
+            }
+        });
     }
     pub async fn downgrade_to_pull(&self) -> bool {
         self.wake.store(false, Ordering::Release);
