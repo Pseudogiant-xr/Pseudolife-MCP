@@ -14,6 +14,11 @@ from urllib.parse import urlsplit
 import pytest
 
 from rust.cli_harness.rows import _bank
+from rust.harness_support.schema import load_plan
+
+# The schema this client builds, read from the plan, never pinned as a
+# literal, so a schema bump cannot leave "current" and "newer" stale.
+CURRENT_SCHEMA = load_plan()[0]["schema_version"]
 
 
 @pytest.fixture
@@ -51,7 +56,7 @@ def native(tmp_path):
 def archive(path, manifest=None, members=None):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
         out.writestr("manifest.json", manifest if isinstance(manifest, bytes) else
-                     json.dumps(manifest if manifest is not None else {"format_version": 1, "schema_version": 59}))
+                     json.dumps(manifest if manifest is not None else {"format_version": 1, "schema_version": CURRENT_SCHEMA}))
         for name, value in (members or {}).items():
             out.writestr(name, value)
 
@@ -406,7 +411,7 @@ def test_success_commits_schema_and_data_together(native, tmp_path, bank):
     code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
     assert code == 0 and "imported:" in stdout and not stderr
     with _bank.connect(bank) as conn:
-        assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == 59
+        assert conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == CURRENT_SCHEMA
         assert conn.execute("SELECT value FROM meta WHERE key='native_roundtrip'").fetchone()[0] == {"ok": True}
 
 
@@ -442,7 +447,7 @@ def test_export_schema_refusals_leave_no_files(native, tmp_path, bank, sql, caus
 
 
 @pytest.mark.parametrize("stamp,cause,fix", [
-    ("60", "newer than this client", "pseudolife-mcp update"),
+    (str(CURRENT_SCHEMA + 1), "newer than this client", "pseudolife-mcp update"),
     ("54", "older than this client", "upgrade the bank"),
     (None, "missing or not understood", "restore the bank"),
     ('"invalid"', "missing or not understood", "restore the bank"),
@@ -459,8 +464,8 @@ def test_export_schema_refusal_identifies_which_side_is_behind(native, tmp_path,
     assert fix in result[2]
     assert not (tmp_path / "bank.zip").exists()
     with _bank.connect(bank) as conn:
-        conn.execute("INSERT INTO meta (key,value) VALUES ('schema_version','59') "
-                     "ON CONFLICT (key) DO UPDATE SET value=excluded.value")
+        conn.execute("INSERT INTO meta (key,value) VALUES ('schema_version',%s::jsonb) "
+                     "ON CONFLICT (key) DO UPDATE SET value=excluded.value", (str(CURRENT_SCHEMA),))
         conn.commit()
     assert native("export", "--out", "bank.zip", dsn=_bank.url(bank))[0] == 0
 
