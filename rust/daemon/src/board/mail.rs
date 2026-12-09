@@ -998,16 +998,6 @@ impl Store {
                     .body(&text_body, &salt),
             );
         }
-        let mut claims = Vec::new();
-        if rows.iter().any(t3_wake) || args.claim {
-            let owners = self.owners.list();
-            if args.claim {
-                claims = t3_ring::claim(tx, &sender, &owners, now, &mut events).await?;
-            }
-            for row in rows.iter_mut().filter(|r| t3_wake(r)) {
-                self.t3_receipt(tx, row, &owners, now, &mut events).await?;
-            }
-        }
         if let Some((phys, logical)) = stamp {
             tx.execute(
                 "INSERT INTO meta (key,value) VALUES ($1,$2) ON CONFLICT (key) \
@@ -1019,6 +1009,20 @@ impl Store {
             .await?;
         }
         append(tx, events, now, None).await?;
+        // After the send events: a ring's `park_authorized` is read from its
+        // own send event, which must exist before the ring is judged.
+        let mut claims = Vec::new();
+        if rows.iter().any(t3_wake) || args.claim {
+            let owners = self.owners.list();
+            let mut ring_events = Vec::new();
+            if args.claim {
+                claims = t3_ring::claim(tx, &sender, &owners, now, &mut ring_events).await?;
+            }
+            for row in rows.iter_mut().filter(|r| t3_wake(r)) {
+                self.t3_receipt(tx, row, &owners, now, &mut ring_events).await?;
+            }
+            append(tx, ring_events, now, None).await?;
+        }
         let agents = recipients
             .into_iter()
             .map(|r| (r.agent_id.clone(), r))
