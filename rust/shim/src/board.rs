@@ -10,6 +10,7 @@ pub mod liveness;
 pub mod notice;
 pub mod policy;
 pub mod state;
+pub mod t3_exec;
 mod unicode14;
 
 use crate::{lifecycle::Runtime, upstream::OperationContext};

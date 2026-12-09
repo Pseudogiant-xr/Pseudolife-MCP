@@ -166,7 +166,7 @@ fn group_is_terminal_until(
 
 /// Signal only the verified owned session group, fence its death, then reap its leader.
 /// Capture the five-second deadline before first polling; reject success after it.
-pub(in crate::board::doorbell) fn kill_cancelled_group(
+pub(in crate::board) fn kill_cancelled_group(
     child: &mut dyn ChildWrapper,
 ) -> impl std::future::Future<Output = io::Result<()>> {
     kill_cancelled_group_until(
