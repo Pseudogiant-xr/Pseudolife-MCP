@@ -44,7 +44,8 @@ async fn a_refused_pass_builds_nothing_and_keeps_the_extractor_record() {
     *state.last_dream_extractor.lock().unwrap() = Some(running_record.clone());
     let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
     let calls = AtomicUsize::new(0);
-    let Start::Refused(reply) = pre_flight(&state, Trigger::Rest, counted(&calls)).await else {
+    let Start::Refused(reply) = pre_flight(&state, Trigger::Rest, None, counted(&calls)).await
+    else {
         panic!("a second flight was granted");
     };
     assert_eq!(
@@ -94,7 +95,8 @@ async fn a_lone_pass_builds_records_and_holds_the_flight() {
         let compat = Compat::new(url, "stub-model", None, 256, 5.0, None);
         std::future::ready(Ok((Extractor::Compat(Box::new(compat)), "primary", None)))
     };
-    let (flight, (_, which, _), base_url) = flying(pre_flight(&state, Trigger::Mcp, build).await);
+    let (flight, (_, which, _), base_url) =
+        flying(pre_flight(&state, Trigger::Mcp, None, build).await);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(which, "primary");
     assert_eq!(base_url.as_deref(), Some(url));
@@ -117,7 +119,7 @@ async fn two_sequential_passes_both_run() {
     let state = RunState::default();
     let calls = AtomicUsize::new(0);
     for _ in 0..2 {
-        let (flight, ..) = flying(pre_flight(&state, Trigger::Sweep, counted(&calls)).await);
+        let (flight, ..) = flying(pre_flight(&state, Trigger::Sweep, None, counted(&calls)).await);
         flight.finish(&Ok(Map::new()));
     }
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -130,7 +132,7 @@ async fn two_sequential_passes_both_run() {
 async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let state = RunState::default();
     let (flight, ..) =
-        flying(pre_flight(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+        flying(pre_flight(&state, Trigger::Sweep, None, counted(&AtomicUsize::new(0))).await);
     flight.finish(&Ok(json!({"pulled": 2, "claims": 3})
         .as_object()
         .unwrap()
@@ -138,7 +140,7 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
     let (_, last_before) = state.flight.view();
     let record_before = record(&state);
     let failing = || std::future::ready(Err::<Built, _>("no fallback endpoint".to_string()));
-    let Start::NoExtractor(e) = pre_flight(&state, Trigger::Rest, failing).await else {
+    let Start::NoExtractor(e) = pre_flight(&state, Trigger::Rest, None, failing).await else {
         panic!("the build failure was not reported");
     };
     assert_eq!(e, "no fallback endpoint");
@@ -155,7 +157,7 @@ async fn a_build_failure_frees_the_flight_and_records_nothing() {
 async fn an_error_inside_the_pass_frees_the_flight() {
     let state = RunState::default();
     let (flight, ..) =
-        flying(pre_flight(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+        flying(pre_flight(&state, Trigger::Sweep, None, counted(&AtomicUsize::new(0))).await);
     flight.finish(&Err(ToolError::Internal(anyhow::anyhow!("boom"))));
     let (running, last) = state.flight.view();
     assert!(running.is_null());
@@ -177,7 +179,7 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
             let _ = entered_tx.send(());
             std::future::pending::<Result<Built, String>>().await
         };
-        let _ = pre_flight(&s2, Trigger::Sweep, build).await;
+        let _ = pre_flight(&s2, Trigger::Sweep, None, build).await;
     });
     entered_rx.await.unwrap();
     let (running, _) = state.flight.view();
@@ -185,7 +187,7 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
     assert_eq!(running["phase"], json!("pull"));
     let calls = AtomicUsize::new(0);
     assert!(matches!(
-        pre_flight(&state, Trigger::Rest, counted(&calls)).await,
+        pre_flight(&state, Trigger::Rest, None, counted(&calls)).await,
         Start::Refused(_)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -200,4 +202,62 @@ async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() 
         "the dropped pass still holds the flight"
     );
     assert!(state.flight.begin(Trigger::Sweep, 1.0).is_ok());
+}
+
+/// Settings no extractor can be built from are answered before the flight,
+/// as before this change: the error, never `dream_in_progress`, even while
+/// another dream runs, and the status never shows the call as running.
+#[tokio::test]
+async fn an_unbuildable_extractor_answers_its_error_before_the_flight() {
+    let state = RunState::default();
+    let calls = AtomicUsize::new(0);
+    let unbuildable = || Some("no fallback endpoint".to_string());
+    let Start::NoExtractor(e) =
+        pre_flight(&state, Trigger::Rest, unbuildable(), counted(&calls)).await
+    else {
+        panic!("the configuration error was not answered");
+    };
+    assert_eq!(e, "no fallback endpoint");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        state.flight.view(),
+        (Value::Null, Value::Null),
+        "the flight was taken"
+    );
+    let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
+    assert!(matches!(
+        pre_flight(&state, Trigger::Mcp, unbuildable(), counted(&calls)).await,
+        Start::NoExtractor(_)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(held);
+}
+
+/// The settings check is the builder's own: `extractor_mode` `fallback`
+/// with no fallback endpoint, and nothing else.
+#[tokio::test]
+async fn unbuildable_is_the_builders_configuration_error() {
+    use crate::dream::extractor::{build_extractor_with_fallback_using, resolve_endpoints_with};
+    let none = |_: &str| None;
+    for (mode, fallback, want) in [
+        ("fallback", false, true),
+        ("fallback", true, false),
+        ("auto", false, false),
+        ("primary", false, false),
+    ] {
+        let cfg = crate::config::DreamConfig {
+            extractor_source: "config".into(),
+            extractor_mode: mode.into(),
+            fallback_base_url: fallback.then(|| "http://10.0.0.7:8083/v1".into()),
+            fallback_model: fallback.then(|| "stub".into()),
+            ..Default::default()
+        };
+        let r = resolve_endpoints_with(&cfg, &none);
+        let got = crate::dream::extractor::unbuildable_endpoints(&r);
+        assert_eq!(got.is_some(), want, "{mode} fallback={fallback}");
+        if want {
+            let built = build_extractor_with_fallback_using(&cfg, &none, 0.0).await;
+            assert_eq!(built.err(), got, "{mode}: the same error as the builder's");
+        }
+    }
 }

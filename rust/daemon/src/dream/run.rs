@@ -2159,26 +2159,32 @@ enum Start<'a> {
     /// built, probed or recorded.
     Refused(Map<String, Value>),
     /// The extractor could not be built (`extractor_mode` `fallback` with
-    /// no fallback endpoint); the flight is free again.
+    /// no fallback endpoint): decided from the settings before the flight
+    /// is taken, or, should the build still fail, with the flight withdrawn.
     NoExtractor(String),
     /// The flight is held, and the extractor built and recorded in
     /// `last_dream_extractor`, with the URL it dials.
     Flying(Flight<'a>, Built, Option<String>),
 }
 
-/// `run_auto`'s pre-flight: take the single flight, then build the
-/// extractor (which in `auto` mode with a fallback probes the primary's
-/// `/health`) and record it. A caller the flight refuses returns at once,
-/// so it never waits on a probe and never overwrites the running dream's
-/// extractor record.
+/// `run_auto`'s pre-flight: answer settings no extractor can be built from
+/// (`unbuildable`, no network work) before the flight, as before; take the
+/// single flight; then build the extractor (which in `auto` mode with a
+/// fallback probes the primary's `/health`) and record it. A caller the
+/// flight refuses returns at once, so it never waits on a probe and never
+/// overwrites the running dream's extractor record.
 async fn pre_flight<'a, F>(
     state: &'a RunState,
     trigger: Trigger,
+    unbuildable: Option<String>,
     build: impl FnOnce() -> F,
 ) -> Start<'a>
 where
     F: std::future::Future<Output = Result<Built, String>>,
 {
+    if let Some(e) = unbuildable {
+        return Start::NoExtractor(e);
+    }
     // The flight first: the status shows this pass as running (phase
     // `pull`) while its extractor is built, which in `auto` mode with a
     // fallback can take a few seconds of probing.
@@ -2213,18 +2219,24 @@ pub async fn run_auto(
     // under a pass whose record may be a failure.
     let in_flight = InFlight::begin(&ready.dream_run.stall);
     let build = || super::extractor::build_extractor_with_fallback(cfg);
-    let (flight, (extractor, which, probe), base_url) =
-        match pre_flight(&ready.dream_run, trigger, build).await {
-            Start::Flying(flight, built, base_url) => (flight, built, base_url),
-            Start::NoExtractor(e) => return Ok(json!({"error": e, "pulled": 0, "claims": 0})),
-            Start::Refused(reply) => {
-                // Not a pass: the tracker records nothing for a skip
-                // (`record_role_at`), so only the count ends, as before.
-                drop(in_flight);
-                super::ticks::stall_notify(svc, &ready).await;
-                return Ok(Value::Object(reply));
-            }
-        };
+    let (flight, (extractor, which, probe), base_url) = match pre_flight(
+        &ready.dream_run,
+        trigger,
+        super::extractor::unbuildable(cfg),
+        build,
+    )
+    .await
+    {
+        Start::Flying(flight, built, base_url) => (flight, built, base_url),
+        Start::NoExtractor(e) => return Ok(json!({"error": e, "pulled": 0, "claims": 0})),
+        Start::Refused(reply) => {
+            // Not a pass: the tracker records nothing for a skip
+            // (`record_role_at`), so only the count ends, as before.
+            drop(in_flight);
+            super::ticks::stall_notify(svc, &ready).await;
+            return Ok(Value::Object(reply));
+        }
+    };
     // The flight is finished inside, so it is free again before the record.
     let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, flight).await?;
     result.insert("extractor".into(), json!(which));

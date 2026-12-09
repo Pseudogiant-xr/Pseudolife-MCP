@@ -13,6 +13,7 @@
   `detail`. A run that does dream still ends its reply with `extractor`.
 - While a dream's extractor is being built, the dream status already shows
   it as running, in phase `pull` ("pulling the backlog"), for the seconds a
-  primary probe can take. An extractor that cannot be built (`extractor_mode`
-  `fallback` with no fallback endpoint) still answers with its `error`, frees
-  the flight at once and leaves `last_run` as it was.
+  primary probe can take. Settings no extractor can be built from
+  (`extractor_mode` `fallback` with no fallback endpoint) are still answered
+  with their `error` before the flight is taken, so such a run never shows
+  as running and never refuses another, and `last_run` stays as it was.
