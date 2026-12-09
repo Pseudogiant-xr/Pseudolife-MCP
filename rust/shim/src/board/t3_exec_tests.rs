@@ -77,7 +77,7 @@ fn each_mapped_refusal_line_maps_to_its_state() {
     );
     assert_eq!(
         refused(
-            "No running T3 Code server uses C:\\Users\\someone\\.t3\\userdata. Start T3 Code, then retry.\n"
+            "No running T3 Code server uses C:\\Users\\<user>\\.t3\\userdata. Start T3 Code, then retry.\n"
         ),
         Outcome::NotStarted(NotStarted::NoServer)
     );
