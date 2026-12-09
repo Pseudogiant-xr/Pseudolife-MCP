@@ -1,4 +1,4 @@
-<!-- i18n-source: v16 (2026-12-01) — canonical English text for the translated
+<!-- i18n-source: v17 (2026-12-10) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -19,9 +19,9 @@ coding agent is the intelligence; this server is its memory on disk.
 What you get:
 
 - **Associative memory with honest forgetting** — a flat similarity store
-  with hybrid dense-plus-lexical retrieval, contradiction detection and
-  supersession: corrections replace old answers instead of piling up
-  beside them.
+  ranked by hybrid dense-plus-lexical retrieval, with conflict detection
+  that admits potential updates while preserving earlier source notes;
+  whole-note replacement is explicit.
 - **Canonical facts, not vibes** — one *current* value per
   `entity.attribute` slot (or a member set, for slots that hold many
   concurrent values); corrections supersede rather than silently
@@ -128,8 +128,8 @@ relations, and procedural lessons. Where session hooks are installed — the
 Claude Code plugin, the installer's Claude Code `settings.json` hook, or
 verified Codex hooks — a briefing at every session start injects what the
 memory is unsure about, lessons from past work, and where you left off. The
-two-command Quickstart installs no hooks, and the installer wires none for
-Gemini CLI or other MCP agents, so those setups get no briefing; the MCP
+installer wires no hooks for Gemini CLI or other MCP agents, so those
+setups get no briefing; the MCP
 server's own short instructions still ask the agent to search memory at
 task start. Retrieval blends semantic search over the associative store
 with the canonical fact store, so corrected answers win over stale ones.

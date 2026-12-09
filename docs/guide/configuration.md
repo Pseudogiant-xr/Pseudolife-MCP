@@ -1136,9 +1136,9 @@ identity while separate clones, even of the same remote, do not. Filesystems
 without a nonzero file ID are unsupported. IDs are local to the filesystem
 view: cross-host or Windows/WSL identity equivalence is not guaranteed.
 The daemon receives a hashed `repository_id` and a relative path; it
-never opens the checkout. Direct HTTP tool clients must call
-`pseudolife_memory.repository_claims.prepare_file_claim(worktree, path)` on
-their own host and pass its `repository_id`/`path` fields. Raw `worktree`
+never opens the checkout. The stdio shim is the only client that computes
+that identity (the Python helper direct HTTP clients once called went with
+the Python package), so make file claims through the shim. Raw `worktree`
 inputs sent directly to the daemon return `file_claim_requires_local_client`.
 
 Paths accept `/` or `\`, repeated separators and `.` components, and use
@@ -4588,11 +4588,12 @@ admission, and client-only installs.
 **Containerized / daemon mode.** The durable source of truth is
 **Postgres**, which lives in an *external* Docker volume:
 `pseudolife-mcp-bank` by default (entries + facts + graph). A second
-external volume, `pseudolife-mcp-state`, holds the cortex snapshot, and
-any pre-v57 ChromaDB document store and counter file `weights.pt`. Both of
+external volume, `pseudolife-mcp-state`, is the daemon's data directory
+(`/data`): its `config.yaml`, the deep dream's graph snapshots, and any
+pre-v57 ChromaDB document store and counter file `weights.pt`. Both of
 those are kept on disk after their one-time import, the file as
 `weights.pt.imported`; ingested documents and the CMS counters live in the
-bank since v57.
+bank since v57, and the cortex is in the bank too.
 
 Both volumes are declared `external` in `ops/docker-compose.yml` precisely
 so a container teardown can't take them with it. `pseudolife-mcp backup`
@@ -5042,9 +5043,9 @@ directory keeps its mode.
 `ops\backup.ps1` (Windows) / `ops/backup.sh` (Linux/macOS) runs `pg_dump`
 inside the container into `data\backups\` with 7-day rotation. It also
 tars the daemon **state volume** into a sibling `pseudolife_state-*.tgz`:
-the cortex snapshot, graph snapshots and any pre-v57 chromadb document
-store live only in that volume (ingested documents are in Postgres since
-v57).
+the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
+document store live only in that volume (the cortex, and ingested
+documents since v57, are in Postgres).
 
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or

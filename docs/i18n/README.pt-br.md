@@ -1,8 +1,8 @@
-<!-- i18n-sync: v16 -->
+<!-- i18n-sync: v17 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v16 (2026-12-01)
+[README original em inglês](../../README.md) — sincronizado: v17 (2026-12-10)
 
 **Memória de longo prazo persistente para Claude Code, Codex e outros clientes MCP.**
 
@@ -14,9 +14,10 @@ a memória dele em disco.
 O que você ganha:
 
 - **Memória associativa com esquecimento honesto** — um armazenamento
-  plano por similaridade com recuperação híbrida densa e lexical,
-  detecção de contradição e supersessão: correções substituem respostas
-  antigas em vez de se acumularem ao lado delas.
+  plano por similaridade, ranqueado por recuperação híbrida densa e
+  lexical, com detecção de conflitos que admite possíveis atualizações
+  preservando as notas de origem anteriores; a substituição de uma nota
+  inteira é explícita.
 - **Fatos canônicos, não achismos** — um valor *atual* por slot
   `entity.attribute` (ou um conjunto de membros, para slots que armazenam
   muitos valores simultâneos); correções fazem supersessão em vez de
@@ -131,9 +132,9 @@ hooks de sessão instalados — o plugin do Claude Code, o hook do
 `settings.json` do Claude Code gravado pelo instalador ou os hooks
 verificados do Codex —, no início de cada sessão um briefing injeta aquilo
 de que a memória não tem certeza, lições de trabalhos anteriores e onde
-você parou. O Início rápido de dois comandos não instala nenhum hook, e o
-instalador não conecta nenhum para o Gemini CLI nem para outros agentes
-MCP, então essas configurações não recebem briefing; ainda assim, as
+você parou. O instalador não conecta nenhum hook para o Gemini CLI nem
+para outros agentes MCP, então essas configurações não recebem briefing;
+ainda assim, as
 instruções curtas do próprio servidor MCP pedem ao agente que busque na
 memória ao começar uma tarefa. A recuperação combina busca
 semântica sobre o armazenamento associativo com o repositório de fatos
