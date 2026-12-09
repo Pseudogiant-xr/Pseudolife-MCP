@@ -11,6 +11,7 @@ pub mod liveness;
 pub mod notice;
 pub mod policy;
 pub mod state;
+pub mod t3_claims;
 pub mod t3_exec;
 pub mod turns;
 mod unicode14;
@@ -1060,6 +1061,14 @@ impl Board {
                 .note_call(thread, name, &Value::Object(original.clone()), false)
                 .await;
         }
+        // Only a shim that runs claims asks for them on its tool calls; it
+        // strips them from the result in `carry_claims` (§4.4).
+        if adapter.as_ref().is_some_and(|bound| bound.executes()) {
+            headers.insert(
+                t3_claims::HEADER,
+                reqwest::header::HeaderValue::from_static(t3_claims::STRIP),
+            );
+        }
         Ok(Preparation::Forward(PreparedCall {
             arguments,
             operation: OperationContext { snapshot, headers },
@@ -1135,6 +1144,36 @@ impl Board {
             Some(hint)
         }
     }
+    /// Take the T3 claims out of every copy of a tool result before anything
+    /// else reads it, and hand them to the call's adapter, whose tasks own
+    /// the sends (§4.4). Returns the progress of the send's own ring's claim
+    /// when this call is a single-recipient send that carried one.
+    pub fn carry_claims(
+        &self,
+        call: &PreparedCall,
+        result: &mut rmcp::model::CallToolResult,
+        raw: &mut Option<Value>,
+        sent_at: tokio::time::Instant,
+    ) -> Option<tokio::sync::watch::Receiver<adapter::Progress>> {
+        let claims = t3_claims::strip(result, raw);
+        let adapter = call.adapter.as_ref()?;
+        if claims.is_empty() {
+            return None;
+        }
+        let carried = adapter.carry(claims, sent_at);
+        let sending = call.name == "memory_message"
+            && call
+                .original
+                .get("action")
+                .and_then(Value::as_str)
+                .is_none_or(|action| action == "send");
+        let own = sending.then(|| t3_claims::sent_message(result)).flatten()?;
+        carried
+            .into_iter()
+            .find(|c| c.message_id == own)
+            .map(|c| c.progress)
+    }
+
     pub async fn close(&self) {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;

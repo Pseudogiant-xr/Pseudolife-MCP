@@ -3,7 +3,8 @@ use super::{
     identity::{self, Context},
     policy,
     state::{self, Reservation},
-    turns,
+    t3_claims::{self, Claim},
+    t3_exec, turns,
 };
 use crate::credentials::{CredentialProvider, CredentialSnapshot};
 use reqwest::{
@@ -15,7 +16,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
@@ -264,7 +265,23 @@ pub struct View {
     pub wake: Option<Value>,
     pub wake_watermark: Option<u64>,
 }
+/// How far a carried claim has got (§4.4): the daemon's latest receipt for
+/// its ring, and whether its last report was answered or abandoned.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub receipt: Option<Value>,
+    pub done: bool,
+}
+
+/// A claim this adapter is carrying: its ring's message and its progress.
+pub struct Carried {
+    pub message_id: String,
+    pub progress: tokio::sync::watch::Receiver<Progress>,
+}
+
 pub struct Adapter {
+    /// This adapter, for the tasks it spawns to own (claims, §4.4).
+    me: Weak<Adapter>,
     config: Config,
     client: Client,
     attachment: String,
@@ -338,9 +355,17 @@ async fn request(
     snapshot: &CredentialSnapshot,
     action: &str,
     body: &Value,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
 ) -> Result<Value, Failure> {
     current(&config.provider, snapshot)?;
+    // Only a shim that runs claims asks for them (§4.4); it strips them from
+    // every reply before anything else reads it.
+    if config.executor.is_some() {
+        headers.insert(
+            t3_claims::HEADER,
+            HeaderValue::from_static(t3_claims::STRIP),
+        );
+    }
     let response = client
         .post(format!("{}/api/coordination/{action}", config.url))
         .headers(headers)
@@ -994,7 +1019,8 @@ impl Adapter {
             sweep_stale(path);
         }
         let wake = config.wake;
-        let adapter = Arc::new(Self {
+        let adapter = Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             config,
             client,
             attachment,
@@ -1201,7 +1227,9 @@ impl Adapter {
                 .unwrap()
                 .extend(self.t3_heartbeat_fields());
         }
-        let value = loop {
+        // The launch deadline runs from before the request (§4.4).
+        let sent_at = tokio::time::Instant::now();
+        let mut value = loop {
             match self.post_retry("heartbeat", &body).await {
                 // The first skew tier (§4.1): phase 2a's fields go before
                 // any older one, so a phase 1 daemon keeps today's liveness.
@@ -1231,12 +1259,167 @@ impl Adapter {
                 Ok(value) => break value,
             }
         };
+        // Claims leave the reply before anything reads it (§4.4).
+        let claims = t3_claims::take(&mut value);
+        self.carry(claims, sent_at);
         if value.get("generation").and_then(Value::as_i64) != Some(generation) {
             return Err(Failure::local("attachment_not_current"));
         }
         self.update_mailbox(&value).await;
         self.agree(&value).await;
         Ok(())
+    }
+
+    /// Whether this shim declared an executor, so asks for claims (§4.3).
+    pub fn executes(&self) -> bool {
+        self.config.executor.is_some()
+    }
+
+    /// Run each claim in a task this adapter owns, so a cancelled tool call
+    /// never cancels a send (§4.4). `sent_at` is when the request whose
+    /// reply carried them was sent: the launch deadline runs from there.
+    pub fn carry(&self, claims: Vec<Value>, sent_at: tokio::time::Instant) -> Vec<Carried> {
+        let Some(me) = self.me.upgrade() else {
+            return Vec::new();
+        };
+        if self.closing.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        claims
+            .iter()
+            .filter_map(Claim::parse)
+            .map(|claim| {
+                let (progress, receiver) = tokio::sync::watch::channel(Progress::default());
+                let message_id = claim.message_id.clone();
+                let owned = me.clone();
+                self.tasks.spawn(async move {
+                    owned.carry_one(claim, sent_at, progress).await;
+                });
+                Carried {
+                    message_id,
+                    progress: receiver,
+                }
+            })
+            .collect()
+    }
+
+    /// One claim (§4.4): refuse it from `claimed` when this shim may not
+    /// carry it, else fence, launch inside the deadline, and report the
+    /// outcome. The CLI starts only after the daemon answered the fence
+    /// with `launch: true`.
+    async fn carry_one(
+        &self,
+        claim: Claim,
+        sent_at: tokio::time::Instant,
+        progress: tokio::sync::watch::Sender<Progress>,
+    ) {
+        let Some(executor) = self.config.executor.clone() else {
+            progress.send_modify(|p| p.done = true);
+            return;
+        };
+        if let Some(why) = self.refusal(&claim, &executor).await {
+            self.report(&claim, "not_started", Some(why), None, &progress, true)
+                .await;
+            return;
+        }
+        let deadline = sent_at + t3_exec::LAUNCH_WINDOW;
+        if tokio::time::Instant::now() > deadline {
+            self.report(&claim, "not_started", Some("late"), None, &progress, true)
+                .await;
+            return;
+        }
+        let fence = self
+            .report(&claim, "spawning", None, None, &progress, false)
+            .await;
+        if fence.and_then(|reply| reply.get("launch").and_then(Value::as_bool)) != Some(true) {
+            progress.send_modify(|p| p.done = true);
+            return;
+        }
+        let outcome = t3_exec::send(
+            &executor.cli,
+            &claim.thread_id,
+            claim.count,
+            deadline,
+            t3_exec::SEND_TIMEOUT,
+            &self.cancel,
+        )
+        .await;
+        let run_id = match &outcome {
+            t3_exec::Outcome::Sent { run_id } => run_id.clone(),
+            _ => None,
+        };
+        self.report(
+            &claim,
+            outcome.state(),
+            outcome.error(),
+            run_id,
+            &progress,
+            true,
+        )
+        .await;
+    }
+
+    /// Why this shim may not carry `claim`, checked before any fence
+    /// (§4.4, §4.10): another environment, a thread id outside the class
+    /// the spawn admits, or a local route binding that does not match the
+    /// claim exactly in agent, thread, environment and generation.
+    async fn refusal(&self, claim: &Claim, executor: &t3_exec::Executor) -> Option<&'static str> {
+        if claim.env != executor.env {
+            return Some("other_env");
+        }
+        if !t3_exec::valid_thread_id(&claim.thread_id) {
+            return Some("thread_id");
+        }
+        let Some(root) = self.config.bindings.as_ref() else {
+            return Some("no_binding");
+        };
+        let bank = self.mailbox.lock().await.context.bank_id.clone();
+        let Some(path) = host::binding_path(root, &bank, &claim.agent_id) else {
+            return Some("no_binding");
+        };
+        let target = path.clone();
+        let found = state::offload(&path, move || Ok(host::read_binding(&target)))
+            .await
+            .ok()
+            .flatten();
+        let expected = host::Binding {
+            agent_id: claim.agent_id.clone(),
+            thread_id: claim.thread_id.clone(),
+            env: claim.env.clone(),
+            generation: claim.generation,
+        };
+        (found != Some(expected)).then_some("no_binding")
+    }
+
+    /// One `host_report` (§4.4). Its reply's receipt becomes the claim's
+    /// progress; `last` marks the claim done whatever the answer.
+    async fn report(
+        &self,
+        claim: &Claim,
+        state: &str,
+        error: Option<&str>,
+        run_id: Option<String>,
+        progress: &tokio::sync::watch::Sender<Progress>,
+        last: bool,
+    ) -> Option<Value> {
+        let mut body = json!({"wake_id": claim.wake_id, "token": claim.token, "state": state});
+        if let Some(error) = error {
+            body["error"] = json!(error);
+        }
+        if let Some(run_id) = run_id {
+            body["run_id"] = json!(run_id);
+        }
+        let reply = self.post_retry("host_report", &body).await.ok();
+        let receipt = reply.as_ref().and_then(|r| r.get("receipt")).cloned();
+        progress.send_modify(|p| {
+            if receipt.is_some() {
+                p.receipt = receipt;
+            }
+            if last {
+                p.done = true;
+            }
+        });
+        reply
     }
     /// Phase 2a's heartbeat fields (§4.1, §4.5): for a shim offering a T3
     /// route, the binding it confirms, `stand_down: false` once a binding
