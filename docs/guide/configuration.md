@@ -4590,11 +4590,10 @@ admission, and client-only installs.
 `pseudolife-mcp-bank` by default (entries + facts + graph). A second
 external volume, `pseudolife-mcp-state`, is the daemon's data directory
 (`/data`): its `config.yaml`, the deep dream's graph snapshots, and any
-pre-v57 ChromaDB document store and counter file `weights.pt`. The cortex
-itself is in the bank. Both of
+pre-v57 ChromaDB document store and counter file `weights.pt`. Both of
 those are kept on disk after their one-time import, the file as
 `weights.pt.imported`; ingested documents and the CMS counters live in the
-bank since v57.
+bank since v57, and the cortex is in the bank too.
 
 Both volumes are declared `external` in `ops/docker-compose.yml` precisely
 so a container teardown can't take them with it. `pseudolife-mcp backup`

@@ -68,7 +68,7 @@ The shipped configuration is deliberately conservative:
   embedder in use, the last backup's age, the `extractor` state with a
   `stall` record (reason, times, failure count, a cause code and the stall
   line with its URL, user, host and error text left out) when dreams have
-  stopped, and the flags `dream_tracking_error` (a code only) and
+  stopped, and flags such as `dream_tracking_error` (a code only) and
   `capacity_warning`. When the daemon is degraded it adds a
   startup-refusal message, the raw database error string and a `not_ready`
   reason, which can carry DSN-shaped detail. Anyone who can reach the port reads all of it.
