@@ -58,9 +58,9 @@ def concurrent(port, dsn, client, stub, h):
                 running = {"trigger": "rest", "started_at": CLOCK, "phase": "extract",
                            "pulled": 1, "extracted": 0, "done": 0, "claims": 0,
                            "claims_done": 0}
+                # No ``extractor``: a refused call builds none (#2242).
                 expected = {"skipped": "dream_in_progress", "pulled": 0, "claims": 0,
-                            "running": running, "detail": SKIP_DETAIL,
-                            "extractor": "primary"}
+                            "running": running, "detail": SKIP_DETAIL}
                 assert started(refused) == {"isError": False, "status": 200,
                                             "value": expected}, refused
                 assert started(mcp) == {"isError": False, "value": expected}, mcp
