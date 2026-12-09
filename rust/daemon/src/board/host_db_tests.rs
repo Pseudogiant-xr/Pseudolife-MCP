@@ -269,11 +269,7 @@ async fn host_identity_through_dispatch() {
     let (r2, r2h) = f.register("alice", "provider again", claude()).await;
     let attached2 = f.attach(&r2h, "alice", 'b', Some(route())).await;
     assert_eq!(attached2["host"], json!({"kind": "t3", "generation": 1}));
-    let (kind, thread, env, generation) = f.route_of(&r).await;
-    assert_eq!(
-        (kind.as_deref(), thread, env, generation),
-        (Some("t3"), None, None, 1)
-    );
+    assert_eq!(f.route_of(&r).await, (None, None, None, 1));
     let event = f
         .sql(
             "SELECT payload FROM coordination_events WHERE agent_id=$1 AND event='attach' \

@@ -2680,25 +2680,10 @@ thread ([Sessions run in T3 Code](#sessions-run-in-t3-code)). If no host path is
 turn and tell the maintainer when the dependency is urgent. Peer text still
 does not grant approval.
 
-**A T3 Code session** (schema v60) is released by T3 Code two minutes after
-its turn ends, which ends any listener it had. The shim tells the daemon
-which T3 thread and environment it runs in when it attaches, and while that
-session is not attached a send to it answers `no_path` with reason
-`host_unattended`: the mail is queued for its next turn and nothing on the
-board can start one. A sender under the recipient's own principal also gets
-the thread and environment ids (`host_thread_id`, `host_env`) and a fixed
-line it may send with T3 Code's `t3_thread_send` if its T3 Code can reach
-that thread; any other sender gets neither, only the advice to tell the
-maintainer when it is urgent. A T3 session that is still attached, and a
-session the daemon did not admit as T3's own (see `host_refused` below),
-keeps the receipts described above. `memory_agents(action="list")` shows
-every T3 row's `host_kind` (`t3`), and only to the row's own principal the
-`host_refused` reason when no route was recorded: `nested_session` (a shim
-started from inside another session's tool shell), `duplicate_route` (another
-attached session already holds that thread), `no_marker` (a Codex session,
-which T3 Code does not yet mark), `not_resumable`, `thread_id_shape` or
-`no_env_id`. The shim keeps the admitted route in a private file under
-`~/.pseudolife-mcp/t3-routes/`, one per bank and session.
+A send to a T3 Code session that T3 has released answers `no_path` with
+reason `host_unattended` (schema v60), and to the recipient's own principal
+it names the thread and a fixed line to send it
+([Sessions run in T3 Code](#sessions-run-in-t3-code), "What the board knows").
 
 An omitted field stays; a refinement or a new reason keeps the standing
 expiry. A park past its `park_expires` no longer stands: a new reason over
@@ -3040,10 +3025,49 @@ Pseudolife settings, and a T3 release can change them.
   the session rather than dying with it.
 - **After release.** The shim's board attachment ends (at once when the shim
   closes cleanly, otherwise within about a minute), and a sender's receipt is
-  then `no_path` with `listener_expired`: the mail waits for the session's
-  next turn. Mail to `project:<name>` or `all` skips a session with no live
-  attachment, and `memory_agents` list drops it an hour after its last
-  activity (it is counted in `idle_omitted`), so address it by agent id.
+  then `no_path`: the mail waits for the session's next turn. The reason is
+  `host_unattended` for a session the board knows runs in T3 Code (next
+  item), and `listener_expired` for any other, such as one whose shim
+  predates schema v60. Mail to `project:<name>` or `all` skips a session
+  with no live attachment, and `memory_agents` list drops it an hour after
+  its last activity (it is counted in `idle_omitted`), so address it by
+  agent id.
+- **What the board knows** (schema v60). When a T3 Code session's shim
+  attaches, it tells the daemon which T3 thread and environment it runs in,
+  and the daemon records that route on the session's board row. It is
+  recognised only positively: a Claude Code session T3 Code started (not a
+  `claude` run from a T3 thread's tool shell, and not a shim nested in
+  another session's tool shell) or an Antigravity session. A Codex session
+  is never given a route, because T3 Code does not yet mark its sessions.
+  At most one board row holds a thread: a second session naming a thread
+  whose holder is attached gets no route, and one naming a thread whose
+  holder has gone takes the route over.
+  - While such a session is released, a send to it answers `no_path` with
+    reason `host_unattended`: the mail is queued for its next turn, and
+    nothing on the board can start one. A sender with the recipient's own
+    principal also gets the thread and environment ids (`host_thread_id`,
+    `host_env`), `fallback_paths` [`t3_thread_send`, `maintainer_types`],
+    and a `fallback` that says to send the thread only the fixed line
+    `Pseudolife board: mail is waiting for you; read it with memory_message
+    receive.` with `t3_thread_send` if its T3 Code can reach it, and
+    otherwise to tell the maintainer if it is urgent. Any other sender gets
+    no ids and an empty `fallback_paths`, and is told to tell the maintainer
+    if it is urgent. A session that is still attached keeps the receipts
+    above.
+  - `memory_agents` list shows `host_kind: t3` on such a row to everyone,
+    and never the ids. A session that reads as T3's own but holds no route
+    shows its own principal why, in `host_refused` (also in its attach
+    reply): `nested_session` (a shim inside another session's tool shell),
+    `duplicate_route` (another attached session holds the thread),
+    `no_marker` (a Codex session), `not_resumable` (a session that would
+    come back with a new board identity), `thread_id_shape` or `no_env_id`
+    (T3's thread or environment id could not be read). Such a session keeps
+    today's receipts.
+  - Parking such a session returns a `warning` saying when its mail will
+    wait for its next turn (see [Park records](#park-records-and-the-wake-decision)).
+  - The shim keeps the admitted route in a private file under
+    `~/.pseudolife-mcp/t3-routes/<bank id>/`, for a later release that rings
+    the thread through T3.
 - **Inside the 120 seconds**, the Stop hook wakes a Claude Code session as it
   does anywhere else. For up to about 20 seconds after each turn end, a
   receipt can still read `no_path` with `listener_rearming` even though the
@@ -3089,9 +3113,10 @@ Pseudolife settings, and a T3 release can change them.
   about 6 seconds for a Codex thread in these observations, and
   `pingdotgg/t3code#42123` reports 21 to 74 seconds for long Claude Code
   threads. The message arrives as a user-role turn; in a Claude Code thread
-  T3 prefixes it with a note that it came through T3's tools. The board does
-  not record which T3 thread a session runs in, so the sender takes the
-  thread id from T3 Code itself. Send a short fixed notice that board mail
+  T3 prefixes it with a note that it came through T3's tools. The thread id
+  comes from the `host_unattended` receipt when you are the recipient's own
+  principal ("What the board knows"), and otherwise from T3 Code itself.
+  Send a short fixed notice that board mail
   is waiting, not the mail's text: T3 delivers the notice as a user-role
   turn, while mail read with `memory_message` keeps its agent-origin framing.
 

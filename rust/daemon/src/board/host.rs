@@ -252,9 +252,10 @@ pub async fn taken(
 /// Clear the route of every other row that holds the one `admission` gives
 /// and is not attached, so at most one row holds a route and a stale row
 /// never answers `host_unattended` with ids for a thread another row now
-/// owns (the conductor's ruling of 10 December 2026). Such a row keeps
-/// `host_kind` and its generation and reads as not admitted. Returns the
-/// agent ids it cleared.
+/// owns (the conductor's ruling of 10 December 2026). Its route fields are
+/// cleared as an attach without `host` clears them (spec §4.2): `host_kind`,
+/// the ids and `host_refused`; its generation stays. Returns the agent ids
+/// it cleared.
 pub async fn displace(
     c: &impl GenericClient,
     agent_id: &str,
@@ -265,7 +266,8 @@ pub async fn displace(
         return Ok(Vec::new());
     };
     let sql = format!(
-        "UPDATE coordination_agents SET host_thread_id=NULL,host_env=NULL \
+        "UPDATE coordination_agents SET host_kind=NULL,host_thread_id=NULL,host_env=NULL,\
+         host_refused=NULL \
          WHERE agent_id<>$1 AND host_env=$2 AND host_thread_id=$3 AND NOT ({LIVE}) \
          RETURNING agent_id"
     );

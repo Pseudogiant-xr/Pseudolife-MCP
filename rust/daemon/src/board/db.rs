@@ -229,10 +229,10 @@ impl AgentRow {
             .is_some_and(|m| m.contains_key(key))
     }
 
-    /// An admitted T3 route: `host_kind = t3` with no refusal and the
-    /// route's ids (§4.2). Only such a row gets T3 receipts. A row whose
-    /// route another row took over (`host::displace`) keeps `host_kind` but
-    /// not the ids, so it is not admitted.
+    /// An admitted T3 route: `host_kind = t3` with no refusal (§4.2). Only
+    /// such a row gets T3 receipts. The ids are checked too, so a row that
+    /// somehow has neither a refusal nor ids never answers with an empty
+    /// route.
     pub fn t3_admitted(&self) -> bool {
         self.host_kind.as_deref() == Some("t3")
             && self.host_refused.is_none()

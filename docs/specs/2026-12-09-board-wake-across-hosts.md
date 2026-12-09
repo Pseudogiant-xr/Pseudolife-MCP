@@ -1404,7 +1404,8 @@ the ring's state (§4.4).
     thread, send it only the fixed line `Pseudolife board: mail is waiting
     for you; read it with memory_message receive.` with `t3_thread_send`.
     Otherwise tell the maintainer if it is urgent."
-  - Any other sender gets the same text without the ids or the fallback.
+  - Any other sender gets the same text without the ids or the fallback,
+    followed by the one step it has: "Tell the maintainer if it is urgent."
 - **The fallback owns its wake.** A thread resumed by the fallback line
   starts a turn, and its shim attaches.
   - While it is attached, no originator may claim the pending ring, and
@@ -1425,12 +1426,15 @@ the ring's state (§4.4).
     `lease_until` not after now (§4.2).
   - The receipt is `decision: no_path`, `reason: host_unattended`,
     `queued`, `last_activity`, `fallback` (the phase 1 text, with the
-    fallback sentence for an owner) and `fallback_paths`.
+    fallback sentence for an owner, and "Tell the maintainer if it is
+    urgent." for any other sender) and `fallback_paths`.
   - An owner sender (the same principal as the recipient row) also gets
     `host_thread_id` and `host_env`, and `fallback_paths` is
     [`t3_thread_send`, `maintainer_types`].
   - Any other sender gets the text without the ids, in any field, and an
-    empty `fallback_paths`.
+    empty `fallback_paths`. Its text still names the one step it has, to
+    tell the maintainer if it is urgent (found during the phase 1 build:
+    the phase 1 text alone gave it none).
   - There is no `wake.route` in phase 1.
   - This shape was decided during the phase 1 build (the conductor's ruling
     under the maintainer's delegation of 10 December 2026).

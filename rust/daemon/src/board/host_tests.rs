@@ -367,11 +367,20 @@ fn an_attached_t3_claude_row_keeps_todays_receipt_byte_for_byte() {
 
 #[test]
 fn a_row_whose_route_was_taken_over_keeps_todays_receipt() {
-    // Ruling 3: a displaced holder keeps `host_kind` and its generation but
-    // not the ids, so it is not admitted and answers as before, with no ids.
+    // Ruling 3: a displaced holder's route fields are cleared as an attach
+    // without `host` clears them; its generation stays. It is not admitted
+    // and answers as before, with no ids. Near-miss: a row left with
+    // `host_kind = t3`, no refusal and no ids is not admitted either.
     let mut displaced = admitted(false);
+    displaced.host_kind = None;
     displaced.host_thread_id = None;
     displaced.host_env = None;
+    assert!(!displaced.t3_admitted());
+    let mut half = admitted(false);
+    half.host_thread_id = None;
+    half.host_env = None;
+    assert!(!half.t3_admitted());
+    assert_eq!(receipt(&half, true), receipt(&row(false, claude()), true));
     assert!(!displaced.t3_admitted());
     let plain = row(false, claude());
     for owner in [true, false] {
