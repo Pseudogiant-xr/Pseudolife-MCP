@@ -206,11 +206,47 @@ def _server_version(text: bytes, version: bytes) -> bytes:
     return re.sub(rb"(?m)^(-- Dumped from database version ).*$", rb"\g<1>" + version, text)
 
 
+def _recorded_server_version(case: dict) -> bytes:
+    import gzip
+    import re
+    dumps = [gzip.decompress(base64.b64decode(value[5:])) for name, value in case["files"].items()
+             if name.endswith(".sql.gz") and value.startswith("file:")]
+    assert len(dumps) == 1, len(dumps)
+    found = re.search(rb"(?m)^-- Dumped from database version ([^\r\n]+)", dumps[0])
+    assert found, "the recorded dump names no server version"
+    return found.group(1)
+
+
+def _another_server(case: dict):
+    """A dump rewrite to a server version the case was not recorded against,
+    so the version check is never vacuous whichever server the golden came
+    from: a hosted runner's pg0 18.1, or a Debian 18.6 server when the golden
+    was itself recorded on 18.1."""
+    recorded = _recorded_server_version(case)
+    version = next(v for v in (b"18.1", b"18.6 (Debian 18.6-1.pgdg12+2)") if v != recorded)
+
+    def rewrite(text: bytes) -> bytes:
+        changed = _server_version(text, version)
+        assert changed != text, "the rewrite left the server version unchanged"
+        return changed
+    return rewrite
+
+
+def test_another_server_never_rewrites_to_the_recorded_version(flat_case):
+    # Near-miss for the helper: whichever version the golden recorded, the
+    # rewrite moves off it (an 18.1 golden is rewritten to the Debian 18.6).
+    for recorded in (b"18.1", b"18.6 (Debian 18.6-1.pgdg12+2)", b"17.4"):
+        case = _rewrite_flat_backup(flat_case, dump=lambda text, v=recorded: _server_version(text, v))
+        assert _recorded_server_version(case) == recorded
+        moved = _rewrite_flat_backup(case, dump=_another_server(case))
+        assert _recorded_server_version(moved) != recorded
+
+
 def test_migrate_flat_golden_replays_on_another_server_and_account(flat_case):
-    # A hosted runner: pg0's PostgreSQL 18.1, the runner account (uid 1001).
+    # Another server (see _another_server) and a hosted runner's account (uid 1001).
     case = flat_case
     owner = (1001, 1001, "runner", "runner")
-    candidate = _rewrite_flat_backup(case, dump=lambda text: _server_version(text, b"18.1"), owners=[owner])
+    candidate = _rewrite_flat_backup(case, dump=_another_server(case), owners=[owner])
     assert _flat_diff(case, candidate) == []
     # Several members with that one owner still tokenize.
     golden = _rewrite_flat_backup(case, owners=[(1000, 1000, "dev", "dev")] * 2)
@@ -252,7 +288,7 @@ def test_backup_row_rule_still_compares_owner_and_version(flat_case):
             pytest.skip("running as root: no second account to compare")
     golden = _rewrite_flat_backup(flat_case, owners=[mine])
     for candidate in (_rewrite_flat_backup(flat_case, owners=[other]),
-                      _rewrite_flat_backup(golden, dump=lambda text: _server_version(text, b"18.1"))):
+                      _rewrite_flat_backup(golden, dump=_another_server(golden))):
         assert compare.diff(golden, candidate, ("backup-files",), labels=("golden", "candidate"))
 
 
