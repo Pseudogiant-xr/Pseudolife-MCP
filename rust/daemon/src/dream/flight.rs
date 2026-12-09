@@ -13,7 +13,10 @@
 //! - `Flight::advance`: the pass's own progress, only while it holds the
 //!   flight (the guard is borrowed, so it cannot outlive the flight).
 //! - `Flight::finish` then `Drop`, or `Drop` alone: the only writers of
-//!   `running = None`, each also writing `last`.
+//!   `running = None` that also write `last`.
+//! - `Flight::withdraw` then `Drop`: `running = None` and `last` untouched,
+//!   for a pass that ended before it began dreaming (its extractor could
+//!   not be built), so no dream ran to record.
 //!
 //! Every lock is taken poison-tolerant, so a panic elsewhere can neither
 //! leave the record saying "running" nor make the status read panic.
@@ -188,6 +191,7 @@ impl Flights {
         Ok(Flight {
             flights: self,
             end: None,
+            withdrawn: false,
             clock: crate::episodes::now,
         })
     }
@@ -208,6 +212,8 @@ pub struct Flight<'a> {
     flights: &'a Flights,
     /// Set by `finish`; `Drop` without it records the pass as abandoned.
     end: Option<Ended>,
+    /// Set by `withdraw`: `Drop` clears `running` and leaves `last` alone.
+    withdrawn: bool,
     clock: fn() -> f64,
 }
 
@@ -233,6 +239,13 @@ impl Flight<'_> {
     /// Ends the flight with the pass's result.
     pub fn finish(mut self, result: &Result<Map<String, Value>, ToolError>) {
         self.end = Some(ended(result));
+    }
+
+    /// Ends the flight of a pass that never began dreaming (its extractor
+    /// could not be built): the flight is free again and `last_run` still
+    /// names the last dream that ran.
+    pub fn withdraw(mut self) {
+        self.withdrawn = true;
     }
 
     #[cfg(test)]
@@ -313,6 +326,10 @@ fn tool_error_code(e: &ToolError) -> String {
 
 impl Drop for Flight<'_> {
     fn drop(&mut self) {
+        if self.withdrawn {
+            self.flights.lock().running = None;
+            return;
+        }
         let finished_at = (self.clock)();
         let end = self.end.take().unwrap_or(Ended {
             outcome: "abandoned",
@@ -511,6 +528,25 @@ mod tests {
         assert!(
             last["detail"].is_null(),
             "an internal cause stays in the log"
+        );
+    }
+
+    /// A withdrawn pass frees the flight and leaves the last run as it was.
+    #[test]
+    fn a_withdrawn_pass_clears_running_and_keeps_last_run() {
+        let f = Flights::default();
+        let flight = f.begin(Trigger::Sweep, 10.0).unwrap().with_clock(at_100);
+        flight.finish(&Ok(ok(json!({"pulled": 3, "claims": 5}))));
+        let before = f.view().1;
+        let flight = f.begin(Trigger::Rest, 200.0).unwrap();
+        assert!(f.view().0.is_object());
+        flight.withdraw();
+        let (running, last) = f.view();
+        assert!(running.is_null());
+        assert_eq!(last, before);
+        assert!(
+            f.begin(Trigger::Rest, 201.0).is_ok(),
+            "the flight was released"
         );
     }
 

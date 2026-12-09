@@ -2514,14 +2514,10 @@ pub async fn build_extractor_with_fallback_using(
             .filter(|v| !v.is_empty())
             .or_else(|| cfg.fallback_api_key.clone())
     };
+    if let Some(e) = unbuildable_endpoints(&r) {
+        return Err(e);
+    }
     if r.mode == "fallback" {
-        if !r.has_fallback() {
-            return Err(
-                "extractor_mode=fallback but no fallback endpoint is configured \
-                        (fallback_base_url/fallback_model)"
-                    .into(),
-            );
-        }
         return Ok((
             fallback_extractor(cfg, &r, fallback_key, keys),
             "fallback",
@@ -2596,6 +2592,24 @@ pub async fn build_extractor_with_fallback_using(
         "fallback",
         Some(probe),
     ))
+}
+
+/// The error [`build_extractor_with_fallback`] returns for settings no
+/// extractor can be built from (`extractor_mode` `fallback` with no
+/// fallback endpoint), decided from the settings alone.
+fn unbuildable_endpoints(r: &Endpoints) -> Option<String> {
+    (r.mode == "fallback" && !r.has_fallback()).then(|| {
+        "extractor_mode=fallback but no fallback endpoint is configured \
+         (fallback_base_url/fallback_model)"
+            .to_string()
+    })
+}
+
+/// [`unbuildable_endpoints`] with the process environment: checked before a
+/// dream takes the single flight, with no network work, so a misconfigured
+/// run answers its error and never shows as running.
+pub fn unbuildable(cfg: &DreamConfig) -> Option<String> {
+    unbuildable_endpoints(&resolve_endpoints(cfg))
 }
 
 /// The auto-mode builder's failed primary probe (Python's

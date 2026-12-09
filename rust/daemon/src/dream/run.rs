@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use super::extractor::{Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
+use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
 use super::flight::{Flight, Trigger};
 use super::gates;
 use crate::config::DreamConfig;
@@ -2151,6 +2151,60 @@ fn extractor_label(x: &Extractor) -> String {
     }
 }
 
+/// How `run_auto`'s pre-flight (`pre_flight`) ended. A one-shot return
+/// value, matched once, so the large variant is not boxed.
+#[allow(clippy::large_enum_variant)]
+enum Start<'a> {
+    /// Another dream holds the flight: the reply naming it. Nothing was
+    /// built, probed or recorded.
+    Refused(Map<String, Value>),
+    /// The extractor could not be built (`extractor_mode` `fallback` with
+    /// no fallback endpoint): decided from the settings before the flight
+    /// is taken, or, should the build still fail, with the flight withdrawn.
+    NoExtractor(String),
+    /// The flight is held, and the extractor built and recorded in
+    /// `last_dream_extractor`, with the URL it dials.
+    Flying(Flight<'a>, Built, Option<String>),
+}
+
+/// `run_auto`'s pre-flight: answer settings no extractor can be built from
+/// (`unbuildable`, no network work) before the flight, as before; take the
+/// single flight; then build the extractor (which in `auto` mode with a
+/// fallback probes the primary's `/health`) and record it. A caller the
+/// flight refuses returns at once, so it never waits on a probe and never
+/// overwrites the running dream's extractor record.
+async fn pre_flight<'a, F>(
+    state: &'a RunState,
+    trigger: Trigger,
+    unbuildable: Option<String>,
+    build: impl FnOnce() -> F,
+) -> Start<'a>
+where
+    F: std::future::Future<Output = Result<Built, String>>,
+{
+    if let Some(e) = unbuildable {
+        return Start::NoExtractor(e);
+    }
+    // The flight first: the status shows this pass as running (phase
+    // `pull`) while its extractor is built, which in `auto` mode with a
+    // fallback can take a few seconds of probing.
+    let flight = match state.flight.begin(trigger, now()) {
+        Ok(flight) => flight,
+        Err(running) => return Start::Refused(super::flight::skipped_reply(&running)),
+    };
+    let built = match build().await {
+        Ok(built) => built,
+        Err(e) => {
+            flight.withdraw();
+            return Start::NoExtractor(e);
+        }
+    };
+    let base_url = built.0.as_compat().map(|c| c.base_url.clone());
+    *state.last_dream_extractor.lock().expect("extractor record") =
+        Some(json!({"which": built.1, "base_url": base_url, "at": now()}));
+    Start::Flying(flight, built, base_url)
+}
+
 /// `dream_run_auto` (`service_dream.py:2922-2951`).
 pub async fn run_auto(
     svc: &Arc<Service>,
@@ -2164,19 +2218,27 @@ pub async fn run_auto(
     // Counted until the pass is recorded, so no probe closes the stall
     // under a pass whose record may be a failure.
     let in_flight = InFlight::begin(&ready.dream_run.stall);
-    let (extractor, which, probe) = match super::extractor::build_extractor_with_fallback(cfg).await
+    let build = || super::extractor::build_extractor_with_fallback(cfg);
+    let (flight, (extractor, which, probe), base_url) = match pre_flight(
+        &ready.dream_run,
+        trigger,
+        super::extractor::unbuildable(cfg),
+        build,
+    )
+    .await
     {
-        Ok(x) => x,
-        Err(e) => return Ok(json!({"error": e, "pulled": 0, "claims": 0})),
+        Start::Flying(flight, built, base_url) => (flight, built, base_url),
+        Start::NoExtractor(e) => return Ok(json!({"error": e, "pulled": 0, "claims": 0})),
+        Start::Refused(reply) => {
+            // Not a pass: the tracker records nothing for a skip
+            // (`record_role_at`), so only the count ends, as before.
+            drop(in_flight);
+            super::ticks::stall_notify(svc, &ready).await;
+            return Ok(Value::Object(reply));
+        }
     };
-    let base_url = extractor.as_compat().map(|c| c.base_url.clone());
-    *ready
-        .dream_run
-        .last_dream_extractor
-        .lock()
-        .expect("extractor record") =
-        Some(json!({"which": which, "base_url": base_url, "at": now()}));
-    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, trigger).await?;
+    // The flight is finished inside, so it is free again before the record.
+    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, flight).await?;
     result.insert("extractor".into(), json!(which));
     // No auto-mode probe ran (primary mode, or no fallback): a sign-in
     // failure asks the shim's /health once for who to sign in.
@@ -2217,7 +2279,10 @@ fn record_auto_pass(
     }
 }
 
-/// `dream_run` (`service_dream.py:1491-1508`): single-flight.
+/// `dream_run` (`service_dream.py:1491-1508`): the pass under the single
+/// flight `pre_flight` took, which it consumes, so no pass runs without it or
+/// takes it twice. The guard's drop clears the record however the pass ends
+/// (`dream::flight`).
 async fn dream_run(
     svc: &Arc<Service>,
     ready: &Arc<Ready>,
@@ -2225,14 +2290,8 @@ async fn dream_run(
     writer: &str,
     extractor: &Extractor,
     limit: Option<i64>,
-    trigger: Trigger,
+    flight: Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
-    // The flight and its record are taken together; the guard's drop clears
-    // the record however the pass ends (`dream::flight`).
-    let flight = match ready.dream_run.flight.begin(trigger, now()) {
-        Ok(flight) => flight,
-        Err(running) => return Ok(super::flight::skipped_reply(&running)),
-    };
     let result = run_locked(svc, ready, caller, writer, extractor, limit, &flight).await;
     flight.finish(&result);
     result
@@ -2848,3 +2907,7 @@ mod stall_probe_tests;
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
 mod preimage_tests;
+
+#[cfg(test)]
+#[path = "preflight_tests.rs"]
+mod preflight_tests;

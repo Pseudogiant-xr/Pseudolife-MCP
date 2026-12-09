@@ -19446,7 +19446,6 @@
       "status": 200,
       "value": {
        "claims": 0,
-       "extractor": "primary",
        "pulled": 0,
        "skipped": "dream_in_progress"
       }
@@ -19510,7 +19509,6 @@
       "isError": false,
       "value": {
        "claims": 0,
-       "extractor": "primary",
        "pulled": 0,
        "skipped": "dream_in_progress"
       }
