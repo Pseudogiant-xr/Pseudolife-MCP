@@ -1082,8 +1082,12 @@ impl Store {
                     .await?
                     .map(|r| AgentRow::from_row(&r));
                 if let Some(recipient) = recipient {
+                    // The owner view, as the send's own decision gives it: a
+                    // sender with the recipient's principal gets its ids and
+                    // the fallback that names them.
+                    let owner = row.sender_principal == recipient.principal;
                     let mut listener = match super::store::listener_path(&recipient, now) {
-                        Some(missing) => wake::no_path(&recipient, missing, now, false),
+                        Some(missing) => wake::no_path(&recipient, missing, now, owner),
                         None => {
                             let mut m = Map::new();
                             m.insert("decision".into(), json!("rung"));
@@ -1767,8 +1771,11 @@ impl Store {
         let short = now - lease::EPHEMERAL_AGENT_RETENTION;
         let long = now - lease::AGENT_RETENTION;
         let mut events = Vec::new();
-        // Prune runs before any credential is checked: no originator (4.3).
-        lease::settle_due(&tx, now, &mut events, None, &Default::default()).await?;
+        // Prune runs before any credential is checked: no originator (4.3),
+        // but the owners still decide whether an attached T3 waiter's own
+        // shim can carry its grant.
+        let carrier = self.owners.settle_carrier(None);
+        lease::settle_due(&tx, now, &mut events, None, &carrier).await?;
         let mut expired: Vec<String> = tx
             .query(
                 "UPDATE coordination_messages SET text=NULL \

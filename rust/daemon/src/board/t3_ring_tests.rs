@@ -531,6 +531,17 @@ fn not_started_charges_faults_where_they_happen() {
     grant.cap_charged = true;
     not_started(&mut grant, ME, Some(NO_SERVER), NOW);
     assert!(grant.cap_reserved && !grant.cap_charged);
+    // ...but a third own fault ends it `failed` without a spawn, which
+    // frees the slot (§4.5).
+    grant.attempts = MAX_FAULTS - 1;
+    grant.state = "spawning".into();
+    grant.cap_charged = true;
+    grant.cap_reserved = false;
+    assert_eq!(
+        not_started(&mut grant, ME, Some("spawn_failed"), NOW),
+        NotStarted::Failed
+    );
+    assert!(!grant.cap_reserved && !grant.cap_charged, "{grant:?}");
 }
 
 #[test]

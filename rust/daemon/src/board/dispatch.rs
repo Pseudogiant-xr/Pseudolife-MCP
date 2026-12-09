@@ -532,7 +532,9 @@ impl Board {
             return self.store.register(client, principal, &params).await;
         }
         if action == "leases" {
-            let result = lease::leases_action(client, &params).await?;
+            let result =
+                lease::leases_action(client, &params, &self.store.owners.settle_carrier(None))
+                    .await?;
             self.drain_lease_grants_locked(client).await;
             return Ok(result);
         }

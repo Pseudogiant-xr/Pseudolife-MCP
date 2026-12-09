@@ -1638,6 +1638,16 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     assert_eq!(rings[0].1.as_deref(), Some("rejected"));
     assert_eq!(rings[1].0.as_deref(), Some("listener"), "{rings:?}");
     assert_eq!(rings[1].2, None);
+    // The spent claim's token is kept nowhere once the ring is terminal.
+    assert_eq!(rings[0].2, None, "{rings:?}");
+    // The moved ring's receipt is the listener's, and its sender, of the
+    // recipient's own principal, gets the owner view the send's decision
+    // would give it: the route's ids and the fallback that names them.
+    let replay = f.call("send", mail(&r, "fault-two"), &sh, "alice").await;
+    let receipt = &replay["wake"]["receipt"];
+    assert_eq!(receipt["route"], json!("listener"), "{replay}");
+    assert_eq!(receipt["host_thread_id"], json!(thread), "{replay}");
+    assert_eq!(receipt["host_env"], json!(ENV), "{replay}");
 }
 
 /// Test 10: an originator's fence is refused without a fault when the
@@ -1924,4 +1934,169 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
         "{late}"
     );
     assert_eq!(f.rings(&stale).await[0].1.as_deref(), Some("unknown"));
+}
+
+impl Fixture {
+    /// Insert `n` charged spawns on `thread` in this hour, for `filler`.
+    async fn fill_cap(&self, filler: &str, thread: &str, n: usize) {
+        let now = crate::board::store::now();
+        for i in 0..n {
+            self.rows(
+                "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
+                 decision,reason,ring_at,created_at,route,host_state,cap_charged,cap_env,\
+                 cap_thread,spawned_at) VALUES ($1,$1,$2,'rung','mail',\
+                 $3,$3,'t3','sent',true,$4,$5,$3)",
+                &[&filler, &format!("{filler}-{i}"), &now, &ENV, &thread],
+            )
+            .await;
+        }
+    }
+
+    async fn grants(&self, agent: &str) -> usize {
+        self.rows(
+            "SELECT 1 FROM coordination_events WHERE event='lease_grant' AND agent_id=$1",
+            &[&agent],
+        )
+        .await
+        .len()
+    }
+
+    /// End the current holds on `names` now, as if their TTLs ran out.
+    async fn lapse_holds(&self, names: &[&str]) {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        self.rows(
+            "UPDATE coordination_leases SET expires_at=$1 WHERE name = ANY($2)",
+            &[&(crate::board::store::now() - 1.0), &names],
+        )
+        .await;
+    }
+}
+
+/// §4.6 under one transaction: two leases settled together for the same T3
+/// waiter with one cap slot left reserve it once, the other passing the
+/// waiter over (it keeps its ticket); and a settle with no caller (the
+/// `leases` listing; prune takes the same carrier) still knows the owners,
+/// so an attached T3 waiter whose own shim can carry its grant is granted.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_one_settle_reserves_the_last_slot_once_and_a_callerless_settle_grants_an_attached_waiter()
+ {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000136";
+    let two = ["claim:t3-settle-two-a", "claim:t3-settle-two-b"];
+    let (r, rh, attached) = on_t3_path(&f, thread, 'a').await;
+    let (_, hh) = f.register("alice", "holder-two", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('b')}), &hh, "alice")
+        .await;
+    for lease in two {
+        let held = f
+            .call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
+            .await;
+        assert_eq!(held["state"], json!("held"), "{held}");
+        let queued = f
+            .call("lease", json!({"name": lease, "ttl": 600}), &rh, "alice")
+            .await;
+        assert_ne!(queued["position"], Value::Null, "{queued}");
+    }
+    park_and_release(&f, &rh, &attached, 'a').await;
+    f.fill_cap("cap-filler-two", thread, 11).await;
+    f.lapse_holds(&two).await;
+    let (_, eh) = executor(&f, "carrier-two", 'c').await;
+    f.call("agents", json!({}), &eh, "alice").await;
+    assert_eq!(f.grants(&r).await, 1, "two grants shared the last slot");
+    let waiting = f
+        .rows(
+            "SELECT name FROM coordination_lease_waiters WHERE agent_id=$1",
+            &[&r],
+        )
+        .await;
+    assert_eq!(waiting.len(), 1, "the second lease keeps its ticket");
+
+    // A listing's settle, with no caller: the attached waiter's own shim
+    // carries the grant (near-miss: no owners would pass it over).
+    let thread2 = "mcp:00000000-0000-4000-8000-000000000137";
+    let listing = "claim:t3-settle-listing";
+    let (r2, r2h, _) = on_t3_path(&f, thread2, 'd').await;
+    let held = f
+        .call("lease", json!({"name": listing, "ttl": 600}), &hh, "alice")
+        .await;
+    assert_eq!(held["state"], json!("held"), "{held}");
+    f.call("lease", json!({"name": listing, "ttl": 600}), &r2h, "alice")
+        .await;
+    f.lapse_holds(&[listing]).await;
+    f.call("leases", json!({}), &hh, "alice").await;
+    assert_eq!(
+        f.grants(&r2).await,
+        1,
+        "the attached T3 waiter was passed over"
+    );
+    f.rows(
+        "DELETE FROM coordination_wakes WHERE recipient_agent_id='cap-filler-two'",
+        &[],
+    )
+    .await;
+}
+
+/// §4.9 case 2: a ring whose originator's session ended while the recipient
+/// is detached has no carrier, so it is marked `unattended_at` and its
+/// receipt says `host_unattended` (near-miss: while the originator is still
+/// attached, the receipt does not).
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_a_ring_whose_originator_left_is_unattended() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000138";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'e').await;
+    park_and_release(&f, &rh, &attached, 'e').await;
+    let (s, mut sh) = f.register("alice", "origin-left", claude()).await;
+    let joined = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('f'), "executor": {"env": ENV}}),
+            &sh,
+            "alice",
+        )
+        .await;
+    strips(&mut sh);
+    let sent = f.call("send", mail(&r, "origin-left"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    assert_eq!(claim["agent_id"], json!(r), "{sent}");
+    // The claim lapses unfenced: the ring is pending again.
+    f.shift_claim(&claim, -1.0).await;
+    // Replays without the strip header take no claim, only the receipt.
+    let mut plain = sh.clone();
+    plain.remove(crate::board::dispatch::HOST_CLAIMS_HEADER);
+    let live = f
+        .call("send", mail(&r, "origin-left"), &plain, "alice")
+        .await;
+    assert_ne!(
+        live["wake"]["receipt"]["reason"],
+        json!("host_unattended"),
+        "{live}"
+    );
+    f.call(
+        "detach",
+        json!({"attachment_id": tag('f'), "generation": joined["generation"]}),
+        &sh,
+        "alice",
+    )
+    .await;
+    let left = f
+        .call("send", mail(&r, "origin-left"), &plain, "alice")
+        .await;
+    assert_eq!(
+        left["wake"]["receipt"]["reason"],
+        json!("host_unattended"),
+        "{left}"
+    );
+    let marked = f
+        .rows(
+            "SELECT unattended_at FROM coordination_wakes WHERE recipient_agent_id=$1",
+            &[&r],
+        )
+        .await;
+    assert!(marked[0].get::<_, Option<f64>>(0).is_some());
+    let _ = s;
 }

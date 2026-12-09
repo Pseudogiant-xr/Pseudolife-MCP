@@ -322,7 +322,7 @@ pub async fn settle(
             else {
                 continue;
             };
-            if let Some(t3) = super::t3_ring::grantable(c, &row, carrier, now).await? {
+            if let Some(t3) = super::t3_ring::grantable(c, &row, carrier, now, events).await? {
                 reservation = Some(t3);
                 waiter = Some(w);
                 break;
@@ -826,14 +826,15 @@ pub async fn list_leases(
     client: &mut tokio_postgres::Client,
     name: Option<&str>,
     limit: i64,
-    settle_due_first: bool,
+    settle_due_first: Option<&super::t3_ring::SettleCarrier>,
 ) -> Result<Value> {
     let now = now();
-    if settle_due_first {
+    if let Some(carrier) = settle_due_first {
         let tx = client.transaction().await?;
         let mut events = Vec::new();
-        // Instance-less: no originator (4.3).
-        settle_due(&tx, now, &mut events, name, &Default::default()).await?;
+        // Instance-less: no originator (4.3), but the owners still decide
+        // whether an attached T3 waiter's own shim can carry its grant.
+        settle_due(&tx, now, &mut events, name, carrier).await?;
         append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
     }
@@ -952,6 +953,7 @@ pub async fn lease_page(
 pub async fn leases_action(
     client: &mut tokio_postgres::Client,
     params: &serde_json::Map<String, Value>,
+    carrier: &super::t3_ring::SettleCarrier,
 ) -> Result<Value> {
     let name = match params.get("name").filter(|v| !v.is_null()) {
         Some(v) => Some(lease_args(v, None, None, None)?.0),
@@ -962,5 +964,5 @@ pub async fn leases_action(
             .get("limit")
             .unwrap_or(&json!(super::store::MAX_PAGE)),
     )?;
-    list_leases(client, name.as_deref(), limit, true).await
+    list_leases(client, name.as_deref(), limit, Some(carrier)).await
 }

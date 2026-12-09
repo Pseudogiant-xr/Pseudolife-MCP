@@ -59,8 +59,8 @@ const NOTE_SENT: &str = "The board sent the recipient's T3 Code thread a notice;
      reads the mail in the turn it starts. Nothing to do.";
 const NOTE_STARTING: &str = "The board is sending the recipient's T3 Code thread a notice now. \
      Nothing to do; do not resend.";
-const NOTE_UNCONFIRMED: &str = "The board ran T3 Code's thread send for the recipient, and T3 \
-     Code may have accepted the notice, but its acceptance is unconfirmed. The board will not \
+const NOTE_UNCONFIRMED: &str = "The board's notice to the recipient's T3 Code thread may have \
+     been sent and accepted, but neither is confirmed. The board will not \
      send it again, and nor should you: if T3 Code accepted it, a second notice would start a \
      second turn. The mail stays queued for the recipient's next turn, which any later ring to \
      it starts; tell the maintainer if it is urgent.";
@@ -396,6 +396,8 @@ pub fn apply_lapse(ring: &mut Ring, l: Lapse) {
         Lapse::Unknown => {
             ring.state = "unknown".into();
             ring.host_error = Some("lapsed".into());
+            // Terminal: no report is taken any more, so the token goes.
+            ring.claim_token = None;
         }
         Lapse::Satisfied => {
             ring.state = "satisfied".into();
@@ -544,7 +546,7 @@ pub fn transition_allowed(from: &str, to: &str) -> bool {
 
 /// `not_started` errors that are not the executor's fault: no running T3
 /// server (retried with backoff), and a launch the shim dropped because its
-/// own 25 s deadline passed.
+/// own 25 s deadline passed or its fence got no answer.
 pub const NO_SERVER: &str = "no_server";
 pub const LATE: &str = "late";
 
@@ -645,7 +647,9 @@ pub fn not_started(ring: &mut Ring, by: &str, error: Option<&str>, now: f64) -> 
         _ if own => {
             ring.attempts += 1;
             if ring.attempts >= MAX_FAULTS {
+                // Terminal without a spawn: a grant's slot is freed (§4.5).
                 ring.state = "failed".into();
+                ring.cap_reserved = false;
                 NotStarted::Failed
             } else {
                 ring.retry_at = Some(now + FAULT_BACKOFF[(ring.attempts - 1) as usize]);
@@ -858,8 +862,14 @@ async fn carriers(
             )
             .await?
     {
-        let exec = Executor::of(&AgentRow::from_row(&row), owners);
-        out.origin = can_carry(&exec, ring, recipient, now, false);
+        // An originator whose session ended keeps its credential and
+        // declaration, but nothing of it can claim until it attaches again,
+        // so it carries nothing now (§4.9 case 2: the ring gets
+        // `unattended_at`). Its right to claim after a reconnect is
+        // `can_carry`'s, unchanged.
+        let row = AgentRow::from_row(&row);
+        let exec = Executor::of(&row, owners);
+        out.origin = t3::attached(&row, now) && can_carry(&exec, ring, recipient, now, false);
     }
     Ok(out)
 }
@@ -955,12 +965,15 @@ pub struct SettleCarrier {
 /// carry, or a live park with the settle's caller able to carry as the
 /// grant's originator while the drain can run. Returns the reservation the
 /// grant's event records, or `None` to pass the waiter over (its ticket is
-/// kept).
+/// kept). `unsaved` is the settle's events not yet appended: a grant made
+/// earlier in the same transaction holds its slot there, where `cap_used`
+/// cannot see it, so two grants in one settle cannot share the last slot.
 pub async fn grantable(
     c: &impl GenericClient,
     waiter: &AgentRow,
     carrier: &SettleCarrier,
     now: f64,
+    unsaved: &[Event],
 ) -> Result<Option<Value>> {
     let probe = Ring {
         recipient: waiter.agent_id.clone(),
@@ -985,7 +998,10 @@ pub async fn grantable(
                 .as_ref()
                 .is_some_and(|e| can_carry(e, &probe, waiter, now, false))
     };
-    if !carried || cap_used(c, waiter, -1, now).await? >= CAP_PER_HOUR {
+    if !carried
+        || cap_used(c, waiter, -1, now).await? + unsaved_reservations(unsaved, waiter)
+            >= CAP_PER_HOUR
+    {
         return Ok(None);
     }
     Ok(Some(json!({
@@ -993,6 +1009,26 @@ pub async fn grantable(
         "thread": waiter.host_thread_id,
         "origin": probe.origin,
     })))
+}
+
+/// Grants in `unsaved` that reserved a slot on the waiter's row or T3
+/// thread, matched as `cap_used` matches an appended grant event.
+fn unsaved_reservations(unsaved: &[Event], waiter: &AgentRow) -> i64 {
+    let same_thread = |t3: &Value| {
+        waiter.host_env.is_some()
+            && waiter.host_thread_id.is_some()
+            && t3["env"].as_str() == waiter.host_env.as_deref()
+            && t3["thread"].as_str() == waiter.host_thread_id.as_deref()
+    };
+    unsaved
+        .iter()
+        .filter(|e| e.event == "lease_grant")
+        .filter_map(|e| {
+            let payload: Value = serde_json::from_str(&e.payload).ok()?;
+            let t3 = payload.get("t3")?.clone();
+            (e.agent_id == waiter.agent_id || same_thread(&t3)).then_some(())
+        })
+        .count() as i64
 }
 
 /// The reservation and originator a settle recorded for the grant with this
@@ -1325,6 +1361,11 @@ pub async fn report(
                     .await?;
                 }
             },
+        }
+        if matches!(ring.state.as_str(), "sent" | "unknown" | "rejected") {
+            // Terminal: the transition table takes no report from here, so
+            // the claim's token is kept nowhere once it is spent.
+            ring.claim_token = None;
         }
         if ring.state == "not_started" && !recipient.t3.ring_mode_t3 {
             apply_lapse(&mut ring, Lapse::Listener);
