@@ -906,10 +906,15 @@ mail if the row falls back to listening (§4.1). So every query that looks for
 sees T3 rings, and each one says below how it treats them.
 
 New wake columns (phase 2a bump): `route`, `origin_agent_id`, `claimed_by`,
-`claim_token`, `claimed_at`, `claim_until`, `host_state`, `host_attempts`,
-`retry_at`, `held_by`, `spawned_at`, `fence_attachment`,
-`fence_generation`, `fence_attached`, `fence_turn`, `fence_running`,
-`sent_at`, `unattended_at`. New agent columns: the current attachment's
+`claim_token`, `claimed_at`, `claim_until`, `claim_generation` (the route
+generation the claim was issued under), `host_state`, `host_attempts`,
+`retry_at`, `server_backoff` (the no-running-server retry clock),
+`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`,
+`fence_turn`, `fence_running`, `cap_env`, `cap_thread`, `cap_reserved`,
+`cap_charged` (the cap's route snapshot, a grant's reserved slot and the
+fence's charge), `sent_at`, `host_run_id`, `host_error` and
+`unattended_at`. A hold is not a column: it is judged at each read from the
+covering ring's state. New agent columns: the current attachment's
 latest `turn` and latest owned turn end (with the attachment generation
 that end came under), the attachment generation of its latest attach, and
 when the daemon accepted that owned end (a duration anchor for the
@@ -1178,10 +1183,9 @@ the same recipient covers it:
   ends `not_started`, `rejected`, `failed`, `satisfied` or `capped`, or it
   returns to `pending` before the fence, whether by a lapse, a refused
   originator fence or a Stop-gate block. Holds are not a stored fact that
-  can go stale: `held_by` is re-checked against the cover's state in the
-  same transaction as every transition of the covering ring, so no path
-  out of `claimed` or `spawning` leaves a ring held behind a cover that no
-  longer covers it.
+  can go stale: every read derives a ring's hold from the cover's current
+  state, so no path out of `claimed` or `spawning` leaves a ring held
+  behind a cover that no longer covers it.
 - **Backstop:** 30 minutes after the covering spawn, whatever else is true.
 - **Never held:** a lease-grant ring, because its grant lapses about five
   minutes after it is made (`lease.rs`, the grant window), and a hold
@@ -1360,9 +1364,16 @@ it is reachable only when an executor is in hand.
 - **The ticket and the row survive the release.** Two sweeps would delete a
   released waiter: settle's departure sweep (`lease.rs`, `lease_dequeue` /
   `departed`), and `Store::prune`, which deletes an inactive agent row with
-  no mail and then every lease ticket whose row is gone (`mail.rs`). Both
-  exempt a row with `ring_mode = t3` while its park is live, as the roster
-  does below.
+  no mail and then every lease ticket whose row is gone (`mail.rs`). Neither
+  needs an exemption: both keep a `resumable: true` row for
+  `AGENT_RETENTION` (7 days) and only such a row is admitted to a route
+  (§4.2), while the 1-hour window applies only to `resumable: false`. A
+  park never keeps a row (§4.2), so a parked T3 row quiet past
+  `AGENT_RETENTION` with no mail naming it is pruned with its ticket like
+  any resumable row. Exempting a live park was declined (the conductor's
+  ruling, option b, 10 December 2026): it bought almost nothing, since
+  `PARK_MAX_TTL` is also 7 days, and it would have broken §4.2's bound on
+  a foreign holder.
 - **`ring_mode` outlives the attachment.** A released row keeps its mode
   until an attach that does not confirm it withdraws it (§4.1, step 3), or
   a newer row of its principal takes its route over (§4.2). A live park
@@ -2385,9 +2396,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
       heartbeat stopped 50 s ago (near-miss: the old recency test, and the
       lease alone, would grant), and keeps its ticket.
     - A released T3 row without a park is still passed over.
-    - The roster, the departure sweep and `Store::prune` all keep a parked
-      released T3 row and its lease ticket beyond an hour (near-miss: an
-      unparked `resumable: false` row is still pruned with its ticket).
+    - The roster keeps listing a parked released T3 row beyond an hour,
+      and the departure sweep and `Store::prune` keep it and its lease
+      ticket for the resumable retention (near-miss: an unparked
+      `resumable: false` row is swept and pruned with its ticket at an
+      hour). Past `AGENT_RETENTION` with no mail naming it, the parked row
+      is pruned like any resumable row, and a claimant of another
+      principal is then admitted to its thread.
 22. **Decisions unchanged.** Urgent mail to an unparked, recently active T3
     Claude row is `hinted`, as for a Claude CLI row; `attention` is still
     Codex-only.
@@ -2490,7 +2505,8 @@ Each phase is one PR and can stop there.
     and shim changes, so the deploy needs the client step (CLAUDE.md,
     shipping checklist item 6); `hooks.json` and `lifecycle.ps1` are
     unchanged, because no Codex row can be stood down in phase 2a.
-  - `settle`, the departure sweep, `Store::prune` and the roster.
+  - `settle` and the roster (the departure sweep and `Store::prune` are
+    unchanged).
   - The launch contract, its exit-1 mapping and the `pending` decision.
   - The park result's phase 2a line (§4.8a).
   - The check §6 assigns: read the two CLAUDE.md bullets and the example's
