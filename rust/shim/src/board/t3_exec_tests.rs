@@ -191,12 +191,27 @@ fn exit_zero_is_sent_only_for_the_thread_sent_to() {
             }
         );
     }
-    // A run id that is not a plain token is dropped, not trusted.
+    // A run id outside the class the daemon's host_report admits
+    // (`[A-Za-z0-9_.:%-]`, at most 200) is dropped, so the report it rides
+    // on is never refused.
+    let too_long = "r".repeat(201);
+    for bad in ["bad id\\n", "a/b", "a+b", "a\\\"b", too_long.as_str()] {
+        assert_eq!(
+            success(&format!(
+                "{{\"threadId\":\"{ID}\",\"runId\":\"{bad}\",\"delivery\":\"queued\"}}"
+            )),
+            Outcome::Sent { run_id: None },
+            "{bad}"
+        );
+    }
+    let longest = "r".repeat(200);
     assert_eq!(
         success(&format!(
-            "{{\"threadId\":\"{ID}\",\"runId\":\"bad id\\n\",\"delivery\":\"queued\"}}"
+            "{{\"threadId\":\"{ID}\",\"runId\":\"{longest}\",\"delivery\":\"queued\"}}"
         )),
-        Outcome::Sent { run_id: None }
+        Outcome::Sent {
+            run_id: Some(longest.clone())
+        }
     );
     assert_eq!(
         success(r#"{"threadId":"other","runId":"r","delivery":"started"}"#),
@@ -276,10 +291,12 @@ async fn a_refused_id_a_zero_count_or_a_passed_deadline_never_spawns() {
         send(missing, ID, 1, passed, SEND_TIMEOUT, &cancel).await,
         Outcome::NotStarted(NotStarted::Late)
     );
+    // A shim shutting down before the spawn is not at fault: the daemon
+    // retries the ring, and a closing originator is never suspended.
     cancel.cancel();
     assert_eq!(
         send(missing, ID, 1, later, SEND_TIMEOUT, &cancel).await,
-        Outcome::NotStarted(NotStarted::Fault("shutting_down"))
+        Outcome::NotStarted(NotStarted::Late)
     );
 }
 

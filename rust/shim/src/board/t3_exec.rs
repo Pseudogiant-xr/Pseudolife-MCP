@@ -65,6 +65,9 @@ const DRAIN_GRACE: Duration = Duration::from_secs(2);
 /// The longest thread id the board admits (§4.2).
 const THREAD_ID_MAX: usize = 256;
 
+/// The longest run id the daemon's `host_report` admits.
+const RUN_ID_MAX: usize = 200;
+
 /// The fixed notice (§4.7). T3 delivers it as a user-role turn, so it never
 /// carries peer text, a sender's name or a subject: only the count.
 pub fn notice(count: u64) -> String {
@@ -284,8 +287,14 @@ fn sent(stdout: &[u8], sent_id: &str) -> Outcome {
     let run_id = object
         .get("runId")
         .and_then(|run| run.as_str())
+        // The class the daemon's `host_report` admits: an id outside it would
+        // get the whole report refused, so it is dropped instead.
         .filter(|run| {
-            !run.is_empty() && run.len() <= 256 && run.bytes().all(|b| b.is_ascii_graphic())
+            !run.is_empty()
+                && run.len() <= RUN_ID_MAX
+                && run.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':' | b'%')
+                })
         })
         .map(str::to_owned);
     Outcome::Sent { run_id }
@@ -349,8 +358,10 @@ pub async fn send(
     if count == 0 {
         return Outcome::NotStarted(NotStarted::Fault("count"));
     }
+    // Shutting down before the spawn is not a fault (§4.3): the daemon
+    // retries the ring, and a closing originator is never suspended for it.
     if cancel.is_cancelled() {
-        return Outcome::NotStarted(NotStarted::Fault("shutting_down"));
+        return Outcome::NotStarted(NotStarted::Late);
     }
     if tokio::time::Instant::now() > deadline {
         return Outcome::NotStarted(NotStarted::Late);
