@@ -68,6 +68,29 @@ if [ -n "$SID" ] && [ -d "$DIGEST_DIR" ]; then
         printf '%s\n' "$(date +%s)" > "$DIGEST_DIR/$KEY.turn.$$" 2>/dev/null &&
             mv -f "$DIGEST_DIR/$KEY.turn.$$" "$DIGEST_DIR/$KEY.turn" 2>/dev/null ||
             rm -f "$DIGEST_DIR/$KEY.turn.$$" 2>/dev/null
+        # The turn's place in order (board wake across hosts, §4.5): one line,
+        # a decimal counter this hook alone raises, so the Stop hook's
+        # turn-end record and the daemon can order turns without comparing
+        # clocks. A missing or malformed counter starts again at 1. The
+        # shim's clean close and its 24-hour sweep never delete it, so it
+        # keeps rising across a release and resume. Codex runs this script
+        # only off Windows and nothing reads its counter: no Codex row is
+        # stood down for T3 rings.
+        SEQ_FILE="$DIGEST_DIR/$KEY.turn-seq"
+        SEQ=""
+        if [ -f "$SEQ_FILE" ] && [ ! -L "$SEQ_FILE" ]; then
+            IFS= read -r SEQ < "$SEQ_FILE" 2>/dev/null
+            SEQ=${SEQ%$'\r'}
+        fi
+        case "$SEQ" in ''|*[!0123456789]*) SEQ=0 ;; esac
+        [ "${#SEQ}" -le 12 ] || SEQ=0
+        SEQ=$((10#$SEQ + 1))
+        [ "${#SEQ}" -le 12 ] || SEQ=1
+        if [ ! -L "$SEQ_FILE" ]; then
+            printf '%s\n' "$SEQ" > "$SEQ_FILE.$$" 2>/dev/null &&
+                mv -f "$SEQ_FILE.$$" "$SEQ_FILE" 2>/dev/null ||
+                rm -f "$SEQ_FILE.$$" 2>/dev/null
+        fi
     fi
     if [ -n "$KEY" ] && [ -f "$FILE" ] && [ ! -L "$FILE" ]; then
         SEEN="$DIGEST_DIR/$KEY.seen"

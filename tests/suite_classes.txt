@@ -61,6 +61,7 @@ live test_harness_selection.py
 live test_health_build_stamp.py
 live test_hook_glob_ranges.py
 live test_hook_input_hygiene.py
+live test_hook_turn_order.py
 live test_hooks_digest.py
 live test_i18n_readme.py
 live test_image_supply_chain_pins.py
