@@ -302,9 +302,11 @@ async fn host_identity_through_dispatch() {
     assert!(event.contains(&r), "the takeover is audited: {event}");
     f.idle(&r).await;
     let stale = f.send(&sh, "alice", &r, "stale").await;
+    // Today's receipt: these rows registered without a ring_armed_until
+    // key, so a row with no route reads listener_unknown.
     assert_eq!(
-        stale["wake"]["reason"],
-        json!("listener_expired"),
+        (&stale["wake"]["decision"], &stale["wake"]["reason"]),
+        (&json!("no_path"), &json!("listener_unknown")),
         "{stale}"
     );
     no_ids(&stale.to_string(), "the displaced row's receipt");
@@ -347,9 +349,11 @@ async fn host_identity_through_dispatch() {
     assert!(plain_park.get("warning").is_none(), "{plain_park}");
     f.idle(&r2).await;
     let older = f.send(&sh, "alice", &r2, "older").await;
+    // Today's receipt: these rows registered without a ring_armed_until
+    // key, so a row with no route reads listener_unknown.
     assert_eq!(
-        older["wake"]["reason"],
-        json!("listener_expired"),
+        (&older["wake"]["decision"], &older["wake"]["reason"]),
+        (&json!("no_path"), &json!("listener_unknown")),
         "{older}"
     );
     no_ids(&older.to_string(), "an older client's row's receipt");
