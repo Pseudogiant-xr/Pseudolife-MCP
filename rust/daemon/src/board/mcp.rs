@@ -86,10 +86,19 @@ async fn dispatch(
     let headers = header_dict(&call.ident.headers);
     let principal = super::http::authenticated_principal(app, &headers).map_err(tool_error)?;
     let action = action.to_string();
-    tokio::spawn(async move { board.dispatch(&action, params, &headers, &principal).await })
-        .await
-        .map_err(|e| ToolError::Internal(anyhow::anyhow!(e)))?
-        .map_err(tool_error)
+    let mut result = tokio::spawn(async move {
+        board
+            .dispatch_tool(&action, params, &headers, &principal)
+            .await
+    })
+    .await
+    .map_err(|e| ToolError::Internal(anyhow::anyhow!(e)))?
+    .map_err(tool_error)?;
+    // Never a T3 claim in a tool result, whatever produced it.
+    if let Some(m) = result.as_object_mut() {
+        m.remove("host_claims");
+    }
+    Ok(result)
 }
 
 fn mcp_memory_message<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {

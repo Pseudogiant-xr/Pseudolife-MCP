@@ -1019,7 +1019,8 @@ impl Store {
                 claims = t3_ring::claim(tx, &sender, &owners, now, &mut ring_events).await?;
             }
             for row in rows.iter_mut().filter(|r| t3_wake(r)) {
-                self.t3_receipt(tx, row, &owners, now, &mut ring_events).await?;
+                self.t3_receipt(tx, row, &owners, now, &mut ring_events)
+                    .await?;
             }
             append(tx, ring_events, now, None).await?;
         }

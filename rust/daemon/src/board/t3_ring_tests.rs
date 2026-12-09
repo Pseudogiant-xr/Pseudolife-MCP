@@ -228,6 +228,20 @@ fn the_end_of_a_turn_after_the_send_ends_the_cover_and_the_open_one_does_not() {
     assert!(apply_end(&mut after.t3, &end(42, ME, Some(1)), NOW - 1.0));
     assert!(end_after(&f, &after.t3));
     assert!(cover_ended(&cover, &after, NOW));
+    // Detached at the fence: a turn above fence_turn ends the cover only
+    // under a later attachment generation (near-miss: the fence's own).
+    let away = detached(recipient());
+    let f = snapshot(&away, NOW);
+    let mut same = away.clone();
+    apply_turn(&mut same.t3, 41);
+    assert!(apply_end(&mut same.t3, &end(41, ME, Some(1)), NOW));
+    assert!(!end_after(&f, &same.t3));
+    let mut later = away.clone();
+    start_attachment(&mut later.t3, ME, 2, NOW);
+    apply_turn(&mut later.t3, 41);
+    assert!(apply_end(&mut later.t3, &end(41, ME, Some(2)), NOW));
+    assert!(end_after(&f, &later.t3));
+    let f = cover.fence.clone().unwrap();
     // A new process's first turn ends: released whatever its sequence.
     let mut fresh = row.clone();
     start_attachment(&mut fresh.t3, NEXT, 2, NOW - 20.0);

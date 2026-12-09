@@ -262,8 +262,34 @@ impl Board {
         headers: &HashMap<String, String>,
         principal: &str,
     ) -> Result<Value> {
+        self.dispatch_with(action, params, headers, principal, true)
+            .await
+    }
+
+    /// `dispatch` for the daemon's own MCP tools, whose result a model reads:
+    /// it never takes T3 claims (spec 2026-12-09 board wake, §4.4), which
+    /// only the client's REST path to its executor carries.
+    pub async fn dispatch_tool(
+        &self,
+        action: &str,
+        params: Map<String, Value>,
+        headers: &HashMap<String, String>,
+        principal: &str,
+    ) -> Result<Value> {
+        self.dispatch_with(action, params, headers, principal, false)
+            .await
+    }
+
+    async fn dispatch_with(
+        &self,
+        action: &str,
+        params: Map<String, Value>,
+        headers: &HashMap<String, String>,
+        principal: &str,
+        claims: bool,
+    ) -> Result<Value> {
         match self
-            .dispatch_once(action, params.clone(), headers, principal)
+            .dispatch_once(action, params.clone(), headers, principal, claims)
             .await
         {
             // The mailbox transaction rolled back. An epoch mismatch proves
@@ -277,7 +303,8 @@ impl Board {
                     .refresh_writer_session()
                     .await
                     .map_err(BoardError::Internal)?;
-                self.dispatch_once(action, params, headers, principal).await
+                self.dispatch_once(action, params, headers, principal, claims)
+                    .await
             }
             other => other,
         }
@@ -289,6 +316,7 @@ impl Board {
         mut params: Map<String, Value>,
         headers: &HashMap<String, String>,
         principal: &str,
+        claims: bool,
     ) -> Result<Value> {
         if !self.config.enabled {
             return Ok(json!({"enabled": false}));
@@ -620,7 +648,7 @@ impl Board {
                             notice: false,
                             lease_grant: false,
                             maintainer_proof: None,
-                            claim: true,
+                            claim: claims,
                         },
                     )
                     .await?
@@ -713,7 +741,10 @@ impl Board {
         // take them (spec 2026-12-09 board wake, §4.4); the shim strips them
         // before any tool result.
         let mut result = result;
-        if matches!(action, "heartbeat" | "lease" | "release" | "agents") && result.is_object() {
+        if claims
+            && matches!(action, "heartbeat" | "lease" | "release" | "agents")
+            && result.is_object()
+        {
             let claims = self
                 .store
                 .host_claims(client, principal, &agent_id, &credential)
