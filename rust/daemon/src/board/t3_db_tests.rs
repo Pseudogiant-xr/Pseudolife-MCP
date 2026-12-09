@@ -1551,8 +1551,8 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
 }
 
 /// Test 10 and test 8 through dispatch: an originator whose claim fails its
-/// own check is suspended until it attaches again while the ring is offered
-/// to another carrier and the recipient's mode is untouched; a `rejected`
+/// own check is suspended until it attaches again, no other session may
+/// carry its ring meanwhile, and the recipient's mode is untouched; a `rejected`
 /// send then withdraws the mode, and the ring held behind it moves to the
 /// listener with no claim token.
 #[tokio::test]
@@ -1564,7 +1564,7 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     let (r, rh, attached) = on_t3_path(&f, thread, '8').await;
     park_and_release(&f, &rh, &attached, '8').await;
     let (s, sh) = executor(&f, "origin", '3').await;
-    let (_, sh2) = executor(&f, "second", '4').await;
+    let (_, sh2) = executor(&f, "other", '4').await;
     let report = |claim: &Value, state: &str, extra: Value| {
         let mut p = json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
         for (k, v) in extra.as_object().unwrap() {
@@ -1584,14 +1584,15 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     .await;
     assert_eq!(f.column(&s, "executor_suspended").await, json!(true));
     assert_eq!(f.column(&r, "ring_mode").await, json!("t3"));
-    // Suspended, the originator is offered nothing; another carrier is
-    // offered the same ring again.
+    // Suspended, the originator is offered nothing, and no other session
+    // may carry its ring (near-miss: only the originator or the recipient's
+    // own shim can, §4.3).
     let mine = f.call("agents", json!({}), &sh, "alice").await;
     assert!(mine.get("host_claims").is_none(), "{mine}");
     let theirs = f.call("agents", json!({}), &sh2, "alice").await;
-    let again = theirs["host_claims"][0].clone();
-    assert_eq!(again["wake_id"], claim["wake_id"], "{theirs}");
-    // Attaching again clears the suspension.
+    assert!(theirs.get("host_claims").is_none(), "{theirs}");
+    // Attaching again clears the suspension, and the ring is offered to it
+    // again.
     f.call(
         "attach",
         json!({"attachment_id": tag('3'), "executor": {"env": ENV}}),
@@ -1600,26 +1601,29 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     )
     .await;
     assert_eq!(f.column(&s, "executor_suspended").await, json!(false));
+    let mine = f.call("agents", json!({}), &sh, "alice").await;
+    let again = mine["host_claims"][0].clone();
+    assert_eq!(again["wake_id"], claim["wake_id"], "{mine}");
 
-    // The second carrier's send is rejected while another ring is held
+    // The originator's send is rejected while another ring is held
     // behind it: the mode is withdrawn and the held ring moves to the
     // listener, its token cleared.
     let fence = f
         .call(
             "host_report",
             report(&again, "spawning", json!({})),
-            &sh2,
+            &sh,
             "alice",
         )
         .await;
     assert_eq!(fence["launch"], json!(true), "{fence}");
-    let held = f.call("send", mail(&r, "fault-two"), &sh2, "alice").await;
+    let held = f.call("send", mail(&r, "fault-two"), &sh, "alice").await;
     assert_eq!(held["wake"]["reason"], json!("held"), "{held}");
     let rejected = f
         .call(
             "host_report",
             report(&again, "rejected", json!({"error": "thread_not_found"})),
-            &sh2,
+            &sh,
             "alice",
         )
         .await;
