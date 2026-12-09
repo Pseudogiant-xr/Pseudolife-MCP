@@ -6,8 +6,11 @@ import {
   dreamBacklogLines,
   dreamHeadline,
   dreamStateTag,
+  pollInterval,
   runningProgress,
   stallNotice,
+  WATCH_GRACE_MS,
+  watchStep,
 } from "./dream";
 import { splitBackticks } from "./insight";
 
@@ -93,7 +96,7 @@ const run = (over: Partial<DreamRunning> = {}): DreamRunning => ({
   extracted: 40,
   done: 12,
   claims: 30,
-  claims_written: 9,
+  claims_done: 9,
   ...over,
 });
 
@@ -113,7 +116,7 @@ describe("the dream in flight", () => {
     const d: DreamStatus = { backlog: 41, would_fire: true, running: run() };
     expect(dreamHeadline(d)).toBe("Awake and dreaming now.");
     const lines = dreamBacklogLines(d, NOW).join(" ");
-    expect(lines).toContain("Dreaming now, started by the background sweep 2 m ago: 12 of 40 memories done, 9 of 30 claims written.");
+    expect(lines).toContain("Dreaming now, started by the background sweep 2 m ago: 12 of 40 memories done, 9 of 30 claims handled.");
     expect(lines).not.toContain("due on the next sweep");
     expect(dreamStateTag(d)).toEqual({ tone: "ok", text: "dreaming now" });
   });
@@ -141,7 +144,7 @@ describe("the dream in flight", () => {
     );
     expect(o.tone).toBe("warn");
     expect(o.message).toBe(
-      "A dream is already running, started by an agent through memory_dream 2 m ago (extracting 40 memories). Only one runs at a time; its result will show here when it finishes.",
+      "A dream is already running, started by an agent through memory_dream 2 m ago (extracting 40 memories). Only one runs at a time, so this press did not start another; the running dream's result will show here when it finishes.",
     );
     expect(o.message).not.toMatch(/skipped|failed/i);
     // An older daemon's bare code still reads as running, not as a failure.
@@ -151,13 +154,90 @@ describe("the dream in flight", () => {
   });
 
   it("reports how the watched dream ended", () => {
-    const base = { trigger: "sweep", started_at: 1, finished_at: 2, pulled: 4, claims: 7, quarantined: 0, hold_phase: null, error: null };
+    const base = {
+      trigger: "sweep",
+      started_at: 1,
+      finished_at: 2,
+      pulled: 4,
+      claims: 7,
+      quarantined: 0,
+      hold_phase: null,
+      error: null,
+      detail: null,
+    };
     expect(describeLastRun({ ...base, outcome: "finished" })).toEqual({
       tone: "ok",
       message: "The dream started by the background sweep finished: 4 memories pulled, 7 claims.",
     });
-    expect(describeLastRun({ ...base, outcome: "held", hold_phase: "extract" }).tone).toBe("danger");
-    expect(describeLastRun({ ...base, outcome: "failed", error: "internal_error" }).message).toContain("failed: internal error");
-    expect(describeLastRun({ ...base, outcome: "abandoned" }).tone).toBe("warn");
+    // A hold or failure names its cause, and the next step.
+    const held = describeLastRun({ ...base, outcome: "held", hold_phase: "extract", detail: "HTTP 500" });
+    expect(held.tone).toBe("danger");
+    expect(held.message).toContain("the extractor failed (HTTP 500)");
+    const failed = describeLastRun({ ...base, outcome: "failed", error: "dream_disabled", detail: "dreaming is off" });
+    expect(failed.message).toContain("failed: dream disabled (dreaming is off)");
+    const internal = describeLastRun({ ...base, outcome: "failed", error: "internal_error" });
+    expect(internal.message).toContain("failed: internal error");
+    expect(internal.message).toContain("daemon log");
+    // Only a daemon error abandons a run: say so, not "cancelled".
+    const abandoned = describeLastRun({ ...base, outcome: "abandoned" });
+    expect(abandoned.tone).toBe("warn");
+    expect(abandoned.message).toContain("daemon log");
+    expect(abandoned.message).not.toMatch(/cancel/);
+    // Every pulled memory set aside: not a success, as describeDreamRun says.
+    const aside = describeLastRun({ ...base, outcome: "finished", pulled: 1, claims: 0, quarantined: 1 });
+    expect(aside.tone).toBe("warn");
+    expect(aside.message).not.toContain("finished");
+  });
+});
+
+describe("watching a dream to its end", () => {
+  const start = NOW / 1000 - 120;
+  const last = (started_at: number) => ({
+    trigger: "sweep", started_at, finished_at: started_at + 60, outcome: "finished",
+    pulled: 4, claims: 7, quarantined: 0, hold_phase: null, error: null,
+  });
+  const idle: DreamStatus = { backlog: 1, would_fire: true, running: null, last_run: null };
+
+  it("keeps a raced-into dream across a stale answer, then reports how it ended", () => {
+    // The press got the skip at NOW; the overview still holds an idle answer.
+    let w = { start, since: NOW };
+    let step = watchStep(w, idle, NOW - 5_000);
+    expect(step).toEqual({ watch: w, outcome: null });
+    // An answer arriving after the skip but before the run ended reads idle too.
+    step = watchStep(w, idle, NOW + 1_000);
+    expect(step.watch).toEqual(w);
+    // The run finished before any answer saw it running.
+    step = watchStep(w, { ...idle, last_run: last(start) }, NOW + 10_000);
+    expect(step.watch).toBeNull();
+    expect(step.outcome?.message).toBe("The dream started by the background sweep finished: 4 memories pulled, 7 claims.");
+  });
+
+  it("notices a dream that starts while the page sits idle", () => {
+    let step = watchStep(null, idle, NOW);
+    expect(step).toEqual({ watch: null, outcome: null });
+    step = watchStep(null, { ...idle, running: run({ started_at: start }) }, NOW + 30_000);
+    expect(step.watch).toEqual({ start, since: NOW + 30_000 });
+    step = watchStep(step.watch, { ...idle, last_run: last(start) }, NOW + 40_000);
+    expect(step.outcome?.tone).toBe("ok");
+    expect(pollInterval(idle, false)).toBe(30_000);
+    expect(pollInterval({ ...idle, running: run() }, false)).toBe(10_000);
+    expect(pollInterval(idle, true)).toBe(10_000);
+  });
+
+  it("never re-reports the page's own run, and gives up on a run that vanished", () => {
+    const step = watchStep(null, { ...idle, running: run({ started_at: start }) }, NOW, start);
+    expect(step.watch).toBeNull();
+    expect(watchStep({ start, since: NOW }, { ...idle, last_run: last(start) }, NOW + 1, start).outcome).toBeNull();
+    // A daemon restart forgets the run: fresh answers past the grace drop it quietly.
+    const w = { start, since: NOW };
+    expect(watchStep(w, idle, NOW + WATCH_GRACE_MS - 1).watch).toEqual(w);
+    expect(watchStep(w, idle, NOW + WATCH_GRACE_MS)).toEqual({ watch: null, outcome: null });
+  });
+
+  it("reports a watched run that ended before the next one started", () => {
+    const next = start + 300;
+    const step = watchStep({ start, since: NOW }, { ...idle, running: run({ started_at: next }), last_run: last(start) }, NOW + 10_000);
+    expect(step.watch).toEqual({ start: next, since: NOW + 10_000 });
+    expect(step.outcome?.tone).toBe("ok");
   });
 });

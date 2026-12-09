@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import HeroArt from "../components/HeroArt.svelte";
   import InlineCode from "../components/insight/InlineCode.svelte";
   import ErrorState from "../components/ErrorState.svelte";
@@ -36,14 +37,16 @@
   } from "../lib/format";
   import {
     describeDreamRun,
-    describeLastRun,
     dreamBacklogLines,
     dreamHeadline,
     dreamStateTag,
+    pollInterval,
     stallNotice,
+    watchStep,
+    type Watch,
   } from "../lib/dream";
   import { confirm } from "../lib/overlay.svelte";
-  import { loadBoard, loadOverview, refresh, store, ui } from "../lib/state.svelte";
+  import { loadBoard, loadDreamStatus, loadOverview, refresh, store, ui } from "../lib/state.svelte";
 
   // ---- data ----------------------------------------------------------------
   const ov = $derived(store.overview.data);
@@ -122,7 +125,7 @@
     if (!ov) return null;
     if (health?.status && health.status !== "ok") return { tone: "danger", text: `Daemon ${health.status}` };
     if (dream?.stall && !fallbackStall) return { tone: "danger", text: "Dreams are stalled" };
-    if (dream?.stall) return { tone: "warn", text: "Dreaming on the fallback" };
+    if (dream?.stall) return { tone: "warn", text: "Fallback serving dreams" };
     if (dreamUnknown) return { tone: "warn", text: "Dream status unavailable" };
     if (dream?.error) return { tone: "warn", text: "Dream tracking failed" };
     if (reasons.length) return { tone: "warn", text: "The review queue needs attention" };
@@ -134,7 +137,7 @@
     if (!ov) return "";
     if (health?.status && health.status !== "ok") return "The daemon reports a problem.";
     if (dream?.stall && !fallbackStall) return "Awake, but dreams are failing.";
-    if (dream?.stall) return "Awake, dreaming on the fallback.";
+    if (dream?.stall) return "Awake; the fallback extractor is serving dreams.";
     if (dreamUnknown) return "Awake, but dream status is unavailable.";
     if (dream?.error) return "Awake, but dream tracking failed.";
     return dreamHeadline(dream);
@@ -187,35 +190,44 @@
   let dreamMsg = $state("");
   let dreamTone = $state<"ok" | "warn" | "danger">("ok");
 
-  // A dream in flight (anyone's, or this page's own POST): poll the overview
-  // modestly until it ends. Each read probes the extractor, so not faster.
+  // The dream this page waits on (lib/dream.ts watchStep): one it saw running
+  // or one a press raced into. When it ends, its result shows here, unless
+  // this page's own POST already reported it (`ownRun`, not reactive).
+  // Answers asked before the page's last POST returned (`staleBefore`) are
+  // skipped: one still in flight then shows the page's own run as running,
+  // and watching it would replace the POST's fuller report.
   const running = $derived(dream?.running ?? null);
+  let watch = $state<Watch | null>(null);
+  let ownRun: number | null = null;
+  let staleBefore = 0;
   $effect(() => {
-    if (!running && !dreaming) return;
-    const id = setInterval(() => {
-      now = Date.now();
-      void loadOverview();
-    }, 10_000);
-    return () => clearInterval(id);
+    const at = store.overview.at;
+    const d = dream;
+    untrack(() => {
+      if (store.overview.asked < staleBefore) return;
+      const step = watchStep(watch, d, at, ownRun);
+      watch = step.watch;
+      if (step.outcome && !dreaming) {
+        dreamTone = step.outcome.tone;
+        dreamMsg = step.outcome.message;
+      }
+      // The watched run ended, so the counts moved: one full re-read.
+      if (step.outcome) void loadOverview();
+    });
   });
 
-  // The run this page watched (its start time): when it ends, show how,
-  // unless this page's own POST reported it (`ownStart`, not reactive).
-  let watched = $state<number | null>(null);
-  let ownStart: number | null = null;
+  // Re-read the dream status (not the whole overview) while the page is
+  // visible: every 10 s while a dream runs or is awaited, else every 30 s to
+  // notice one starting. Each read probes the extractor, so not faster.
   $effect(() => {
-    if (running) {
-      watched = running.started_at;
-      return;
-    }
-    if (watched === null || !dream) return;
-    const last = dream.last_run;
-    if (!dreaming && last && last.started_at === watched && watched !== ownStart) {
-      const outcome = describeLastRun(last);
-      dreamTone = outcome.tone;
-      dreamMsg = outcome.message;
-    }
-    watched = null;
+    if (!dream || dream.read_only) return;
+    const every = pollInterval(dream, dreaming || watch !== null);
+    const id = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      now = Date.now();
+      void loadDreamStatus();
+    }, every);
+    return () => clearInterval(id);
   });
 
   async function runDream() {
@@ -231,16 +243,17 @@
     dreamMsg = "";
     try {
       const r = await api.dreamRun();
+      staleBefore = Date.now();
       const outcome = describeDreamRun(r, Date.now());
       dreamTone = outcome.tone;
       dreamMsg = outcome.message;
-      // Raced into another dream: watch it, so its result shows here.
+      // Raced into another dream: wait on it, so its result shows here.
       // Otherwise this reply reported the run the page may have watched.
       if (r.skipped === "dream_in_progress" && r.running) {
-        watched = r.running.started_at;
+        watch = { start: r.running.started_at, since: Date.now() };
       } else {
-        ownStart = watched;
-        watched = null;
+        ownRun = watch?.start ?? null;
+        watch = null;
       }
       refresh();
     } catch (e) {

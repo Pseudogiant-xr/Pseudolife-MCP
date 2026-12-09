@@ -13,9 +13,10 @@ from w2e_episodes import rest, run_rest
 PATH = "/api/dream/run"
 CLOCK = "<started_at>"
 SKIP_DETAIL = ("A dream started by the Console or the REST API is already running "
-               "(extracting 1 memory). Only one dream runs at a time; its result "
-               "shows as last_run in memory_dream(action=\"status\") when it finishes, "
-               "so there is nothing to retry.")
+               "(extracting 1 memory). Only one dream runs at a time, so this request "
+               "did not run and was not queued. The running dream's result shows as "
+               "last_run in memory_dream(action=\"status\") when it finishes; run again "
+               "after that if memories are still waiting.")
 
 
 def started(answer):
@@ -56,7 +57,7 @@ def concurrent(port, dsn, client, stub, h):
                 # first run, blocked in its one batch extract call.
                 running = {"trigger": "rest", "started_at": CLOCK, "phase": "extract",
                            "pulled": 1, "extracted": 0, "done": 0, "claims": 0,
-                           "claims_written": 0}
+                           "claims_done": 0}
                 expected = {"skipped": "dream_in_progress", "pulled": 0, "claims": 0,
                             "running": running, "detail": SKIP_DETAIL,
                             "extractor": "primary"}

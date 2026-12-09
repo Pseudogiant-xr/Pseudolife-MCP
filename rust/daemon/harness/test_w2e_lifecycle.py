@@ -1541,6 +1541,9 @@ def test_the_consoles_dream_status_read_compares_idle_like_the_dream_tool(harnes
     moved = {"value": {**runs["value"], "running": {**runs["value"]["running"], "done": 1}}}
     assert harness.idle_tokens(runs) != harness.idle_tokens(moved)
     assert harness.dream_tokens(runs, {})["value"]["running"]["started_at"] == "<clock>"
+    # Near miss: a started_at outside those two records still compares exactly.
+    other = {"value": {"review": {"started_at": 1700000000.0}}}
+    assert harness.idle_tokens(other) == other
 
 
 def test_run_clocks_never_finish_before_they_start(harness):

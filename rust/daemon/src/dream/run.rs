@@ -2489,7 +2489,7 @@ async fn run_locked(
             flight.advance(|pr| {
                 pr.done = super::flight::done_after(&points, k + 1);
                 if is_claim {
-                    pr.claims_written += 1;
+                    pr.claims_done += 1;
                 }
             });
         }

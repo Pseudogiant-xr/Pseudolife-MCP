@@ -72,11 +72,13 @@ pub struct Progress {
     pub pulled: Option<u64>,
     /// Memories the extractor has answered for.
     pub extracted: u64,
-    /// Memories extracted and with every claim and event from them written.
+    /// Memories extracted and with every claim and event from them through
+    /// the write step (written, confirmed, or dropped by a gate).
     pub done: u64,
-    /// Claims the extractor returned, and how many have been written.
+    /// Claims the extractor returned, and how many have been through the
+    /// write step (not all are stored: the gates may drop some).
     pub claims: u64,
-    pub claims_written: u64,
+    pub claims_done: u64,
 }
 
 impl Progress {
@@ -89,7 +91,7 @@ impl Progress {
             extracted: 0,
             done: 0,
             claims: 0,
-            claims_written: 0,
+            claims_done: 0,
         }
     }
 
@@ -102,7 +104,7 @@ impl Progress {
             "extracted": self.extracted,
             "done": self.done,
             "claims": self.claims,
-            "claims_written": self.claims_written,
+            "claims_done": self.claims_done,
         })
     }
 
@@ -137,6 +139,10 @@ struct LastRun {
     quarantined: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
+    /// The cause in words, when the result gave one: the extractor's error
+    /// on a hold, a failure's detail. Null for an internal error, whose
+    /// cause stays in the daemon log.
+    detail: Option<String>,
 }
 
 impl LastRun {
@@ -151,6 +157,7 @@ impl LastRun {
             "quarantined": self.quarantined,
             "hold_phase": self.hold_phase,
             "error": self.error,
+            "detail": self.detail,
         })
     }
 }
@@ -212,6 +219,7 @@ struct Ended {
     quarantined: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
+    detail: Option<String>,
 }
 
 impl Flight<'_> {
@@ -244,6 +252,7 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
             return Ended {
                 outcome: "failed",
                 error: Some(tool_error_code(e)),
+                detail: tool_error_detail(e),
                 ..Ended::default()
             };
         }
@@ -254,6 +263,17 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         None => e.to_string(),
     });
     let held = m.get("extractor_failed").and_then(Value::as_bool) == Some(true);
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    // A hold names the extractor's error; a failure its `detail`.
+    let detail = text(
+        m.get("extractor_error")
+            .and_then(|e| e.get("error"))
+            .or_else(|| m.get("detail")),
+    );
     Ended {
         outcome: if error.is_some() {
             "failed"
@@ -270,6 +290,15 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
             .and_then(Value::as_str)
             .map(str::to_string),
         error,
+        detail,
+    }
+}
+
+fn tool_error_detail(e: &ToolError) -> Option<String> {
+    match e {
+        ToolError::Refused { detail, .. } => detail.clone(),
+        ToolError::Invalid(s) | ToolError::FileNotFound(s) => Some(s.clone()),
+        ToolError::Internal(_) => None,
     }
 }
 
@@ -300,6 +329,7 @@ impl Drop for Flight<'_> {
                 quarantined: end.quarantined,
                 hold_phase: end.hold_phase,
                 error: end.error,
+                detail: end.detail,
             });
         }
     }
@@ -316,9 +346,10 @@ pub fn skipped_reply(running: &Progress) -> Map<String, Value> {
     m.insert(
         "detail".into(),
         json!(format!(
-            "A dream started by {} is already running ({}). Only one dream runs at a time; \
-             its result shows as last_run in memory_dream(action=\"status\") when it finishes, \
-             so there is nothing to retry.",
+            "A dream started by {} is already running ({}). Only one dream runs at a time, \
+             so this request did not run and was not queued. The running dream's result \
+             shows as last_run in memory_dream(action=\"status\") when it finishes; run \
+             again after that if memories are still waiting.",
             running.trigger.by(),
             running.phase_text()
         )),
@@ -409,6 +440,10 @@ mod tests {
         assert!(detail.contains("an agent through memory_dream"), "{detail}");
         assert!(detail.contains("extracting 1 memory"), "{detail}");
         assert!(detail.contains("last_run"), "{detail}");
+        // The refused request is not queued: say so, and when to run again.
+        assert!(detail.contains("did not run and was not queued"), "{detail}");
+        assert!(detail.contains("run again after that"), "{detail}");
+        assert!(!detail.contains("nothing to retry"), "{detail}");
         drop(flight);
         assert!(
             f.begin(Trigger::Rest, 12.0).is_ok(),
@@ -436,20 +471,30 @@ mod tests {
         let f = Flights::default();
         let flight = f.begin(Trigger::Sweep, 10.0).unwrap();
         let held = json!({"pulled": 2, "claims": 0, "extractor_failed": true,
-                          "hold_phase": "extract"});
+                          "hold_phase": "extract",
+                          "extractor_error": {"reason": "extractor_error", "error": "HTTP 500"}});
         flight.finish(&Ok(ok(held)));
         let (running, last) = f.view();
         assert!(running.is_null());
         assert_eq!(last["outcome"], json!("held"));
         assert_eq!(last["hold_phase"], json!("extract"));
+        assert_eq!(last["detail"], json!("HTTP 500"), "a hold keeps its cause");
 
         let flight = f.begin(Trigger::Sweep, 20.0).unwrap();
-        let failed = json!({"pulled": 0, "claims": 0, "error": "dream_tracking_error"});
+        let failed = json!({"pulled": 0, "claims": 0, "error": "dream_tracking_error",
+                            "detail": "the tracking table is unreadable"});
         flight.finish(&Ok(ok(failed)));
         let (running, last) = f.view();
         assert!(running.is_null());
         assert_eq!(last["outcome"], json!("failed"));
         assert_eq!(last["error"], json!("dream_tracking_error"));
+        assert_eq!(last["detail"], json!("the tracking table is unreadable"));
+
+        let flight = f.begin(Trigger::Mcp, 25.0).unwrap();
+        flight.finish(&Err(ToolError::refused("dream_disabled", Some("dreaming is off"))));
+        let (_, last) = f.view();
+        assert_eq!(last["error"], json!("dream_disabled"));
+        assert_eq!(last["detail"], json!("dreaming is off"));
 
         let flight = f.begin(Trigger::Sweep, 30.0).unwrap();
         flight.finish(&Err(ToolError::Internal(anyhow::anyhow!("boom"))));
@@ -457,6 +502,7 @@ mod tests {
         assert!(running.is_null());
         assert_eq!(last["outcome"], json!("failed"));
         assert_eq!(last["error"], json!("internal_error"));
+        assert!(last["detail"].is_null(), "an internal cause stays in the log");
     }
 
     #[test]

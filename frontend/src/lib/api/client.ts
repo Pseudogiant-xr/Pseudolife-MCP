@@ -7,6 +7,7 @@ import type {
   ApiErrorBody,
   BoardSnapshot,
   DreamRunResult,
+  DreamStatus,
   Health,
   Overview,
   RecentResponse,
@@ -130,4 +131,6 @@ export const api = {
   board: (limit = 50) => get<BoardSnapshot>("/api/agents", { view: "coordination", limit }),
   // An empty body lets the daemon use its configured memory.dream.max_batch.
   dreamRun: () => post<DreamRunResult>("/api/dream/run", {}),
+  /** The overview's `dream` block alone: the Observatory's poll. */
+  dreamStatus: () => get<DreamStatus>("/api/dream/status"),
 };

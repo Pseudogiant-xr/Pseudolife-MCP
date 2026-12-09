@@ -87,7 +87,7 @@ export interface DreamRunning {
   /** Memories extracted with everything from them written. */
   done: number;
   claims: number;
-  claims_written: number;
+  claims_done: number;
 }
 
 /** How the last dream since the daemon started ended (`last_run`). */
@@ -102,9 +102,14 @@ export interface DreamLastRun {
   quarantined: number | null;
   hold_phase: string | null;
   error: string | null;
+  /** The cause in words (the extractor's error, a failure's detail); null
+   *  for an internal error. Absent from older daemons. */
+  detail?: string | null;
 }
 
 export interface DreamStatus {
+  /** A read-only daemon's overview says only this (and enabled: false). */
+  read_only?: boolean;
   backlog?: number;
   idle_seconds?: number;
   dream_cursor?: Epoch | null;
