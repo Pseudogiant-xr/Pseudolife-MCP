@@ -787,11 +787,15 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
     let held = f
         .call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
         .await;
-    assert_eq!(held["granted"], json!(true), "{held}");
+    assert_eq!(held["state"], json!("held"), "{held}");
     let queued = f
         .call("lease", json!({"name": lease, "ttl": 600}), &rh, "alice")
         .await;
-    assert_ne!(queued["granted"], json!(true), "{queued}");
+    assert_eq!(
+        queued["holder"]["agent_id"], held["holder"]["agent_id"],
+        "{queued}"
+    );
+    assert_ne!(queued["position"], Value::Null, "{queued}");
     park_and_release(&f, &rh, &attached, '5').await;
     let fr = &f;
     let grants = |agent: String| async move {
