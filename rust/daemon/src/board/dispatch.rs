@@ -649,6 +649,7 @@ impl Board {
                             lease_grant: false,
                             maintainer_proof: None,
                             claim: claims,
+                            grant_fence: None,
                         },
                     )
                     .await?

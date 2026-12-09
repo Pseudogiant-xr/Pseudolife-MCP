@@ -112,13 +112,23 @@ impl Board {
                 owners: {
                     let config = config.clone();
                     let principals = principals.clone();
-                    store::Owners::new(move || {
-                        console::owner_principals(
-                            &config,
-                            &crate::auth::EnvTokens::from_env(),
-                            &principals,
-                        )
-                    })
+                    let service = service.clone();
+                    store::Owners::new(
+                        move || {
+                            console::owner_principals(
+                                &config,
+                                &crate::auth::EnvTokens::from_env(),
+                                &principals,
+                            )
+                        },
+                        move || {
+                            service.snapshot().ready.is_some_and(|ready| {
+                                !service.config.read_only
+                                    && !ready.startup.clock_state().hlc_reseed_pending
+                                    && ready.storage.resident_invalidated().is_none()
+                            })
+                        },
+                    )
                 },
             },
             config,

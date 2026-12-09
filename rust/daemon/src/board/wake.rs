@@ -559,14 +559,29 @@ pub async fn lease_grant_wake(
     now: f64,
     message_id: &str,
     owner: bool,
+    fence: Option<i64>,
 ) -> Result<Map<String, Value>> {
     // The grant's sender is the daemon's own identity, never an executor:
-    // its originator comes from the settle's caller (§4.3).
-    let (route, host_state, _) = super::t3_ring::decide_columns(recipient, None);
+    // its originator, and the cap slot its settle reserved, come from the
+    // grant's event (§4.3, §4.5).
+    let (reserved, origin) = match fence {
+        Some(f) if recipient.t3.ring_mode_t3 => {
+            super::t3_ring::grant_reservation(c, &recipient.agent_id, f).await?
+        }
+        _ => (false, None),
+    };
+    let (route, host_state, origin) = super::t3_ring::decide_columns(recipient, origin.as_deref());
+    let reserved = reserved && route.is_some();
+    let (cap_env, cap_thread) = if reserved {
+        (recipient.host_env.clone(), recipient.host_thread_id.clone())
+    } else {
+        (None, None)
+    };
     c.execute(
         "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
-         decision,reason,urgent,ring_at,created_at,route,host_state) \
-         VALUES ($1,$2,$3,'rung','lease_grant',false,$4,$4,$5,$6)",
+         decision,reason,urgent,ring_at,created_at,route,host_state,origin_agent_id,\
+         cap_reserved,cap_env,cap_thread) \
+         VALUES ($1,$2,$3,'rung','lease_grant',false,$4,$4,$5,$6,$7,$8,$9,$10)",
         &[
             &recipient.agent_id,
             &sender.agent_id,
@@ -574,6 +589,10 @@ pub async fn lease_grant_wake(
             &now,
             &route,
             &host_state,
+            &origin,
+            &reserved,
+            &cap_env,
+            &cap_thread,
         ],
     )
     .await?;

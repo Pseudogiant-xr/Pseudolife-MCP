@@ -334,15 +334,43 @@ pub struct Store {
 /// The owner principals as `console::owner_principals` computes them at the
 /// moment of asking, since the principal store's freshness changes.
 #[derive(Clone, Default)]
-pub struct Owners(Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>);
+pub struct Owners {
+    owners: Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
+    ready: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+}
 
 impl Owners {
-    pub fn new(f: impl Fn() -> Vec<String> + Send + Sync + 'static) -> Owners {
-        Owners(Some(std::sync::Arc::new(f)))
+    /// `owners` lists the owner principals now; `ready` says whether the
+    /// lease-grant drain can run in this request (it does nothing while the
+    /// daemon is not ready, `notice.rs`).
+    pub fn new(
+        owners: impl Fn() -> Vec<String> + Send + Sync + 'static,
+        ready: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Owners {
+        Owners {
+            owners: Some(std::sync::Arc::new(owners)),
+            ready: Some(std::sync::Arc::new(ready)),
+        }
     }
 
     pub fn list(&self) -> Vec<String> {
-        self.0.as_ref().map(|f| f()).unwrap_or_default()
+        self.owners.as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    pub fn drain_ready(&self) -> bool {
+        self.ready.as_ref().is_some_and(|f| f())
+    }
+
+    /// What a settle run by `caller` (an authenticated request) or by
+    /// nobody (prune, an instance-less listing, an expiry) knows about who
+    /// can ring a T3 waiter (spec 2026-12-09 board wake, 4.6).
+    pub fn settle_carrier(&self, caller: Option<&AgentRow>) -> super::t3_ring::SettleCarrier {
+        let owners = self.list();
+        super::t3_ring::SettleCarrier {
+            caller: caller.map(|c| super::t3_ring::Executor::of(c, &owners)),
+            owners,
+            drain_ready: self.drain_ready(),
+        }
     }
 }
 
@@ -1619,7 +1647,17 @@ impl Store {
             let now = now();
             let tx = client.transaction().await?;
             let mut events = Vec::new();
-            lease::settle_due(&tx, now, &mut events, None).await?;
+            // `agents` runs a settle for its authenticated caller (4.6).
+            let caller = tx
+                .query_opt(
+                    "SELECT * FROM coordination_agents WHERE agent_id=$1 \
+                     AND credential_hash IS NOT NULL",
+                    &[&agent_id],
+                )
+                .await?
+                .map(|r| AgentRow::from_row(&r));
+            let carrier = self.owners.settle_carrier(caller.as_ref());
+            lease::settle_due(&tx, now, &mut events, None, &carrier).await?;
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
@@ -1657,9 +1695,11 @@ impl Store {
             n + 1
         );
         let recent = format!(
-            "last_activity>CASE WHEN {leased} THEN ${}::double precision ELSE ${}::double precision END",
+            "(last_activity>CASE WHEN {leased} THEN ${}::double precision ELSE ${}::double precision END \
+             OR {})",
             n + 2,
-            n + 3
+            n + 3,
+            lease::t3_parked("", n + 1)
         );
         let order_leased = format!(
             "(attachment_id IS NOT NULL AND coalesce(lease_until,0)>${}::double precision)",
@@ -1892,6 +1932,12 @@ impl Store {
         after.host_generation = admission.generation;
         after.host_refused = admission.refused.map(str::to_string);
         let mut t3_events = Vec::new();
+        // A takeover withdraws the old holder's mode and moves its rings
+        // that have not reached the fence to its listener (spec 2026-12-09
+        // board wake, 4.2 and question 10).
+        for old in &displaced {
+            t3::withdraw(&tx, old, "takeover", &mut t3_events).await?;
+        }
         let track = after.host_kind.is_some()
             || reports.executor.is_some()
             || row.t3 != super::db::T3Agent::default();

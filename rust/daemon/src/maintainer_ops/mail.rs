@@ -80,6 +80,7 @@ async fn board_send(
                 lease_grant: false,
                 maintainer_proof: Some(proof.clone()),
                 claim: false,
+                grant_fence: None,
             },
         )
         .await

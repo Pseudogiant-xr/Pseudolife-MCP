@@ -327,6 +327,8 @@ pub struct SendArgs<'a> {
     /// The sender's own response carries the T3 claims it can take now
     /// (`host_claims`, §4.4): an agent's `send` only.
     pub claim: bool,
+    /// A lease grant's fence, so its ring finds what the settle reserved.
+    pub grant_fence: Option<i64>,
 }
 
 impl Store {
@@ -901,7 +903,16 @@ impl Store {
             // §4.10; the conductor's ruling of 10 December 2026).
             let owner = sender.principal == recipient.principal;
             let mut decision = if args.lease_grant {
-                wake::lease_grant_wake(tx, &sender, recipient, now, &message_id, owner).await?
+                wake::lease_grant_wake(
+                    tx,
+                    &sender,
+                    recipient,
+                    now,
+                    &message_id,
+                    owner,
+                    args.grant_fence,
+                )
+                .await?
             } else if args.notice {
                 let mut m = Map::new();
                 m.insert("decision".into(), json!("hinted"));
@@ -1751,12 +1762,15 @@ impl Store {
         let removable = format!(
             "(a.lease_until IS NULL OR a.lease_until<={window}) AND a.last_activity<={window} \
              AND NOT EXISTS (SELECT 1 FROM coordination_messages m \
-             WHERE m.sender_agent_id=a.agent_id OR m.recipient_agent_id=a.agent_id)"
+             WHERE m.sender_agent_id=a.agent_id OR m.recipient_agent_id=a.agent_id) \
+             AND NOT {}",
+            lease::t3_parked("a", 3)
         );
         let short = now - lease::EPHEMERAL_AGENT_RETENTION;
         let long = now - lease::AGENT_RETENTION;
         let mut events = Vec::new();
-        lease::settle_due(&tx, now, &mut events, None).await?;
+        // Prune runs before any credential is checked: no originator (4.3).
+        lease::settle_due(&tx, now, &mut events, None, &Default::default()).await?;
         let mut expired: Vec<String> = tx
             .query(
                 "UPDATE coordination_messages SET text=NULL \
@@ -1791,7 +1805,7 @@ impl Store {
                      AND NOT EXISTS (SELECT 1 FROM coordination_leases l \
                      WHERE l.holder_agent_id=a.agent_id) RETURNING a.agent_id"
                 ),
-                &[&short, &long],
+                &[&short, &long, &now],
             )
             .await?
             .iter()

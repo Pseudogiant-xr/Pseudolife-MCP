@@ -890,7 +890,7 @@ pub async fn apply_due(
         if ring.unattended_at.is_some()
             || !matches!(ring.state.as_str(), "pending" | "not_started")
             || held_by(ring, &rings, recipient, now).is_some()
-            || !(ring.ring_at + UNATTENDED_AFTER <= now || !t3::attached(recipient, now))
+            || (ring.ring_at + UNATTENDED_AFTER > now && t3::attached(recipient, now))
         {
             continue;
         }
@@ -911,20 +911,109 @@ async fn cap_used(
     except: i64,
     now: f64,
 ) -> Result<i64> {
+    // Charged and reserved rings, plus grants a settle reserved a slot for
+    // whose ring the drain has not made yet (the reservation is in the
+    // grant's event; it is freed when the grant lapses unsent).
     Ok(c.query_one(
-        "SELECT count(*) FROM coordination_wakes WHERE route='t3' AND (cap_charged OR cap_reserved) \
-         AND coalesce(spawned_at,created_at)>$1 AND wake_id<>$2 AND (recipient_agent_id=$3 \
-         OR (cap_env=$4 AND cap_thread=$5))",
+        "SELECT (SELECT count(*) FROM coordination_wakes WHERE route='t3' \
+         AND (cap_charged OR cap_reserved) AND coalesce(spawned_at,created_at)>$1 \
+         AND wake_id<>$2 AND (recipient_agent_id=$3 OR (cap_env=$4 AND cap_thread=$5))) \
+         + (SELECT count(*) FROM coordination_events e JOIN coordination_leases l \
+         ON l.holder_agent_id=e.agent_id AND l.fence::text=e.payload::jsonb->>'fence' \
+         AND l.expires_at>$6 WHERE e.event='lease_grant' AND e.created_at>$1 \
+         AND e.payload::jsonb ? 't3' AND (e.agent_id=$3 \
+         OR (e.payload::jsonb->'t3'->>'env'=$4 AND e.payload::jsonb->'t3'->>'thread'=$5)) \
+         AND NOT EXISTS (SELECT 1 FROM coordination_messages m \
+         WHERE m.recipient_agent_id=l.holder_agent_id \
+         AND m.request_id='lease-grant:'||l.fence::text))",
         &[
             &(now - 3600.0),
             &except,
             &recipient.agent_id,
             &recipient.host_env,
             &recipient.host_thread_id,
+            &now,
         ],
     )
     .await?
     .get(0))
+}
+
+/// What a settle knows about who can ring a T3 waiter (4.6): the owner
+/// principals, its authenticated caller as a possible originator (none for
+/// prune, an instance-less listing or an expiry), and whether the grant
+/// drain can run in this request.
+#[derive(Debug, Clone, Default)]
+pub struct SettleCarrier {
+    pub owners: Vec<String>,
+    pub caller: Option<Executor>,
+    pub drain_ready: bool,
+}
+
+/// The T3 test that replaces the recency test for a waiter on the T3 path
+/// (4.6): a free cap slot, and either its own shim attached and able to
+/// carry, or a live park with the settle's caller able to carry as the
+/// grant's originator while the drain can run. Returns the reservation the
+/// grant's event records, or `None` to pass the waiter over (its ticket is
+/// kept).
+pub async fn grantable(
+    c: &impl GenericClient,
+    waiter: &AgentRow,
+    carrier: &SettleCarrier,
+    now: f64,
+) -> Result<Option<Value>> {
+    let probe = Ring {
+        recipient: waiter.agent_id.clone(),
+        reason: "lease_grant".into(),
+        ring_at: now,
+        origin: carrier.caller.as_ref().map(|e| e.agent_id.clone()),
+        ..Ring::default()
+    };
+    let carried = if t3::attached(waiter, now) {
+        can_carry(
+            &Executor::of(waiter, &carrier.owners),
+            &probe,
+            waiter,
+            now,
+            false,
+        )
+    } else {
+        wake::live_park(waiter, now).is_some()
+            && carrier.drain_ready
+            && carrier
+                .caller
+                .as_ref()
+                .is_some_and(|e| can_carry(e, &probe, waiter, now, false))
+    };
+    if !carried || cap_used(c, waiter, -1, now).await? >= CAP_PER_HOUR {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "env": waiter.host_env,
+        "thread": waiter.host_thread_id,
+        "origin": probe.origin,
+    })))
+}
+
+/// The reservation and originator a settle recorded for the grant with this
+/// fence (4.3, 4.5), for the drain's ring: `(reserved, origin)`.
+pub async fn grant_reservation(
+    c: &impl GenericClient,
+    holder: &str,
+    fence: i64,
+) -> Result<(bool, Option<String>)> {
+    let row = c
+        .query_opt(
+            "SELECT payload::jsonb->'t3'->>'origin' FROM coordination_events \
+             WHERE event='lease_grant' AND agent_id=$1 AND payload::jsonb->>'fence'=$2 \
+             AND payload::jsonb ? 't3' ORDER BY seq DESC LIMIT 1",
+            &[&holder, &fence.to_string()],
+        )
+        .await?;
+    Ok(match row {
+        Some(r) => (true, r.get::<_, Option<String>>(0)),
+        None => (false, None),
+    })
 }
 
 async fn cap_free(
