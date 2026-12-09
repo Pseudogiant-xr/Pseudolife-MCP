@@ -16,13 +16,11 @@ sender's receipt then says truthfully what will happen to the ring.
 
 Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
-maintainer approves it word for word. Ten council rounds reviewed it. The
-last, a confirmation round with an audit for over-engineering, scored
-Fable 9, Astra 8.5 and Neon 8.5, so the target of 9 from every member was
-not reached. Cuts the audit proposed to the one-time re-send of an
-`unknown` ring, to the counter floor and to rules that exist only for
-them wait on the maintainer's ruling. Each round's items, and where they
-went, are recorded on the pull request.
+maintainer approves it word for word. Ten council rounds reviewed it, the
+last with an audit for over-engineering. The maintainer then took one
+member's audit verdicts: the one-time re-send of an `unknown` ring and the
+turn-counter floor are cut, with the rules that existed only for them.
+Each round's items, and where they went, are recorded on the pull request.
 
 ## 1. The problem
 
@@ -731,20 +729,22 @@ sees T3 rings, and each one says below how it treats them.
 
 New wake columns (phase 2a bump): `route`, `origin_agent_id`, `claimed_by`,
 `claim_token`, `claimed_at`, `claim_until`, `host_state`, `host_attempts`,
-`retry_at`, `held_by`, `spawned_at`, `spawn_charges`, `fence_attachment`,
-`fence_generation`, `fence_attached`, `fence_turn`, `fence_running`, `cover_ended`, `resent`, `sent_at`, `unattended_at`. New agent
-columns: the turn counters the daemon last had for the row, the
-attachment generation of its latest attach, and when it accepted the
-latest owned turn end (a duration anchor for the attached no-turn rule).
+`retry_at`, `held_by`, `spawned_at`, `fence_attachment`,
+`fence_generation`, `fence_attached`, `fence_turn`, `fence_running`,
+`sent_at`, `unattended_at`. New agent columns: the current attachment's
+latest `turn` and latest owned turn end (with the attachment generation
+that end came under), the attachment generation of its latest attach, and
+when the daemon accepted that owned end (a duration anchor for the
+attached no-turn rule).
 
 | State | Entered when | Next |
 | --- | --- | --- |
-| `pending` | The daemon decides to ring a row whose `ring_mode` is `t3`, a hold ends, another executor's claim was refused, or a no-turn rule fired on an `unknown` ring not yet re-sent | `held`, `claimed`, `satisfied`, `capped` |
+| `pending` | The daemon decides to ring a row whose `ring_mode` is `t3`, a hold ends, or another executor's claim was refused | `held`, `claimed`, `satisfied`, `capped` |
 | `held` | Another send to the recipient covers it (below) | `pending` when the hold ends, `satisfied` |
 | `claimed` | An eligible executor takes it (`claim_until` = now + 20 s) | `spawning`; `not_started` for a refusal before the spawn; `satisfied` or `capped` when the fence finds it so; back to `pending` if the claim lapses |
 | `spawning` | The fenced report succeeds. `spawned_at`, a cap charge and the fence's snapshot are stored, and `claim_until` becomes the claim plus 60 s | `sent`, `unknown`, `not_started`, `rejected` |
 | `sent` | The CLI exits 0 and its `--json` thread id matches. The run id and `sent_at` are stored, and `served_at` is set, as for a listener ring | Terminal |
-| `unknown` | Timeout or lost reply after the spawn, or the claim lapsed in `spawning` | `pending` once, when a no-turn rule fires for it (§4.5 holds), because that rule is the evidence that T3 started no turn; otherwise terminal. Never retried on the timeout alone, because T3 may have accepted it |
+| `unknown` | Timeout or lost reply after the spawn, or the claim lapsed in `spawning` | Terminal. Never retried, because T3 may have accepted it; `board-audit` counts these rings (§4.10) |
 | `not_started` | The spawn failed, or the T3 server was unreachable, before T3 accepted anything; or the executor refused the claim | `pending`, charged as §4.3 says; `failed` after three faults at the recipient's own shim. An unreachable server is not a fault and retries with backoff (20 s, doubling to 10 min) until the ring is satisfied |
 | `rejected` | T3 answered and refused: thread not found or archived | Terminal. The route is marked stale and `ring_mode` is withdrawn (§4.1) |
 | `failed` | Three local faults at the recipient's own shim | Terminal, logged. `ring_mode` is withdrawn (§4.1) |
@@ -757,8 +757,7 @@ advance `last_activity` before anything is read. A `receive` without
 acknowledgement is how a subagent reads its parent's board
 (`plugin/hooks/subagent-board-guard.sh` lets it through and refuses its
 `ack`). It is checked at every step that could still lead to a spawn: at
-every claim, at the fence, whenever a hold ends, and before an `unknown`
-cover is re-sent. A ring found satisfied at the fence ends `satisfied`,
+every claim, at the fence and whenever a hold ends. A ring found satisfied at the fence ends `satisfied`,
 the fence is refused and nothing is launched, which is not a fault:
 
 - every message the ring is for is acknowledged or expired;
@@ -791,17 +790,12 @@ comes from three counters, each with one writer:
   in the existing scripts, so `hooks.json` and the Codex hook pins
   (`tests/test_codex_hook_launcher.py`) are unchanged. The files are per
   session key, so the sequence keeps rising across a release and resume.
-  Order rests on it never going back. Both of the shim's deleters of hook
-  files name `<key>.turn` exactly: the removal at a clean close and the
-  24-hour sweep of stale files (`adapter.rs`, `sweep_stale`). So they
-  leave `.turn-seq` and `.turn-end` alone, and those files must join
-  neither. If they are lost anyway, the attach reply carries the
-  daemon's latest `turn` for the row, the shim copies it into the marker
-  as a floor, and the prompt hook writes the greater of its increment and
-  the floor plus one, so the prompt hook stays the sequence's only
-  writer. The daemon's highest `turn` for a row only rises; a report
-  below it, which only a lost counter produces, is judged by attachment
-  (below).
+  Both of the shim's deleters of hook files name `<key>.turn` exactly:
+  the removal at a clean close and the 24-hour sweep of stale files
+  (`adapter.rs`, `sweep_stale`). So they leave `.turn-seq` and
+  `.turn-end` alone, and those files must join neither. Sequence is
+  compared only within one attachment (below), so a counter deleted by
+  hand can misorder only the turns of the attachment running then.
 - **Attachment generation.** `attach` already increments the row's
   `generation` whenever the previous attachment's lease has lapsed, and a
   recovery re-attach of the same process keeps its attachment id
@@ -870,8 +864,7 @@ From these:
 - **A turn is open** on an attachment until it has an end of its own;
   after that, while the latest `turn` that attachment reported is greater
   than its latest owned end. Open and running are judged only from the
-  current attachment's own reports, so a predecessor that died mid-turn,
-  or a lost counter whose reports sit below the row's highest `turn`,
+  current attachment's own reports, so a predecessor that died mid-turn
   never keeps its successor open. A new attachment therefore starts open: a T3 provider
   process attaches as its turn starts (Appendix A: agent file, then turn
   stamp 4 s later), and its prompt hook can run well after the attach on a
@@ -882,9 +875,8 @@ From these:
   either no owned end yet or a `turn` above its latest owned end.
 - **The fence's snapshot.** The `spawning` fence (§4.4) stores on the ring
   the attachment id and generation of the row's latest attach, whether the
-  recipient was attached, `fence_turn` (the highest `turn` the daemon had
-  for the row, which only rises), and whether a turn was observed
-  running.
+  recipient was attached, `fence_turn` (the highest `turn` that
+  attachment had reported), and whether a turn was observed running.
 - **A turn is after a send** in one of two ways, judged by the attachment
   it belongs to (a turn end) or by the tag the gate call carries (a
   running turn at the Stop gate):
@@ -892,11 +884,7 @@ From these:
     id, which can only have attached after the fence (a different id
     cannot attach while the fence's lease lives, `attachment_busy`) or
     not attached yet (a tag without a generation, for instance behind the
-    old attachment's unexpired lease). Its sequence does not matter. It
-    is normally above `fence_turn`, and is at or below it only when
-    `<key>.turn-seq` was lost and the floor has not yet reached the
-    prompt hook (its prompt ran before the attach reply), which this
-    rule also covers;
+    old attachment's unexpired lease). Its sequence does not matter;
   - or it belongs to the fence's own attachment, its sequence is greater
     than `fence_turn`, and it runs under a later attachment generation
     than the fence's, or under the fence's own if the recipient was
@@ -906,9 +894,7 @@ From these:
 
   Sequence decides only within the fence's attachment, because a
   recovery re-attach keeps its id and the turn open at the claim can end
-  after it under a later generation. A record left by an earlier process
-  is owned by no current attachment (above), so it never counts. A wrong
-  block costs the turn one mail read, and a second turn only in the
+  after it under a later generation. A wrong block costs the turn one mail read, and a second turn only in the
   queued-send race §4.10 accepts.
 - **Positive presence.** The offer needs an end that belongs to one of the
   row's attachments (§4.1), so a stood-down row's hooks were shown to
@@ -948,42 +934,30 @@ the same recipient covers it:
       attached process starts a queued notice at once, with no resume, and
       60 s spans at least two relays, so a T3 send that was never accepted
       (an `unknown` T3 refused) cannot keep the recipient's other rings
-      held while it stays attached;
+      held while it stays attached. This rule is judged only while the
+      fence's attachment id is still the row's attachment; once another
+      replaces it, only the session-gone rule and a later turn end decide;
     - **session gone:** an attachment after the send, or the one attached
       at the fence, stops heartbeating (no longer attached in §4.3's
       sense), so its process died or was released without reporting.
-- **An `unknown` ring is re-sent once.** The no-turn rules above run for
-  every `unknown` ring not yet re-sent, whether or not it holds anything,
-  lease-grant rings included. When one fires, the ring returns to
-  `pending`, because the same evidence that frees held rings says T3
-  started no turn for it. A flag on the ring, `resent`, allows this once;
-  a second `unknown` is terminal. A ring whose turn end, session-gone rule
-  or backstop came first is never re-sent, because those do not show
-  that T3 started nothing. **The first rule to end a cover is stored** on
-  the ring (`cover_ended`, with which rule) in the transaction that
-  applies it, and no rule is evaluated again for that send, so a later
-  attach that makes session-gone false again cannot revive the attached
-  no-turn rule. That rule is also judged only while the fence's
-  attachment id is still the row's attachment; once another replaces it,
-  only the session-gone rule and a later turn end decide. A re-send needs an unreserved cap slot (caps,
-  below), a grant ring's included. `host_attempts` keeps counting only
-  the recipient's own faults toward `failed`.
+
+  These rules only release held rings; none sends anything. A cover is
+  judged at each read, not stored as ended, so a later attach that makes
+  the session-gone rule false again can hold a newly decided ring behind
+  the old send. That ring then waits for the new attachment's turn, which
+  is after the send (above), so the Stop gate makes that turn read it.
 - **Lapses apply when read.** Every query that reads a ring's state (claim
   selection, the fence, the Stop gate, receipts, `settle`), and every
   write that changes a recipient's liveness (`attach`, `detach`, a
-  heartbeat), works in one transaction in this order: first the request's
-  own reports (the `turn` and turn-end record an attach or heartbeat
-  carries, a turn-end post), so a heartbeat that carries the notice
-  turn's start is never beaten by the deadline it answers; then every
-  lapse and no-turn deadline that has passed for that recipient's rings,
-  in the order they fell due, so a read after two deadlines applies the
-  earlier one's outcome; and only then the liveness change, so an attach
-  cannot erase the evidence a passed deadline rested on. Claim selection does
-  this for every recipient whose rings the caller could carry, before it
-  picks candidates, so a lone `unknown` ring is re-sent at the next
-  request or heartbeat of a session that can carry it, and a dead
-  executor's lapsed cover cannot keep another ring held or unclaimable
-  until some sweep runs.
+  heartbeat), first applies the request's own reports (the `turn` and
+  turn-end record an attach or heartbeat carries, a turn-end post), so a
+  heartbeat that carries the notice turn's start is never beaten by the
+  deadline it answers, and then, in the same transaction, every lapse
+  and hold-release deadline that has passed for that recipient's rings.
+  Claim selection does this for every recipient whose rings the caller
+  could carry, before it picks candidates, so a dead executor's lapsed
+  cover cannot keep another ring held or unclaimable until some sweep
+  runs.
 - **Every cover is bounded from its claim.** A claim must reach the fence
   within 20 s, or it lapses and its held rings are released. After the
   fence, `claim_until` is the claim plus 60 s: the CLI's 30 s timeout
@@ -1117,24 +1091,20 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
 **Caps.** The existing caps apply before the ring is decided. One new
 daemon cap counts spawns, not rings: per recipient row and per
 `(host_env, host_thread_id)`, across all reasons (maintainer, conductor and
-lease grants included). Each fence records its own charge (the ring's
-`spawn_charges`, one time per fence, at most two because a ring is re-sent
-at most once), and `spawned_at` stays the latest fence's time for the
-30-minute backstop, so a re-send never overwrites the first send's charge.
-A spawn that ends `not_started` removes only its own charge, because T3
-accepted nothing. The default is 12 an hour, because each send can resume
-a whole session. Every grant to a T3 waiter, attached or released,
-reserves one slot in the grant's own transaction (§4.6); the reservation
-is for that ring's first spawn and is freed when the ring is satisfied,
-reaches a terminal state without a spawn, or the grant lapses unsent.
+lease grants included). A ring's charge is its fence (`spawned_at`); a
+spawn that ends `not_started` is not charged, because T3 accepted
+nothing. The default is 12 an hour, because each send can resume a whole
+session. Every grant to a T3 waiter, attached or released, reserves one
+slot in the grant's own transaction (§4.6); the reservation is freed when
+the ring is satisfied, reaches a terminal state without a spawn, or the
+grant lapses unsent.
 **A slot is taken at the fence, not at the claim.** The fence, in its own
 transaction, consumes the ring's own reservation if it has one, or else
 an unreserved slot; if neither exists the ring ends `capped`, the fence
 is refused and nothing launches, which is not a fault. Claim selection
 offers a claim only when the same test passes then, so a refused fence
 is rare, but a grant reserved between a claim and its fence is always
-honoured. A re-send, a grant's included, has no reservation and needs an
-unreserved slot. A mail ring needs no reservation, because a capped mail
+honoured. A mail ring needs no reservation, because a capped mail
 ring loses nothing: its mail stays queued.
 
 **The audit column.** `unattended_at` records when a ring first had no
@@ -1243,8 +1213,7 @@ the send's response or in a `host_report` response (§4.4).
 | The sender executed; `sent` | `rung` | `host_sent` | None |
 | The sender executed; `spawning` at 2 s | `rung` | `host_starting` | None. Do not resend |
 | The sender executed; still `claimed` at 2 s | `pending` | `host_starting` | None |
-| The sender executed; `unknown`, and a re-send is still possible | `rung` | `host_unconfirmed` | None. The text says T3 may have accepted the notice and its acceptance is unconfirmed; do not resend yourself, because if T3 accepted it a second notice would start a second turn. If the board then sees no turn start (80 s after the claim for a released recipient; for an attached one, 60 s after the send or after the turn it was in), which shows T3 did not, other mail to the recipient is no longer held, and the notice is sent once more when the cap has room and a session on the recipient's machine can carry it |
-| The sender executed; `unknown` with no automatic attempt left: re-sent already, or ended first by a turn end, the session-gone rule or the backstop (§4.5) | `rung` | `host_unconfirmed` | None. The text says acceptance is still unconfirmed and the board will not send again; the mail stays queued for the recipient's next turn, so tell the maintainer if it is urgent |
+| The sender executed; `unknown` | `rung` | `host_unconfirmed` | None. The text says T3 may have accepted the notice and its acceptance is unconfirmed; the board will not send it again, and nor should the sender, because if T3 accepted it a second notice would start a second turn. The mail stays queued for the recipient's next turn, which any later ring to it starts; tell the maintainer if it is urgent |
 | The sender executed; `not_started` because the T3 server was unreachable | `pending` | `host_retrying` | None. The sender's session retries with backoff |
 | The sender executed; `not_started` by its own fault (no binding or CLI) | From who can carry it now: `pending` / `recipient_executor`, `pending` / `host_retrying` while the recipient's own retries remain, or `no_path` / `host_unattended` | As that row says |
 | The sender can execute, but `ring_at` is still ahead (fan-out stagger) | `pending` | `staggered` | None. The sender's own session sends it when due |
@@ -1258,9 +1227,7 @@ the send's response or in a `host_report` response (§4.4).
 
 Every state a ring can end in has a row, and a row for an executed ring
 applies whoever executed it, since a replay returns the newest stored
-receipt. The `host_unconfirmed` text is chosen when the receipt is
-computed, so a replay after the re-send is ruled out never repeats the
-first row's promise.
+receipt.
 
 - **`host_unattended` text:** "Mail is queued. No connected Pseudolife
   session can ring this recipient's T3 Code thread now. The ring waits
@@ -1291,7 +1258,8 @@ first row's promise.
   executor gets `unattended_at` (§4.5). That happens when it is decided,
   when it is still unclaimed two recipient heartbeats after it is due, or
   when its recipient stops heartbeating first. `board-audit` counts those
-  rings toward the phase 2b decision.
+  rings toward the phase 2b decision, and counts rings that ended
+  `unknown` (§4.10).
 - **Rows without `ring_mode = t3`** keep today's decisions and reasons,
   with text keyed on `host_kind` where it is known. `listener_rearming`
   keeps its "no resend needed" wording.
@@ -1318,8 +1286,7 @@ first row's promise.
    send by sequence and attachment generation (§4.5), and the hold ends
    when it ends. If the resumed turn is short and ends before the first
    heartbeat with its post lost, the first relay still ends the hold: the
-   record is tagged with the new attachment's id, and its sequence is
-   above `fence_turn`.
+   record is tagged with the new attachment's id.
 4. **The notice's turn dies before reading.** The first send reached
    `sent`, and the turn errored before acknowledging. StopFailure writes
    the turn end (posted at once, relayed at the next heartbeat in any
@@ -1338,19 +1305,16 @@ first row's promise.
      hold ends, whenever in its 20 s window the fence came. If the first
      worker died just after its fence, its claim has already lapsed to
      `unknown` at the claim plus 60 s, because every clock runs from the
-     claim (§4.5). The first ring also returns to `pending` once, since
-     the same rule shows T3 started nothing for it. Both workers are still
-     inside their 120 s; the second worker's shim claims at its next
-     request or heartbeat, and one notice covers both rings, because only
-     one mail claim per recipient is offered.
+     claim (§4.5). Both workers are still inside their 120 s; the second
+     worker's shim claims at its next request or heartbeat, and its
+     notice starts the turn that reads both messages.
    - If the conductor was attached and T3 refused the send, the attached
      no-turn rule fires 60 s after the fence, or 60 s after the end of a
      turn observed running at the fence, and the conductor's own shim
      claims; again one notice covers both.
    - Each sender got one accurate action: none. The first sender's
-     `host_unconfirmed` text says the board may send once more if no turn
-     starts, which is what happens here; a replay after a second
-     `unknown` says no further attempt follows.
+     `host_unconfirmed` text says the board will not send that notice
+     again; here the second ring's notice carries both messages.
 6. **A notice queued behind a long turn.** An attached recipient is in a
    long turn. No originator may claim while it is attached, and its own
    shim claims only between turns, so usually nothing queues behind the
@@ -1411,9 +1375,7 @@ is a guard that acts for the maintainer.
   whose row did not register from this machine;
 - an executor acting for a non-owner principal;
 - an unvalidated value reaching a process spawn;
-- one ring producing two turns, or two executors spawning for one ring
-  (the one exception is a wrong no-turn signal before the single re-send
-  of an `unknown` ring, an accepted gap below);
+- one ring producing two turns, or two executors spawning for one ring;
 - a host send outside the daemon's decision and caps.
 
 **Controls:**
@@ -1457,22 +1419,10 @@ is a guard that acts for the maintainer.
   turn is not recognised as after the send: the gate allows its Stop, and
   its held rings are released by the detached no-turn rule 80 s after the
   claim. The notice itself still tells the model to read its mail.
-- An `unknown` ring returns to `pending` once when a no-turn rule fires
-  (§4.5). If that signal is wrong (the stalled heartbeat above, or a T3
-  start slower than the window), the recipient gets one more notice turn,
-  which the cap bounds; a `sent` ring is never retried, and a second
-  `unknown` is terminal. The gate does not block on `unknown` in every
-  turn instead, because that would give one ring two turns whenever T3 did
-  accept.
-- When the recipient's own shim fences and is then killed (T3's release
-  mid-send) before its next heartbeat, its `unknown` ring is ended by the
-  session-gone rule, which falls due 45 s after the last heartbeat and so
-  before the fence plus 60 s. It is never re-sent, even if T3 refused the
-  send, because a resume that T3 did accept looks the same at that point.
-  A lone ring then waits for the recipient's next turn, as a lone failed
-  notice's does. If the shim heartbeats after the fence and dies later,
-  the attached no-turn rule can fall due first and re-send; that is the
-  wrong-signal case above, one more notice turn under the cap.
+- An `unknown` ring is never re-sent, because T3 may have accepted it.
+  If T3 did not, and no other mail follows, the recipient reads that mail
+  at its next turn, as a lone failed notice's does. `board-audit` counts
+  `unknown` rings, and §9 question 3's probe narrows the state.
 - The Stop hook runs asynchronously, so it can read `<key>.turn-seq` after
   a queued notice turn has already raised it, both for the turn-end record
   and for its Stop-gate call. The error is upward only: the end is
@@ -1875,14 +1825,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
     call does not cancel the spawn.
 16. **States.**
     - A lapse in `claimed` returns to `pending`; a lapse in `spawning`
-      becomes `unknown`, which is not retried on the timeout alone (test
-      18 covers the one retry a no-turn rule allows).
+      becomes `unknown`, which is terminal.
     - An unreachable server keeps retrying with backoff and never counts
       against the cap.
     - A refusal by T3 becomes `rejected` and marks the route stale.
     - `spawning` sets `spawned_at`, its charge and the snapshot; `sent` sets
-      `served_at` and `sent_at`; `unknown` keeps both and is reopened
-      only by the one re-send in test 18.
+      `served_at` and `sent_at`; `unknown` keeps both and is never
+      re-sent.
     - With the daemon's clock stepped back or forward between claim and
       attach, every "after the send" answer is unchanged, because none
       compares timestamps (near-miss for the opening-time comparison this
@@ -1914,29 +1863,12 @@ Each test is watched RED before its fix. Near-miss cases are marked
       claim plus 80 s, not later; one that dies before its fence releases
       them 20 s after the claim. A fence at 19 s still releases at the
       claim plus 80 s (the late-fence case).
-    - An `unknown` cover whose no-turn rule fires returns to `pending`
-      once and is claimed again; a second `unknown` on it is terminal
-      (near-miss: a `sent` cover whose turn ended is never re-sent).
-    - A lone `unknown` ring to a detached recipient, holding nothing, is
-      re-claimed at the originator's next heartbeat after the claim plus
-      80 s, with no other ring or sweep involved; so is an `unknown`
-      lease-grant ring while a cap slot is free.
-    - Persisted cover end: after the session-gone rule ended an `unknown`
-      cover, a new attachment that attaches before any read, and one
-      that attaches after a read, both leave it ended and not re-sent
-      while the new process's prompt hook has not yet raised `turn`
-      (near-miss: a cover with no rule fired yet, the fence's attachment
-      still current, is re-sent by the attached no-turn rule).
-    - A predecessor that died in turn 40 and a successor with a lost
-      counter whose turn 1 ends cleanly: the successor reads idle, and
-      its own shim claims between turns (near-miss: before that end it
-      reads open).
-    - Deadline order: the recipient's own shim claims and is killed by
-      T3's release mid-send (`unknown`), and T3 resumes the thread; a
-      read after both the session-gone deadline and the fence plus 60 s
-      applies session-gone, which came first, and does not re-send
-      (near-miss: the same read with the no-turn deadline due first
-      re-sends).
+    - A no-turn rule that fires releases the held rings and sends
+      nothing; the `unknown` cover stays `unknown` (near-miss: a released
+      ring is claimed and sent as usual).
+    - A predecessor that died in turn 40 and a successor whose turn 41
+      ends cleanly: the successor reads idle, and its own shim claims
+      between turns (near-miss: before that end it reads open).
     - Paired, for an attached recipient whose `unknown` send T3 never
       accepted: after a recovery re-attach between turns (no turn observed
       running), the held rings are released 60 s after the fence; during
@@ -2005,14 +1937,11 @@ Each test is watched RED before its fix. Near-miss cases are marked
       stack.
     - `<key>.turn-seq` and `<key>.turn-end` survive the shim's 24-hour
       sweep and its clean-close removal (near-miss: `<key>.turn` is
-      removed by both); with both
-      deleted, the attach reply's `turn`, copied into the marker as a
-      floor the prompt hook honours, raises the sequence above
-      `fence_turn`, and the next notice turn is after the send.
-    - With both deleted and the notice turn's prompt and Stop both before
-      the attach reply (sequence 1 against `fence_turn` 40, a new
-      attachment id), the gate blocks for the `sent` ring and that turn's
-      end releases the holds (near-miss: the turn open at the claim,
+      removed by both).
+    - A notice turn tagged with a new attachment id, its prompt and Stop
+      both before the attach reply, makes the gate block for the `sent`
+      ring and its end release the holds whatever its sequence (sequence
+      1 against `fence_turn` 40) (near-miss: the turn open at the claim,
       under the fence's attachment id after a recovery re-attach, is still
       allowed; and a stale end tagged with an id that never attached,
       carried by the new attach, counts for nothing).
@@ -2039,14 +1968,7 @@ Each test is watched RED before its fix. Near-miss cases are marked
     a T3 waiter, attached or released, and leaves the second waiter's
     ticket queued, and a grant made while a mail claim is in flight still
     has its reserved slot.
-    - A re-send records a second charge and keeps the first (near-miss:
-      with ten other sends in the hour, the `unknown` send and its re-send
-      count as eleven and twelve, and a thirteenth is capped); a re-send
-      that ends `not_started` removes only its own charge.
-    - A grant whose first spawn, ending `unknown`, used the last slot is
-      re-sent only when an unreserved slot exists, and is otherwise
-      `capped`.
-    - Interleaving at the last slot: with eleven charges, a mail re-send
+    - Interleaving at the last slot: with eleven charges, a mail ring
       is claimed; before its fence, a settle reserves slot twelve for a
       grant. The mail fence ends that ring `capped` with nothing launched
       and no fault, and the grant's own fence consumes its reservation
@@ -2073,13 +1995,8 @@ Each test is watched RED before its fix. Near-miss cases are marked
     Codex-only.
 23. **Receipts.**
     - Each row of §4.8's table.
-    - A receipt promises a later action only as conditionally as the
-      state allows: a replay of the first `unknown` says the board may
-      re-send if it sees no turn, and a replay after the re-send also
-      ended `unknown`, or after the session-gone rule ended it first (the
-      killed own-shim case, §4.10), says no further automatic attempt
-      follows (near-miss: the first text is never served once no
-      automatic attempt is left).
+    - The `unknown` receipt, served and replayed, says the board will not
+      send again.
     - A ring found satisfied at the fence, after its sender got
       `host_starting` at 2 s, returns `not_needed` / `host_satisfied` in
       the fence's response and on replay; so does a held ring satisfied by
@@ -2128,10 +2045,11 @@ Each phase is one PR and can stop there.
   - A second schema bump: the wake columns (§4.5), and on
     `coordination_agents` `executor_env`, `ring_mode`, the current
     attachment's opening time and the acceptance time of its latest owned
-    end (both for durations only), the row's latest `turn` and owned turn
-    end with its attachment generation, and the generation of the latest
-    attach; the existing `generation` column already numbers attachments,
-    and `detach` bumps it too. On the wake, the fence's snapshot and the per-spawn cap charges. The settle's caller
+    end (both for durations only), the current attachment's latest `turn`
+    and owned turn end with that end's attachment generation, and the
+    generation of the latest attach; the existing `generation` column
+    already numbers attachments, and `detach` bumps it too. On the wake,
+    the fence's snapshot. The settle's caller
     goes in the existing `lease_grant` event payload and needs no column.
   - The two-step attach agreement, stand-down, activation and withdrawal.
   - Executors, fault charging, the wire contract and the fence.
