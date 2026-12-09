@@ -1,8 +1,8 @@
-<!-- i18n-sync: v16 -->
+<!-- i18n-sync: v17 -->
 
 # Pseudolife-MCP
 
-> Traducción del [README](../../README.md) canónico — sincronizado: v16 (2026-12-01)
+> Traducción del [README](../../README.md) canónico — sincronizado: v17 (2026-12-10)
 
 **Memoria persistente a largo plazo para Claude Code, Codex y otros clientes MCP.**
 
@@ -14,9 +14,10 @@ inteligencia; este servidor es su memoria en disco.
 Lo que obtienes:
 
 - **Memoria asociativa con un olvido honesto** — un almacén plano de
-  similitud con recuperación híbrida densa y léxica, detección de
-  contradicciones y sustitución: las correcciones reemplazan las
-  respuestas antiguas en lugar de acumularse junto a ellas.
+  similitud ordenado mediante recuperación híbrida densa y léxica, con
+  detección de conflictos que admite posibles actualizaciones y conserva
+  las notas de origen anteriores; el reemplazo de una nota completa es
+  explícito.
 - **Hechos canónicos, no intuiciones** — un único valor *actual* por cada
   slot `entity.attribute` (o un conjunto de miembros, para los slots que
   contienen muchos valores simultáneos); las correcciones sustituyen en
@@ -136,9 +137,9 @@ sesión instalados — el plugin de Claude Code, el hook de `settings.json`
 de Claude Code que escribe el instalador o los hooks verificados de
 Codex —, al inicio de cada sesión un resumen inyecta aquello de lo que la
 memoria no está segura, las lecciones del trabajo anterior y dónde
-quedaste. El Inicio rápido de dos comandos no instala ningún hook, y el
-instalador no conecta ninguno para Gemini CLI ni para otros agentes MCP,
-así que esas configuraciones no reciben resumen; aun así, las breves
+quedaste. El instalador no conecta ningún hook para Gemini CLI ni para
+otros agentes MCP, así que esas configuraciones no reciben resumen; aun
+así, las breves
 instrucciones del propio servidor MCP le piden al agente que busque en la
 memoria al comenzar una tarea. La recuperación
 combina la búsqueda semántica sobre el almacén asociativo con el almacén
