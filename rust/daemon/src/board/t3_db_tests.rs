@@ -1769,6 +1769,13 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
         )
         .await[0]
         .get(0);
+    // Its `ring_at` is moved past the sender's 30 s fan-out stagger, so only
+    // the holdoff can keep it off.
+    f.rows(
+        "UPDATE coordination_wakes SET ring_at=$1 WHERE wake_id=$2",
+        &[&(crate::board::store::now() - 1.0), &held_id],
+    )
+    .await;
     let listed = f.call("agents", json!({}), &sh, "alice").await;
     let offered: Vec<i64> = listed["host_claims"]
         .as_array()
