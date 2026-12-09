@@ -544,6 +544,8 @@ A route is reported only on positive recognition:
   hand from a thread's shell, which inherits `T3CODE_THREAD_ID`:
   - Claude: `CLAUDE_CODE_ENTRYPOINT` is `t3-code` and
     `CLAUDE_CODE_CHILD_SESSION` is unset [probe].
+    A nested session's shim matches this too; the replacement marker
+    waits on a maintainer ruling (§9 question 2).
   - Antigravity: `T3_ACP_MCP_ENDPOINT` is present [probe], and no Claude
     or Codex marker is.
   - Codex: no positive marker is known. §9 question 2 is probed before
@@ -918,10 +920,14 @@ From these:
   work; a record left by an earlier process never belongs to the current
   one, because the files survive a release and a broken hook. No clock
   fallback is needed.
-- If the Stop-hook continuation turns out to run the prompt hook too
-  (probe 27), it raises the sequence once more, and the continuation's
-  Stop writes the matching `turn_end`, so turns still open and close in
-  step. One effect remains: when the recipient's own shim claimed during
+- The Stop-hook continuation runs the prompt hook too (Appendix A, 9
+  December 2026, 23:01 to 23:08). It raises the sequence once more, its
+  Stop carries `stop_hook_active`, and it writes the matching `turn_end`,
+  so turns still open and close in step. T3 records each continuation as
+  a run of its own, and a T3 send queued behind the blocked turn can start
+  and end before the continuation starts; a turn started by a background
+  task's completion runs the prompt hook in the same way. One effect
+  remains: when the recipient's own shim claimed during
   an open turn (the 60 s rule below) and that turn's Stop was blocked, the
   continuation reads as a turn after the send, and its end can release a
   hold one turn early, costing one more notice turn.
@@ -1207,17 +1213,27 @@ it is reachable only when an executor is in hand.
     on stdin, so no message text is ever an argument.
 - **Windows.** `t3.cmd` is a batch file, so `cmd.exe` parses its
   arguments, and real thread ids contain `%`. The executor relies on Rust's
-  batch-file argument escaping, and probe 25 must pass a real `%3A` id
-  through the installed wrapper before phase 2a merges (§9).
+  batch-file argument escaping. On the installed wrapper, ids built with
+  Rust 1.94.0 (the repository's pinned toolchain) reach T3 intact: a real
+  `%3A` id, and `%PATH%`, `%%`, `%~dp0` and `%1` forms (§9 question 1).
+  Probe 25 still runs against the built executor before phase 2a merges.
 - **Process.**
   - The spawn's environment drops every `PSEUDOLIFE_*` variable and the
     bearer, as the doorbell does (`rust/shim/src/board/doorbell.rs`).
   - It runs inside the doorbell's Windows job object
     (`doorbell_windows.rs`).
   - A 30 s timeout kills the tree.
-- **Exit codes and `--json` output** map to §4.5's states only after
-  §9 question 3 is probed. Until then, any non-zero exit after the spawn is
-  `unknown`.
+- **Exit codes and `--json` output** (§9 question 3, probed):
+  - Exit 0 prints one JSON object with `threadId`, `messageId`, `runId`,
+    `status` and `delivery`. `delivery` is `started` for an idle or
+    released thread and `queued` behind a running turn; both are `sent`.
+  - Exit 127 is the wrapper's own refusal when the T3 app has moved. T3
+    accepted nothing, so it is `not_started`, a local fault, as a spawn
+    failure is.
+  - Every refusal of the T3 CLI exits 1, with one line on stderr and
+    nothing on stdout, `--json` or not. How those lines map to states
+    waits on a maintainer ruling (§9 question 3); until then, any other
+    non-zero exit after the spawn is `unknown`.
 - **The notice is fixed and count-only:**
 
   > Pseudolife board: N addressed messages are waiting for this session.
@@ -2147,29 +2163,66 @@ Each phase is one PR and can stop there.
 
 ## 9. Open questions and owed probes
 
-1. **Before phase 2a:** does the installed `t3.cmd` take a `%`-bearing
-   thread id through Rust's batch escaping intact (probe 25)? If not, the
-   executor runs T3's executable and bundled CLI script directly, as the
-   wrapper does, with no `cmd.exe`.
-2. **Before phase 1:**
-   - What does `CLAUDE_CODE_ENTRYPOINT` read for the CLI and Desktop?
-   - What do the two variables read in a nested Claude session's shim? A
-     T3 tool shell carries both `CLAUDE_CODE_ENTRYPOINT=t3-code` and
-     `CLAUDE_CODE_CHILD_SESSION=1`, so the refusal must be read where the
-     shim runs, not in the shell.
-   - Is there any signal that tells T3's Codex provider session from a
-     `codex` started by hand in its shell? If not, T3 Codex rows wait for
-     the upstream marker.
-   - Does T3 Claude run the plugin's prompt hook and StopFailure hook?
-     The Stop hook and the prompt hook run [probe]. Probe 27 checks a
-     T3-sent turn, the continuation and StopFailure. A row whose hooks do
-     not produce a sequence is never offered (§4.1); without StopFailure,
-     an errored turn stays open until the 60 s due bound lets its own
-     shim claim, or its heartbeat stops.
-3. **Before phase 2a:** what are `t3 thread send --json`'s output and exit
-   codes for a sent message, a queued one, a missing thread, an archived
-   thread, a stopped server and a moved wrapper? The answers map them to
-   §4.5's states.
+1. **Answered for the host (9 December 2026):** the installed `t3.cmd`
+   takes a `%`-bearing thread id through Rust's batch escaping intact
+   (Rust 1.94.0, the pinned toolchain). A real `%3A` id resolved to its
+   thread, and `%PATH%`, `%%`, `%~dp0` and `%1` forms reached T3 unexpanded.
+   A `"` splits the id into several arguments, but detection admits only
+   `[A-Za-z0-9:%._-]` (§4.2), and nothing was run. No send reached a real
+   `%3A` thread; the notice itself went through stdin to a plain id.
+   Probe 25 still runs against the built executor.
+2. **Before phase 1, probed 9 December 2026:**
+   - `CLAUDE_CODE_ENTRYPOINT` reads `cli` in a Claude Code CLI session and
+     its shim. Desktop was not run live; its app bundle names
+     `claude-desktop`, `claude-desktop-3p` and `local-agent`. None is
+     `t3-code`, which is all the rule needs.
+   - **A nested Claude session's shim contradicts §4.2's Claude marker
+     (ruling pending).** A `claude` started from a T3 Claude provider's
+     own tool shell, interactive or `-p`, keeps `CLAUDE_CODE_ENTRYPOINT=
+     t3-code`; its process has `CLAUDE_CODE_CHILD_SESSION=1`, but its shim
+     does not, and the shim also has `T3CODE_THREAD_ID`. So its shim reads
+     exactly as a T3 provider shim does on the two variables, and
+     `nested_session` (§4.2, test 2) is never reached. T3's terminal panel
+     strips `T3CODE_THREAD_ID` from its shells (read from the T3 server
+     bundle, not run), so the case is an agent-started nested session. The
+     marker to use instead waits on a maintainer ruling; until then a
+     nested shim is refused only by `duplicate_route`, while the
+     provider's row is reachable.
+   - **T3 Codex has a signal (ruling pending).** T3's Codex provider shim
+     has `T3CODE_THREAD_ID`; the `codex app-server` process does not, and
+     the user's Codex config does not set it, so T3 adds it to that
+     shim's environment. A `codex exec` started by hand from a shell that
+     has `T3CODE_THREAD_ID` gave its shim no such variable. Only `codex
+     exec` from a T3 Claude tool shell was tried. Whether T3 Codex rows
+     take a route on this signal waits on a maintainer ruling; until
+     then they keep `no_marker` and today's doorbell.
+   - T3 Claude runs the plugin's prompt hook and StopFailure hook. The
+     prompt hook runs for a turn a T3 send started (on a released thread
+     and on a live one), for the Stop-hook continuation, and for a turn a
+     background task's completion started. A turn made to fail by an API
+     error ran StopFailure (`error: server_error`) and no Stop.
+3. **Probed 9 December 2026:** `t3 thread send --json`:
+   - sent to an idle or released thread: exit 0, `delivery: started`;
+   - queued behind a running turn: exit 0, `delivery: queued`;
+   - missing thread: exit 1, stderr "Thread … was not found.";
+   - archived thread: exit 1, stderr "Thread … is archived and cannot
+     receive messages.";
+   - no server (no runtime state, or state naming a dead process): exit
+     1, stderr "No running T3 Code server uses …";
+   - runtime state naming a live process with nothing listening: exit 1,
+     stderr "Could not reach the T3 Code server at …";
+   - moved wrapper (the app path missing): exit 127, stderr "T3 Code has
+     moved or been removed.";
+   - an id the CLI rejects: exit 1, stderr "'…' is not a thread id.".
+
+   On failure stdout is empty, `--json` or not. Exit 0 maps to `sent` and
+   exit 127 to `not_started` (§4.7). The exit-1 family is told apart only
+   by its stderr text. Whether the executor maps those lines (for example,
+   not found or archived to `rejected`, no server to `not_started`), or
+   keeps every one `unknown`, waits on a maintainer ruling. Under the
+   current rule they are all `unknown`, so §4.9 case 13 ("T3 closed",
+   retried) does not hold until that ruling. The stopped-server cases were
+   run against separate T3 data directories, never the live server.
 4. **Answered:** the providers' agent state directories differ
    (`docs/guide/configuration.md`), so the binding lives at one fixed
    per-user path instead (§4.2).
@@ -2244,5 +2297,78 @@ in a scratch workspace.
   after its shim wrote `<key>.agent`, so the plugin's prompt hook, which
   will also raise the turn sequence (§4.5), runs in a T3 Claude session.
   Whether a turn started by `t3 thread send` runs it, whether the Stop-hook
-  continuation does, and whether StopFailure runs, are still owed by
-  probe 27.
+  continuation does, and whether StopFailure runs, were then owed; the
+  host side is answered below.
+
+### Before phase 1 and phase 2a (9 December 2026, AEDT; UTC in brackets)
+
+Run on the maintainer's Windows PC with T3 Nightly 0.1.15-nightly.20261208.5887,
+Claude Code 2.1.339 and Codex 0.174.0. Every thread was a throwaway thread
+in the scratch workspace, archived afterwards; the stopped-server cases
+used separate T3 data directories; the live T3 server was never stopped.
+Only variable names were recorded, with values only for
+`CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_CHILD_SESSION` and
+`PSEUDOLIFE_WRITER_ID`.
+
+- **Batch escaping (§9 question 1).** A small Rust 1.94.0 program spawned
+  the installed `t3.cmd` with `std::process::Command`, as the executor
+  will. `thread send --json <id> -` for unknown ids built from a `%3A`
+  delegate-task shape, `%PATH%`, `%%`, `%~dp0` and `%1` each failed with
+  "Thread <id> was not found." naming the id exactly as given. `thread
+  show` with a real `%3A` delegate-task id returned that thread. An id
+  with `"` and `&` arrived split into several arguments, and no command
+  ran.
+- **Entrypoints (§9 question 2).** Three sessions were started hidden from
+  this work's T3 tool shell and stopped by PID after their shims were read
+  (23:02, 12:02):
+  - with `CLAUDE_CODE_*` and `T3CODE_*` removed (a CLI session): process
+    and shim `CLAUDE_CODE_ENTRYPOINT=cli`, no `CLAUDE_CODE_CHILD_SESSION`;
+  - inherited, interactive, and inherited, `-p`: process
+    `CLAUDE_CODE_ENTRYPOINT=t3-code` and `CLAUDE_CODE_CHILD_SESSION=1`;
+    shim `CLAUDE_CODE_ENTRYPOINT=t3-code`, no `CLAUDE_CODE_CHILD_SESSION`,
+    `T3CODE_THREAD_ID` present, plus `CLAUDE_CODE_EXECPATH`,
+    `CLAUDE_CODE_SESSION_ATTENDED` and
+    `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`;
+  - three T3 Claude provider shims, for comparison:
+    `CLAUDE_CODE_ENTRYPOINT=t3-code`, no `CLAUDE_CODE_CHILD_SESSION`, none
+    of the three extra names.
+  - Desktop was not run; its app bundle names `claude-desktop`,
+    `claude-desktop-3p` and `local-agent` as its entrypoints.
+- **Codex (§9 question 2).** A T3 Codex thread (Luna, low) started at
+  23:03:15 (12:03:15). Its shim, a child of `codex app-server` under T3,
+  had the configured `PSEUDOLIFE_*` names and `T3CODE_THREAD_ID`; the app
+  server had no `T3CODE_THREAD_ID`, and its tool shell had it with
+  `CODEX_THREAD_ID` and other `CODEX_*` names. A `codex exec` started from
+  this work's T3 Claude tool shell, which has `T3CODE_THREAD_ID`, gave its
+  shim the configured `PSEUDOLIFE_*` names and no `T3CODE_THREAD_ID`.
+- **Turns (§9 question 2, probe 27).** A T3 Claude thread (Sonnet 5.5,
+  low) with a project-level logging hook for UserPromptSubmit, Stop and
+  StopFailure, loaded by the process T3 started after each release:
+  - 23:01:08 (12:01:08): the plugin's Stop hook woke a continuation 3 s
+    after the first turn ended; the plugin's `<key>.turn` stamp was
+    rewritten 0.8 s before T3 recorded the continuation as a new run.
+  - 23:03:33.8 (12:03:33.8): `thread send` to the released thread, exit 0,
+    `delivery: started`. 23:03:40.2: UserPromptSubmit, its prompt
+    prefixed by T3 with "[T3 Code: this message came through T3 Code's
+    tools, not from the user typing in this chat.]". 23:03:43.3: Stop
+    (`stop_hook_active` false). 23:03:44.7: UserPromptSubmit for the
+    Stop-hook continuation. 23:03:49.7: its Stop (`stop_hook_active`
+    true). T3 recorded the continuation as its own run.
+  - 23:05:14 (12:05:14): a send while the thread was live, exit 0,
+    `delivery: started`; a second send 9 s later during that turn, exit 0,
+    `delivery: queued`. The log then showed the first turn's Stop, the
+    queued turn's prompt and Stop, and only then two continuations, each
+    with UserPromptSubmit and a Stop with `stop_hook_active` true. At
+    23:05:52 a background task's completion started a turn that ran
+    UserPromptSubmit.
+  - 23:08:10 (12:08:10): after a release, the project settings pointed the
+    API at a closed local port with no retries, and a send started a turn.
+    23:08:16.9: UserPromptSubmit. 23:08:18.6: StopFailure with
+    `error: server_error`, and no Stop. T3 marked the run failed. The
+    settings were then removed and the thread archived.
+- **CLI outcomes (§9 question 3).** Sent and queued as above; missing,
+  archived, no-server (empty data directory, and runtime state naming an
+  exited process), unreachable (runtime state naming a live process and a
+  closed port), moved wrapper (a copy of `t3.cmd` naming a missing app
+  path) and an empty id, each with the exit code and stderr line §9
+  question 3 lists.
