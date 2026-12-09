@@ -128,22 +128,57 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push the pg image
+      - name: Build and push the pg image by digest
         id: pg
         uses: docker/build-push-action@v6
         with:
           context: ops
           file: ops/Dockerfile.pg
-          push: true
-          # :18 tracks the PG major (matches the compose tag); the
-          # :18-<version> tag pins the exact release build for rollback.
-          tags: |
-            ghcr.io/${{ env.OWNER_LC }}/pseudolife-pg:18
-            ghcr.io/${{ env.OWNER_LC }}/pseudolife-pg:18-${{ env.VERSION }}
+          # Pushed by digest only, under no tag: the release's tags follow
+          # the check below, so a refused image never carries a release's name.
+          tags: ghcr.io/${{ env.OWNER_LC }}/pseudolife-pg
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Check the pg image keeps the banks' collation libraries
+        # Every update moves hosts' PostgreSQL to this image (issue #2224), and
+        # a bank's text indexes are sorted by its cluster's C and ICU
+        # libraries: the image must keep the OS release, both libraries and
+        # the PostgreSQL major of ops/pg-image-identity.json, as must the
+        # previous release's (:18 still names it here). Moving off that line
+        # is a bank migration (issue #2225), not a release.
+        env:
+          DIGEST: ${{ steps.pg.outputs.digest }}
+        run: |
+          candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"
+          previous="ghcr.io/${OWNER_LC}/pseudolife-pg:18"
+          docker pull "$candidate"
+          docker pull "$previous"
+          python3 rust/ci/pg_image_identity.py check "$candidate" "$previous"
+
+      - name: Tag the checked pg image for this release
+        # :18 tracks the PG major; :18-<version> is the image this release's
+        # compose files name, which update moves PostgreSQL to.
+        env:
+          DIGEST: ${{ steps.pg.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            -t "ghcr.io/${OWNER_LC}/pseudolife-pg:18" \
+            -t "ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}" \
+            "ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"
 
       - name: Verify the pushed image is pullable by digest
+        # Both tags must name the digest the collation check passed, which
+        # release-ready records as the release's PostgreSQL image.
+        env:
+          DIGEST: ${{ steps.pg.outputs.digest }}
         run: |
-          docker buildx imagetools inspect "ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}"
+          for tag in 18 "18-${VERSION}"; do
+            found="$(docker buildx imagetools inspect "ghcr.io/${OWNER_LC}/pseudolife-pg:${tag}" --format '{{.Manifest.Digest}}')"
+            if [ "$found" != "$DIGEST" ]; then
+              echo "::error::pseudolife-pg:${tag} names ${found}, not the checked ${DIGEST}"
+              exit 1
+            fi
+          done
 
   # Every release publishes this image: since 0.23.0 install and update select
   # it by default on Docker hosts, and release-ready attaches the marker only

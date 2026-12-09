@@ -11,6 +11,10 @@
 # published per release only, so the default tag is this release's version
 # (moved by each version cut); its pinned models download once, on first
 # start, into the pseudolife_rust_models volume, which stays out of backups.
+# PostgreSQL runs the same release's image (pseudolife-pg:18-<version>),
+# named literally (moved by each version cut) so a stale PSEUDOLIFE_IMAGE_TAG
+# never moves a bank back; a redeploy with a new release's file recreates
+# PostgreSQL on that release's image, on the same volume.
 # An existing bank moves to it with pseudolife-mcp update, never by
 # redeploying this file over a Python stack: docs/guide/install-and-move.md.
 name: pseudolife-mcp
@@ -21,7 +25,7 @@ x-logging: &id001
     max-file: '3'
 services:
   pseudolife-pg:
-    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18
+    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.1
     container_name: pseudolife-mcp-postgres
     restart: unless-stopped
     user: 999:999
@@ -46,7 +50,7 @@ services:
       timeout: 5s
       retries: 5
   pseudolife-daemon:
-    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.28.0}
+    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.28.1}
     container_name: pseudolife-mcp-daemon
     labels:
       org.pseudolife.engine: rust

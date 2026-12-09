@@ -1487,11 +1487,13 @@ impl Update {
         let image = format!("{repository}:{target}");
         let pg = self.release_disk(&prepared)?;
         self.pull_release_image(&image, choice, target)?;
-        if let Some(plan) = &postgres_plan {
-            // Beside the daemon's pull, before the backup: nothing slow sits
-            // between the board re-read after the backup and the recreate.
-            self.postgres_pull(plan)?;
-        }
+        // Beside the daemon's pull, before the backup: nothing slow sits
+        // between the board re-read after the backup and the recreate. A
+        // release image PostgreSQL cannot move to leaves it as it is.
+        let postgres_plan = match postgres_plan {
+            Some(plan) if self.postgres_pull(&plan)? => Some(plan),
+            _ => None,
+        };
         let schema = activating
             .then(|| self.release_image_schema(&image, choice))
             .transpose()?;
@@ -1574,7 +1576,9 @@ impl Update {
             .to_owned();
         disk::host(&data_dir())?;
         let pg = engine::container(self, &context.args, Some(&env), postgres::PG_SERVICE)?;
-        self.postgres_pull(&plan)?;
+        if !self.postgres_pull(&plan)? {
+            return Ok(());
+        }
         self.ordinary_backup(context.checkout.as_deref(), &config, &pg, &daemon)?;
         let restore = self.postgres_apply(&plan, &daemon)?;
         // Only PostgreSQL moved, so its restore command is this run's whole

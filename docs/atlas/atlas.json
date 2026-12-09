@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the cards were re-verified against those sources for 0.28.0.",
-  "version": "0.28.0",
+  "note": "Node paths point at the Rust sources since the Python package was deleted (3 December 2026); the cards were re-verified against those sources for 0.28.0, and for 0.28.1 every card whose path covers a file changed since v0.28.0 was re-verified against it, again after the release's last changes merged on 9 December 2026.",
+  "version": "0.28.1",
   "schema": 59,
-  "verified": "2026-12-05"
+  "verified": "2026-12-09"
  },
  "groups": {
   "clients": {
@@ -479,6 +479,7 @@
    "d": [
     "Views: Observatory · Cortex · World · Lessons · Stream · Recall · Graph (3D galaxy) · Review · Insight · Board · Episodes · Settings",
     "Source in frontend/ (Vite + Svelte 5 + TypeScript). The Rust daemon image ships the committed build. CI rebuilds and compares it.",
+    "The sidebar shows the daemon's version and build commit from /health under the health card (a checkout build as checkout build <sha>, based on <version>), hidden while the daemon is unreachable and rechecked when the tab or window regains focus (frontend/src/lib/version.ts; 0.28.1)",
     "Hash-routed, REST-only; pre-v3 hash ids (#/console, #/atlas, #/coordination) alias onto the new views",
     "For frontend development, npm run dev in frontend/ proxies /api and /health to a disposable local daemon on 127.0.0.1:8770 (frontend/README.md)."
    ]
@@ -691,7 +692,7 @@
     "Pure assembly — no LLM, no torch",
     "Unsure-abouts + avoid-first lessons + fresh world facts + last-episode recap",
     "Peer awareness in the full briefing whenever coordination is on (the default); the session-start hook leaves peers out (the board has its own hook); titles are context, not instructions, and an open session is not proof of liveness",
-    "Hook output is byte-bounded by format_bounded_briefing: sections in priority order, whole entries omitted with a marker; the full briefing can lead with a dream-stall line and a review-queue backlog line"
+    "Hook output is byte-bounded by format_bounded_briefing: sections in priority order, whole entries omitted with a marker; the full briefing can lead with a dream-stall line (the cause the daemon recorded and its one fix, worded by dream/stall_text.rs like stall_line and the board notice) and a review-queue backlog line"
    ]
   },
   {
@@ -854,7 +855,7 @@
     "v35 TypeCompact: a constraint-labelled source's text is carried verbatim onto a derived scalar claim (_apply_constraint_carrier); post-dream guard reports constraint entries with no verbatim carrier (constraint_misses — a flag, not a hold); derived facts take the SOURCE entry's labels, never extractor output; quoted sources are low-trust for the two-man rule",
     "Review-queue judges (2026-09-02): judge_links · judge_junk · judge_candidates · judge_slot_pairs share the merge judge's transport; run_sweep_once runs each as a bounded, mode-gated batch; v56: the link judge takes a second opinion from the merge judge's second model (link_judge_two_vote) and the merge judge a third on split rows (judge_tiebreak_mode), both shadow by default; the two modes are not part of the judging policy, so promoting one applies its gates to the votes already recorded; review_queue_health carries judge_agreement (2026-10-18): every recorded vote scored against the human or agent decision that followed (merge and junk from the merge_decisions.votes snapshot, links from their rows), the number a mode is promoted on",
     "Retire-not-delete (2026-09-03): the curation judge's auto forget retires the losing slot through lesson_forget/world_forget (store_decisions audit, lesson_restore/world_restore undo); merge and junk rejects write text-keyed tombstones to dismissed_pairs; the merge judge builds evidence at judge_snippet_max_chars (default 240 — the 2026-09-03 full-length ladder measured 3000 as no better) and stamps it on each proposal",
-    "Dream stall (2026-09-28): a due backlog no dream served for three sweeps surfaces in status, /health and the briefing and posts a board notice; the merge judge's relate verdict rejects the merge and files the named relation as a link proposal"
+    "Dream stall (2026-09-28): a due backlog no dream served for three sweeps surfaces in status, /health and the briefing and posts a board notice; the stall records its cause, endpoint and model when known, and every line names that cause (or says it is unknown) and one fix without quoting the upstream (dream/stall_text.rs; 0.28.1); with no pass in flight and a stall the overdue rule did not open, a healthy answer from the primary's health check closes it always while the fallback serves, and a stall that stops dreams only when no pass is due, it names that endpoint and the check disproves its cause (last_stall.recovered_by probe); otherwise only a dream that extracts closes it (recovered_by dream); the merge judge's relate verdict rejects the merge and files the named relation as a link proposal"
    ]
   },
   {
@@ -962,9 +963,10 @@
    "s": "host · 127.0.0.1:8082",
    "p": "evals/claude_shim.py",
    "d": [
-    "Wraps the Max-plan claude CLI as an OpenAI-compatible endpoint",
+    "Wraps the Max-plan claude CLI as an OpenAI-compatible endpoint; the native pseudolife-mcp extractor-shim claude does the same",
     "Task Scheduler AtLogOn autostart (install-shim-autostart)",
-    "Primary extractor in claude-only / claude-fallback modes"
+    "Primary extractor in claude-only / claude-fallback modes",
+    "Each claude -p call runs with --safe-mode and --no-session-persistence (none of the user's own hooks, plugins, CLAUDE.md or session transcripts; administrator-managed settings still apply; a CLI that refuses a flag drops it, logs the cost and offers it again each health interval) and DISABLE_PROMPT_CACHING=1 (0.28.1)"
    ]
   },
   {
@@ -1040,6 +1042,7 @@
    "s": "container · 127.0.0.1:5433 → 5432",
    "p": "ops/Dockerfile.pg",
    "d": [
+    "Base pgvector/pgvector:0.8.7-pg18-bookworm (pgvector release and Debian 12 named; GnuPG purged; gosu's Go binary replaced by a setpriv shell shim); each release publishes it as pseudolife-pg:18-<version>, which the release's GHCR overlay and stack file name literally (0.28.1)",
     "db pseudolife_memory, user pseudolife; host port 5433 dodges native PG",
     "pg_isready healthcheck gates daemon start (depends_on healthy)",
     "Similarity is computed in the daemon (Rust) — no HNSW index by design"
@@ -1383,8 +1386,8 @@
    "p": ".github/workflows/release.yml",
    "d": [
     "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml carries no version and server.json is deleted).",
-    "The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
-    "After the approval: the PostgreSQL image goes to GHCR (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
+    "Each native build reruns its cargo build under ops/codeql_depinfo.py, which fails if a non-test unit compiled a file the CodeQL test-only globs match. The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
+    "After the approval: the PostgreSQL image is pushed by digest, checked against ops/pg-image-identity.json and the previous release's :18 (OS release, C and ICU libraries, PostgreSQL major; rust/ci/pg_image_identity.py) and only then tagged 18 and 18-<version> (no Python daemon image since 0.26.0), and the Rust daemon image is published on every release. The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
    ]
   },
   {
@@ -1409,7 +1412,7 @@
    "s": "pseudolife-daemon · default Docker engine",
    "p": "rust/daemon",
    "d": [
-    "The Docker tier's default daemon since 0.23.0, image ghcr.io/<owner>/pseudolife-daemon-rust:<ver> (debian:bookworm-slim, no Python); a release-mode pseudolife-mcp update moves every Python host to it on the same bank and refuses --engine python; a current checkout deploy refuses it too (only a checkout from before 30 November 2026, which still has ops/Dockerfile.daemon, builds the Python daemon)",
+    "The Docker tier's default daemon since 0.23.0, image ghcr.io/<owner>/pseudolife-daemon-rust:<ver> (debian:trixie-slim, no Python); a release-mode pseudolife-mcp update moves every Python host to it on the same bank and refuses --engine python; a current checkout deploy refuses it too (only a checkout from before 30 November 2026, which still has ops/Dockerfile.daemon, builds the Python daemon)",
     "Discovers stable GitHub releases with the complete native asset set and RELEASE-READY.json. The native updater uses the same readiness requirement for latest-release discovery.",
     "Requires PSEUDOLIFE_MCP_DATABASE_URL: no file mode and no embedded lite Postgres; models are provisioned at install or first start into the pseudolife_rust_models volume",
     "The Python daemon is retired and its package deleted (3 December 2026): a release update from 0.26.0 moves every host to Rust, or refuses or holds before changing anything; only the bearer handover (--allow-auth-change) runs on it"
@@ -1425,7 +1428,7 @@
    "p": "rust/shim",
    "d": [
     "Crate pseudolife-stdio, released as the pseudolife-mcp binary: the stdio shim and the CLI in one program, installed as a numbered runtime (runtime.json kind native) behind the stable pseudolife-mcp launcher",
-    "Native commands include update with the full hand-off to the target release's updater and the client-step hand-off, backup and restore for Docker banks, connect, console, conductor-watch, doctor, the hook leaves and expose. Native move handles help, refusals, dry runs, the move and recovery.",
+    "Native commands include update with the full hand-off to the target release's updater and the client-step hand-off, extractor-shim restart-autostart (0.28.1), backup and restore for Docker banks, connect, console, conductor-watch, doctor, the hook leaves and expose. Native move handles help, refusals, dry runs, the move and recovery.",
     "tunnel is retired (cli/tunnel.rs): every form changes nothing, exits 2 and prints the manual cleanup of an earlier setup; doctor and update name a non-empty ~/.pseudolife-mcp/tunnel as a retired pointer, from its listing alone",
     "Refuses a lite-tier bank, serve and embedded (cli/retired.rs); starts a local daemon only from PSEUDOLIFE_MCP_SERVE_COMMAND",
     "The installers' only client, and a person's update moves a Python-client machine to it (with a recorded Python choice, run with PSEUDOLIFE_SHIM_ENGINE=native); updates that run without a person (scheduled and session-start) leave a Python-client machine as it is, and a tunnel autostart the Python client registered refuses the move, naming its removal. Install and update verify the platform archive before moving the client."
@@ -1569,7 +1572,7 @@
    "p": "rust/shim/src/cli/doctor/mod.rs",
    "d": [
     "One JSON report: installed versions, credential source, /health (2 s cap), an MCP stdio handshake (instructions, tool count, annotations), wake state, Codex hooks, coordination snapshot, a leftover retired tunnel store; exit 0 only when ok",
-    "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>",
+    "Never starts a daemon; a daemon/shim version mismatch sets ok false and recommends update --clients-only --tag <daemon version>; a dream stall prints /health's identifier-free stall line (an older daemon's by its reason, pointing at memory_dream(action=\"status\"))",
     "--agent-state adds a read_only POST /api/coordination/context; --disposable-proof is the one writing mode and needs an explicit PSEUDOLIFE_TEST_DATABASE_URL",
     "maintainer_passkeys, only when the board is on for this token: GET /api/maintainer with the bearer → on (rp_id, origin, active keys, and a note that the database password or a host shell can also reset them) / off (unset) / invalid (the config_problem rule: fails the report, MaintainerPasskeysInvalid, recovery names maintainer setup) / unsupported / not_checked"
    ]
@@ -1584,7 +1587,7 @@
    "p": "rust/shim/src/cli/update/unattended.rs",
    "d": [
     "update --schedule HH:MM registers a Task Scheduler task (Windows) or a systemd --user timer (Linux) running update --unattended once a day; on a client-only machine (shim runtime, daemon elsewhere) its own job (Pseudolife Client Update / pseudolife-client-update.timer) carrying --daemon-url, whose run moves the clients to the daemon's release, never past it; --unschedule removes either; refused without a daemon container or a shim runtime",
-    "Applies a release only when /health updates.unattended_daemon is on and the board lists no active session; takes the update lock, re-checks the board after the backup and before the rollback tag moves, then posts POST /api/daemon-notice",
+    "Applies a release only when /health updates.unattended_daemon is on and the board lists no active session; takes the update lock, re-checks the board after the backup and before the rollback tag moves, then posts POST /api/daemon-notice; it applies a release's PostgreSQL definition only when it also moves the daemon, and reads the board again before the daemon once PostgreSQL was recreated (a hold there exits 4 after checking the daemon on the new PostgreSQL)",
     "Exit 0 updated · 3 current · 4 held off · 2 could not check · 1 failed; every run appends to ~/.pseudolife-mcp/unattended-update.log"
    ]
   },
@@ -1597,7 +1600,7 @@
    "s": "pseudolife-mcp update · the native client's updater",
    "p": "rust/shim/src/cli/update/mod.rs",
    "d": [
-    "Release mode: newest GitHub release with every native asset → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> (older pruned) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only)",
+    "Release mode: newest GitHub release with every native asset → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image (and the release's PostgreSQL image pseudolife-pg:18-<version> when the managed container's Compose config hash differs from the release's definition, so once per release; the pulled image's OS release, C and ICU libraries and PostgreSQL major must match the running server's, else, or when either is unreadable, PostgreSQL keeps its container with one line and the daemon update goes on) → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> (older pruned) → when it differs: PostgreSQL rollback tag and restore command, up --no-deps of that one service, healthy on the same cluster (pg_controldata system identifier); a failure restores the previous container and stops before the daemon moves (update/postgres.rs; 0.28.1) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only); an attended run with no newer release still applies a differing PostgreSQL definition when the daemon reports healthy first",
     "Checkout mode (--checkout; what ops/update.* run): clean-tree guard (--allow-dirty) → rollback tag → HEAD re-checked → compose build with git sha / dirty / build time stamped → backup → older rollback tags pruned → up -d --no-deps --no-build → health → clients only with --all → test-suite login (test-login create, never --rotate) when this account has no test-pg.env, the bundled Postgres runs here and the suite's test server (PSEUDOLIFE_TEST_PG_HOST_PORT, else ~/.config/pseudolife-suite/env, else 127.0.0.1:5433) is its published port; a default-only match asks y/N at a terminal and otherwise skips (--no-test-login skips; release mode never) → BuildKit cache prune",
     "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current (--check), 4 needs an attended run, 5 client step failed",
     "Both Docker modes end (not with --clients-only) with one line naming pseudolife-mcp maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer setup --check); at a terminal it offers to run it (default no) after the update lock is released, passing --yes"
@@ -1613,6 +1616,7 @@
    "p": "rust/shim/src/cli/update/clients/mod.rs",
    "d": [
     "Shim: installs a numbered side-by-side native runtime (release archive checked against SHA256SUMS, runtime.json written last) behind one stable launcher, migrates registrations to the launcher (each file backed up) and removes runtimes nothing names or runs (never the one the update itself runs from); a release the current runtime was installed from reports current instead of installing again (--reinstall forces it)",
+    "Extractor autostarts: each default-named install-autostart registration on the stable launcher (one made with --name is not touched) whose shim runs an older runtime is restarted through its own systemd user unit or scheduled task and must answer /health, one line per shim; a shim already current, not running, not started by its registration, disabled, or pinned to a numbered runtime is left alone and reported; a failed restart, or a registration the service manager cannot read, fails the client step (exit 5), naming pseudolife-mcp extractor-shim restart-autostart claude|codex when nothing was stopped, or the registration's start command when its shim was already stopped (clients/autostart.rs, extractor_shim/restart.rs; 0.28.1)",
     "Plugin: claude plugin marketplace update, a byte compare of marketplace clone and cache, claude plugin update only on a difference, then the compare again as proof; never uninstalls; a failed marketplace update (the CLI's \"Failed to update/refresh marketplace\" line, or a nonzero exit) makes the step failed, never current or refreshed, its detail giving the exit, the remedy and the retry (pseudolife-mcp update --clients-only); a github-source marketplace is first moved to the HTTPS git source (settings.json and the record backed up; never removed)",
     "Codex: refreshes manual hook copies, upgrades a plugin copy via codex plugin marketplace upgrade, prints re-approval steps only when an approved hook definition changed; a leftover retired tunnel store is only reported"
    ]

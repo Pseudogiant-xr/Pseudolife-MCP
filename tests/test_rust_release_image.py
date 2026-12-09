@@ -181,7 +181,13 @@ def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs)
     for name, step_ids in (("images", {"pg"}), ("rust-image", {"daemon"})):
         builds = [s for s in jobs[name]["steps"] if s.get("uses", "").startswith("docker/build-push-action@")]
         assert {s["id"] for s in builds} == step_ids
-        assert all(s["with"]["push"] is True for s in builds)
+        # The PostgreSQL image is pushed by digest and tagged only after its
+        # collation check (test_the_pg_image_is_tagged_only_after_its_collation_check).
+        by_digest = {"pg"}
+        assert all(s["with"].get("push") is True if s["id"] not in by_digest else
+                   s["with"].get("outputs") == "type=image,push-by-digest=true,name-canonical=true,push=true"
+                   and "push" not in s["with"]
+                   for s in builds)
         assert "continue-on-error" not in jobs[name]
         assert not any("continue-on-error" in s for s in jobs[name]["steps"])
     steps = [s for s in ready["steps"] if s.get("run") == "python rust/ci/release_assets.py publish-ready"]
@@ -191,6 +197,35 @@ def test_release_ready_depends_on_the_approval_the_archives_and_the_images(jobs)
         "PG_IMAGE_DIGEST": "${{ needs.images.outputs.pg-digest }}",
         "RUST_IMAGE_DIGEST": "${{ needs.rust-image.outputs.digest }}",
     }
+
+
+def test_the_pg_image_is_tagged_only_after_its_collation_check(jobs):
+    """Every update moves hosts' PostgreSQL to the release's image (issue
+    #2224), so the image gets a release's tags only after
+    rust/ci/pg_image_identity.py has checked it, and the previous release's,
+    against the banks' collation libraries; a refused image is pushed under
+    no tag."""
+    steps = jobs["images"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    build = next(i for i, s in enumerate(steps) if s.get("id") == "pg")
+    assert "tags" not in steps[build]["with"] or ":" not in steps[build]["with"]["tags"]
+    assert "push" not in steps[build]["with"]
+    assert steps[build]["with"]["outputs"] == "type=image,push-by-digest=true,name-canonical=true,push=true"
+    check = next(i for i, s in enumerate(steps) if "pg_image_identity.py check" in s.get("run", ""))
+    tag = next(i for i, s in enumerate(steps) if "imagetools create" in s.get("run", ""))
+    assert build < check < tag, names
+    run = steps[check]["run"]
+    assert '"$candidate" "$previous"' in run and "pseudolife-pg@${DIGEST}" in run
+    assert 'previous="ghcr.io/${OWNER_LC}/pseudolife-pg:18"' in run
+    assert steps[check]["env"]["DIGEST"] == steps[tag]["env"]["DIGEST"] == "${{ steps.pg.outputs.digest }}"
+    assert 'pseudolife-pg:18-${VERSION}' in steps[tag]["run"] and 'pseudolife-pg@${DIGEST}' in steps[tag]["run"]
+    # Then both tags are read back and must name the checked digest.
+    verify = next(i for i, s in enumerate(steps) if "imagetools inspect" in s.get("run", ""))
+    assert tag < verify, names
+    assert steps[verify]["env"]["DIGEST"] == "${{ steps.pg.outputs.digest }}"
+    assert 'for tag in 18 "18-${VERSION}"' in steps[verify]["run"]
+    assert '"$found" != "$DIGEST"' in steps[verify]["run"] and "exit 1" in steps[verify]["run"]
+    assert not any(s.get("continue-on-error") for s in steps)
 
 
 def test_releases_publish_no_python_daemon_image(jobs):

@@ -2,10 +2,20 @@
 //!
 //! An install with the `claude-*` or `openai-*` extractor modes registered a
 //! shim autostart: a systemd user unit on Linux, a scheduled task on Windows
-//! (no other platform has one). A Python-client install registered one that
-//! runs `ops/shim_autostart.py run <kind>` under Python, which an update that
-//! moves the machine to the native client leaves in place. This step reads
-//! the registrations and changes nothing: for that runner it names the one
+//! (no other platform has one).
+//!
+//! A native registration runs the stable launcher, which starts the newest
+//! runtime, but the shim it already started keeps the runtime it started on
+//! until something restarts it. So after the shim step this step restarts
+//! each registered native shim that runs an older runtime than the launcher
+//! now starts, through the registration's own service manager or task, and
+//! checks that it answers (`crate::extractor_shim::restart`). That restart
+//! is the only change it makes: it writes no settings, registers nothing,
+//! enables nothing and starts nothing that was not running.
+//!
+//! A Python-client install registered one that runs `ops/shim_autostart.py
+//! run <kind>` under Python, which an update that moves the machine to the
+//! native client leaves in place. For that runner this step names the one
 //! native command that moves it (`extractor-shim install-autostart`, which
 //! stops the Python shim, registers the native one under the same name with
 //! the settings both runners read from `<checkout>/ops/.env`, checks that it
@@ -15,6 +25,10 @@
 //! cannot tell which it is, and the move has effects nobody chose (it enables
 //! a disabled unit, replaces the pre-rename Sonnet task).
 use super::{Output, registration_text, result};
+use crate::extractor_shim::restart::{
+    self, NativeRegistration, Outcome, Plan, quoted_command, systemd_words,
+};
+use crate::runtime::Layout;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -45,6 +59,8 @@ pub enum Registered {
     /// Another Python-era form (the runner in a shape not recognised
     /// exactly, or a shim script with its values on its command line).
     PythonOther,
+    /// The registration `install-autostart` writes, recognised exactly.
+    Native(NativeRegistration),
     ModelFlags,
     Other,
 }
@@ -67,6 +83,9 @@ pub fn classify(text: &str, kind: &str) -> Registered {
             .any(|k| action.contains(&format!("{k}_shim.py")))
     {
         return Registered::PythonOther;
+    }
+    if let Some(native) = restart::native_registration(text, kind) {
+        return Registered::Native(native);
     }
     if action.contains("--model") || action.contains("-Model") {
         return Registered::ModelFlags;
@@ -139,41 +158,6 @@ fn unit_runner_repo(text: &str, kind: &str) -> Option<PathBuf> {
     }
 }
 
-/// systemd's word splitting for the forms the installer wrote: words
-/// separated by spaces, each optionally double-quoted with backslash
-/// escapes. Anything else (an unterminated quote) is not split.
-fn systemd_words(line: &str) -> Option<Vec<String>> {
-    let mut words = vec![];
-    let mut chars = line.trim().chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c == ' ' || c == '\t' {
-            chars.next();
-            continue;
-        }
-        let mut word = String::new();
-        if c == '"' {
-            chars.next();
-            loop {
-                match chars.next()? {
-                    '"' => break,
-                    '\\' => word.push(chars.next()?),
-                    other => word.push(other),
-                }
-            }
-        } else {
-            while let Some(&c) = chars.peek() {
-                if c == ' ' || c == '\t' {
-                    break;
-                }
-                word.push(c);
-                chars.next();
-            }
-        }
-        words.push(word);
-    }
-    Some(words)
-}
-
 /// The task `ops/install-*shim-autostart.ps1` registered: `powershell.exe`
 /// running an encoded command whose start info is
 /// `FileName = '<python>'` and `Arguments = '"<repo>\ops\shim_autostart.py" run <kind>'`.
@@ -206,43 +190,6 @@ fn task_runner_repo(text: &str, kind: &str) -> Option<PathBuf> {
         .flatten()
 }
 
-/// The characters PowerShell accepts as a single-quote delimiter.
-fn powershell_quote_char(c: char) -> bool {
-    matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}')
-}
-
-fn quoted_command(words: &[String]) -> String {
-    let quote = |w: &String| {
-        if cfg!(windows) {
-            let mut quoted = String::from("'");
-            for c in w.chars() {
-                if powershell_quote_char(c) {
-                    quoted.push(c);
-                }
-                quoted.push(c);
-            }
-            quoted.push('\'');
-            quoted
-        } else if w
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._-+=:@%".contains(&b))
-        {
-            w.clone()
-        } else {
-            format!("'{}'", w.replace('\'', "'\\''"))
-        }
-    };
-    let program = quote(&words[0]);
-    let rest: Vec<_> = words[1..].iter().map(quote).collect();
-    let line = format!("{program} {}", rest.join(" "));
-    // PowerShell runs a quoted path only after its call operator.
-    if cfg!(windows) {
-        format!("& {line}")
-    } else {
-        line
-    }
-}
-
 /// The native extractor setup that moves `kind`'s Python runner registration
 /// with the settings in `<repo>/ops/.env`.
 pub fn move_command(launcher: &Path, kind: &str, repo: &Path) -> String {
@@ -272,23 +219,57 @@ pub fn move_command(launcher: &Path, kind: &str, repo: &Path) -> String {
     quoted_command(&words)
 }
 
-/// The step: reports each default registration. `launcher` is the stable
-/// launcher when it is the native client's; the command a Python runner
-/// note names runs it.
+/// What the step's query found under one registration name.
+pub enum Query {
+    /// Nothing is registered under that name.
+    Absent,
+    /// The unit (`systemctl --user cat`) or task (`schtasks /Query /XML`).
+    Found(Output),
+    /// A registration exists but the service manager could not be asked
+    /// about it (on Linux: its unit file exists, `systemctl --user` failed).
+    Unreadable(String),
+}
+
+/// How the step restarts a native registration: the client's runtimes and
+/// the restart itself (injected, so tests never touch a real registration).
+pub struct Restarts<'a> {
+    pub layout: &'a Layout,
+    pub restart: &'a dyn Fn(&restart::Request) -> Result<Outcome, restart::Failure>,
+    /// The address a registration's shim serves, for the report.
+    pub address: &'a dyn Fn(&NativeRegistration) -> Option<(String, u16)>,
+}
+
+/// The step: reports each default registration, and with `restarts`
+/// restarts each native one that runs an older runtime than the launcher
+/// now starts. `launcher` is the stable launcher when it is the native
+/// client's; the command a Python runner note names runs it.
 pub fn check_autostart(
-    query: &dyn Fn(&str, &str, &str) -> Option<Output>,
+    query: &dyn Fn(&str, &str, &str) -> Query,
     launcher: Option<&Path>,
     launcher_path: &Path,
+    restarts: Option<&Restarts>,
 ) -> Value {
     let mut notes = Vec::new();
+    let mut failures = Vec::new();
+    let mut lines = Vec::new();
+    let mut restarted = false;
     let mut registered = 0;
     for (kind, task, unit) in REGISTRATIONS {
-        let Some(output) = query(kind, task, unit) else {
-            continue;
+        let name = if cfg!(windows) { task } else { unit };
+        let output = match query(kind, task, unit) {
+            Query::Absent => continue,
+            Query::Unreadable(cause) => {
+                registered += 1;
+                let fix = restarts
+                    .map(|r| restart::retry_command(&r.layout.launcher, kind, name))
+                    .unwrap_or_else(|| format!("systemctl --user restart {name}"));
+                failures.push(format!(
+                    "{kind}: the extractor autostart {name} is registered but the service manager could not be asked about it ({cause}), so its shim may still run an older runtime; from your own login session run {fix}"
+                ));
+                continue;
+            }
+            Query::Found(output) => output,
         };
-        if output.code != 0 {
-            continue;
-        } // Informational, as in the Python oracle.
         registered += 1;
         let text = registration_text(&output.bytes);
         match classify(&text, kind) {
@@ -310,14 +291,78 @@ pub fn check_autostart(
             }
             Registered::PythonOther => notes.push(format!("{kind}: extractor autostart still names the legacy Python runner; rerun native extractor setup to migrate it")),
             Registered::ModelFlags => notes.push(format!("{kind}: extractor autostart carries model values on its command line; rerun native extractor setup to read current configuration at logon")),
+            Registered::Native(native) => {
+                let Some(restarts) = restarts else { continue };
+                match restart::plan(&native, kind, name, restarts.layout) {
+                    Plan::Restart { expected, version } => {
+                        let outcome = (restarts.restart)(&restart::Request {
+                            kind,
+                            name,
+                            registration: &native,
+                            expected: &expected,
+                            timeout: restart::DEFAULT_TIMEOUT,
+                        });
+                        let address = (restarts.address)(&native);
+                        let fix = restart::retry_command(&restarts.layout.launcher, kind, name);
+                        let line = restart::describe(kind, name, &version, address.as_ref(), &outcome, &fix);
+                        match outcome {
+                            Err(_) => failures.push(line),
+                            Ok(Outcome::Restarted { .. }) => {
+                                restarted = true;
+                                lines.push(line);
+                            }
+                            // Left alone on an older runtime: stale, with the
+                            // reason and the fix, never a failure.
+                            Ok(Outcome::Unowned { .. } | Outcome::Disabled | Outcome::Stale) => {
+                                notes.push(line)
+                            }
+                            Ok(Outcome::NotRunning | Outcome::Current) => lines.push(line),
+                        }
+                    }
+                    // A runtime no longer on disk (pruned while this shim was
+                    // stopped) means the registration cannot start again.
+                    Plan::Pinned { runtime, command } if !runtime.is_file() => notes.push(format!(
+                        "{kind}: extractor autostart '{name}' runs the numbered runtime {}, which is no longer installed, so it will not start again until you run {command}",
+                        runtime.display()
+                    )),
+                    Plan::Pinned { runtime, command } => notes.push(format!(
+                        "{kind}: extractor autostart '{name}' runs the numbered runtime {} directly, so an update cannot move its shim to a newer runtime; to make it follow updates, run {command}",
+                        runtime.display()
+                    )),
+                    Plan::NoRuntime => failures.push(format!(
+                        "{kind}: extractor autostart '{name}' runs the launcher {}, which has no complete native runtime to start; run pseudolife-mcp update --clients-only --reinstall",
+                        restarts.layout.launcher.display()
+                    )),
+                    // A launcher this client did not install: what it starts
+                    // is not this update's to know or change.
+                    Plan::Foreign => {}
+                }
+            }
             Registered::Other => {}
         }
     }
-    if !notes.is_empty() {
-        return serde_json::json!({"state":"stale","detail":notes.join("; "),"notes":notes});
+    let all: Vec<String> = failures
+        .iter()
+        .chain(&notes)
+        .chain(&lines)
+        .cloned()
+        .collect();
+    let state = if !failures.is_empty() {
+        "failed"
+    } else if !notes.is_empty() {
+        "stale"
+    } else if restarted {
+        "restarted"
+    } else if registered > 0 {
+        "current"
+    } else {
+        "none"
+    };
+    if !all.is_empty() {
+        return serde_json::json!({"state":state,"detail":all.join("; "),"notes":all});
     }
     result(
-        if registered > 0 { "current" } else { "none" },
+        state,
         if registered > 0 {
             "registered extractor autostart has no legacy runner or baked model override"
         } else {

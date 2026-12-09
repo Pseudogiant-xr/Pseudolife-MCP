@@ -212,6 +212,23 @@ fn only_a_native_launcher_without_the_python_record_is_native() {
 }
 
 #[test]
+fn only_another_clients_launcher_is_foreign() {
+    // The update asks about extractor autostarts unless the launcher is
+    // foreign; a missing one is not, since the runtime install restores it.
+    let f = Fixture::new();
+    assert!(!super::launcher_is_foreign(&f.layout), "no launcher");
+    install::activate_launcher(&f.layout, &f.binary("1.0.1"))
+        .unwrap()
+        .commit();
+    assert!(!super::launcher_is_foreign(&f.layout), "this client's");
+    fs::write(install::python_launcher_record(&f.layout), b"{}").unwrap();
+    assert!(super::launcher_is_foreign(&f.layout), "the Python record");
+    fs::remove_file(install::python_launcher_record(&f.layout)).unwrap();
+    fs::write(&f.layout.launcher, b"#!/bin/sh\nexec python\n").unwrap();
+    assert!(super::launcher_is_foreign(&f.layout), "a script launcher");
+}
+
+#[test]
 fn activation_invalidates_python_launcher_record_and_restores_it_on_rollback() {
     let f = Fixture::new();
     f.install("1.0.0");
@@ -745,5 +762,31 @@ fn a_runtime_that_cannot_pin_itself_gives_its_advice_once() {
     assert_eq!(
         other,
         "pseudolife-mcp: could not open the usage lock; retry after the update finishes"
+    );
+}
+
+#[test]
+fn the_shim_step_installs_for_an_extractor_autostart_and_only_asks_when_needed() {
+    let install = (ShimTarget::Install, None);
+    // A managed MCP registration installs without asking about autostarts.
+    assert_eq!(shim_target(true, true, || panic!("asked")), install);
+    // A host whose only registration is an extractor autostart on the
+    // launcher installs, whether or not unmanaged MCP registrations exist.
+    assert_eq!(shim_target(false, false, || Ok(true)), install);
+    assert_eq!(shim_target(true, false, || Ok(true)), install);
+    // Near misses: nothing registered installs nothing; unmanaged
+    // registrations alone are left as they are.
+    assert_eq!(
+        shim_target(false, false, || Ok(false)),
+        (ShimTarget::NotRegistered, None)
+    );
+    assert_eq!(
+        shim_target(true, false, || Ok(false)),
+        (ShimTarget::Unmanaged, None)
+    );
+    // An unanswered question installs nothing and keeps its cause.
+    assert_eq!(
+        shim_target(false, false, || Err("timed out".into())),
+        (ShimTarget::NotRegistered, Some("timed out".into()))
     );
 }

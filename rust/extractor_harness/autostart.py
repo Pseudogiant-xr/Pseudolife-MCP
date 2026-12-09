@@ -180,7 +180,94 @@ def wrapper_forwarding(root):
             assert args[args.index("--startup-timeout") + 1] == "321", args
 
 
-def proof(binary, root, fixture, launcher_exe, provider, scenario="all"):
+def restart_proof(native, launcher, runtimes, kind, registration, args, env, port, journal):
+    """`update`'s restart of a registered shim, through the command it runs.
+
+    Two real runtimes sit in a scratch layout. The registration runs the
+    fixture launcher, which starts whatever its `.target` names, as the
+    stable launcher starts the newest runtime; moving the target from the
+    first runtime to the second is what an update's activation does. The
+    registered task or unit never sees the layout overrides, so nothing here
+    reads or touches this user's installed client."""
+    binary = "pseudolife-mcp.exe" if os.name == "nt" else "pseudolife-mcp"
+    first, second = (runtimes / f"{n:06}" / binary for n in (1, 2))
+    target = launcher.with_suffix(".target")
+    target.write_text(str(first))
+    checked(args, env=env, step=f"{kind} install on the first runtime")
+    assert run.call(port, "GET", "/health")[0] == 200
+    layout = dict(env, PSEUDOLIFE_SHIM_RUNTIMES=str(runtimes), PSEUDOLIFE_SHIM_LAUNCHER=str(launcher))
+    restart = [str(native), "extractor-shim", "restart-autostart", kind, "--name", registration, "--startup-timeout", "25"]
+
+    def image(pid):
+        if os.name == "nt":
+            out = checked(["pwsh", "-NoProfile", "-Command", f"(Get-Process -Id {pid} -ErrorAction Stop).Path"], step="listener image")
+            return Path(out.stdout.decode().strip())
+        return Path(os.readlink(f"/proc/{pid}/exe"))
+
+    # The launcher now starts the second runtime: the running shim is older.
+    target.write_text(str(second))
+    restarted = checked(restart, env=layout, step=f"{kind} restart onto the new runtime")
+    lines = restarted.stdout.decode().strip().splitlines()
+    assert len(lines) == 1 and f"restarted extractor shim '{registration}' on runtime 1.0.1; it answers on 127.0.0.1:{port} (pid " in lines[0], lines
+    pid = int(lines[0].rsplit("(pid ", 1)[1].split(")")[0])
+    assert image(pid).resolve() == second.resolve(), (image(pid), second)
+    assert run.call(port, "GET", "/health")[0] == 200
+    # A rerun on an up-to-date host changes nothing and says so.
+    calls = len(run.journal_rows(journal))
+    again = checked(restart, env=layout, step=f"{kind} rerun on the current runtime")
+    assert again.stdout.decode().strip().splitlines() == [f"{kind}: extractor shim '{registration}' already runs runtime 1.0.1"], again.stdout
+    assert len(run.journal_rows(journal)) == calls, "a current shim's provider was restarted"
+    assert image(pid).resolve() == second.resolve(), "a current shim was replaced"
+    if os.name != "nt":
+        # A stopped registration is left alone.
+        checked(["systemctl", "--user", "stop", registration], step=f"{kind} stop")
+        wait_closed(port)
+        idle = checked(restart, env=layout, step=f"{kind} restart of a stopped registration")
+        assert "is not running, so it was left alone" in idle.stdout.decode(), idle.stdout
+        assert invoke(["systemctl", "--user", "is-active", "--quiet", registration], step="still stopped").returncode != 0
+        print(f"{kind}: restart onto the new runtime, quiet rerun and stopped registration passed", flush=True)
+        return
+    # Stopping the task ends only its PowerShell wrapper and leaves the shim
+    # running (#2004): a shim Task Scheduler no longer records as the task's
+    # is reported, never stopped, and the task is not started.
+    quoted = registration.replace("'", "''")
+    checked(["pwsh", "-NoProfile", "-Command", f"Stop-ScheduledTask -TaskPath '\\' -TaskName '{quoted}'"], step=f"{kind} task stop")
+    state = ["pwsh", "-NoProfile", "-Command", f"(Get-ScheduledTask -TaskPath '\\' -TaskName '{quoted}').State"]
+    deadline = time.monotonic() + 15
+    while checked(state, step="task state").stdout.decode().strip() in ("Running", "Queued"):
+        assert time.monotonic() < deadline, "the task did not stop"
+        time.sleep(.2)
+    with socket.socket() as probe:
+        orphaned = probe.connect_ex(("127.0.0.1", port)) == 0
+    left = checked(restart, env=layout, step=f"{kind} restart of a stopped task")
+    line = left.stdout.decode().strip()
+    assert checked(state, step="task state").stdout.decode().strip() not in ("Running", "Queued"), "a stopped task was started"
+    if orphaned:
+        assert f"'{registration}' is not running, but an extractor shim with its settings runs as pid " in line, line
+        assert "so it was left alone" in line, line
+        reported = int(line.split("runs as pid ", 1)[1].split()[0])
+        assert run.call(port, "GET", "/health")[0] == 200, "a shim the task did not start was stopped"
+        assert image(pid).resolve() == second.resolve(), "the orphaned shim was replaced"
+        # Cleanup by PID: each process is proven this run's by its image,
+        # this run's scratch launcher or runtime, and stopped with its children.
+        stop = r'''
+param($Ids, $Launcher, $Runtime)
+$own = @($Launcher, $Runtime)
+foreach ($id in $Ids -split ',') {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId = $id"
+    if ($p -and $p.ExecutablePath -in $own) { & taskkill.exe /PID $id /T /F | Out-Null }
+}
+'''
+        script = launcher.with_name("stop-orphan.ps1")
+        script.write_text(stop)
+        checked(["pwsh", "-NoProfile", "-File", str(script), f"{reported},{pid}", str(launcher.resolve()), str(second.resolve())], step=f"{kind} stop the orphaned shim")
+        wait_closed(port)
+    else:
+        assert "is not running, so it was left alone" in line, line
+    print(f"{kind}: restart onto the new runtime, quiet rerun and stopped task ({'orphaned shim reported' if orphaned else 'no shim left'}) passed", flush=True)
+
+
+def proof(binary, root, fixture, launcher_exe, provider, scenario="all", runtimes=None):
     windows = os.name == "nt"
     if windows and scenario in ("all", "controls"):
         from autostart_absence_controls import controls
@@ -200,8 +287,20 @@ def proof(binary, root, fixture, launcher_exe, provider, scenario="all"):
                      "LockedFollowsAfterUpdate", "LockedOtherUser", "OrphanedShim", "LockedFollowsReplaced", "LockedTriggerOther", "OrphanedPythonShim", "OrphanedShimFails"):
             checked(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(Path(__file__).with_name("scheduler_failures.ps1")),
                      "-Source", str(run.ROOT / "rust/shim/src/extractor_shim/autostart.ps1"), "-Root", str(root), "-Case", case], step=case)
-    if scenario == "controls":
+    if windows and scenario in ("all", "restart-controls"):
+        # update's restart of a registered shim (restart-autostart), mocked.
+        for case in ("RestartOlderRuntime", "RestartCurrent", "RestartNotRunning", "RestartForeignTask", "RestartExtraArguments",
+                     "RestartNoAnswer", "RestartPortHeld", "RestartLocked", "RestartLockedSameUser", "RestartLockedUnresolved",
+                     "RestartHandStarted", "RestartBesideHandStarted", "RestartDisabled", "RestartCheck", "RestartLateChild",
+                     "RestartRootsUnreadable", "RestartReusedParent", "RestartRunningNoInstance", "RestartRootNotAction", "RestartInstanceChanged",
+                     "RestartStopIgnored", "RestartOrphanAnswer", "RestartExitedReused",
+                     "RestartWrapperReused", "RestartWrapperUnreadable", "RestartKillFails"):
+            checked(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(Path(__file__).with_name("scheduler_failures.ps1")),
+                     "-Source", str(run.ROOT / "rust/shim/src/extractor_shim/autostart.ps1"), "-Root", str(root), "-Case", case], step=case)
+    if scenario in ("controls", "restart-controls"):
         return
+    if scenario == "restart" and runtimes is None:
+        raise SystemExit("the restart scenario needs --runtimes")
     if not windows and scenario in ("all", "preflight"):
         checked(["bash", str(Path(__file__).with_name("autostart_rollback.sh"))], step="mocked enablement rollback")
     repo = root / "settings with spaces"
@@ -246,7 +345,7 @@ def proof(binary, root, fixture, launcher_exe, provider, scenario="all"):
         port = run.unused_port()
         model = "claude-future" if kind == "claude" else "gpt-future"
         registration = token if windows else token + ".service"
-        entry = native if kind == "claude" else launcher
+        entry = native if kind == "claude" and scenario != "restart" else launcher
         args = [str(entry), "extractor-shim", "install-autostart", kind, "--native-exe", str(entry),
                 "--env-file", str(repo / "stable config.env"), "--name", registration,
                 "--cli", str(cli), "--host", "127.0.0.1", "--port", str(port),
@@ -256,6 +355,9 @@ def proof(binary, root, fixture, launcher_exe, provider, scenario="all"):
         model_flag = "--model"
         try:
             config_file = repo / "stable config.env"
+            if scenario == "restart":
+                restart_proof(native, launcher, runtimes, kind, registration, args, env, port, journal)
+                return
             if scenario in ("all", "preflight"):
                 # A Python shim from another checkout on this port is not ours to
                 # replace, even though its basename and provider match.
@@ -434,11 +536,12 @@ def main():
     p.add_argument("--stub-exe", required=True, type=Path)
     p.add_argument("--launcher-exe", required=True, type=Path)
     p.add_argument("--provider", required=True, choices=("claude", "codex"))
-    p.add_argument("--scenario", choices=("all", "controls", "preflight", "lifecycle"), default="all")
+    p.add_argument("--scenario", choices=("all", "controls", "restart-controls", "preflight", "lifecycle", "restart"), default="all")
+    p.add_argument("--runtimes", type=Path, help="restart: a runtimes directory holding runtimes 000001 and 000002")
     args = p.parse_args()
     allowed = os.environ.get("PSEUDOLIFE_TEST_REAL_AUTOSTART") == "1" or (
         os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
-    if not allowed and args.scenario != "controls":
+    if not allowed and args.scenario not in ("controls", "restart-controls"):
         p.error("real autostart proof requires PSEUDOLIFE_TEST_REAL_AUTOSTART=1 on a designated dev machine")
     with tempfile.TemporaryDirectory(prefix="r6-autostart-") as directory:
         root = Path(directory)
@@ -456,7 +559,8 @@ def main():
             assert root.samefile(directory)
             print(f"short-path alias available: {str(root).lower() != str(root.resolve()).lower()}", flush=True)
         proof(args.binary.resolve(), root, args.stub_exe.resolve(strict=True),
-              args.launcher_exe.resolve(strict=True), args.provider, args.scenario)
+              args.launcher_exe.resolve(strict=True), args.provider, args.scenario,
+              args.runtimes.resolve(strict=True) if args.runtimes else None)
 
 
 if __name__ == "__main__":
