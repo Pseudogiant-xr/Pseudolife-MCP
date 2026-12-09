@@ -489,7 +489,10 @@ two steps:
   those messages. The fence (§4.4) rechecks `ring_mode` and
   `route`, so a claimant paused across a withdrawal cannot spawn.
   - **It is triggered only by the recipient's own route or shim:** a
-    `rejected` send (thread gone or archived), three local faults at the
+    `rejected` send (thread gone or archived, or an id the CLI refuses;
+    such a row is admitted again at its next attach, so it costs at most
+    one rejected ring per attachment, and detection's character class
+    makes it nearly unreachable), three local faults at the
     recipient's own shim (`failed`), or that shim declining at attach
     (`stand_down: false`, or a binding for another generation, step 3).
   - **It is not triggered by:**
@@ -550,7 +553,16 @@ A route is reported only on positive recognition:
 - **The environment id** is readable from the T3 userdata under
   `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check.
 - **The session is T3's provider session itself**, not a CLI started by
-  hand from a thread's shell, which inherits `T3CODE_THREAD_ID`:
+  hand from a thread's shell, which inherits `T3CODE_THREAD_ID`. The shim
+  sends `host` only when `T3CODE_THREAD_ID` is present and the session
+  reads as T3's own: a Claude shim whose entrypoint is `t3-code`, a Codex
+  shim, or the Antigravity marker. Any other shim sends no `host`, so its
+  row has a null `host_kind`, today's listener forecast and no T3 park
+  line (§4.8a). That includes a Claude CLI started from a T3 thread's
+  shell, whose entrypoint is `cli` (the conductor's ruling under the
+  maintainer's delegation of 10 December 2026).
+  Within a `host`, a route is admitted only on a positive provider
+  marker:
   - Claude: `CLAUDE_CODE_ENTRYPOINT` is `t3-code`, and none of
     `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_SESSION_ATTENDED` and
     `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS` is in the shim's
@@ -558,7 +570,7 @@ A route is reported only on positive recognition:
     [probe]. This is the conductor's ruling under the maintainer's
     delegation of 10 December 2026.
     - A `claude` started from a T3 thread's tool shell keeps the
-      entrypoint `t3-code`, and its shim never sees
+      entrypoint `t3-code`, and its shim did not see
       `CLAUDE_CODE_CHILD_SESSION`, so that variable is not tested.
     - The evidence and its limit: Claude Code 2.1.339, three provider
       shims and two nested shims, Windows only (Appendix A).
@@ -614,9 +626,20 @@ release stays valid.
   matches the claim exactly. A route registered from another machine has
   no file here, so no executor acts on it, whatever the daemon holds.
 
-Refusal reasons (`thread_id_shape`, `no_env_id`, `nested_session`,
-`no_marker`, `not_resumable`, `duplicate_route`) are stored with
-`host_kind = t3`, so the owner can see why a session has no route.
+Refusal reasons are stored with `host_kind = t3`, so the owner can see
+why a session has no route. Each one belongs to a session that reads as
+T3's own and so sends `host`:
+
+- the shim names `thread_id_shape`, `no_env_id`, `nested_session` (a
+  `t3-code` Claude shim with a nested name) and `no_marker` (a Codex shim);
+- the daemon names `not_resumable` and `duplicate_route`.
+
+**An admitted T3 row** is a row with `host_kind = t3` and no
+`host_refused`. Only an admitted T3 row gets T3 receipts: `host_unattended`,
+the thread and environment ids and the fallback line (§4.8). Every
+refused row keeps today's receipt for its listener, and its owner sees
+`host_refused` (the conductor's ruling under the maintainer's delegation
+of 10 December 2026).
 
 ### 4.3 Executors
 
@@ -1226,8 +1249,8 @@ it is reachable only when an executor is in hand.
   built.
 - **The Codex `attention` branch** (`wake.rs`, `let attention = …`) is
   unchanged in phase 2a. It applies only to rows with the `codex` key, and
-  T3 Codex rows cannot hold `ring_mode = t3` until T3 marks their provider
-  session (§4.2). Decisions for T3 Claude rows are therefore exactly
+  T3 Codex rows cannot hold `ring_mode = t3` until a Codex marker is
+  adopted (§4.2). Decisions for T3 Claude rows are therefore exactly
   today's. How `attention` maps onto the T3 path is settled when the marker
   exists.
 
@@ -1262,9 +1285,11 @@ it is reachable only when an executor is in hand.
     accepted nothing, so it is `not_started`, a local fault, as a spawn
     failure is.
   - Every refusal of the T3 CLI exits 1, with one line on stderr and
-    nothing on stdout, `--json` or not. The executor matches the whole
-    line, with the id it sent where the line names one; `<base dir>` and
-    `<origin>` are matched only on the fixed text around them:
+    nothing on stdout, `--json` or not. The executor strips one trailing
+    line terminator, LF or CRLF, and matches the whole line that remains,
+    with the id it sent where the line names one; `<base dir>` and
+    `<origin>` are matched only on the fixed text around them. Stderr that
+    still holds more than one line is `unknown`:
 
     | stderr line (exit 1) | State |
     | --- | --- |
@@ -1281,7 +1306,9 @@ it is reachable only when an executor is in hand.
     to the server cannot be opened, and when the `t3_thread_send` call
     itself fails in transport without an answer from the server. The
     second can follow a request T3 accepted, so a retry could start a
-    second turn. It was probed only against a closed port.
+    second turn. It was probed only against a closed port. Its cause
+    follows on the same line after a space; a cause whose own message
+    breaks the line leaves more than one line, which is `unknown` too.
   - Lines that begin `Thread <id>` but say something else (`stopped with
     status …`, `is waiting for an answer …`) are `unknown`, as is any exit
     code other than 0, 1 with a mapped line, or 127.
@@ -1350,8 +1377,9 @@ the ring's state (§4.4).
     turn ends and costs one more turn.
   - So the fallback's turn is the only turn, and the sender does nothing
     more.
-- **Phase 1** has no executors, so every detached T3 row gets
-  `host_unattended`, and the owner text carries the same fallback line.
+- **Phase 1** has no executors, so every detached admitted T3 row (§4.2)
+  gets `host_unattended`, and the owner text carries the same fallback
+  line. A refused row keeps today's receipt for its listener.
   No policy text repeats it (§6); the receipt is where a sender learns it.
 - **The audit sees what the receipt cannot.** A ring that has no eligible
   executor gets `unattended_at` (§4.5). That happens when it is decided,
@@ -1373,25 +1401,36 @@ update` (the conductor's ruling under the maintainer's delegation of
 - When an update sets or refines a park on a row with `host_kind = t3`,
   the result's existing `warning` field carries one line from the table
   below.
-- Today the daemon fills `warning` only when a status clears a park
+- Today the daemon fills `warning` only when a plain status clears a park
   (`rust/daemon/src/board/store.rs`). An update that sends park fields
-  never clears one, so the two never meet.
+  never takes that branch, so the two never meet. An explicit
+  `park_reason: null` clears the park through the park-field branch and
+  gets no line, because no park is set.
+- **A T3 Claude row** here is a row with `host_kind = t3`, no `codex`
+  key and the `ring` capability, which a non-Codex shim registers only
+  when it sees `CLAUDE_CODE_SESSION_ID` (`rust/shim/src/board.rs`). An
+  Antigravity row has neither key and gets no line until there is a text
+  that is true for it: it runs no hooks, so it has no Stop-hook
+  listener.
 - There is no new field and no new state. The line is chosen from the row
   as it stands at the update.
 
 | Row at the update | Phases | `warning` |
 | --- | --- | --- |
-| `host_kind = t3`, no `codex` capability, not refused `nested_session` | 1, and 2a without `ring_mode = t3` | "T3 Code releases this session two minutes after its turn ends, which ends its Stop-hook listener, and mail then waits for its next turn. A main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open and rings it when mail arrives; re-arm it after a ring or timeout." |
+| A T3 Claude row, not refused `nested_session` or `duplicate_route` | 1, and 2a without `ring_mode = t3` | "T3 Code releases this session two minutes after its turn ends, which ends its Stop-hook listener, and mail then waits for its next turn. A main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open and rings it when mail arrives; re-arm it after a ring or timeout." |
 | `host_kind = t3` with the `codex` capability | 1 and 2a | "T3 Code releases this session two minutes after its turn ends, and Codex then stops its MCP servers, which ends the doorbell and any `wait-mail`. Mail then waits for this session's next turn." |
-| `ring_mode = t3` | 2a | "T3 Code releases this session two minutes after its turn ends. The board then rings it through T3 when a Pseudolife session on its machine sends it mail, and while this session is still attached. Mail from another machine waits for its next turn unless a main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open; on this row it only keeps the session attached and returns at its timeout." |
-| Refused `nested_session`, and every row without `host_kind = t3` | 1 and 2a | Unchanged |
+| `ring_mode = t3` | 2a | "T3 Code releases this session two minutes after its turn ends. While it is attached, and after that when one of your Pseudolife sessions on its machine sends it mail, the board rings it through T3. Once it is released, anything else (mail from another machine or the Console, a lease freed by an expiry) waits for its next turn, unless a main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps it open; on this row that only keeps the session attached and returns at its timeout." |
+| Refused `nested_session` or `duplicate_route`, an Antigravity row, and every row without `host_kind = t3` | 1 and 2a | Unchanged |
 
 - In phase 2a, a T3 row without `ring_mode = t3` keeps its phase 1 line:
-  a Codex row, a refused route, a withdrawn mode, or an older shim that
-  never agreed.
-- A `nested_session` row gets no line. It is a process in a T3 session's
-  tool shell, not T3's provider session, so the line would describe the
-  wrong process.
+  a Codex row, a refused route, a withdrawn mode, a phase 1 shim, or a
+  new row parked in its first turn, before the offer.
+- A `nested_session` row gets no line, and nor does a `duplicate_route`
+  row, which is a nested shim while the provider's row is reachable
+  (§4.2). Either is a process in a T3 session's tool shell, not T3's
+  provider session, so the line would describe the wrong process. The
+  other refusal reasons keep their line, because T3 still releases those
+  sessions.
 - The phase 2a line keeps the pin as the way to stay reachable from
   another machine (§5, items 2 and 5).
 
@@ -1736,10 +1775,10 @@ The paragraph stays as it is, under the same rule as §6.1.
 - No repo skill mentions wake paths.
 - `memory_message`'s description lists the receipt decisions; phase 2a adds
   `pending` there. That is product text, not policy.
-- The global instructions' exception for this task ("if your mail receipt
-  says `no_path`, also send … with `t3_thread_send`") becomes unnecessary
-  after phase 2a, and its note should meanwhile be §4.8's fixed fallback
-  line. That file is the maintainer's to edit.
+- The global instructions carry an exception for this task ("if your
+  mail receipt says `no_path`, also send … with `t3_thread_send`"). The
+  receipt now carries the fallback line itself (§4.8). That file is the
+  maintainer's.
 
 ## 7. Regression tests
 
@@ -1758,16 +1797,22 @@ Each test is watched RED before its fix. Near-miss cases are marked
    with the stored reason:
    - an id with a space, quote, `&` or `^`, or over 256 characters;
    - a missing environment id;
-   - a nested Claude session's shim: entrypoint `t3-code` with any one
-     of `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_SESSION_ATTENDED` and
-     `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS` (`nested_session`), and a
-     Claude CLI started from a T3 thread's shell (entrypoint `cli`);
+   - a nested Claude session's shim: entrypoint `t3-code` with
+     `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_SESSION_ATTENDED` or
+     `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, each name alone (three
+     fixtures), refuses `nested_session`. A name is present when it exists,
+     whatever its value, including empty;
    - a T3 Codex session while no positive marker exists (`no_marker`);
    - a subagent row (near-miss);
    - a `resumable: false` row (`not_resumable`).
 
-   A real provider environment (entrypoint `t3-code`, none of the three
-   names) gets a route (near-miss).
+   A real provider environment gets a route (near-miss): entrypoint
+   `t3-code`, none of the three names, and `CLAUDE_CODE_SESSION_ID` and
+   `CLAUDE_CODE_MESSAGING_SOCKET` present, so a prefix match on
+   `CLAUDE_CODE_SESSION_` would fail it. A Claude CLI started from a T3
+   thread's shell (entrypoint `cli`, `T3CODE_THREAD_ID` inherited) sends no
+   `host` at all: a null `host_kind` and today's listener forecast
+   (near-miss).
 3. A second row naming a live route gets `duplicate_route`. The same row
    re-attaching after a release keeps its route (near-miss).
 4. Admission of a new route increments the generation, and the shim writes
@@ -1776,17 +1821,23 @@ Each test is watched RED before its fix. Near-miss cases are marked
    (near-miss). Two banks' bindings for one agent id do not collide.
 5. `memory_agents list` from another principal shows `host_kind` but never
    the ids. The owner sees `host_refused`.
-6. A detached T3 row gets `no_path` / `host_unattended` with the
+6. A detached admitted T3 row gets `no_path` / `host_unattended` with the
    sender-specific text, and the owner text carries the fixed fallback
    line. An attached T3 Claude row keeps today's listener decision byte for
-   byte (near-miss), and so does a Claude CLI row.
+   byte (near-miss), and so does a Claude CLI row. A detached refused row
+   keeps today's receipt for its listener, with no ids and no fallback
+   line, for each refusal class: `nested_session`, `no_marker`,
+   `thread_id_shape`, `no_env_id`, `not_resumable` and `duplicate_route`
+   (near-miss each).
 
 6a. **The park result.** An update that sets or refines a park on a T3
     Claude row returns §4.8a's phase 1 Claude line in `warning`, and on a
-    T3 Codex row the Codex line. A non-T3 row's result is unchanged byte
-    for byte (near-miss), and so is a `nested_session` row's (near-miss).
-    A status that clears a park still returns only today's cleared-park
-    warning.
+    T3 Codex row the Codex line. Each of these is unchanged byte for byte
+    (near-miss each): a non-T3 row's result, a `nested_session` or
+    `duplicate_route` row's, an Antigravity row's (`host_kind = t3`, no
+    `codex` key, no `ring`), and an update with `park_reason: null`, which
+    clears the park and gets no line. A plain status that clears a park
+    still returns only today's cleared-park warning.
 
 ### Phase 2a: T3 rings
 
@@ -1953,7 +2004,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
       with the id sent. A not-found line naming another id, `Thread <id>
       stopped with status …`, `Thread <id> is waiting for an answer …` and
       the `Could not reach` line are `unknown` (near-miss), and so are
-      exit 2 and any other unmapped code.
+      exit 2 and any other unmapped code. A mapped line ending in CRLF
+      maps as it does with LF (near-miss), and stderr of two lines is
+      `unknown`.
     - A refusal by T3 becomes `rejected` and marks the route stale.
     - `spawning` sets `spawned_at`, its charge and the snapshot; `sent` sets
       `served_at` and `sent_at`; `unknown` keeps both and is never
@@ -2157,9 +2210,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
     ruling).
 24a. **The park result after agreement.** A park on a row with
     `ring_mode = t3` returns §4.8a's phase 2a line. A T3 Codex row, a
-    refused route, a withdrawn mode and an older shim's row without
-    agreement keep their phase 1 line (near-miss), and a non-T3 row's
-    result is unchanged (near-miss).
+    refused route, a withdrawn mode, a phase 1 shim's row, and a new row
+    parked in its first turn before the offer keep their phase 1 line
+    (near-miss each), and a non-T3 row's result is unchanged (near-miss).
 
 ### Live probes, Windows, before phase 2a merges
 
@@ -2196,9 +2249,13 @@ Each phase is one PR and can stop there.
   - The `attach` `host` parameter, detection, refusal reasons, one route
     per thread and the local binding.
   - Public redaction.
-  - Receipts change only for detached T3 rows. Attached rows keep today's
-    listener forecasts.
-  - The park result's phase 1 lines (§4.8a).
+  - Receipts change only for detached admitted T3 rows (§4.2). Attached
+    rows and refused rows keep today's listener forecasts.
+  - The park result's phase 1 lines (§4.8a), with the product text that
+    describes `warning`: the `memory_agents` description in
+    `rust/daemon/src/mcp/tools.jsonl` ("its result's warning says so")
+    and the configuration guide's description of the park result's
+    `warning`.
   - Tests 2 to 6 with 6a, and a changelog fragment.
 - **Phase 2a. T3 rings.**
   - A second schema bump: the wake columns (§4.5), and on
@@ -2229,6 +2286,9 @@ Each phase is one PR and can stop there.
   - `settle`, the departure sweep, `Store::prune` and the roster.
   - The launch contract, its exit-1 mapping and the `pending` decision.
   - The park result's phase 2a line (§4.8a).
+  - The check §6 assigns: read the two CLAUDE.md bullets and the example's
+    "Waiting and delivery" paragraph, and if a sentence is now false,
+    propose the smallest edit for the maintainer's word-for-word approval.
   - Tests 7 to 24 with 19a and 24a, then probes 25 to 28, and a changelog
     fragment.
 - **Phase 2b. Other executors (conditional).** Claims by any declared
@@ -2263,13 +2323,14 @@ Each phase is one PR and can stop there.
      its shim. Desktop was not run live; its app bundle names
      `claude-desktop`, `claude-desktop-3p` and `local-agent`. None is
      `t3-code`, which is all the rule needs.
-   - **A nested Claude session's shim did not match the first Claude
-     marker (ruled).** A `claude` started from a T3 Claude provider's
+   - **A nested Claude session's shim matched the first Claude marker
+     (ruled).** A `claude` started from a T3 Claude provider's
      own tool shell, interactive or `-p`, keeps `CLAUDE_CODE_ENTRYPOINT=
      t3-code`; its process has `CLAUDE_CODE_CHILD_SESSION=1`, but its shim
      does not, and the shim also has `T3CODE_THREAD_ID`. So its shim reads
      exactly as a T3 provider shim does on the two variables, and
-     `nested_session` (§4.2, test 2) is never reached. T3's terminal panel
+     `nested_session` (§4.2, test 2) was never reached under that
+     marker. T3's terminal panel
      strips `T3CODE_THREAD_ID` from its shells (read from the T3 server
      bundle, not run), so the case is an agent-started nested session.
      The nested shims also had `CLAUDE_CODE_EXECPATH`,
