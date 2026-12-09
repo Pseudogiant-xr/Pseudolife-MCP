@@ -90,7 +90,7 @@ impl Store {
         )
         .await?;
         let limit = check_limit(&json!(limit))?;
-        let mut result = self.roster_read(&tx, "", None, None, limit).await?;
+        let mut result = self.roster_read(&tx, None, "", None, None, limit).await?;
         let now = now();
         let ids: Vec<String> = result["agents"]
             .as_array()

@@ -9,7 +9,7 @@ use super::db::{AgentRow, obj, opt_f64, opt_str};
 use super::error::{BoardError, Result};
 use super::secrets::refused as looks_like_secret;
 use super::text::{self, check_string, check_value};
-use super::{lease, mail, wake};
+use super::{host, lease, mail, wake};
 use crate::storage::BANK_ID_META_KEY;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
@@ -37,6 +37,30 @@ pub fn park_cleared_warning(reason: &str) -> String {
          you are working again. To stay parked, send park_reason (and park_needs, \
          park_clear_by, park_resume) with the status; cleared_park holds what it had."
     )
+}
+/// What a T3 Claude session's park result says (spec 2026-12-09 board
+/// wake, §4.8a, phase 1): T3 Code's idle release ends the Stop-hook listener.
+pub const PARK_T3_CLAUDE: &str = "T3 Code releases this session two minutes after its turn ends, which ends its Stop-hook listener, and mail then waits for its next turn. A main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open and rings it when mail arrives; re-arm it after a ring or timeout.";
+/// What a T3 Codex session's park result says (§4.8a).
+pub const PARK_T3_CODEX: &str = "T3 Code releases this session two minutes after its turn ends, and Codex then stops its MCP servers, which ends the doorbell and any `wait-mail`. Mail then waits for this session's next turn.";
+
+/// The line a park on `row` returns in `warning` (§4.8a), chosen from the
+/// row as it stands: none for a row without `host_kind = t3`, for a nested
+/// shim's row (`nested_session`, `duplicate_route`), and for a row that is
+/// neither Codex nor Claude (Antigravity runs no hooks, so no line is true
+/// for it yet).
+pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
+    if row.host_kind.as_deref() != Some(host::T3) {
+        return None;
+    }
+    if row.has_capability("codex") {
+        return Some(PARK_T3_CODEX);
+    }
+    let nested = matches!(
+        row.host_refused.as_deref(),
+        Some(host::NESTED_SESSION | host::DUPLICATE_ROUTE)
+    );
+    (!nested && row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
 }
 pub const MAX_PARK_NEEDS: usize = 120;
 pub const MAX_PARK_RESUME: usize = 240;
@@ -622,7 +646,24 @@ impl Store {
             )),
         );
         m.insert("name_source".into(), json!(row.name_source));
+        // Only the kind is public (spec 2026-12-09 board wake, §4.2): the
+        // thread and environment ids never leave the row's own principal.
+        if let Some(kind) = &row.host_kind {
+            m.insert("host_kind".into(), json!(kind));
+        }
         Value::Object(m)
+    }
+
+    /// `public` as the row's own principal sees it: also why its host route
+    /// was refused, so its owner can see why a session has no route.
+    pub fn public_for(&self, row: &AgentRow, viewer: Option<&str>) -> Value {
+        let mut m = self.public(row);
+        if viewer == Some(row.principal.as_str())
+            && let Some(reason) = &row.host_refused
+        {
+            m["host_refused"] = json!(reason);
+        }
+        m
     }
 
     pub async fn authenticate(
@@ -633,7 +674,7 @@ impl Store {
         credential: &str,
     ) -> Result<Value> {
         let row = self.auth(c, principal, agent_id, credential, false).await?;
-        Ok(self.public(&row))
+        Ok(self.public_for(&row, Some(principal)))
     }
 
     /// `_check_label`: only a set label is checked.
@@ -1158,6 +1199,7 @@ impl Store {
         let has = |fields: &[(String, Value)], k: &str| fields.iter().any(|(key, _)| key == k);
         let park_update = PARK_FIELDS.iter().any(|k| has(&fields, k));
         let mut warning = None;
+        let mut host_line = None;
         let tx = client.transaction().await?;
         let row = self
             .auth(&tx, principal, agent_id, credential, true)
@@ -1210,6 +1252,9 @@ impl Store {
                         }
                     }
                 }
+                // This update sets or refines a park: say what the host
+                // will do with it (§4.8a).
+                host_line = park_host_line(&row);
                 set(&mut fields, "park_set_at", float_value(now));
                 let standing = if parked { row.park_expires } else { None };
                 if !has(&fields, "park_expires") && standing.is_none() {
@@ -1340,6 +1385,11 @@ impl Store {
         if let (Some((warning, park)), Some(map)) = (warning, out.as_object_mut()) {
             map.insert("warning".into(), json!(warning));
             map.insert("cleared_park".into(), park);
+        }
+        // A park field branch never clears a park by status, so the two
+        // warnings never meet.
+        if let (Some(line), Some(map)) = (host_line, out.as_object_mut()) {
+            map.insert("warning".into(), json!(line));
         }
         Ok(out)
     }
@@ -1511,13 +1561,23 @@ impl Store {
         let limit = params.get("limit").cloned().unwrap_or(json!(MAX_PAGE));
         let project = params.get("project").filter(|v| !v.is_null());
         let task = params.get("task").filter(|v| !v.is_null());
-        self.roster(client, agent_id, project, task, &limit, true)
-            .await
+        self.roster(
+            client,
+            Some(principal),
+            agent_id,
+            project,
+            task,
+            &limit,
+            true,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)] // The roster's filters and its viewer.
     pub async fn roster(
         &self,
         client: &mut tokio_postgres::Client,
+        viewer: Option<&str>,
         agent_id: &str,
         project: Option<&Value>,
         task: Option<&Value>,
@@ -1539,7 +1599,7 @@ impl Store {
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
-        self.roster_read(&*client, agent_id, project, task, page)
+        self.roster_read(&*client, viewer, agent_id, project, task, page)
             .await
     }
 
@@ -1548,6 +1608,7 @@ impl Store {
     pub async fn roster_read(
         &self,
         client: &impl GenericClient,
+        viewer: Option<&str>,
         agent_id: &str,
         project: Option<&Value>,
         task: Option<&Value>,
@@ -1613,7 +1674,7 @@ impl Store {
         let idle: i64 = client.query_one(&idle_sql, &idle_params).await?.get(0);
         let mut agents = Vec::new();
         for row in rows.iter().take(limit as usize) {
-            let mut agent = self.public(row);
+            let mut agent = self.public_for(row, viewer);
             agent["status_expires_at"] = opt_f64(row.status_expires_at);
             agent["status_overdue"] = json!(row.status_expires_at.is_some_and(|e| now > e));
             agents.push(agent);
@@ -1735,8 +1796,10 @@ impl Store {
         wake_enabled: Option<&Value>,
         ring: Option<&Value>,
         ring_armed_until: Option<&Value>,
+        host: Option<&Value>,
     ) -> Result<Value> {
         let attachment_id = check_value(attachment_id, 120, "attachment_id", false)?.to_string();
+        let offered = host::parse(host)?;
         let wake_enabled = wake_enabled.cloned().unwrap_or(json!(false));
         Self::fields(&[("wake_enabled".into(), wake_enabled.clone())])?;
         let wake_enabled = wake_enabled.as_bool().expect("validated bool");
@@ -1745,6 +1808,7 @@ impl Store {
             return Err(BoardError::code("invalid_capabilities"));
         }
         let tx = client.transaction().await?;
+        host::lock_route(&tx, &offered).await?;
         let row = self
             .auth(&tx, principal, agent_id, credential, true)
             .await?;
@@ -1785,19 +1849,30 @@ impl Store {
             .await?;
         }
         self.record_listener(&tx, &row, &armed_until).await?;
+        let admission = host::admit(&tx, &row, &offered, now).await?;
+        if admission.changes(&row) {
+            host::store(&tx, agent_id, &admission).await?;
+        }
+        let displaced = host::displace(&tx, &row, &admission, now).await?;
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
+        let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
+            "wake_enabled": wake_enabled, "renewed": alive});
+        // Recorded only when the attach offered a host or cleared one, so an
+        // attach that never names a host writes the event it always wrote.
+        if offered != host::Offered::None || row.host_kind.is_some() {
+            payload["host"] = admission.audit().unwrap_or(Value::Null);
+        }
+        if !displaced.is_empty() {
+            payload["host_displaced"] = json!(displaced);
+        }
         append(
             &tx,
             vec![
-                Event::new(
-                    "attach",
-                    &json!({"generation": generation, "lease_until": float_value(lease_until),
-                        "wake_enabled": wake_enabled, "renewed": alive}),
-                )
-                .principal(principal)
-                .agent(agent_id)
-                .scope(&row.project, &row.task),
+                Event::new("attach", &payload)
+                    .principal(principal)
+                    .agent(agent_id)
+                    .scope(&row.project, &row.task),
             ],
             now,
             None,
@@ -1809,6 +1884,9 @@ impl Store {
                              "ring_armed_until": Self::deadline_or_zero(&armed_until)});
         merge(&mut out, mailbox);
         out["wake"] = offer;
+        if let Some(reply) = admission.reply() {
+            out["host"] = reply;
+        }
         Ok(out)
     }
 

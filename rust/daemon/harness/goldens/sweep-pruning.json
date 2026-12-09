@@ -286,7 +286,12 @@
      "name",
      "name_source",
      "name_set_at",
-     "harness_name"
+     "harness_name",
+     "host_kind",
+     "host_thread_id",
+     "host_env",
+     "host_generation",
+     "host_refused"
     ],
     "rows": []
    },
@@ -884,7 +889,7 @@
      ],
      [
       "schema_version",
-      59
+      60
      ],
      [
       "writer_lease_epoch",
@@ -1204,16 +1209,21 @@
     "retrieval_events",
     "created_at",
     "clock: retrieval event wall clock per row"
+   ],
+   [
+    "slot_reads",
+    "last_read_at",
+    "clock: wall clock per slot read"
    ]
   ],
   "golden": "golden_scrub in run.py",
   "health": "normalize_health in run.py"
  },
  "recorded_from_candidate": {
-  "candidate_sha256": "06dc155e400fa15aaa84d01025c4ab7532ee123671fbd27786a67c87bc1a4f5b",
-  "commit": "62ac8bf684607fbaacc7a7fa2ba09491fd84af83",
+  "candidate_sha256": "a36fe0f4916c76a74d8a4edac659333d04c8be01e8b1e7b4c314bbad5c34c322",
+  "commit": "3f71e95eec0fba7d9ddafbf5704f26690f0f493a",
   "platform": "linux",
-  "rust_tree": "modified"
+  "rust_tree": "clean"
  },
  "responses": [
   {
@@ -1505,7 +1515,12 @@
        "name",
        "name_source",
        "name_set_at",
-       "harness_name"
+       "harness_name",
+       "host_kind",
+       "host_thread_id",
+       "host_env",
+       "host_generation",
+       "host_refused"
       ],
       "rows": []
      },
@@ -2103,7 +2118,7 @@
        ],
        [
         "schema_version",
-        59
+        60
        ],
        [
         "writer_lease_epoch",

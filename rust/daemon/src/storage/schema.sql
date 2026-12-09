@@ -1,4 +1,4 @@
--- schema_version 59
+-- schema_version 60
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -764,6 +764,26 @@ END $$;
 -- v55: a session retitle names the rows registered under that session.
 CREATE INDEX IF NOT EXISTS coordination_agents_episode_idx
     ON coordination_agents (episode) WHERE episode <> '';
+-- v60: the host a session runs in, from attach's host parameter (spec
+-- docs/specs/2026-12-09-board-wake-across-hosts.md §4.2). host_kind is 't3'
+-- or NULL; host_thread_id and host_env (the T3 environment id) name the
+-- route, and host_refused, when set, says why the route was not admitted.
+-- host_generation counts admitted route changes and never decreases.
+-- Guarded like the v47, v49, v50 and v55 columns: one probe, then the
+-- ALTER only when missing.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                   WHERE attrelid = 'coordination_agents'::regclass
+                     AND attname = 'host_refused' AND attnum > 0 AND NOT attisdropped) THEN
+        ALTER TABLE coordination_agents
+            ADD COLUMN IF NOT EXISTS host_kind TEXT,
+            ADD COLUMN IF NOT EXISTS host_thread_id TEXT,
+            ADD COLUMN IF NOT EXISTS host_env TEXT,
+            ADD COLUMN IF NOT EXISTS host_generation BIGINT NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS host_refused TEXT;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS principals (
     principal        TEXT PRIMARY KEY,
