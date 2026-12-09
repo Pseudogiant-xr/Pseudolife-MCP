@@ -1714,7 +1714,7 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
     let thread = "mcp:00000000-0000-4000-8000-000000000018";
     let (r, rh, attached) = on_t3_path(&f, thread, '4').await;
     park_and_release(&f, &rh, &attached, '4').await;
-    let (_, sh) = executor(&f, "sender", '6').await;
+    let (s, sh) = executor(&f, "sender", '6').await;
     let sent = f.call("send", mail(&r, "order-one"), &sh, "alice").await;
     let claim = sent["host_claims"][0].clone();
     let report =
@@ -1754,10 +1754,37 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
     assert_eq!(after[0], before[0], "{after:?}");
     assert!(after[1].1.unwrap() >= now + 60.0, "{after:?}");
 
-    // The send finishes; the held ring is still not offered inside the
-    // holdoff, though its cover ended without a reading turn.
-    f.call("host_report", report("not_started"), &sh, "alice")
-        .await;
+    // The send ends `not_started` with no T3 server running, which is not a
+    // fault, so the sender stays a carrier; the held ring is still not
+    // offered inside the holdoff, though its cover ended without a reading
+    // turn.
+    let mut ended = report("not_started");
+    ended["error"] = json!("no_server");
+    f.call("host_report", ended, &sh, "alice").await;
+    assert_eq!(f.column(&s, "executor_suspended").await, json!(false));
+    let held_id: i64 = f
+        .rows(
+            "SELECT max(wake_id) FROM coordination_wakes WHERE recipient_agent_id=$1",
+            &[&r],
+        )
+        .await[0]
+        .get(0);
     let listed = f.call("agents", json!({}), &sh, "alice").await;
-    assert!(listed.get("host_claims").is_none(), "{listed}");
+    let offered: Vec<i64> = listed["host_claims"]
+        .as_array()
+        .map(|c| c.iter().filter_map(|c| c["wake_id"].as_i64()).collect())
+        .unwrap_or_default();
+    assert!(!offered.contains(&held_id), "{listed}");
+    // Past the holdoff it is offered.
+    f.rows(
+        "UPDATE coordination_wakes SET retry_at=$1 WHERE wake_id=$2",
+        &[&(crate::board::store::now() - 1.0), &held_id],
+    )
+    .await;
+    let listed = f.call("agents", json!({}), &sh, "alice").await;
+    assert_eq!(
+        listed["host_claims"][0]["wake_id"],
+        json!(held_id),
+        "{listed}"
+    );
 }
