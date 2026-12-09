@@ -632,6 +632,13 @@ under the maintainer's delegation of 10 December 2026):
   whose attachment is not live. Otherwise that detached holder would keep
   answering `host_unattended` with ids and a fallback that wakes a thread
   now owned by a different row, which cannot read the old row's mail.
+- **Only within one principal.** The takeover happens only when the
+  claimant and the stale holder belong to the same principal. A claim from
+  a different principal on a pair that any other row holds, live or not,
+  gets `duplicate_route` and displaces nothing, because the guard refuses
+  what it does not recognise and a foreign principal must never be able to
+  strip another's route (the conductor's ruling under the maintainer's
+  delegation of 10 December 2026, made during the phase 1 build).
 - **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
   today's attachment test: an attachment is set and `lease_until > now`.
 - **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
@@ -1878,8 +1885,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
    `duplicate_route` (near-miss). When the holder's attachment is not live
    (no attachment, or `lease_until` past), admitting the second row clears
    the holder's route fields in the same transaction, and the holder then
-   gets today's receipt, with no ids. The same row re-attaching after a
-   release keeps its route (near-miss).
+   gets today's receipt, with no ids. A different principal's claim against
+   a holder that is not live gets `duplicate_route`, and the holder keeps
+   its route and its `host_unattended` receipt (near-miss). The same row
+   re-attaching after a release keeps its route (near-miss).
 4. Admission of a new route increments the generation, and the shim writes
    the local binding under `~/.pseudolife-mcp/t3-routes/<bank id>/`. A re-attach naming the same route
    keeps the generation, and a claim issued before it stays valid

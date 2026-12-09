@@ -255,6 +255,11 @@
       "version": 58,
       "commit": "3d9311bf8203c79b46b5373b3c440d0b1a54fcbf",
       "embedding_dimension": 1024
+    },
+    {
+      "version": 59,
+      "commit": "9fcf4df7278d480862b1991acac8cf590d2be6e2",
+      "embedding_dimension": 1024
     }
   ]
 }

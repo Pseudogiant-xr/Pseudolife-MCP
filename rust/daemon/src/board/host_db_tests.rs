@@ -27,7 +27,7 @@ fn params(v: Value) -> Map<String, Value> {
 }
 
 fn claude() -> Value {
-    json!({"pull": true, "channel": false, "resumable": true, "ring": true, "ring_armed_until": 0})
+    json!({"pull": true, "channel": false, "resumable": true, "ring": true})
 }
 
 fn route() -> Value {
@@ -263,6 +263,25 @@ async fn host_identity_through_dispatch() {
         .call("update", json!({"status": "working"}), &rh, "alice")
         .await;
     assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
+
+    // Near-miss (ruling 3, same principal only): another principal's claim
+    // on a detached holder's route is refused and displaces nothing; the
+    // holder keeps its route and its receipt.
+    let (foreign, fh) = f.register("bob", "foreign claimant", claude()).await;
+    let claim = f.attach(&fh, "bob", 'f', Some(route())).await;
+    assert_eq!(
+        claim["host"],
+        json!({"kind": "t3", "refused": "duplicate_route"})
+    );
+    assert_eq!(f.route_of(&foreign).await.1, None);
+    assert_eq!(
+        f.route_of(&r).await,
+        (Some("t3".into()), Some(THREAD.into()), Some(ENV.into()), 1)
+    );
+    f.idle(&r).await;
+    let kept = f.send(&sh, "alice", &r, "kept").await;
+    assert_eq!(kept["wake"]["reason"], json!("host_unattended"), "{kept}");
+    assert_eq!(kept["wake"]["host_thread_id"], json!(THREAD));
 
     // Takeover (ruling 3): a new row naming the route of a detached holder
     // takes it, and the old row's next receipt is today's, without ids.

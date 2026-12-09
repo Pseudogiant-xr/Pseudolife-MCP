@@ -230,10 +230,13 @@ pub async fn lock_route(c: &impl GenericClient, offered: &Offered) -> Result<()>
 const LIVE: &str = "credential_hash IS NOT NULL AND attachment_id IS NOT NULL \
                     AND coalesce(lease_until,0)>$4";
 
-/// Whether another row holds this route and is reachable.
+/// Whether another row holds this route so that this one may not take it:
+/// a holder with a live attachment, or a holder of another principal live
+/// or not, since a foreign principal must never strip another's route (the
+/// conductor's rulings of 10 December 2026).
 pub async fn taken(
     c: &impl GenericClient,
-    agent_id: &str,
+    row: &AgentRow,
     offered: &Offered,
     now: f64,
 ) -> Result<bool> {
@@ -242,23 +245,27 @@ pub async fn taken(
     };
     let sql = format!(
         "SELECT 1 FROM coordination_agents WHERE agent_id<>$1 AND host_kind='t3' \
-         AND host_refused IS NULL AND host_env=$2 AND host_thread_id=$3 AND {LIVE} LIMIT 1"
+         AND host_refused IS NULL AND host_env=$2 AND host_thread_id=$3 \
+         AND (principal<>$5 OR ({LIVE})) LIMIT 1"
     );
-    Ok(c.query_opt(&sql, &[&agent_id, env, thread_id, &now])
-        .await?
-        .is_some())
+    Ok(
+        c.query_opt(&sql, &[&row.agent_id, env, thread_id, &now, &row.principal])
+            .await?
+            .is_some(),
+    )
 }
 
-/// Clear the route of every other row that holds the one `admission` gives
-/// and is not attached, so at most one row holds a route and a stale row
-/// never answers `host_unattended` with ids for a thread another row now
-/// owns (the conductor's ruling of 10 December 2026). Its route fields are
-/// cleared as an attach without `host` clears them (spec §4.2): `host_kind`,
-/// the ids and `host_refused`; its generation stays. Returns the agent ids
-/// it cleared.
+/// Clear the route of every other row of the same principal that holds the
+/// one `admission` gives and is not attached, so at most one row holds a
+/// route and a stale row never answers `host_unattended` with ids for a
+/// thread another row now owns (the conductor's rulings of 10 December
+/// 2026). [`taken`] has already refused a pair another principal holds. Its
+/// route fields are cleared as an attach without `host` clears them (spec
+/// §4.2): `host_kind`, the ids and `host_refused`; its generation stays.
+/// Returns the agent ids it cleared.
 pub async fn displace(
     c: &impl GenericClient,
-    agent_id: &str,
+    row: &AgentRow,
     admission: &Admission,
     now: f64,
 ) -> Result<Vec<String>> {
@@ -268,10 +275,12 @@ pub async fn displace(
     let sql = format!(
         "UPDATE coordination_agents SET host_kind=NULL,host_thread_id=NULL,host_env=NULL,\
          host_refused=NULL \
-         WHERE agent_id<>$1 AND host_env=$2 AND host_thread_id=$3 AND NOT ({LIVE}) \
-         RETURNING agent_id"
+         WHERE agent_id<>$1 AND host_env=$2 AND host_thread_id=$3 AND principal=$5 \
+         AND NOT ({LIVE}) RETURNING agent_id"
     );
-    let rows = c.query(&sql, &[&agent_id, env, thread_id, &now]).await?;
+    let rows = c
+        .query(&sql, &[&row.agent_id, env, thread_id, &now, &row.principal])
+        .await?;
     let mut ids: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
     ids.sort();
     Ok(ids)
@@ -284,7 +293,7 @@ pub async fn admit(
     offered: &Offered,
     now: f64,
 ) -> Result<Admission> {
-    let taken = taken(c, &row.agent_id, offered, now).await?;
+    let taken = taken(c, row, offered, now).await?;
     Ok(decide(row, offered, taken))
 }
 

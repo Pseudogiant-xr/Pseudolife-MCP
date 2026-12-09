@@ -1853,7 +1853,7 @@ impl Store {
         if admission.changes(&row) {
             host::store(&tx, agent_id, &admission).await?;
         }
-        let displaced = host::displace(&tx, agent_id, &admission, now).await?;
+        let displaced = host::displace(&tx, &row, &admission, now).await?;
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
