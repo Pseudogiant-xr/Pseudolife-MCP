@@ -514,7 +514,7 @@ async fn t3_ring_from_send_to_sent() {
 
     // A session of the same principal on the same machine declared an
     // executor, so its send carries the claim (§4.3 the originator).
-    let (s, sh) = f.register("alice", "sender", claude()).await;
+    let (s, mut sh) = f.register("alice", "sender", claude()).await;
     f.call(
         "attach",
         json!({"attachment_id": tag('f'), "executor": {"env": ENV}}),
@@ -522,6 +522,7 @@ async fn t3_ring_from_send_to_sent() {
         "alice",
     )
     .await;
+    strips(&mut sh);
     let sent = f.call("send", mail(&r, "ring-one"), &sh, "alice").await;
     assert_eq!(sent["wake"]["route"], json!("t3"), "{sent}");
     assert_eq!(sent["wake"]["decision"], json!("pending"), "{sent}");
@@ -688,9 +689,10 @@ async fn park_and_release(f: &Fixture, h: &Headers, attached: &Value, attachment
     .await;
 }
 
-/// A session of `alice` on this machine with an accepted executor.
+/// A session of `alice` on this machine with an accepted executor, whose
+/// client runs its claims and strips them from results.
 async fn executor(f: &Fixture, label: &str, attachment: char) -> (String, Headers) {
-    let (s, sh) = f.register("alice", label, claude()).await;
+    let (s, mut sh) = f.register("alice", label, claude()).await;
     f.call(
         "attach",
         json!({"attachment_id": tag(attachment), "executor": {"env": ENV}}),
@@ -698,7 +700,16 @@ async fn executor(f: &Fixture, label: &str, attachment: char) -> (String, Header
         "alice",
     )
     .await;
+    strips(&mut sh);
     (s, sh)
+}
+
+/// The header of a client that runs its T3 claims and strips them (§4.4).
+fn strips(h: &mut Headers) {
+    h.insert(
+        crate::board::dispatch::HOST_CLAIMS_HEADER.into(),
+        crate::board::dispatch::HOST_CLAIMS_STRIP.into(),
+    );
 }
 
 #[tokio::test]
@@ -1120,4 +1131,50 @@ async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
         .await;
     assert_eq!(admitted["host"]["kind"], json!("t3"), "{admitted}");
     assert!(admitted["host"].get("refused").is_none(), "{admitted}");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_claims_go_only_to_a_client_that_strips_them() {
+    // §4.4 and §4.10: a declared executor's request without the header (a
+    // CLI command, a hook helper, an older shim) or with a near-miss value
+    // takes no claim, and the ring stays pending for a client that does.
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000007";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'a').await;
+    park_and_release(&f, &rh, &attached, 'a').await;
+    let (_, sh) = executor(&f, "sender", 'b').await;
+    let mut bare = sh.clone();
+    bare.remove(crate::board::dispatch::HOST_CLAIMS_HEADER);
+    let sent = f.call("send", mail(&r, "strip-one"), &bare, "alice").await;
+    assert!(sent.get("host_claims").is_none(), "{sent}");
+    assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("pending"));
+    for near in ["1", "Strip", "strip ", "true"] {
+        let mut h = bare.clone();
+        h.insert(
+            crate::board::dispatch::HOST_CLAIMS_HEADER.into(),
+            near.into(),
+        );
+        let listed = f.call("agents", json!({}), &h, "alice").await;
+        assert!(listed.get("host_claims").is_none(), "{near}: {listed}");
+        let tool = f
+            .board
+            .dispatch_tool("agents", Map::new(), &h, "alice")
+            .await
+            .unwrap();
+        assert!(tool.get("host_claims").is_none(), "{near}: {tool}");
+    }
+    assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("pending"));
+    // The exact value on the tool path takes it, naming the ring's message.
+    let tool = f
+        .board
+        .dispatch_tool("agents", Map::new(), &sh, "alice")
+        .await
+        .unwrap();
+    let claims = tool["host_claims"].as_array().expect("claimed");
+    assert_eq!(claims.len(), 1, "{tool}");
+    assert_eq!(claims[0]["agent_id"], json!(r));
+    assert_eq!(claims[0]["message_id"], sent["message_id"]);
+    assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
 }

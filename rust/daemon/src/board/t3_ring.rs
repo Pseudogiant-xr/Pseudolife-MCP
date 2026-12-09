@@ -1101,6 +1101,7 @@ pub async fn claim(
             }
             claims.push(json!({
                 "wake_id": ring.wake_id,
+                "message_id": ring.message_id,
                 "token": token,
                 "agent_id": recipient.agent_id,
                 "thread_id": recipient.host_thread_id,
