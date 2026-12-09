@@ -6,8 +6,8 @@
  },
  "recorded_from_candidate": {
   "classification": {
-   "candidate_sha256": "d0458319a314052d8f9b91a5263fec615276ad3456193a6060e95549de3e34a1",
-   "commit": "3f71e95eec0fba7d9ddafbf5704f26690f0f493a",
+   "candidate_sha256": "edaf657146317ecf456da2b70637fbf9ec25613cd96d6cc64dcec6a19800dac5",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   }
@@ -178,7 +178,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -270,7 +283,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -920,7 +958,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -1372,7 +1410,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -1464,7 +1515,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -2114,7 +2190,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -2561,7 +2637,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -2653,7 +2742,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -3303,7 +3417,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -3802,7 +3916,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -3894,7 +4021,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -4544,7 +4696,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -4989,7 +5141,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -5081,7 +5246,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -5731,7 +5921,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -6176,7 +6366,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -6268,7 +6471,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -6918,7 +7146,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -7363,7 +7591,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -7455,7 +7696,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -8105,7 +8371,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -8550,7 +8816,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -8642,7 +8921,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -9292,7 +9596,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -9743,7 +10047,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -9835,7 +10152,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -10485,7 +10827,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -10936,7 +11278,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -11028,7 +11383,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -11678,7 +12058,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -12130,7 +12510,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -12222,7 +12615,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -12872,7 +13290,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -13323,7 +13741,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -13415,7 +13846,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -14065,7 +14521,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -14513,7 +14969,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -14605,7 +15074,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -15255,7 +15749,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -15702,7 +16196,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -15794,7 +16301,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -16444,7 +16976,7 @@
        ],
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
