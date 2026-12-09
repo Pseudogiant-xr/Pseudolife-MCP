@@ -680,7 +680,10 @@ alone. An interrupted process's evidence expires within 60 seconds.
 
 A Claude Code session with the plugin needs no waiter: the
 [Stop hook](#waking-an-idle-claude-code-session-the-stop-hook) listens for as
-long as the session stays open. Without the plugin's Stop hook (a hook-only
+long as the session stays open. In T3 Code the session stays open only
+until T3 releases it, and a background waiter is one of the things that
+keeps it ([Sessions run in T3 Code](#sessions-run-in-t3-code)). Without the
+plugin's Stop hook (a hook-only
 install, or the hook turned off), the agent arms it with the Bash or
 PowerShell tool and `run_in_background: true`. Claude Code reports the exit
 as a task notification, which starts a turn even in an idle session (observed
@@ -2658,8 +2661,10 @@ still rings it. Waiting on a merge click or a review that may still bring fixes?
 `maintainer`, or `waiting_peer`. A park records intent; automatic wake requires
 a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
-while the session stays open, and a Codex thread needs its doorbell active;
-without either, record that you are reachable on your next turn. [Reopening a done park](#reopening-a-done-park) says who
+while the session stays open (under T3 Code, only until T3 releases the idle
+session: [Sessions run in T3 Code](#sessions-run-in-t3-code)), and a Codex
+thread needs its doorbell active; without either, record that you are
+reachable on your next turn. [Reopening a done park](#reopening-a-done-park) says who
 counts as the maintainer and the conductor.
 
 Before parking on a long dependency, make sure a host path is armed: the
@@ -2670,7 +2675,8 @@ Before parking on a long dependency, make sure a host path is armed: the
 limitation explicit. A sender checks the receipt instead of assuming that
 an installed hook wakes an idle recipient. On `no_path`, use the recipient
 host's messaging tool when available: Claude Desktop's session `send_message`
-starts a user turn. If no host path is available, expect delivery on the next
+starts a user turn, and so does a message sent through T3 Code to a T3 Code
+thread ([Sessions run in T3 Code](#sessions-run-in-t3-code)). If no host path is available, expect delivery on the next
 turn and tell the maintainer when the dependency is urgent. Peer text still
 does not grant approval.
 
@@ -2853,7 +2859,7 @@ and the other ways to reach that client in `fallback_paths`:
 
 | Recipient | Listener the ring needs | `fallback_paths` |
 | --- | --- | --- |
-| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
+| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
 | Codex CLI or desktop | the [Codex doorbell](#codex-doorbell), which serves CLI and desktop threads alike | `codex_doorbell` (it re-arms at the thread's next Pseudolife call), `maintainer_types` |
 
 `capabilities.codex` on a Codex row is the optional
@@ -2868,10 +2874,14 @@ someone types into it.
 A host that unloads idle Codex threads ends the doorbell with them, because
 unloading a thread stops its MCP servers and with them the shim that watches
 it. T3 Code does this 120 seconds after the last turn it started itself
-(as of T3 Code 0.1.15), so the doorbell reaches a T3 Code Codex thread only
-within that window; after it, a sender's receipt is `no_path` with
-`listener_expired` and the mail waits for the session's next turn, so a
-Codex session parked under T3 Code says `next-turn-only`. A turn the
+(measured on T3 Code 0.1.12, and the same in T3 Code Nightly
+0.1.15-nightly.20261208.5887 and its source), so the doorbell reaches a T3
+Code Codex thread only within that window. Once the shim's board attachment
+then ends (at once when the shim closes cleanly, otherwise within about a
+minute, during which a receipt can still read `rung` with nothing
+listening), a sender's receipt is `no_path` with `listener_expired` and the
+mail waits for the session's next turn, so a Codex session parked under T3
+Code says `next-turn-only`. A turn the
 doorbell does start under T3 Code runs, but T3's thread view does not show
 it (`pingdotgg/t3code#23919`, open on 9 December 2026). A message sent
 through T3 still starts a turn in a released Codex thread, although a Codex
@@ -2981,24 +2991,26 @@ for delivery-state and host-verification contracts.
 
 #### Sessions run in T3 Code
 
-T3 Code stops an idle agent session shortly after each turn and starts it
-again when the thread gets a new message. Every listener that lets a ring
-reach a session (the Stop hook's watcher, the Codex doorbell, a background
-`wait-mail`) runs inside that session, so once T3 has stopped it, only a
-message sent through T3 starts its next turn. What follows was observed on
-Windows on 9 December 2026 with T3 Code Nightly 0.1.15-nightly.20261208.5887
-(and in T3's source at `pingdotgg/t3code` 55d1301ae), Claude Code 2.1.339 and
-Codex CLI 0.174.0. These are T3's behaviours, not Pseudolife settings, and a
-T3 release can change them.
+T3 Code stops an idle Claude Code or Codex session two minutes after its
+turns end and starts it again when the thread gets a new message. Every
+listener that lets a ring reach a session (the Stop hook's watcher, the
+Codex doorbell, a background `wait-mail`) runs inside that session, so once
+T3 has stopped it, only a message sent through T3 starts its next turn. What
+follows was observed on Windows on 9 December 2026 with T3 Code Nightly
+0.1.15-nightly.20261208.5887 (and in T3's source at `pingdotgg/t3code`
+55d1301ae), Claude Code 2.1.339 and Codex CLI 0.174.0. The release timing,
+what holds a session and who can start a turn are T3's behaviours, not
+Pseudolife settings, and a T3 release can change them.
 
 - **Release.** T3 releases an idle Claude Code session 120 seconds after its
   turn ends, and unsubscribes a Codex thread 120 seconds after the last turn
   T3 itself started. No T3 setting or environment variable changes this
-  (`pingdotgg/t3code#42123` asks for one). Release ends the session's
-  processes: for Claude Code, `claude` with the session's `pseudolife-mcp`
-  shim, the plugin's Stop-hook watcher, its background tasks (a background
-  `wait-mail` included), `ScheduleWakeup` and cron jobs; for Codex, the
-  thread's MCP servers, and with them the shim and its doorbell.
+  (`pingdotgg/t3code#42123` asks for one). Release ends `claude` and
+  everything under it, the session's `pseudolife-mcp` shim and the plugin's
+  Stop-hook watcher included; for Codex it stops the thread's MCP servers,
+  and with them the shim and its doorbell. T3 releases a session only once
+  nothing below holds it, so a background task that is still running keeps
+  the session rather than dying with it.
 - **After release.** The shim's board attachment ends (at once when the shim
   closes cleanly, otherwise within about a minute), and a sender's receipt is
   then `no_path` with `listener_expired`: the mail waits for the session's
@@ -3006,10 +3018,10 @@ T3 release can change them.
   attachment, and `memory_agents` list drops it an hour after its last
   activity (it is counted in `idle_omitted`), so address it by agent id.
 - **Inside the 120 seconds**, the Stop hook wakes a Claude Code session as it
-  does anywhere else. For about 20 seconds after each turn end, a receipt
-  can still read `no_path` with `listener_rearming` even though the ring then
-  fires, because the daemon learns that the watcher is armed only at the
-  shim's next heartbeat (every 20 seconds).
+  does anywhere else. For up to about 20 seconds after each turn end, a
+  receipt can still read `no_path` with `listener_rearming` even though the
+  ring then fires, because the daemon learns that the watcher is armed only
+  at the shim's next heartbeat (every 20 seconds; a Pseudolife lag, not T3's).
 - **What keeps a session from release.** T3 postpones the release, and
   checks again every 120 seconds, while the thread has:
   - a turn in progress, including one waiting on an approval;
@@ -3022,34 +3034,39 @@ T3 release can change them.
   Claude Code's and Codex's background work holds the session with no time
   limit. In a Claude Code thread, `pseudolife-mcp wait-mail` started as a
   background task therefore keeps the session, its shim and its Stop hook
-  alive until the command ends, on a ring or at its `--timeout` (Claude Code
-  stops a background task after 2 hours unless `BASH_MAX_TIMEOUT_MS` raises
-  that limit); the task's completion then starts a turn in the session.
-  These do not keep a session: a pull request watcher, `t3_background_wait`
-  on its own (it marks a task the provider already reports, and the task is
-  what holds the session), hooks, previews, a scheduled task bound to the
-  thread (it starts a turn when it fires), and a `delegate_task` child that
-  is still running (its completion wakes the parent).
+  alive until the command ends: on a ring, at its `--timeout`, or when Claude
+  Code stops it at the tool's own `timeout` (30 minutes by default, at most
+  2 hours unless `BASH_MAX_TIMEOUT_MS` raises it; see
+  [wait-mail](#waking-an-idle-session-pseudolife-mcp-wait-mail)). The task's
+  completion then starts a turn in the session. These do not keep a
+  session: a pull request watcher, `t3_background_wait` on its own (it marks
+  a task the provider already reports, and the task is what holds the
+  session), hooks, previews, a scheduled task bound to the thread (it starts
+  a turn when it fires), and a `delegate_task` child that is still running
+  (its completion wakes the parent).
 - **Who can start a turn.** Any message T3 delivers to the thread starts a
   turn, and resumes a released thread first:
-  - the `t3_thread_send` tool, from any live T3 Code thread, not only the
-    thread's parent (modes `auto`, `queue`, `steer` and `restart`);
-  - the `t3` command line that T3 Code installs: `t3 thread send <thread>
-    <message>`. A busy thread gets the message as its next turn, and nothing
-    is interrupted. Inside a T3 Code Claude Code session, `T3CODE_CLI_PATH`
-    names the command; a Codex session's shim does not see that variable;
+  - the `t3_thread_send` tool, from any live T3 Code thread within T3's
+    limits, not only the thread's parent (modes `auto`, `queue`, `steer` and
+    `restart`);
+  - the `t3` command line that T3 Code installs, on the machine that runs
+    T3 Code: `t3 thread send <thread> <message>`. A busy thread gets the
+    message as its next turn, and nothing is interrupted. A T3 Code Claude
+    Code session has `T3CODE_CLI_PATH` in its environment (by its name, the
+    command's path); a Codex session's shim does not;
   - you typing into the thread, a scheduled task bound to the thread, a pull
     request watcher, or a `delegate_task` child's completion.
 
-  A resumed thread starts work within seconds: about 12 seconds to the
-  model's first action for a short Claude Code thread and about 6 seconds
-  for a Codex thread in these observations, and `pingdotgg/t3code#42123`
-  reports 21 to 74 seconds for long Claude Code threads. The recipient sees
-  the message as a user-role turn that T3 marks as sent through its tools.
-  The board does not record which T3 thread a session runs in, so the sender
-  takes the thread id from T3 Code itself; a short fixed notice that board
-  mail is waiting is enough, since the recipient reads the mail with
-  `memory_message`.
+  A resumed thread starts work in seconds to about a minute: about
+  12 seconds to the model's first action for a short Claude Code thread and
+  about 6 seconds for a Codex thread in these observations, and
+  `pingdotgg/t3code#42123` reports 21 to 74 seconds for long Claude Code
+  threads. The message arrives as a user-role turn; in a Claude Code thread
+  T3 prefixes it with a note that it came through T3's tools. The board does
+  not record which T3 thread a session runs in, so the sender takes the
+  thread id from T3 Code itself. Send a short fixed notice that board mail
+  is waiting, not the mail's text: T3 delivers the notice as a user-role
+  turn, while mail read with `memory_message` keeps its agent-origin framing.
 
 ### Waking an idle Claude Code session: the Stop hook
 
