@@ -268,11 +268,12 @@ def test_native_update_preserves_git_fsmonitor(tmp_path):
                    env=env, check=True, timeout=15)
     # The command fails after its git status, so the update stops at this one
     # command boundary, as in the helper test above. A command that succeeded
-    # sent the update on to the GitHub release lookup and the client steps
-    # (four Windows PowerShell starts since #2221), about 5 s that hosted
-    # runners stretched past this budget (#2248). Job release does not depend
-    # on the command's exit code; if it ever does, neither this test nor the
-    # helper test covers a command that succeeded.
+    # sent the update on to the GitHub release lookup, a health check of the
+    # absent daemon (a refused loopback connect takes about 2 s on Windows)
+    # and the client steps (four Windows PowerShell starts since #2221),
+    # about 5 s that hosted runners stretched past this budget (#2248). Job
+    # release does not depend on the command's exit code; if it ever does,
+    # neither this test nor the helper test covers a command that succeeded.
     proc = _command_fixture(tmp_path, f'''import os, pathlib, subprocess
 env = {{k:v for k,v in os.environ.items() if not k.startswith('GIT_')}}
 env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
