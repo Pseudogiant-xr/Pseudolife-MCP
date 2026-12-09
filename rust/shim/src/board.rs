@@ -5,6 +5,7 @@ pub mod claims;
 #[cfg(feature = "codex-delivery")]
 pub mod delivery;
 pub mod doorbell;
+pub mod host;
 pub mod identity;
 pub mod liveness;
 pub mod notice;
@@ -80,6 +81,12 @@ pub struct Options {
     pub command_environment: HashMap<String, String>,
     pub session_state_root: bool,
     pub host_session: Option<String>,
+    /// What this shim offers at attach as its host route (spec 2026-12-09
+    /// board wake, §4.2). `from_lookup` leaves it `None`: detection reads
+    /// variable names with `var_os` (see [`Options::detect_host`]).
+    pub host: host::Detected,
+    /// The per-user home, for the T3 route bindings.
+    pub home: PathBuf,
     pub timing: Timing,
 }
 impl Options {
@@ -140,8 +147,20 @@ impl Options {
             session_state_root,
             host_session: env("CLAUDE_CODE_SESSION_ID")
                 .and_then(|value| policy::canonical_uuid(&value)),
+            host: host::Detected::None,
+            home,
             timing: Timing::default(),
         }
+    }
+    /// Detect this shim's host route from the process environment, as
+    /// `std::env::var_os` reads it, so a name with an empty or non-Unicode
+    /// value still counts as present.
+    pub fn detect_host(mut self, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let file = host::environment_file(lookup("T3CODE_HOME"), &self.home);
+        self.host = host::detect(&lookup, self.codex, self.shared, || {
+            host::read_environment_id(&file)
+        });
+        self
     }
 }
 enum Mode {
@@ -230,7 +249,8 @@ where
 
 impl Board {
     pub async fn attach(runtime: Arc<Runtime>, channel: bool) -> Arc<Self> {
-        let options = Options::from_lookup(&runtime, channel, |key| std::env::var(key).ok());
+        let options = Options::from_lookup(&runtime, channel, |key| std::env::var(key).ok())
+            .detect_host(|key| std::env::var_os(key));
         Self::attach_options(runtime, options).await
     }
     pub async fn attach_options(runtime: Arc<Runtime>, options: Options) -> Arc<Self> {
@@ -531,6 +551,8 @@ impl Board {
             parent,
             initial_snapshot: None,
             legacy_state: None,
+            host: self.options.host.clone(),
+            bindings: Some(host::bindings_root(&self.options.home)),
         }
     }
     pub async fn probe(&self) -> Option<bool> {
