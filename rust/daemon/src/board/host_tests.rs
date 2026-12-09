@@ -278,6 +278,23 @@ fn the_owner_sees_host_refused_and_no_one_else_does() {
         );
         assert!(s.public_for(&r, Some("bob")).get("host_refused").is_none());
         assert_eq!(s.public(&r)["host_kind"], json!("t3"));
+        // Only `duplicate_route` carries the detail, and only to the owner
+        // (§9 question 11); every other reason's view is unchanged.
+        let detail = s
+            .public_for(&r, Some("alice"))
+            .get("host_refused_detail")
+            .cloned();
+        if reason == host::DUPLICATE_ROUTE {
+            assert_eq!(detail, Some(json!(host::DUPLICATE_ROUTE_DETAIL)));
+        } else {
+            assert_eq!(detail, None, "{reason}");
+        }
+        assert!(
+            s.public_for(&r, Some("bob"))
+                .get("host_refused_detail")
+                .is_none()
+        );
+        assert!(s.public(&r).get("host_refused_detail").is_none());
     }
 }
 

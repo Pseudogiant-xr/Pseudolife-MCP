@@ -649,6 +649,43 @@ under the maintainer's delegation of 10 December 2026):
   what it does not recognise and a foreign principal must never be able to
   strip another's route (the conductor's ruling under the maintainer's
   delegation of 10 December 2026, made during the phase 1 build).
+- **A foreign holder that never returns is an accepted gap** (§9
+  question 11, the conductor's ruling under the maintainer's delegation
+  of 10 December 2026). Phase 2a adds no mechanism: no expiry, Console
+  action or operator command strips another principal's route. A
+  principal that squats a pair denies another principal only the T3 ring
+  for that thread, never mail or listener rings. The pair is freed when
+  the holder attaches without `host`, or when prune deletes the holder's
+  row (`Store::prune`, `rust/daemon/src/board/mail.rs`):
+  - Prune deletes a row whose `lease_until` and `last_activity` are both
+    older than `AGENT_RETENTION` (7 days, `board/lease.rs`; 1 hour,
+    `EPHEMERAL_AGENT_RETENTION`, for a row registered `resumable: false`,
+    which never holds a route), that holds no lease, and that no retained
+    message names as sender or recipient.
+  - A message row is deleted once it is `DEDUPE_RETENTION` (7 days,
+    `board/mail.rs`) old, its 24-hour body expiry having passed.
+  - A held lease expires at most `LEASE_TTL_MAX` (24 hours) after its last
+    grant or renewal and is vacated in the same prune, so it never extends
+    the bound. A park, its expiry and a lease queue position do not keep a
+    row.
+  - Prune runs on a `register`, `send` or `heartbeat` at most once a
+    minute, so it needs some board traffic.
+  - Worst case, when nobody mails the holder after it goes quiet: 7 days
+    after the later of its last activity, its attachment lease and its
+    last message, plus the wait for the next prune.
+  - **No fixed upper bound while peers keep mailing the holder
+    directly:** a direct send or reply checks only that the row has a
+    credential, which a release keeps, so each message to the quiet holder
+    keeps its row 7 more days. Fan-out (`all`, `project:`) skips rows
+    without a live attachment and does not extend it.
+  - The refused claimant's owner sees `host_refused: duplicate_route`
+    with `host_refused_detail` ("Refusal reasons" below), which names the cause, says that
+    mail and listener rings still reach the session, and says when it
+    clears. The claimant is admitted at its next attach after the pair is
+    freed (its next start under T3).
+  - Declined: (b) letting any principal take over a holder that is not
+    live, and (c) route expiry or an operator command. Revisit on the
+    first real report of a stuck `duplicate_route`.
 - **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
   today's attachment test: an attachment is set and `lease_until > now`.
   A holder also needs its credential to count as live here, since a row
@@ -715,7 +752,16 @@ T3's own and so sends `host`:
 the thread and environment ids and the fallback line (§4.8). Every
 refused row keeps today's receipt for its listener, and its owner sees
 `host_refused` (the conductor's ruling under the maintainer's delegation
-of 10 December 2026).
+of 10 December 2026). Beside `duplicate_route` that view also carries
+`host_refused_detail`, because the bare code does not say what the owner can
+do (§9 question 11). Phase 2a's text: "Another session holds this T3
+thread's route, so the board does not ring this session through T3 Code;
+mail and listener rings still reach it. When the holder is a session of this
+principal, this session takes the route over at its next attach after the
+holder's attachment lapses. When it belongs to another principal, the
+route is freed only when that session attaches without a T3 route or its
+row is pruned after 7 days with no activity, lease or mail to or from it;
+nothing on this side clears it sooner."
 
 ### 4.3 Executors
 
@@ -2015,6 +2061,15 @@ Each test is watched RED before its fix. Near-miss cases are marked
      ids. Near-miss: a row of a different principal claiming the same
      pair, against a holder live or released, gets `duplicate_route`, and
      the holder's route, mode and rings are untouched.
+   - **A foreign holder** (§4.2, §9 question 11). The refused claimant of
+     another principal keeps today's listener path: mail to it gets a
+     listener receipt and its ring is written, so no ring is lost. Its
+     owner's `memory_agents` list shows `host_refused: duplicate_route`
+     and `host_refused_detail`; another principal's list shows neither.
+     Once prune deletes the quiet holder's row (no activity, lease or
+     message within `AGENT_RETENTION`), the claimant's next attach is
+     admitted. Near-miss: while a direct message to the holder is
+     retained, prune keeps the row and the claimant is still refused.
 9. **Skew.** Over REST, a refused attach or re-attach is retried without
    every phase 2a field (`stand_down`, `executor`, `binding`, `turn` and
    the turn-end record), then without `host`, at most twice; a refused
@@ -2554,13 +2609,21 @@ Each phase is one PR and can stop there.
     holder; a different principal gets `duplicate_route` and displaces
     nothing (§4.2, test 8). This is the conductor's ruling under the
     maintainer's delegation of 10 December 2026.
-11. **Before phase 2a is built:** under the one-principal rule (§4.2), a
-    row of another principal that holds a thread and never comes back (its
-    machine's principal was renamed, or its session was abandoned) keeps
-    that thread from every later session, which gets `duplicate_route`:
-    only the holder's own attach without `host` clears it. That costs
-    nothing in phase 1, where nothing calls T3; phase 2a needs a way to
-    clear such a row (the Console, an operator command, or route expiry).
+11. **Ruled (10 December 2026), option (a):** a row of another principal
+    that holds a thread and never comes back (its machine's principal was
+    renamed, or its session was abandoned) keeps the T3 ring for that
+    thread from every later session of another principal, which gets
+    `duplicate_route`, until the holder attaches without `host` or prune
+    deletes its row. Phase 2a adds no mechanism, and a foreign principal
+    never strips another principal's route, by expiry or otherwise. This
+    is an accepted gap: the squatter denies only the T3 ring, never mail
+    or listener rings. §4.2 states the bound from the prune code (7 days
+    after the holder's last activity or message, unbounded while peers keep
+    mailing it directly). Declined: (b) cross-principal takeover of a
+    holder that is not live, and (c) route expiry or an operator command.
+    Revisit on the first real report of a stuck `duplicate_route`. This is
+    the conductor's ruling under the maintainer's delegation of 10
+    December 2026.
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 

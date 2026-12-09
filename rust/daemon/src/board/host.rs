@@ -24,6 +24,11 @@ pub const SHIM_REASONS: [&str; 4] = [
 ];
 pub const NOT_RESUMABLE: &str = "not_resumable";
 pub const DUPLICATE_ROUTE: &str = "duplicate_route";
+/// What the owner's view says beside `duplicate_route` (§4.2, §9 question
+/// 11): the bare code names no cause or way out, and the refused session
+/// keeps its listener path while a holder of another principal can keep
+/// the pair until prune deletes its row.
+pub const DUPLICATE_ROUTE_DETAIL: &str = "Another session holds this T3 thread's route, so the board does not ring this session through T3 Code; mail and listener rings still reach it. When the holder is a session of this principal, this session takes the route over at its next attach after the holder's attachment lapses. When it belongs to another principal, the route is freed only when that session attaches without a T3 route or its row is pruned after 7 days with no activity, lease or mail to or from it; nothing on this side clears it sooner.";
 pub const NO_MARKER: &str = "no_marker";
 pub const NESTED_SESSION: &str = "nested_session";
 pub const MAX_ROUTE_ID: usize = 256;

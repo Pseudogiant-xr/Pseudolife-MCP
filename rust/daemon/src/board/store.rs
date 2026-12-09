@@ -662,6 +662,9 @@ impl Store {
             && let Some(reason) = &row.host_refused
         {
             m["host_refused"] = json!(reason);
+            if reason == host::DUPLICATE_ROUTE {
+                m["host_refused_detail"] = json!(host::DUPLICATE_ROUTE_DETAIL);
+            }
         }
         m
     }
