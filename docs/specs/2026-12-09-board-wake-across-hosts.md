@@ -495,6 +495,8 @@ two steps:
     makes it nearly unreachable), three local faults at the
     recipient's own shim (`failed`), or that shim declining at attach
     (`stand_down: false`, or a binding for another generation, step 3).
+    A takeover of the route by a newer row of the same principal (§4.2)
+    withdraws it too: that row is the thread's current session.
   - **It is not triggered by:**
     - another executor's local fault, which is charged to that executor
       (§4.3);
@@ -567,6 +569,10 @@ A route is reported only on positive recognition:
 - **The environment id** is readable from the T3 userdata under
   `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check, a leading
   `-` included (`no_env_id`).
+- **A leading `-` is refused at two layers** (the conductor's ruling of
+  10 December 2026): detection and the daemon's check of `host` refuse it
+  as above, and the executor refuses it again at the spawn boundary
+  (§4.7). `--` before the id is not relied on, because it is unprobed.
 - **The session is T3's provider session itself**, not a CLI started by
   hand from a thread's shell, which inherits `T3CODE_THREAD_ID`. The shim
   sends `host` only when `T3CODE_THREAD_ID` is present and the session
@@ -653,10 +659,29 @@ under the maintainer's delegation of 10 December 2026):
   ids gets once the recipient no longer holds that route, because the ids
   would then start a turn in a session that reads another mailbox.
 - **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
-  within 45 s). §4.6 also keeps `ring_mode = t3` on a released row under
-  a live park, and the takeover as written would clear that row's route
-  while it still holds the mode. How phase 2a reconciles the two is open
-  (§9 question 10).
+  within 45 s).
+- **A takeover withdraws the old holder's mode** (§9 question 10, the
+  conductor's ruling under the maintainer's delegation of 10 December
+  2026). A released row that keeps `ring_mode = t3` under a live park
+  (§4.6) is not a live holder for this test: a new row admitted for the
+  same `(host_env, host_thread_id)` is the thread's current session, and
+  the old row can no longer be resumed into. So when a row is admitted
+  for a pair that another row of the same principal holds without a live
+  attachment, the claimant takes the route over, and in the same
+  transaction the daemon clears the old holder's route fields, withdraws
+  its `ring_mode`, and moves its `pending`, `held`, `claimed` and
+  `not_started` rings to `route = listener` with their claim tokens
+  cleared, exactly as a `rejected` send does (§4.1, §4.5). No ring is left
+  naming a route that no longer exists, and the old row's senders get
+  truthful receipts. A claim from a different principal against any
+  holder, live or not, gets `duplicate_route` and displaces nothing.
+  - A ring of the old holder already `spawning` or `sent` is not
+    recalled. A `sent` ring is terminal. A `spawning` ring's report
+    applies as usual: `sent`, `unknown` and `rejected` are terminal, and
+    `not_started` returns it toward `pending`, which on a row whose mode
+    was withdrawn moves it to `route = listener` (§4.5). A claim the
+    takeover moved is refused at its fence, because its token is cleared
+    and its `route` is no longer `t3`. So no second notice follows.
 
 **The local binding.** When the daemon admits a route that differs from
 the row's stored one, it increments `host_generation`. A re-attach naming
@@ -1222,7 +1247,9 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
 - **A ring whose row left the T3 path goes back to the listener.** Any
   return to `pending` (a lapse, a `not_started` after the fence, a hold
   ending) on a row whose `ring_mode` is no longer `t3` moves the ring to
-  `route = listener` and clears its token, in the same transaction.
+  `route = listener` and clears its token, in the same transaction. That
+  includes a row whose route another row of its principal took over
+  (§4.2), whose mode the takeover withdrew.
 
 **Caps.** The existing caps apply before the ring is decided. One new
 daemon cap counts spawns, not rings: per recipient row and per
@@ -1291,7 +1318,10 @@ it is reachable only when an executor is in hand.
   exempt a row with `ring_mode = t3` while its park is live, as the roster
   does below.
 - **`ring_mode` outlives the attachment.** A released row keeps its mode
-  until an attach that does not confirm it withdraws it (§4.1, step 3).
+  until an attach that does not confirm it withdraws it (§4.1, step 3), or
+  a newer row of its principal takes its route over (§4.2). A live park
+  does not make it a live holder: a new row admitted for its thread
+  displaces it (§9 question 10).
 - **`Store::roster_read`** keeps listing a released row with `ring_mode =
   t3` while its park is live, instead of dropping it after an hour.
 - **`fanout_scope` is unchanged.** Whether released T3 rows should receive
@@ -1314,6 +1344,12 @@ it is reachable only when an executor is in hand.
     itself an executor. A guard refuses what it does not recognise.
   - The command is `thread send --json <thread id> -`. The fixed notice goes
     on stdin, so no message text is ever an argument.
+  - The executor checks the thread id against the admitted character class
+    again just before the spawn, and refuses an id whose first character
+    is `-` there too, as a local fault (`not_started`), whatever the claim
+    says (§4.2; the conductor's ruling of 10 December 2026). An id with
+    `-` anywhere else is sent unchanged. `--` before the id is used only
+    if probe 25 shows the installed CLI accepts it, as a third layer.
 - **Windows.** `t3.cmd` is a batch file, so `cmd.exe` parses its
   arguments, and real thread ids contain `%`. The executor relies on Rust's
   batch-file argument escaping. On the installed wrapper, ids built with
@@ -1966,6 +2002,19 @@ Each test is watched RED before its fix. Near-miss cases are marked
    - A `spawning` ring whose report comes back `not_started` after the
      row's mode was withdrawn moves to `route = listener` and is served by
      `serve_wake`.
+   - **Takeover** (§4.2, §9 question 10). A new row of the same principal
+     admitted for the thread of a released, parked row with `ring_mode =
+     t3` takes the route over in one transaction: the old row's route
+     fields are cleared and its mode withdrawn; its `pending`, `held`,
+     `claimed` and `not_started` rings move to `route = listener` with
+     their tokens cleared, and `serve_wake` serves them; the old
+     claimant's fence is refused; its `spawning` ring's later report
+     finishes without a second notice (`not_started` moves it to the
+     listener); and its `sent` ring is unchanged. The old row's senders
+     get listener receipts, never `host_unattended` with the thread's
+     ids. Near-miss: a row of a different principal claiming the same
+     pair, against a holder live or released, gets `duplicate_route`, and
+     the holder's route, mode and rings are untouched.
 9. **Skew.** Over REST, a refused attach or re-attach is retried without
    every phase 2a field (`stand_down`, `executor`, `binding`, `turn` and
    the turn-end record), then without `host`, at most twice; a refused
@@ -2101,6 +2150,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
       maps as it does with LF (near-miss), and stderr of two lines is
       `unknown`.
     - A refusal by T3 becomes `rejected` and marks the route stale.
+    - An id whose first character is `-` is refused at the spawn boundary
+      as a local fault, with nothing spawned (near-miss: an id with `-`
+      inside it, not first, is sent unchanged).
     - `spawning` sets `spawned_at`, its charge and the snapshot; `sent` sets
       `served_at` and `sent_at`; `unknown` keeps both and is never
       re-sent.
@@ -2495,14 +2547,13 @@ Each phase is one PR and can stop there.
 8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
    or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
-10. **Before phase 2a is built:** phase 1 takes over a holder of the same
-    thread whose attachment is not live (§4.2). §4.6 keeps `ring_mode = t3`
-    on a released row under a live park, so the takeover as written would
-    clear that row's route while it still holds the mode and its rings.
-    Phase 2a must either count such a row as a live holder (a later
-    claimant gets `duplicate_route` until the park lapses), or take it
-    over and withdraw its mode in the same transaction. This needs a
-    ruling.
+10. **Ruled (10 December 2026):** a takeover by a row of the same
+    principal withdraws the old holder's `ring_mode` in the same
+    transaction and moves its non-terminal rings to the listener, as a
+    `rejected` send does; a released row under a live park is not a live
+    holder; a different principal gets `duplicate_route` and displaces
+    nothing (§4.2, test 8). This is the conductor's ruling under the
+    maintainer's delegation of 10 December 2026.
 11. **Before phase 2a is built:** under the one-principal rule (§4.2), a
     row of another principal that holds a thread and never comes back (its
     machine's principal was renamed, or its session was abandoned) keeps
