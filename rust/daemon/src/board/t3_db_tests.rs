@@ -1267,3 +1267,63 @@ async fn t3_route_is_absent_from_every_receipt_to_a_row_without_t3_mode() {
         }
     }
 }
+
+/// Test 24a through dispatch: a park on a row with `ring_mode = t3` returns
+/// §4.8a's phase 2a line; the same row parked in its first turn, after the
+/// offer but before the binding activates the mode, keeps the phase 1 line
+/// (near-miss), and so does a row whose mode was withdrawn (near-miss).
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_park_result_says_the_board_rings_only_once_the_mode_is_on() {
+    use crate::board::store::{PARK_T3_CLAUDE, PARK_T3_RINGS};
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let (r, rh) = f.register("alice", "recipient", claude()).await;
+    let thread = "mcp:00000000-0000-4000-8000-000000000024";
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let attached = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('a'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}, "turn": 1,
+                   "turn_end": {"turn": 1, "attachment": tag('a')}}),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        attached["ring_offer"],
+        json!({"generation": 1}),
+        "{attached}"
+    );
+    let park = json!({"park_reason": "waiting_peer", "park_needs": "a review",
+                      "park_clear_by": "anyone"});
+    let before = f.call("update", park.clone(), &rh, "alice").await;
+    assert_eq!(before["warning"], json!(PARK_T3_CLAUDE), "{before}");
+
+    let on = f
+        .call(
+            "heartbeat",
+            beat(&attached, 'a', json!({"binding": 1})),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_eq!(on["ring_via"], json!("t3"), "{on}");
+    assert_eq!(f.column(&r, "ring_mode").await, json!("t3"));
+    let on_path = f.call("update", park.clone(), &rh, "alice").await;
+    assert_eq!(on_path["warning"], json!(PARK_T3_RINGS), "{on_path}");
+
+    // `stand_down: false` on a heartbeat withdraws the mode (§4.1) and keeps
+    // the route: the phase 1 line again.
+    f.call(
+        "heartbeat",
+        beat(&attached, 'a', json!({"stand_down": false})),
+        &rh,
+        "alice",
+    )
+    .await;
+    assert_ne!(f.column(&r, "ring_mode").await, json!("t3"));
+    let withdrawn = f.call("update", park, &rh, "alice").await;
+    assert_eq!(withdrawn["warning"], json!(PARK_T3_CLAUDE), "{withdrawn}");
+}

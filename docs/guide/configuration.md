@@ -2701,7 +2701,11 @@ that T3 Code releases the session two minutes after its turn ends and that
 mail then waits for its next turn: a Claude session's line names the
 main-session background `pseudolife-mcp wait-mail --timeout 7000` that keeps
 it open, and a Codex session's says Codex then stops its MCP servers, which
-ends the doorbell. A shim nested in another session's tool shell, or a
+ends the doorbell. Once a Claude session's own shim has agreed to let the
+board ring it through T3 (schema v61), its line says so instead: the board
+rings it while it is attached and when one of its owner's Pseudolife
+sessions on its machine sends it mail, and anything else waits for its next
+turn. A shim nested in another session's tool shell, or a
 session refused its route because another holds the thread, gets no line,
 since the line would describe the wrong process. A park field
 on its own refines a standing park and is refused (`invalid_park`) on an

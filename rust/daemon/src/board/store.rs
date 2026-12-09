@@ -41,6 +41,10 @@ pub fn park_cleared_warning(reason: &str) -> String {
 /// What a T3 Claude session's park result says (spec 2026-12-09 board
 /// wake, §4.8a, phase 1): T3 Code's idle release ends the Stop-hook listener.
 pub const PARK_T3_CLAUDE: &str = "T3 Code releases this session two minutes after its turn ends, which ends its Stop-hook listener, and mail then waits for its next turn. A main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open and rings it when mail arrives; re-arm it after a ring or timeout.";
+/// What a park on a row with `ring_mode = t3` says (§4.8a, phase 2a): the
+/// board rings it through T3 while it is attached and from a session of its
+/// owner on its machine; anything else waits for its next turn.
+pub const PARK_T3_RINGS: &str = "T3 Code releases this session two minutes after its turn ends. While it is attached, and after that when one of your Pseudolife sessions on its machine sends it mail, the board rings it through T3. Once it is released, anything else (mail from another machine or the Console, a lease freed by an expiry) waits for its next turn, unless a main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps it open; on this row that only keeps the session attached and returns at its timeout.";
 /// What a T3 Codex session's park result says (§4.8a).
 pub const PARK_T3_CODEX: &str = "T3 Code releases this session two minutes after its turn ends, and Codex then stops its MCP servers, which ends the doorbell and any `wait-mail`. Mail then waits for this session's next turn.";
 
@@ -48,7 +52,8 @@ pub const PARK_T3_CODEX: &str = "T3 Code releases this session two minutes after
 /// row as it stands: none for a row without `host_kind = t3`, for a nested
 /// shim's row (`nested_session`, `duplicate_route`), and for a row that is
 /// neither Codex nor Claude (Antigravity runs no hooks, so no line is true
-/// for it yet).
+/// for it yet). A row with `ring_mode = t3` (phase 2a, only ever a Claude
+/// row) gets the line that says the board rings it through T3.
 pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
     if row.host_kind.as_deref() != Some(host::T3) {
         return None;
@@ -60,7 +65,13 @@ pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
         row.host_refused.as_deref(),
         Some(host::NESTED_SESSION | host::DUPLICATE_ROUTE)
     );
-    (!nested && row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
+    if nested {
+        return None;
+    }
+    if row.t3.ring_mode_t3 {
+        return Some(PARK_T3_RINGS);
+    }
+    (row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
 }
 pub const MAX_PARK_NEEDS: usize = 120;
 pub const MAX_PARK_RESUME: usize = 240;
