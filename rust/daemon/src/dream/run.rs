@@ -2151,7 +2151,9 @@ fn extractor_label(x: &Extractor) -> String {
     }
 }
 
-/// How `run_auto`'s pre-flight (`pre_flight`) ended.
+/// How `run_auto`'s pre-flight (`pre_flight`) ended. A one-shot return
+/// value, matched once, so the large variant is not boxed.
+#[allow(clippy::large_enum_variant)]
 enum Start<'a> {
     /// Another dream holds the flight: the reply naming it. Nothing was
     /// built, probed or recorded.
