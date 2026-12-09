@@ -66,7 +66,7 @@ Evidence tags:
 | Claude Code Desktop, Code tab | The app, while the tab is open [repo: idle wake measured 23 September] [doc silent] | The same Stop hook [repo]. The host's session `send_message` [repo] | [unverified] | The app | Board ring, or Desktop `send_message` | Ring works |
 | Claude Agent SDK under T3 | T3's provider session, for 120 s after a turn unless pinned [t3 src][probe] | The Stop hook inside the 120 s window [probe]. `t3 thread send` / `t3_thread_send` at any time [probe] | `claude`, the shim, the Stop-hook watcher, background tasks, `ScheduleWakeup` and cron [t3 src][probe] | T3 resumes on any new message via SDK `resume` [t3 src]. About 12 s on a short thread [probe], 21 to 74 s on long ones (t3code #42123) | Ring inside the window. After it, only a T3 send | `listener_rearming` for about 20 s after a turn end even when the ring will fire [probe]. `listener_expired` after release [probe] |
 | Codex CLI (TUI) and Codex app | A subscribed client keeps the thread loaded. With no subscriber, Codex unloads it after 60 s by default [doc] | `codex queue` (the doorbell) while the thread is loaded [repo][doc]. No async-hook wake [doc] | Unload stops the thread's MCP servers and so the shim [repo] | `codex resume` | Ring via the doorbell | Doorbell row |
-| Codex app-server under T3 | T3 keeps the thread subscribed for 120 s after the last turn T3 started [repo][t3 src] | The doorbell inside the window, but T3 does not show that turn (t3code #23919) [repo]. `t3 thread send` at any time [t3 src] | The thread is unsubscribed, MCP servers stop, the shim exits [repo] | `thread/resume`, which restarts MCP servers [t3 src] | A T3 send | **Misclassified**: a T3 Codex probe row got `wake_disabled` with the Claude fallback text, although its shim's writer was `codex` [probe] |
+| Codex app-server under T3 | T3 keeps the thread subscribed for 120 s after the last turn T3 started [repo][t3 src] | The doorbell inside the window, but T3 does not show that turn (t3code #23919) [repo]. `t3 thread send` at any time [t3 src] | The thread is unsubscribed, MCP servers stop, the shim exits [repo] | `thread/resume`, which restarts MCP servers [t3 src] | A T3 send | A Codex row (`ring: true` and the `codex` key) [probe]. The doorbell inside the window [repo]; `listener_expired` after release [repo] |
 | Antigravity (IDE, App, `agy`) | Its language-server process, while a client holds it [doc][unverified] | No documented idle wake. Hooks are synchronous only [doc]. `agentapi send-message` exists, but its idle behaviour is undocumented [unverified] | The language server and its stdio MCP children [unverified] | `agy --resume <id>` [doc] | Nothing that starts a turn | Not on the board on this PC (§2.5) [probe] |
 | Antigravity under T3 (ACP) | T3, for 120 s, because the ACP agent advertises resume [t3 src]. t3code #50272 reports the same 120 s | `t3 thread send` (T3 sends ACP `session/prompt`) [t3 src] | The `agy` process group and its MCP servers [t3 src] | ACP `session/resume` [t3 src] | A T3 send | Not on the board (§2.5) [probe] |
 
@@ -315,17 +315,20 @@ Evidence tags:
      was armed 3 s after the turn. The daemon only learns
      `ring_armed_until` at the next heartbeat. The ring then fired 14 s
      after the send [probe].
-  2. **A T3 Codex probe row answered `wake_disabled` with the Claude
-     fallback text and `t3_thread_send` in its paths** [probe].
-     - The doorbell had not armed, and the row carried no `codex` key.
-     - A shim in Codex mode never registers a row without that key: when
-       it cannot resolve a thread id it registers nothing
-       (`rust/shim/src/board.rs`). So the row came from a shim not in Codex
-       mode. The writer `codex` [probe] is necessary but not sufficient:
-       Codex mode also needs the shim to be neither shared-host nor channel
-       (`Options::from_lookup`), and two shim processes served that thread.
-     - Not traced yet. It is a bug of its own and gets its own PR (§8,
-       phase 1a).
+  2. **Withdrawn: no defect.** A T3 Codex probe row answered
+     `wake_disabled` with the Claude fallback text [probe], but that row
+     was not the shim's. The probe's model called the board through the
+     ChatGPT-app connector Codex offers a ChatGPT-signed-in session
+     (`codex_apps.pseudolife_dot.*`), because the prompt named "the
+     Pseudolife memory_agents tool", not `pseudolife-memory`. The update
+     landed on the connector's one long-lived row, which has no `codex` key
+     and `ring: false`, so `wake_disabled` and the Claude text were right
+     for it. A throwaway T3 Codex thread told to use `pseudolife-memory`
+     registered a proper Codex row (`ring: true`, the `codex` key), whose
+     mail was hinted during its turn and `not_needed` after it (no park).
+     A T3 Codex thread has one Pseudolife shim, a launcher and its runtime
+     child. Only a hand-written config without `PSEUDOLIFE_WRITER_ID=codex`
+     registers a non-Codex row for a Codex thread.
   3. **The guide says only "a thread send from its parent or the
      maintainer" starts a T3 turn.** Any live T3 thread and the `t3` CLI
      can (§2.4).
@@ -1691,11 +1694,10 @@ Phase 3 text, replacing that section's current wording:
 Each test is watched RED before its fix. Near-miss cases are marked
 (near-miss).
 
-### Phase 1a: Codex rows under T3
+### Phase 1a: closed, no defect
 
-1. A Codex-mode shim under T3 registers the row the agent's
-   `memory_agents` call names, and that row carries the `codex` key. A
-   Codex CLI thread keeps today's row (near-miss).
+1. None. The row phase 1a was to fix came from the ChatGPT-app connector,
+   not the shim (§3.2, item 2).
 
 ### Phase 1: host identity and receipts
 
@@ -2106,9 +2108,9 @@ Each phase is one PR and can stop there.
   - §6.1 phase 0 text, after approval.
   - Correct the configuration guide's host table and its "parent or the
     maintainer" claim, and add the T3 pin facts (§2.4).
-- **Phase 1a. Codex rows under T3 (bug fix).** Trace and fix the
-  misclassified row (§3.2, defect 2), in its own PR under CLAUDE.md's bug
-  rule. Test 1.
+- **Phase 1a. Closed with no defect.** The traced row came from the
+  ChatGPT-app connector, not the shim (§3.2, item 2), so there is nothing
+  to fix.
 - **Phase 1. Host identity and truthful receipts.**
   - A schema bump for the `coordination_agents` columns only.
   - The `attach` `host` parameter, detection, refusal reasons, one route
@@ -2233,7 +2235,9 @@ Each phase is one PR and can stop there.
 6. **Answered:** a thread-bound interval `schedule_task` runs without T3
    Connect and resumes a released thread, one full turn per run. §5 item 5
    rejects it on cost.
-7. **Phase 1a:** the root cause of the misclassified T3 Codex row.
+7. **Answered:** the "misclassified" T3 Codex row was the ChatGPT-app
+   connector's row, not the shim's; phase 1a is closed with no defect
+   (§3.2, item 2).
 8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
    or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
@@ -2266,13 +2270,18 @@ in a scratch workspace.
   - Under T3 Antigravity: `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH` and the T3
     ACP bridge variables.
   - Values read: `CLAUDE_CODE_ENTRYPOINT=t3-code` in the T3 Claude shim,
-    and `PSEUDOLIFE_WRITER_ID=codex` in a T3 Codex shim.
+    and `PSEUDOLIFE_WRITER_ID=codex` in a T3 Codex shim. That shim was not
+    the one the probe's board calls used (§3.2, item 2).
 - **T3 Codex (Luna, low):**
   - 00:53:57: first turn ends.
   - 00:54:32: board mail with `clears` gets `no_path` / `wake_disabled`
-    with the Claude fallback text.
+    with the Claude fallback text. Later traced: the model had registered
+    through the ChatGPT-app connector (`codex_apps.pseudolife_dot.*`), not
+    the shim, so this was the connector's row and the answer was right for
+    it (§3.2, item 2).
   - No wake followed within the window.
-  - By 00:57:34 both of the thread's shim processes were gone (T3 release).
+  - By 00:57:34 the thread's shim (a launcher and its runtime child) was
+    gone (T3 release).
   - 00:58:50: `t3 thread send <thread> <fixed notice>` resumes it.
   - 00:58:56: the model's first output.
   - 00:59:12: the run ends.
