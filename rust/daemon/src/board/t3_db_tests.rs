@@ -1549,3 +1549,135 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     assert_eq!(both, json!({"gate": "block", "reason": "t3_mail_and_park"}));
     let _ = uh;
 }
+
+/// Test 10 and test 8 through dispatch: an originator whose claim fails its
+/// own check is suspended until it attaches again while the ring is offered
+/// to another carrier and the recipient's mode is untouched; a `rejected`
+/// send then withdraws the mode, and the ring held behind it moves to the
+/// listener with no claim token.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_mode() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000010";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'k').await;
+    park_and_release(&f, &rh, &attached, 'k').await;
+    let (s, sh) = executor(&f, "origin", '3').await;
+    let (_, sh2) = executor(&f, "second", '4').await;
+    let report = |claim: &Value, state: &str, extra: Value| {
+        let mut p = json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+
+    let sent = f.call("send", mail(&r, "fault-one"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    f.call(
+        "host_report",
+        report(&claim, "not_started", json!({"error": "no_binding"})),
+        &sh,
+        "alice",
+    )
+    .await;
+    assert_eq!(f.column(&s, "executor_suspended").await, json!(true));
+    assert_eq!(f.column(&r, "ring_mode").await, json!("t3"));
+    // Suspended, the originator is offered nothing; another carrier is
+    // offered the same ring again.
+    let mine = f.call("agents", json!({}), &sh, "alice").await;
+    assert!(mine.get("host_claims").is_none(), "{mine}");
+    let theirs = f.call("agents", json!({}), &sh2, "alice").await;
+    let again = theirs["host_claims"][0].clone();
+    assert_eq!(again["wake_id"], claim["wake_id"], "{theirs}");
+    // Attaching again clears the suspension.
+    f.call(
+        "attach",
+        json!({"attachment_id": tag('3'), "executor": {"env": ENV}}),
+        &sh,
+        "alice",
+    )
+    .await;
+    assert_eq!(f.column(&s, "executor_suspended").await, json!(false));
+
+    // The second carrier's send is rejected while another ring is held
+    // behind it: the mode is withdrawn and the held ring moves to the
+    // listener, its token cleared.
+    let fence = f
+        .call(
+            "host_report",
+            report(&again, "spawning", json!({})),
+            &sh2,
+            "alice",
+        )
+        .await;
+    assert_eq!(fence["launch"], json!(true), "{fence}");
+    let held = f.call("send", mail(&r, "fault-two"), &sh2, "alice").await;
+    assert_eq!(held["wake"]["reason"], json!("held"), "{held}");
+    let rejected = f
+        .call(
+            "host_report",
+            report(&again, "rejected", json!({"error": "thread_not_found"})),
+            &sh2,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        rejected["receipt"]["reason"],
+        json!("host_route_stale"),
+        "{rejected}"
+    );
+    assert_eq!(f.column(&r, "ring_mode").await, json!("listener"));
+    let rings = f.rings(&r).await;
+    assert_eq!(rings.len(), 2, "{rings:?}");
+    assert_eq!(rings[0].1.as_deref(), Some("rejected"));
+    assert_eq!(rings[1].0.as_deref(), Some("listener"), "{rings:?}");
+    assert_eq!(rings[1].2, None);
+}
+
+/// Test 10: an originator's fence is refused without a fault when the
+/// recipient attached after the claim, and the ring goes to the recipient's
+/// own shim.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_originator_fence_yields_to_a_recipient_that_attached_after_the_claim() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000011";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'm').await;
+    park_and_release(&f, &rh, &attached, 'm').await;
+    let (s, sh) = executor(&f, "origin", '5').await;
+    let sent = f.call("send", mail(&r, "yield-one"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    assert_eq!(claim["agent_id"], json!(r), "{sent}");
+
+    // The recipient's own session comes back and keeps the T3 path.
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let back = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('n'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}, "binding": 1, "turn": 1,
+                   "turn_end": {"turn": 1, "attachment": tag('n')}}),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_eq!(back["ring_via"], json!("t3"), "{back}");
+
+    let fence = f
+        .call(
+            "host_report",
+            json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": "spawning"}),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_eq!(fence["launch"], json!(false), "{fence}");
+    assert_eq!(fence["outcome"], json!("recipient_attached"), "{fence}");
+    assert_eq!(f.column(&s, "executor_suspended").await, json!(false));
+    let rings = f.rings(&r).await;
+    assert_eq!(rings[0].1.as_deref(), Some("pending"), "{rings:?}");
+    assert_eq!(rings[0].2, None);
+}
