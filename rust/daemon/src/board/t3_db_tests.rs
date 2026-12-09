@@ -1178,3 +1178,92 @@ async fn t3_claims_go_only_to_a_client_that_strips_them() {
     assert_eq!(claims[0]["message_id"], sent["message_id"]);
     assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
 }
+
+/// Ruling q12 (§4.8): `wake.route` names the path only for a recipient with
+/// `ring_mode = t3`. A recipient without it keeps today's receipt byte for
+/// byte, so no decision carries `route` (near-miss each: `rung`, `hinted`,
+/// `withheld`, `not_needed`, `capped`, `no_path`).
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_route_is_absent_from_every_receipt_to_a_row_without_t3_mode() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let storage = f.service.snapshot().storage.unwrap();
+    let client = storage.client();
+    let now = crate::board::store::now();
+    let (_, sh) = f.register("alice", "sender", claude()).await;
+    let park = |clear_by: &str| {
+        json!({"park_reason": "waiting_peer", "park_needs": "a review",
+               "park_clear_by": clear_by})
+    };
+    let mut cases = Vec::new();
+
+    // hinted: an unparked row active just now.
+    let (hinted, _) = f.register("alice", "hinted", claude()).await;
+    cases.push((hinted, "hinted"));
+
+    // not_needed: an unparked row idle past the active window.
+    let (idle, _) = f.register("alice", "idle", claude()).await;
+    client
+        .execute(
+            "UPDATE coordination_agents SET last_activity=$1 WHERE agent_id=$2",
+            &[&(now - 7200.0), &idle],
+        )
+        .await
+        .unwrap();
+    cases.push((idle, "not_needed"));
+
+    // withheld: parked for a clearer the sender is not.
+    let (held, hh) = f.register("alice", "held", claude()).await;
+    f.call("update", park(&tag('9')), &hh, "alice").await;
+    cases.push((held, "withheld"));
+
+    // no_path: parked for anyone, with no listener.
+    let (lost, lh) = f.register("alice", "lost", claude()).await;
+    f.call("update", park("anyone"), &lh, "alice").await;
+    cases.push((lost, "no_path"));
+
+    // rung: parked for anyone, attached with its wake enabled.
+    let (rung, rh) = f.register("alice", "rung", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('8')}), &rh, "alice")
+        .await;
+    f.call("update", park("anyone"), &rh, "alice").await;
+    client
+        .execute(
+            "UPDATE coordination_agents SET wake_enabled=true WHERE agent_id=$1",
+            &[&rung],
+        )
+        .await
+        .unwrap();
+    cases.push((rung, "rung"));
+
+    // capped: parked for anyone, with this hour's rings used up.
+    let (full, fh) = f.register("alice", "full", claude()).await;
+    f.call("update", park("anyone"), &fh, "alice").await;
+    let cap = f.service.config.coordination.wake.per_recipient_per_hour;
+    for i in 0..cap {
+        client
+            .execute(
+                "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
+                 decision,reason,ring_at,created_at) VALUES ($1,'cap-filler',$2,'rung','anyone',\
+                 $3,$3)",
+                &[&full, &format!("route-cap-{i}"), &now],
+            )
+            .await
+            .unwrap();
+    }
+    cases.push((full, "capped"));
+
+    for (i, (agent, decision)) in cases.iter().enumerate() {
+        assert_ne!(f.column(agent, "ring_mode").await, json!("t3"));
+        let sent = f
+            .call("send", mail(agent, &format!("route-{i}")), &sh, "alice")
+            .await;
+        let wake = sent["wake"].as_object().unwrap();
+        assert_eq!(wake["decision"], json!(decision), "{sent}");
+        assert!(!wake.contains_key("route"), "{decision}: {sent}");
+        if let Some(receipt) = wake.get("receipt") {
+            assert!(receipt.get("route").is_none(), "{decision}: {sent}");
+        }
+    }
+}

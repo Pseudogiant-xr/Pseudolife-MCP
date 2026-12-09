@@ -1472,9 +1472,13 @@ it is reachable only when an executor is in hand.
 ### 4.8 Receipts
 
 The receipt says what happened to this ring, and nothing the daemon cannot
-know. A new field `wake.route` (`t3`, `listener` or `none`, from phase
-2a; phase 1 sends none) names the path; the name avoids the send result's
-existing top-level `path`. One new `decision` value, `pending`, means a
+know. A new field `wake.route` (from phase 2a; phase 1 sends none) names
+the path, and only on a receipt whose recipient has `ring_mode = t3`: `t3`
+for a ring through T3, `listener` for a ring a withdrawal or takeover moved
+off T3. Every other receipt stays byte for byte, so a sender reads `route`
+only for a T3 Code recipient (the conductor's ruling q12 under the
+maintainer's delegation of 10 December 2026, which dropped a third value,
+`none`). The name avoids the send result's existing top-level `path`. One new `decision` value, `pending`, means a
 path exists and holds the ring, and the sender has nothing to do. The daemon computes every receipt below, in
 the send's response or in a `host_report` response (§4.4).
 
