@@ -538,11 +538,22 @@ and it returns at its timeout. The park result says so (§4.8a).
 
 **Storage** (phase 1 schema bump, by the `schema-bump` skill): on
 `coordination_agents`, `host_kind` (`t3` or null), `host_thread_id`,
-`host_env` (the T3 environment id), `host_generation` and `host_refused`.
-They arrive as the `attach` parameter `host`, because client capabilities
-must be booleans and are public. `Store::public` shows only `host_kind`;
-the thread and environment ids go only to the row's own principal, to owner
-senders' receipts (§4.8) and to an executor's claim.
+`host_env` (the T3 environment id), `host_generation` and `host_refused`. They
+arrive as the `attach` parameter `host`, because client capabilities must be
+booleans and are public. The following were decided during the phase 1 build
+(the conductor's ruling under the maintainer's delegation of 10 December
+2026):
+
+- **Who sees what.** Other principals see only `host_kind`. The row's own
+  principal also sees `host_refused`, on `memory_agents list` and in its
+  attach reply. The thread and environment ids never appear on a list;
+  they go only to owner senders' receipts (§4.8) and to an executor's
+  claim (phase 2a).
+- **An attach without `host`** (an older client, or a shim that sends
+  none, below) clears the row's route fields: `host_kind`,
+  `host_thread_id`, `host_env` and `host_refused`.
+- **`host_generation` never decreases.** Clearing the route keeps it, and
+  the next admission increments it from there.
 
 **Detection** happens in the shim at attach, with no network or T3 call.
 A route is reported only on positive recognition:
@@ -585,17 +596,23 @@ A route is reported only on positive recognition:
       (§4.11) is the maintainer's to file or not.
   - Antigravity: `T3_ACP_MCP_ENDPOINT` is present [probe], and no Claude
     or Codex marker is.
-  - Codex: no proven marker. T3's Codex provider shim has
-    `T3CODE_THREAD_ID`, and a `codex exec` started from a T3 tool shell
-    gave its shim none, but only that one nested form was tried (§9
-    question 2). By the conductor's ruling under the maintainer's
-    delegation of 10 December 2026, T3 Codex rows report `host_refused:
-    no_marker` and keep today's doorbell through phases 1 and 2a. The
-    signal is a candidate for a follow-up after
-    phase 2a, and §4.11 asks T3 for a marker.
-- **A subagent row** never carries a route. That is a row with
-  `parent_thread` set, the test the board already uses for its `subagent`
-  field (`Store::public`).
+  - Codex: no proven marker. T3's Codex provider shim has `T3CODE_THREAD_ID`,
+    and a `codex exec` started from a T3 tool shell gave its shim none, but
+    only that one nested form was tried (§9 question 2). By the conductor's
+    ruling under the maintainer's delegation of 10 December 2026, T3 Codex
+    rows report `host_refused: no_marker` and keep today's doorbell through
+    phases 1 and 2a. The signal is a candidate for a follow-up after phase 2a,
+    and §4.11 asks T3 for a marker. The daemon enforces this too: a row with
+    the `codex` capability key whose `host` carries ids is stored `no_marker`
+    and gets no route, whatever its shim reported (the conductor's ruling
+    under the maintainer's delegation of 10 December 2026, made during the
+    phase 1 build).
+- **A subagent row** never carries a route. That is a row with `parent_thread`
+  set, the test the board already uses for its `subagent` field
+  (`Store::public`). The daemon records no host for it at all: a null
+  `host_kind`, no refusal reason, today's receipt and no T3 park line (the
+  conductor's ruling under the maintainer's delegation of 10 December 2026,
+  made during the phase 1 build).
 - **A row that cannot be resumed** never carries a route. The shim keeps a
   stable agent id only when it has an agent state directory and a session
   id (`rust/shim/src/board.rs`), and otherwise registers
@@ -603,10 +620,25 @@ A route is reported only on positive recognition:
   that cannot read the old mailbox, so the route is refused
   (`not_resumable`). T3 Claude sessions are resumable.
 
-**One live route per thread.** The daemon admits a route only if no other
-reachable row (§4.6) holds the same `(host_env, host_thread_id)`. A later
-claimant gets `host_refused: duplicate_route`. The same row re-attaching
-after a release keeps its route.
+**One live route per thread.** At most one row holds a given `(host_env,
+host_thread_id)`. The daemon admits a route only if no other row with a live
+attachment holds the pair; a later claimant gets `host_refused:
+duplicate_route`. The same row re-attaching after a release keeps its route.
+The following were decided during the phase 1 build (the conductor's ruling
+under the maintainer's delegation of 10 December 2026):
+
+- **A stale holder is taken over.** Admitting a route clears, in the same
+  transaction, the route fields of any other row that holds the pair and
+  whose attachment is not live. Otherwise that detached holder would keep
+  answering `host_unattended` with ids and a fallback that wakes a thread
+  now owned by a different row, which cannot read the old row's mail.
+- **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
+  today's attachment test: an attachment is set and `lease_until > now`.
+- **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
+  within 45 s). §4.6 also keeps `ring_mode = t3` on a released row under
+  a live park, and the takeover as written would clear that row's route
+  while it still holds the mode. How phase 2a reconciles the two is open
+  (§9 question 10).
 
 **The local binding.** When the daemon admits a route that differs from
 the row's stored one, it increments `host_generation`. A re-attach naming
@@ -631,7 +663,8 @@ why a session has no route. Each one belongs to a session that reads as
 T3's own and so sends `host`:
 
 - the shim names `thread_id_shape`, `no_env_id`, `nested_session` (a
-  `t3-code` Claude shim with a nested name) and `no_marker` (a Codex shim);
+  `t3-code` Claude shim with a nested name) and `no_marker` (a Codex
+  shim; the daemon also enforces it for any row with the `codex` key);
 - the daemon names `not_resumable` and `duplicate_route`.
 
 **An admitted T3 row** is a row with `host_kind = t3` and no
@@ -1328,10 +1361,10 @@ it is reachable only when an executor is in hand.
 ### 4.8 Receipts
 
 The receipt says what happened to this ring, and nothing the daemon cannot
-know. A new field `wake.route` (`t3`, `listener` or `none`) names the
-path; the name avoids the send result's existing top-level `path`. One new
-`decision` value, `pending`, means a path exists and holds the ring, and
-the sender has nothing to do. The daemon computes every receipt below, in
+know. A new field `wake.route` (`t3`, `listener` or `none`, from phase
+2a; phase 1 sends none) names the path; the name avoids the send result's
+existing top-level `path`. One new `decision` value, `pending`, means a
+path exists and holds the ring, and the sender has nothing to do. The daemon computes every receipt below, in
 the send's response or in a `host_report` response (§4.4).
 
 | Case (`route = t3`, ring decided) | `decision` | `reason` | Sender's one action |
@@ -1355,15 +1388,22 @@ Every state a ring can end in has a row, and a row for an executed ring
 applies whoever executed it, since a replay recomputes the receipt from
 the ring's state (§4.4).
 
-- **`host_unattended` text:** "Mail is queued. No connected Pseudolife
-  session can ring this recipient's T3 Code thread now. The ring waits
-  until one can: the recipient's own session attaching, or a send from a
-  session on its machine."
-  - An owner sender gets the thread and environment ids, and the fallback:
-    "If your T3 Code can reach this thread, send it only the fixed line
-    `Pseudolife board: mail is waiting for you; read it with
-    memory_message receive.` with `t3_thread_send`. Otherwise tell the
-    maintainer if it is urgent."
+- **`host_unattended` text.** The phase 1 text was decided during the phase 1
+  build (the conductor's ruling under the maintainer's delegation of 10
+  December 2026).
+  - Phase 1: "Mail is queued for the recipient's next turn. Its T3 Code
+    session is not connected now (T3 Code releases an idle session two
+    minutes after its turn ends), and nothing on the board can start a
+    turn in its thread."
+  - Phase 2a: "Mail is queued. No connected Pseudolife session can ring
+    this recipient's T3 Code thread now. The ring waits until one can:
+    the recipient's own session attaching, or a send from a session on its
+    machine."
+  - In both phases an owner sender also gets the thread and environment
+    ids, and the fallback, verbatim: "If your T3 Code can reach this
+    thread, send it only the fixed line `Pseudolife board: mail is waiting
+    for you; read it with memory_message receive.` with `t3_thread_send`.
+    Otherwise tell the maintainer if it is urgent."
   - Any other sender gets the same text without the ids or the fallback.
 - **The fallback owns its wake.** A thread resumed by the fallback line
   starts a turn, and its shim attaches.
@@ -1379,8 +1419,21 @@ the ring's state (§4.4).
     more.
 - **Phase 1** has no executors, so every detached admitted T3 row (§4.2)
   gets `host_unattended`, and the owner text carries the same fallback
-  line. A refused row keeps today's receipt for its listener.
-  No policy text repeats it (§6); the receipt is where a sender learns it.
+  line. No policy text repeats it (§6); the receipt is where a sender
+  learns it. A refused row keeps today's receipt for its listener.
+  - "Detached" is today's attachment test failing: no attachment set, or
+    `lease_until` not after now (§4.2).
+  - The receipt is `decision: no_path`, `reason: host_unattended`,
+    `queued`, `last_activity`, `fallback` (the phase 1 text, with the
+    fallback sentence for an owner) and `fallback_paths`.
+  - An owner sender (the same principal as the recipient row) also gets
+    `host_thread_id` and `host_env`, and `fallback_paths` is
+    [`t3_thread_send`, `maintainer_types`].
+  - Any other sender gets the text without the ids, in any field, and an
+    empty `fallback_paths`.
+  - There is no `wake.route` in phase 1.
+  - This shape was decided during the phase 1 build (the conductor's ruling
+    under the maintainer's delegation of 10 December 2026).
 - **The audit sees what the receipt cannot.** A ring that has no eligible
   executor gets `unattended_at` (§4.5). That happens when it is decided,
   when it is still unclaimed two recipient heartbeats after it is due, or
@@ -1802,9 +1855,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
      `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, each name alone (three
      fixtures), refuses `nested_session`. A name is present when it exists,
      whatever its value, including empty;
-   - a T3 Codex session while no positive marker exists (`no_marker`);
-   - a subagent row (near-miss);
+   - a T3 Codex session while no positive marker exists (`no_marker`),
+     and a row with the `codex` capability key that sends ids, by the
+     daemon alone, whatever its shim reported (`no_marker`);
    - a `resumable: false` row (`not_resumable`).
+
+   A subagent row records no host at all: a null `host_kind`, no refusal
+   reason, today's receipt and no T3 park line (near-miss).
 
    A real provider environment gets a route (near-miss): entrypoint
    `t3-code`, none of the three names, and `CLAUDE_CODE_SESSION_ID` and
@@ -1813,19 +1870,29 @@ Each test is watched RED before its fix. Near-miss cases are marked
    thread's shell (entrypoint `cli`, `T3CODE_THREAD_ID` inherited) sends no
    `host` at all: a null `host_kind` and today's listener forecast
    (near-miss).
-3. A second row naming a live route gets `duplicate_route`. The same row
-   re-attaching after a release keeps its route (near-miss).
+3. A second row naming a route whose holder's attachment is live gets
+   `duplicate_route` (near-miss). When the holder's attachment is not live
+   (no attachment, or `lease_until` past), admitting the second row clears
+   the holder's route fields in the same transaction, and the holder then
+   gets today's receipt, with no ids. The same row re-attaching after a
+   release keeps its route (near-miss).
 4. Admission of a new route increments the generation, and the shim writes
    the local binding under `~/.pseudolife-mcp/t3-routes/<bank id>/`. A re-attach naming the same route
    keeps the generation, and a claim issued before it stays valid
-   (near-miss). Two banks' bindings for one agent id do not collide.
-5. `memory_agents list` from another principal shows `host_kind` but never
-   the ids. The owner sees `host_refused`.
+   (near-miss). Two banks' bindings for one agent id do not collide. An
+   older client's attach without `host` clears the row's route fields and
+   keeps `host_generation`; the next admission increments it from there.
+5. `memory_agents list` from another principal shows `host_kind` and
+   neither the ids nor `host_refused`. The owner sees `host_refused` on the
+   list and in its attach reply, and no list shows the ids to anyone.
 6. A detached admitted T3 row gets `no_path` / `host_unattended` with the
-   sender-specific text, and the owner text carries the fixed fallback
-   line. An attached T3 Claude row keeps today's listener decision byte for
-   byte (near-miss), and so does a Claude CLI row. A detached refused row
-   keeps today's receipt for its listener, with no ids and no fallback
+   phase 1 text, and the owner text carries the fixed fallback line. The
+   owner's receipt has `host_thread_id`, `host_env` and `fallback_paths`
+   [`t3_thread_send`, `maintainer_types`]; a non-owner's carries no id in any
+   field and an empty `fallback_paths` (near-miss). No receipt has
+   `wake.route`. An attached T3 Claude row keeps today's listener decision
+   byte for byte (near-miss), and so does a Claude CLI row. A detached refused
+   row keeps today's receipt for its listener, with no ids and no fallback
    line, for each refusal class: `nested_session`, `no_marker`,
    `thread_id_shape`, `no_env_id`, `not_resumable` and `duplicate_route`
    (near-miss each).
@@ -2257,6 +2324,13 @@ Each phase is one PR and can stop there.
     and the configuration guide's description of the park result's
     `warning`.
   - Tests 2 to 6 with 6a, and a changelog fragment.
+  - Decided during the build (the conductor's rulings under the
+    maintainer's delegation of 10 December 2026): the phase 1
+    `host_unattended` text and receipt shape (§4.8); no host for a
+    subagent row; one holder per thread, today's attachment test and the
+    takeover of a stale holder; the daemon's own `no_marker` check; who
+    sees `host_refused`; and an attach without `host` clearing the route
+    while `host_generation` never decreases (§4.2).
 - **Phase 2a. T3 rings.**
   - A second schema bump: the wake columns (§4.5), and on
     `coordination_agents` `executor_env`, `ring_mode`, the current
@@ -2395,6 +2469,14 @@ Each phase is one PR and can stop there.
 8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
    or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
+10. **Before phase 2a is built:** phase 1 takes over a holder of the same
+    thread whose attachment is not live (§4.2). §4.6 keeps `ring_mode = t3`
+    on a released row under a live park, so the takeover as written would
+    clear that row's route while it still holds the mode and its rings.
+    Phase 2a must either count such a row as a live holder (a later
+    claimant gets `duplicate_route` until the park lapses), or take it
+    over and withdraw its mode in the same transaction. This needs a
+    ruling.
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
