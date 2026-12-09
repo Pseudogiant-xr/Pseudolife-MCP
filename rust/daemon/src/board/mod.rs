@@ -29,6 +29,8 @@ mod clock_tests;
 mod host_db_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod t3_db_tests;
 
 // The shim's byte-exact credential-shape guard and its pinned CPython 3.11
 // Unicode tables, compiled into this crate from the same source files.

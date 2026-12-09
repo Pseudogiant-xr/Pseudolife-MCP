@@ -27,6 +27,8 @@ def main() -> int:
                        help="a send whose clock epoch moved: recover once or refuse unwritten")
     group.add_argument("--host-identity", action="store_true",
                        help="attach's host, the redacted list, receipts by sender and the park result")
+    group.add_argument("--t3-rings", action="store_true",
+                       help="the T3 ring agreement, turn counters and T3 rings (wake phase 2a)")
     group.add_argument("--handover", action="store_true",
                        help="a send while the bank changes hands waits for the reseed")
     args = parser.parse_args()
@@ -42,6 +44,8 @@ def main() -> int:
         test = "board::clock_tests::a_send_during_a_bank_handover_stamps_past_the_other_writer"
     elif args.host_identity:
         test = "board::host_db_tests::host_identity_through_dispatch"
+    elif args.t3_rings:
+        test = "board::t3_db_tests::"
     else:
         test = "service::tests::board_heartbeat_during_paused_initialization"
     if pg.HOST_PORT != "127.0.0.1:5434":
@@ -51,12 +55,13 @@ def main() -> int:
         dsn = pg.create(name)
         env = dict(os.environ, PL_W2F_BOARD_DSN=dsn)
         with tempfile.TemporaryDirectory(prefix="pl-w2f-boundary-") as scratch:
-            if args.shared_clock or args.clock_retry or args.handover or args.host_identity:
+            if (args.shared_clock or args.clock_retry or args.handover or args.host_identity
+                    or args.t3_rings):
                 env.update(_fixture_service(Path(scratch)))
             result = subprocess.run([
                 "cargo", "test", "--locked", "--manifest-path", str(REPO / "rust" / "Cargo.toml"),
                 "-p", "pseudolife-daemon", "-j", "4", test,
-                "--", *([] if args.clock_retry else ["--exact"]), "--ignored", "--nocapture",
+                "--", *([] if args.clock_retry or args.t3_rings else ["--exact"]), "--ignored", "--nocapture",
                 "--test-threads", "1",
             ], env=env, check=False)
         return result.returncode
