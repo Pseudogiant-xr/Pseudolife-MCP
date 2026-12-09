@@ -1814,7 +1814,8 @@ impl Fixture {
 /// launches and one fenced after it is answered with no launch (near-miss
 /// pair, by moving `claim_until`); a fence that finds the thread's hourly cap spent ends
 /// `capped` without a launch; a fence after the recipient acknowledged the
-/// mail ends `satisfied` without a launch.
+/// mail ends `satisfied` without a launch; a `sent` report after its
+/// `spawning` ring lapsed to `unknown` changes nothing.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --t3-rings"]
 async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() {
@@ -1894,4 +1895,33 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
         json!("host_satisfied"),
         "{satisfied}"
     );
+
+    // A late report cannot overwrite a newer state: a `spawning` ring whose
+    // window passed is `unknown` when read, and the CLI's `sent` arriving
+    // after that changes nothing (the notice is never sent twice).
+    let (_, sh) = executor(&f, "sender-stale", 'e').await;
+    let (stale, th, ta) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000135", 'f').await;
+    park_and_release(&f, &th, &ta, 'f').await;
+    let sent = f.call("send", mail(&stale, "stale"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    let ok = f.call("host_report", fence(&claim), &sh, "alice").await;
+    assert_eq!(ok["launch"], json!(true), "{ok}");
+    f.shift_claim(&claim, -1.0).await;
+    let late = f
+        .call(
+            "host_report",
+            json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": "sent",
+                   "run_id": "run-late"}),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_eq!(late["outcome"], json!("claim_lapsed"), "{late}");
+    assert_eq!(late["state"], json!("unknown"), "{late}");
+    assert_eq!(
+        late["receipt"]["reason"],
+        json!("host_unconfirmed"),
+        "{late}"
+    );
+    assert_eq!(f.rings(&stale).await[0].1.as_deref(), Some("unknown"));
 }
