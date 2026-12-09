@@ -1795,3 +1795,100 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
         "{listed}"
     );
 }
+
+impl Fixture {
+    /// Move a claim's `claim_until` to `by` seconds from now.
+    async fn shift_claim(&self, claim: &Value, by: f64) {
+        self.rows(
+            "UPDATE coordination_wakes SET claim_until=$1 WHERE wake_id=$2",
+            &[
+                &(crate::board::store::now() + by),
+                &claim["wake_id"].as_i64().unwrap(),
+            ],
+        )
+        .await;
+    }
+}
+
+/// Test 13 and test 20 at the fence: a claim fenced inside its 20 s window
+/// launches and one fenced after it is refused (near-miss pair, by moving
+/// `claim_until`); a fence that finds the thread's hourly cap spent ends
+/// `capped` without a launch; a fence after the recipient acknowledged the
+/// mail ends `satisfied` without a launch.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let fence = |claim: &Value| json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": "spawning"});
+    let (_, sh) = executor(&f, "sender-inside", '7').await;
+    // The window: 19 s into it (1 s left) launches; past it is refused.
+    let (inside, ih, ia) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000131", 'a').await;
+    park_and_release(&f, &ih, &ia, 'a').await;
+    let sent = f
+        .call("send", mail(&inside, "window-in"), &sh, "alice")
+        .await;
+    let claim = sent["host_claims"][0].clone();
+    f.shift_claim(&claim, 1.0).await;
+    let ok = f.call("host_report", fence(&claim), &sh, "alice").await;
+    assert_eq!(ok["launch"], json!(true), "{ok}");
+
+    let (_, sh) = executor(&f, "sender-late", '8').await;
+    let (late, lh, la) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000132", 'b').await;
+    park_and_release(&f, &lh, &la, 'b').await;
+    let sent = f
+        .call("send", mail(&late, "window-out"), &sh, "alice")
+        .await;
+    let claim = sent["host_claims"][0].clone();
+    f.shift_claim(&claim, -1.0).await;
+    assert_eq!(
+        f.refused("host_report", fence(&claim), &sh, "alice").await,
+        "host_report_refused"
+    );
+    assert_eq!(f.rings(&late).await[0].1.as_deref(), Some("pending"));
+
+    let (_, sh) = executor(&f, "sender-cap", '9').await;
+    // The cap: twelve charged sends to this thread within the hour.
+    let thread = "mcp:00000000-0000-4000-8000-000000000133";
+    let (full, fh, fa) = on_t3_path(&f, thread, 'c').await;
+    park_and_release(&f, &fh, &fa, 'c').await;
+    let sent = f.call("send", mail(&full, "cap"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    let now = crate::board::store::now();
+    for i in 0..12 {
+        f.rows(
+            "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
+             decision,reason,ring_at,created_at,route,host_state,cap_charged,cap_env,\
+             cap_thread,spawned_at) VALUES ('cap-filler','cap-filler',$1,'rung','mail',\
+             $2,$2,'t3','sent',true,$3,$4,$2)",
+            &[&format!("fence-cap-{i}"), &now, &ENV, &thread],
+        )
+        .await;
+    }
+    let capped = f.call("host_report", fence(&claim), &sh, "alice").await;
+    assert_eq!(capped["launch"], json!(false), "{capped}");
+    assert_eq!(capped["state"], json!("capped"), "{capped}");
+    assert_eq!(capped["receipt"]["reason"], json!("host_cap"), "{capped}");
+
+    let (_, sh) = executor(&f, "sender-acked", '0').await;
+    // Acknowledged before the fence: satisfied, nothing launched.
+    let (read, rh, ra) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000134", 'd').await;
+    park_and_release(&f, &rh, &ra, 'd').await;
+    let sent = f.call("send", mail(&read, "acked"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    f.call(
+        "ack",
+        json!({"message_id": sent["message_id"]}),
+        &rh,
+        "alice",
+    )
+    .await;
+    let satisfied = f.call("host_report", fence(&claim), &sh, "alice").await;
+    assert_eq!(satisfied["launch"], json!(false), "{satisfied}");
+    assert_eq!(satisfied["outcome"], json!("satisfied"), "{satisfied}");
+    assert_eq!(
+        satisfied["receipt"]["reason"],
+        json!("host_satisfied"),
+        "{satisfied}"
+    );
+}
