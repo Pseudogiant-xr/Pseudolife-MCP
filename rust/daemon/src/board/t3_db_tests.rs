@@ -1811,8 +1811,8 @@ impl Fixture {
 }
 
 /// Test 13 and test 20 at the fence: a claim fenced inside its 20 s window
-/// launches and one fenced after it is refused (near-miss pair, by moving
-/// `claim_until`); a fence that finds the thread's hourly cap spent ends
+/// launches and one fenced after it is answered with no launch (near-miss
+/// pair, by moving `claim_until`); a fence that finds the thread's hourly cap spent ends
 /// `capped` without a launch; a fence after the recipient acknowledged the
 /// mail ends `satisfied` without a launch.
 #[tokio::test]
@@ -1841,11 +1841,14 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
         .await;
     let claim = sent["host_claims"][0].clone();
     f.shift_claim(&claim, -1.0).await;
-    assert_eq!(
-        f.refused("host_report", fence(&claim), &sh, "alice").await,
-        "host_report_refused"
-    );
-    assert_eq!(f.rings(&late).await[0].1.as_deref(), Some("pending"));
+    // The lapsed claim's fence is answered, not an error: no launch, and the
+    // ring is back to pending with its token cleared.
+    let lapsed = f.call("host_report", fence(&claim), &sh, "alice").await;
+    assert_eq!(lapsed["launch"], json!(false), "{lapsed}");
+    assert_eq!(lapsed["outcome"], json!("claim_lapsed"), "{lapsed}");
+    let rings = f.rings(&late).await;
+    assert_eq!(rings[0].1.as_deref(), Some("pending"), "{rings:?}");
+    assert_eq!(rings[0].2, None);
 
     let (_, sh) = executor(&f, "sender-cap", '9').await;
     // The cap: twelve charged sends to this thread within the hour.
