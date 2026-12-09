@@ -758,7 +758,7 @@ acknowledgement is how a subagent reads its parent's board
 `ack`). It is checked at every step that could still lead to a spawn: at
 every claim, at the fence, whenever a hold ends, and before an `unknown`
 cover is re-sent. A ring found satisfied at the fence ends `satisfied`,
-the fence is refused and nothing is launched:
+the fence is refused and nothing is launched, which is not a fault:
 
 - every message the ring is for is acknowledged or expired;
 - for a lease grant, the recipient no longer holds the grant;
@@ -878,13 +878,16 @@ From these:
   the daemon never saw; generation alone would count the turn that was
   open at the claim, when it ends after a recovery re-attach.
 - **A lost counter.** Sequences rise across processes on one session key,
-  so a turn tagged with an attachment id other than the fence's whose
-  sequence is not above `fence_turn` can come only from a lost
-  `<key>.turn-seq` whose floor has not yet reached the prompt hook (its
-  prompt ran before the attach reply). Such a turn, and its end, count as
-  after the send, so the notice turn's Stop blocks for its mail instead of
-  ending unread. The turn open at the claim keeps the fence's attachment
-  id across a recovery re-attach, so it is never counted this way.
+  so a turn of a later attachment than the fence's (another attachment id,
+  under a later generation or with none yet) whose sequence is not above
+  `fence_turn` can come only from a lost `<key>.turn-seq` whose floor has
+  not yet reached the prompt hook (its prompt ran before the attach
+  reply). Such a running turn, judged by the gate call's own tag, and an
+  end that attachment owns, count as after the send, so the notice turn's
+  Stop blocks for its mail instead of ending unread. A record left by
+  another process is owned by no current attachment (above), so it is
+  never counted this way, and nor is the turn open at the claim, which
+  keeps the fence's attachment id across a recovery re-attach.
 - **Positive presence.** The offer needs an end that belongs to one of the
   row's attachments (§4.1), so a stood-down row's hooks were shown to
   work; a record left by an earlier process never belongs to the current
@@ -1415,6 +1418,12 @@ is a guard that acts for the maintainer.
   `unknown` is terminal. The gate does not block on `unknown` in every
   turn instead, because that would give one ring two turns whenever T3 did
   accept.
+- When the recipient's own shim fences and is then killed (T3's release
+  mid-send), its `unknown` ring is ended by the session-gone rule, which
+  falls due 45 s after the last heartbeat and so before the fence plus
+  60 s. It is never re-sent, even if T3 refused the send, because a resume
+  that T3 did accept looks the same at that point. A lone ring then waits
+  for the recipient's next turn, as a lone failed notice's does.
 - The Stop hook runs asynchronously, so it can read `<key>.turn-seq` after
   a queued notice turn has already raised it, both for the turn-end record
   and for its Stop-gate call. The error is upward only: the end is
@@ -1936,7 +1945,8 @@ Each test is watched RED before its fix. Near-miss cases are marked
       attachment id), the gate blocks for the `sent` ring and that turn's
       end releases the holds (near-miss: the turn open at the claim,
       under the fence's attachment id after a recovery re-attach, is still
-      allowed).
+      allowed; and a stale end tagged with an id that never attached,
+      carried by the new attach, counts for nothing).
     - A Stop the gate blocks writes and posts nothing (near-miss: the same
       Stop allowed does both).
     - The post is sent only when the marker says the route is admitted,
@@ -2270,6 +2280,7 @@ its whole list for 9.5.
 | A read after two passed deadlines could apply the no-turn rule after session-gone had already ended the cover, re-sending a notice T3 accepted (Fable 2) | **Lazy evaluation that loses the order of events.** | Passed deadlines are applied in the order they fell due, and a ring ended first by a turn end, session-gone or the backstop is never re-sent (§4.5). Test 18 |
 | The close-time removal in `adapter.rs` also deletes hook files (Fable) | **Counters that order events must be monotonic for life**, again | Both deleters are named; each matches `<key>.turn` exactly and the sequence files must join neither (§4.5). Test 19a |
 | The shim generates its attachment id inside `enter_steps`; the fence_running clock could start from an earlier turn's end (Neon, implementation notes) | Precision | Phase 2a generates the id once at shim start, reused by every attach attempt; the clock starts from an owned end at or above `fence_turn` (§4.5, §8) |
+| Found while folding in: the lost-counter rule as first written covered any other attachment id, and deadline order leaves a killed own-shim send never re-sent | Precision; **accepted gaps named** | The rule covers only a later attachment than the fence's and ends it owns (test 19a near-miss: a stale record of an id that never attached); the killed own-shim case is an accepted gap (§4.10) |
 | The counter floor is more than the sentence and test asked for (Fable, scope flag) | Kept | It is three lines in existing writers, and with the lost-counter rule above the repaired counter and the turn before the repair are both judged correctly |
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
