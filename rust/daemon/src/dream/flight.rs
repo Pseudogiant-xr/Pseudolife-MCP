@@ -441,7 +441,10 @@ mod tests {
         assert!(detail.contains("extracting 1 memory"), "{detail}");
         assert!(detail.contains("last_run"), "{detail}");
         // The refused request is not queued: say so, and when to run again.
-        assert!(detail.contains("did not run and was not queued"), "{detail}");
+        assert!(
+            detail.contains("did not run and was not queued"),
+            "{detail}"
+        );
         assert!(detail.contains("run again after that"), "{detail}");
         assert!(!detail.contains("nothing to retry"), "{detail}");
         drop(flight);
@@ -491,7 +494,10 @@ mod tests {
         assert_eq!(last["detail"], json!("the tracking table is unreadable"));
 
         let flight = f.begin(Trigger::Mcp, 25.0).unwrap();
-        flight.finish(&Err(ToolError::refused("dream_disabled", Some("dreaming is off"))));
+        flight.finish(&Err(ToolError::refused(
+            "dream_disabled",
+            Some("dreaming is off"),
+        )));
         let (_, last) = f.view();
         assert_eq!(last["error"], json!("dream_disabled"));
         assert_eq!(last["detail"], json!("dreaming is off"));
@@ -502,7 +508,10 @@ mod tests {
         assert!(running.is_null());
         assert_eq!(last["outcome"], json!("failed"));
         assert_eq!(last["error"], json!("internal_error"));
-        assert!(last["detail"].is_null(), "an internal cause stays in the log");
+        assert!(
+            last["detail"].is_null(),
+            "an internal cause stays in the log"
+        );
     }
 
     #[test]
