@@ -59,6 +59,20 @@ pub const FALLBACK_PATHS_CLAUDE: [&str; 3] = [
     "claude_desktop_send_message",
     "maintainer_types",
 ];
+/// A detached admitted T3 Code row (spec 2026-12-09 board wake, §4.8,
+/// phase 1): nothing on the board can start a turn in a released thread yet.
+pub const HOST_UNATTENDED: &str = "Mail is queued for the recipient's next turn. Its T3 Code \
+     session is not connected now (T3 Code releases an idle session two minutes after its turn \
+     ends), and nothing on the board can start a turn in its thread.";
+/// What the recipient's owner can do itself (§4.8): the fixed line, never
+/// peer text, because T3 delivers it as a user turn. The owner is a sender
+/// with the recipient row's own principal.
+pub const HOST_FALLBACK_OWNER: &str = "If your T3 Code can reach this thread, send it only the \
+     fixed line `Pseudolife board: mail is waiting for you; read it with memory_message \
+     receive.` with `t3_thread_send`. Otherwise tell the maintainer if it is urgent.";
+pub const FALLBACK_PATHS_HOST_OWNER: [&str; 2] = ["t3_thread_send", "maintainer_types"];
+/// What any other sender can do (§4.10): no ids and no path of its own.
+pub const HOST_FALLBACK_OTHER: &str = "Tell the maintainer if it is urgent.";
 const ATTENTION_FALLBACK: &str = "One capped bell may queue with turn state unknown; acceptance is not dispatch, reading, or native steering.";
 
 /// A standing park record.
@@ -199,10 +213,16 @@ fn count(row: &tokio_postgres::Row) -> i64 {
 }
 
 /// `_no_path`: an attached Claude session whose listener is down reads
-/// `listener_rearming`; every other reason is `listener_path`'s.
-fn no_path(recipient: &AgentRow, missing: &str, now: f64) -> Map<String, Value> {
+/// `listener_rearming`; every other reason is `listener_path`'s, except a
+/// detached admitted T3 row's (§4.8). `owner` says whether the sender has the
+/// recipient row's own principal, which alone gets the route's ids and the
+/// fallback line that names them.
+fn no_path(recipient: &AgentRow, missing: &str, now: f64, owner: bool) -> Map<String, Value> {
     let codex = recipient.has_capability("codex");
     let attached = recipient.attachment_id.is_some() && recipient.lease_until.unwrap_or(0.0) > now;
+    if !attached && recipient.t3_admitted() {
+        return host_unattended(recipient, owner);
+    }
     let (missing, fallback) = if codex {
         (missing, FALLBACK_CODEX)
     } else if missing == "listener_expired" && attached {
@@ -227,6 +247,42 @@ fn no_path(recipient: &AgentRow, missing: &str, now: f64) -> Map<String, Value> 
     m
 }
 
+/// `no_path` / `host_unattended`: refused rows never reach this, so they
+/// keep today's receipt for their listener.
+fn host_unattended(recipient: &AgentRow, owner: bool) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("decision".into(), json!("no_path"));
+    m.insert("reason".into(), json!("host_unattended"));
+    m.insert("queued".into(), json!(true));
+    m.insert("last_activity".into(), float_value(recipient.last_activity));
+    if owner {
+        m.insert(
+            "fallback".into(),
+            json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OWNER}")),
+        );
+        m.insert("fallback_paths".into(), json!(FALLBACK_PATHS_HOST_OWNER));
+        m.insert("host_thread_id".into(), json!(recipient.host_thread_id));
+        m.insert("host_env".into(), json!(recipient.host_env));
+    } else {
+        m.insert(
+            "fallback".into(),
+            json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OTHER}")),
+        );
+        m.insert("fallback_paths".into(), json!([]));
+    }
+    m
+}
+
+#[cfg(test)]
+pub(super) fn no_path_for_test(
+    recipient: &AgentRow,
+    missing: &str,
+    now: f64,
+    owner: bool,
+) -> Map<String, Value> {
+    no_path(recipient, missing, now, owner)
+}
+
 fn recently_active(last_activity: f64, now: f64, active_seconds: i64) -> bool {
     last_activity > now - active_seconds as f64
 }
@@ -245,15 +301,16 @@ pub async fn wake_decision(
     urgent: bool,
     message_id: &str,
     maintainer: bool,
+    owner: bool,
 ) -> Result<Map<String, Value>> {
     if maintainer {
-        return maintainer_wake(c, policy, sender, recipient, now, message_id, false).await;
+        return maintainer_wake(c, policy, sender, recipient, now, message_id, false, owner).await;
     }
     if conductor_authority(c, sender, recipient, now)
         .await?
         .is_some()
     {
-        return maintainer_wake(c, policy, sender, recipient, now, message_id, true).await;
+        return maintainer_wake(c, policy, sender, recipient, now, message_id, true, owner).await;
     }
     let park = live_park(recipient, now);
     let done = park.as_ref().is_some_and(|p| p.park_reason == "done");
@@ -430,7 +487,7 @@ pub async fn wake_decision(
         return Ok(m);
     }
     if let Some(missing) = listener_path(recipient, now) {
-        let mut m = with_need(no_path(recipient, missing, now), &need);
+        let mut m = with_need(no_path(recipient, missing, now, owner), &need);
         if done {
             m.insert("reopened".into(), json!(true));
         }
@@ -453,6 +510,7 @@ pub async fn lease_grant_wake(
     recipient: &AgentRow,
     now: f64,
     message_id: &str,
+    owner: bool,
 ) -> Result<Map<String, Value>> {
     c.execute(
         "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
@@ -462,7 +520,7 @@ pub async fn lease_grant_wake(
     )
     .await?;
     let mut decision = if let Some(missing) = listener_path(recipient, now) {
-        no_path(recipient, missing, now)
+        no_path(recipient, missing, now, owner)
     } else {
         obj_map(json!({"decision": "rung", "reason": "lease_grant", "ring_at": float_value(now)}))
     };
@@ -471,6 +529,7 @@ pub async fn lease_grant_wake(
 }
 
 /// `_maintainer_wake`: verified conductors share delivery but have a sender budget.
+#[allow(clippy::too_many_arguments)]
 async fn maintainer_wake(
     c: &impl GenericClient,
     policy: &WakePolicy,
@@ -479,6 +538,7 @@ async fn maintainer_wake(
     now: f64,
     message_id: &str,
     conductor: bool,
+    owner: bool,
 ) -> Result<Map<String, Value>> {
     let reason = if conductor {
         "conductor"
@@ -538,7 +598,7 @@ async fn maintainer_wake(
     )
     .await?;
     let mut m = if let Some(missing) = listener_path(recipient, now) {
-        no_path(recipient, missing, now)
+        no_path(recipient, missing, now, owner)
     } else {
         let mut m = obj_map(json!({"decision": "rung", "reason": reason}));
         m.insert("ring_at".into(), float_value(now));
@@ -781,6 +841,11 @@ mod no_path_tests {
             name_source: String::new(),
             name_set_at: None,
             harness_name: String::new(),
+            host_kind: None,
+            host_thread_id: None,
+            host_env: None,
+            host_generation: 0,
+            host_refused: None,
         }
     }
 
@@ -793,7 +858,7 @@ mod no_path_tests {
         let claude = json!({"ring": true, "ring_armed_until": 0});
         let open = row(true, claude.clone());
         assert_eq!(listener_path(&open, 1000.0), Some("listener_expired"));
-        let m = no_path(&open, "listener_expired", 1000.0);
+        let m = no_path(&open, "listener_expired", 1000.0, true);
         assert_eq!(m["decision"], json!("no_path"));
         assert_eq!(m["reason"], json!("listener_rearming"));
         assert_eq!(m["queued"], json!(true));
@@ -806,7 +871,7 @@ mod no_path_tests {
                 "maintainer_types"
             ])
         );
-        let gone = no_path(&row(false, claude), "listener_expired", 1000.0);
+        let gone = no_path(&row(false, claude), "listener_expired", 1000.0, true);
         assert_eq!(
             (&gone["reason"], &gone["fallback"]),
             (&json!("listener_expired"), &json!(FALLBACK_CLAUDE))
@@ -818,6 +883,7 @@ mod no_path_tests {
             ),
             "listener_expired",
             1000.0,
+            true,
         );
         assert_eq!(
             (&codex["reason"], &codex["fallback"]),
@@ -827,6 +893,7 @@ mod no_path_tests {
             &row(true, json!({"ring": true})),
             "listener_unknown",
             1000.0,
+            true,
         );
         assert_eq!(unknown["reason"], json!("listener_unknown"));
     }

@@ -206,7 +206,7 @@ fn cell(out: &mut String, kind: Kind, text: Option<&str>, rendering: &Rendering)
 }
 
 /// `meta.schema_version` as this build's `ensure_schema` writes it.
-const BUILD_SCHEMA: &str = "59";
+const BUILD_SCHEMA: &str = "60";
 
 async fn tables(client: &Client) -> Result<Vec<Table>, Stop> {
     // Every public table must be classified, as transfer_cli's roster test

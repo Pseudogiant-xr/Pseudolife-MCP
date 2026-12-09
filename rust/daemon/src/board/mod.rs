@@ -9,6 +9,7 @@ pub mod console;
 pub mod db;
 pub mod dispatch;
 pub mod error;
+pub mod host;
 pub mod http;
 pub mod hub;
 pub mod lease;
@@ -23,6 +24,10 @@ pub mod wake;
 mod clock_retry_tests;
 #[cfg(test)]
 mod clock_tests;
+#[cfg(test)]
+mod host_db_tests;
+#[cfg(test)]
+mod host_tests;
 
 // The shim's byte-exact credential-shape guard and its pinned CPython 3.11
 // Unicode tables, compiled into this crate from the same source files.

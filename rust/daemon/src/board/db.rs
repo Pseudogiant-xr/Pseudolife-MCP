@@ -168,6 +168,13 @@ pub struct AgentRow {
     pub name_source: String,
     pub name_set_at: Option<f64>,
     pub harness_name: String,
+    /// v60: the host route (`t3` or none), its ids, its generation and why
+    /// it was refused, if it was (spec 2026-12-09 board wake, §4.2).
+    pub host_kind: Option<String>,
+    pub host_thread_id: Option<String>,
+    pub host_env: Option<String>,
+    pub host_generation: i64,
+    pub host_refused: Option<String>,
 }
 
 impl AgentRow {
@@ -204,6 +211,11 @@ impl AgentRow {
             name_source: r.get("name_source"),
             name_set_at: r.get("name_set_at"),
             harness_name: r.get("harness_name"),
+            host_kind: r.get("host_kind"),
+            host_thread_id: r.get("host_thread_id"),
+            host_env: r.get("host_env"),
+            host_generation: r.get("host_generation"),
+            host_refused: r.get("host_refused"),
         }
     }
 
@@ -215,6 +227,17 @@ impl AgentRow {
         self.capabilities
             .as_object()
             .is_some_and(|m| m.contains_key(key))
+    }
+
+    /// An admitted T3 route: `host_kind = t3` with no refusal and the
+    /// route's ids (§4.2). Only such a row gets T3 receipts. A row whose
+    /// route another row took over (`host::displace`) keeps `host_kind` but
+    /// not the ids, so it is not admitted.
+    pub fn t3_admitted(&self) -> bool {
+        self.host_kind.as_deref() == Some("t3")
+            && self.host_refused.is_none()
+            && self.host_thread_id.is_some()
+            && self.host_env.is_some()
     }
 
     pub fn children_list(&self) -> Vec<Value> {

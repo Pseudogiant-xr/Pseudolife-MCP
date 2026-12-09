@@ -8,7 +8,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v59). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v60). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
@@ -2674,6 +2674,26 @@ starts a user turn. If no host path is available, expect delivery on the next
 turn and tell the maintainer when the dependency is urgent. Peer text still
 does not grant approval.
 
+**A T3 Code session** (schema v60) is released by T3 Code two minutes after
+its turn ends, which ends any listener it had. The shim tells the daemon
+which T3 thread and environment it runs in when it attaches, and while that
+session is not attached a send to it answers `no_path` with reason
+`host_unattended`: the mail is queued for its next turn and nothing on the
+board can start one. A sender under the recipient's own principal also gets
+the thread and environment ids (`host_thread_id`, `host_env`) and a fixed
+line it may send with T3 Code's `t3_thread_send` if its T3 Code can reach
+that thread; any other sender gets neither, only the advice to tell the
+maintainer when it is urgent. A T3 session that is still attached, and a
+session the daemon did not admit as T3's own (see `host_refused` below),
+keeps the receipts described above. `memory_agents(action="list")` shows
+every T3 row's `host_kind` (`t3`), and only to the row's own principal the
+`host_refused` reason when no route was recorded: `nested_session` (a shim
+started from inside another session's tool shell), `duplicate_route` (another
+attached session already holds that thread), `no_marker` (a Codex session,
+which T3 Code does not yet mark), `not_resumable`, `thread_id_shape` or
+`no_env_id`. The shim keeps the admitted route in a private file under
+`~/.pseudolife-mcp/t3-routes/`, one per bank and session.
+
 An omitted field stays; a refinement or a new reason keeps the standing
 expiry. A park past its `park_expires` no longer stands: a new reason over
 it is a new park, with the 12-hour default counted from then and none of
@@ -2684,7 +2704,14 @@ A plain status update while parked clears the record, since a session that
 is working is not parked. When that park was standing, its result carries a
 `warning` naming the cleared reason and saying to send the park fields with
 the status to stay parked, and a `cleared_park` object holding the five
-`park_*` values it had; a task or `children` update leaves it. A park field
+`park_*` values it had; a task or `children` update leaves it. A park set or
+refined from a T3 Code session carries a `warning` too (schema v60), saying
+that T3 Code releases the session two minutes after its turn ends and that
+mail then waits for its next turn: a Claude session's line names the
+main-session background `pseudolife-mcp wait-mail --timeout 7000` that keeps
+it open, and a Codex session's says Codex then stops its MCP servers, which
+ends the doorbell. A shim nested in another session's tool shell gets no
+line, since the line would describe the wrong process. A park field
 on its own refines a standing park and is refused (`invalid_park`) on an
 unparked row or a lapsed park, as are an unknown reason and a bad expiry (the
 MCP tool's schema lists the six reasons and `""`, and refuses any other value
@@ -6013,7 +6040,7 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v59**; migrations are additive
+The current Postgres meta version is **v60**; migrations are additive
 `ADD COLUMN IF NOT EXISTS` on daemon start.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an
@@ -6099,6 +6126,7 @@ The milestones:
 | v57 | Documents and CMS counters in the bank (2026-10-23). Ingested documents (`document_ingest` / `document_search`) move from the chromadb store under `<data_dir>/chromadb` into the `reference_chunks` table: chunk id (unchanged md5 of source, chunk index and text head), `source`, `chunk_index`, `text`, `embedding vector(1024)`, `metadata` (the chromadb metadata dict verbatim), `ingested_at` and `created_at`. Search is exact (`ORDER BY embedding <=> q, id COLLATE "C"`, no approximate index), so equal inputs serve equal results in one order. A start on a bank without the `reference_chroma_import` meta marker copies an existing chromadb store in once, committing page by page and writing the marker last, idempotently (`ON CONFLICT DO NOTHING`), reading a temporary copy so the store on disk stays byte-identical; vectors of another dimension are embedded again. Backups and transfers carry the documents inside the bank; an old backup whose documents are only in its state archive imports them at the first start after restore. File mode has no document store (a deprecation: file mode retires with the Rust cutover, decision D1). The same bump adds `cms_counters`, one row (`id = 1`) for the CMS counters that `memory_state/weights.pt` holds: `interaction_count`, `logical_turn_count`, `tier_queries`, `tier_hits` and `surprise_history` (per band, JSONB), `consolidation_events` (JSONB), `preset_name` and `updated_at`; storage mode writes it on every save instead of the file, and a start on a bank without the row imports an existing `weights.pt` (or its `.bak`) and renames it `*.imported`; a file newer than an existing row is imported only when it counts at least as many interactions. It is bank-local (not exported), like the file was. Additive/idempotent. |
 | v58 | When each principal last connected, and the tokens the daemon refused (2026-10-30). Two new tables: `principal_activity` (one row per principal name, stored or environment — `PSEUDOLIFE_MCP_TOKENS` entries and `default` for `PSEUDOLIFE_MCP_TOKEN` — with `last_seen_at`, its last accepted request) and `rejected_bearers` (a refused bearer's first 8 hex SHA-256 characters as `hash_prefix`, never the token, with its `rejections` count and `first_seen_at` / `last_seen_at`; at most 1000 rows, none older than 90 days). The daemon keeps both in memory and writes them at most once a minute. `pseudolife-mcp invite --list` shows them (a last-seen column for every principal and a refused-tokens section; JSON `last_seen_at` and `rejected`), and `pseudolife-mcp doctor` prints the client's own `token_sha256_prefix` to match against. Serving telemetry of this daemon: both tables stay out of logical exports. Additive/idempotent: `CREATE TABLE IF NOT EXISTS`. |
 | v59 | Whose principals are the bank owner's, and the tables for Console sign-in (2026-11-02). `principals.owned` (`BOOLEAN NOT NULL DEFAULT TRUE`): every stored principal is the owner's unless `pseudolife-mcp invite --someone-else` made it someone else's; the migration marks every existing row the owner's, so an existing install needs no step. With the new config key `coordination.not_owner_principals` for environment principals, it decides whose mail the Console's Board shows: a token of the owner's sees the board metadata (never bodies) of all the owner's sessions, and any other token its own. `invite --list` gains an owner column. Two new tables, `console_sessions` (a signed-in browser: the SHA-256 of its token, the principal it acts as, what issued it and how, created, last used, expiry and revocation times) and `console_signin_codes` (a one-time sign-in code's SHA-256, the principal, issuer and origin it was issued for, its expiry and use), which `pseudolife-mcp console` and the Console's sign-in use (see [Signing in to the Console](#signing-in-to-the-console)); both are credentials and stay out of logical exports. `maintainer_passkeys.signs_in_as`: the principal a passkey will sign in to the Console as, filled once from the key's own `enrol` or `add` event in the board's audit log, and empty where retention pruned that event; a Console enrolment records it, and the passkey sign-in signs in as it (see [Signing in to the Console](#signing-in-to-the-console)). Additive/idempotent: guarded `ADD COLUMN` and `CREATE TABLE IF NOT EXISTS`. |
+| v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:
