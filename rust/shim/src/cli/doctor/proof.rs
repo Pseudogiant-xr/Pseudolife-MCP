@@ -627,6 +627,8 @@ async fn adapter(
         parent: None,
         initial_snapshot: Some(snapshot.clone()),
         legacy_state: None,
+        host: crate::board::host::Detected::None,
+        bindings: None,
     })
     .await
     .map_err(|_| "RuntimeError")?;

@@ -156,6 +156,7 @@ pub fn public_error(value: &str) -> Option<&'static str> {
         "invalid_expiry",
         "invalid_generation",
         "invalid_hlc",
+        "invalid_host",
         "invalid_label",
         "invalid_lease",
         "invalid_limit",

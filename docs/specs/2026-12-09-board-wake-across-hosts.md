@@ -559,10 +559,14 @@ booleans and are public. The following were decided during the phase 1 build
 A route is reported only on positive recognition:
 
 - **The thread id:** `T3CODE_THREAD_ID` is 1 to 256 characters from
-  `[A-Za-z0-9:%._-]`. There is no list of shapes; real ids include a bare
+  `[A-Za-z0-9:%._-]`, and does not start with `-`, which the `t3` CLI
+  would read as an option (`thread_id_shape`; the conductor's ruling of
+  10 December 2026). There is no list of shapes; real ids include a bare
   UUID, `mcp:<uuid>`, `mcp:launch:<hex>` and `thread:delegated-task:…%3A…`.
+  The daemon's own check of `host` applies the same rule.
 - **The environment id** is readable from the T3 userdata under
-  `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check.
+  `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check, a leading
+  `-` included (`no_env_id`).
 - **The session is T3's provider session itself**, not a CLI started by
   hand from a thread's shell, which inherits `T3CODE_THREAD_ID`. The shim
   sends `host` only when `T3CODE_THREAD_ID` is present and the session
@@ -632,8 +636,22 @@ under the maintainer's delegation of 10 December 2026):
   whose attachment is not live. Otherwise that detached holder would keep
   answering `host_unattended` with ids and a fallback that wakes a thread
   now owned by a different row, which cannot read the old row's mail.
+- **Only within one principal.** The takeover happens only when the
+  claimant and the stale holder belong to the same principal. A claim from
+  a different principal on a pair that any other row holds, live or not,
+  gets `duplicate_route` and displaces nothing, because the guard refuses
+  what it does not recognise and a foreign principal must never be able to
+  strip another's route (the conductor's ruling under the maintainer's
+  delegation of 10 December 2026, made during the phase 1 build).
 - **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
   today's attachment test: an attachment is set and `lease_until > now`.
+  A holder also needs its credential to count as live here, since a row
+  whose credential was cleared can never renew that attachment; every path
+  that clears a credential today clears the attachment with it.
+- **Replays.** A retried send (the same `request_id`) answers with its
+  first receipt, but without the ids and with the receipt a sender without
+  ids gets once the recipient no longer holds that route, because the ids
+  would then start a turn in a session that reads another mailbox.
 - **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
   within 45 s). §4.6 also keeps `ring_mode = t3` on a released row under
   a live park, and the takeover as written would clear that row's route
@@ -1404,7 +1422,8 @@ the ring's state (§4.4).
     thread, send it only the fixed line `Pseudolife board: mail is waiting
     for you; read it with memory_message receive.` with `t3_thread_send`.
     Otherwise tell the maintainer if it is urgent."
-  - Any other sender gets the same text without the ids or the fallback.
+  - Any other sender gets the same text without the ids or the fallback,
+    followed by the one step it has: "Tell the maintainer if it is urgent."
 - **The fallback owns its wake.** A thread resumed by the fallback line
   starts a turn, and its shim attaches.
   - While it is attached, no originator may claim the pending ring, and
@@ -1425,12 +1444,15 @@ the ring's state (§4.4).
     `lease_until` not after now (§4.2).
   - The receipt is `decision: no_path`, `reason: host_unattended`,
     `queued`, `last_activity`, `fallback` (the phase 1 text, with the
-    fallback sentence for an owner) and `fallback_paths`.
+    fallback sentence for an owner, and "Tell the maintainer if it is
+    urgent." for any other sender) and `fallback_paths`.
   - An owner sender (the same principal as the recipient row) also gets
     `host_thread_id` and `host_env`, and `fallback_paths` is
     [`t3_thread_send`, `maintainer_types`].
   - Any other sender gets the text without the ids, in any field, and an
-    empty `fallback_paths`.
+    empty `fallback_paths`. Its text still names the one step it has, to
+    tell the maintainer if it is urgent (found during the phase 1 build:
+    the phase 1 text alone gave it none).
   - There is no `wake.route` in phase 1.
   - This shape was decided during the phase 1 build (the conductor's ruling
     under the maintainer's delegation of 10 December 2026).
@@ -1848,8 +1870,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
 2. Detection admits a bare UUID, `mcp:<uuid>`, `mcp:launch:<hex>` and a
    `thread:delegated-task:…%3A…` id from a T3 Claude session. It refuses,
    with the stored reason:
-   - an id with a space, quote, `&` or `^`, or over 256 characters;
-   - a missing environment id;
+   - an id with a space, quote, `&` or `^`, over 256 characters, or
+     starting with `-` (`thread_id_shape`); near-miss: an id with `-`
+     inside it, not first, is admitted;
+   - a missing environment id, or one starting with `-` (`no_env_id`);
    - a nested Claude session's shim: entrypoint `t3-code` with
      `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_SESSION_ATTENDED` or
      `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, each name alone (three
@@ -1874,8 +1898,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
    `duplicate_route` (near-miss). When the holder's attachment is not live
    (no attachment, or `lease_until` past), admitting the second row clears
    the holder's route fields in the same transaction, and the holder then
-   gets today's receipt, with no ids. The same row re-attaching after a
-   release keeps its route (near-miss).
+   gets today's receipt, with no ids. A different principal's claim against
+   a holder that is not live gets `duplicate_route`, and the holder keeps
+   its route and its `host_unattended` receipt (near-miss). The same row
+   re-attaching after a release keeps its route (near-miss).
 4. Admission of a new route increments the generation, and the shim writes
    the local binding under `~/.pseudolife-mcp/t3-routes/<bank id>/`. A re-attach naming the same route
    keeps the generation, and a claim issued before it stays valid
@@ -2477,6 +2503,13 @@ Each phase is one PR and can stop there.
     claimant gets `duplicate_route` until the park lapses), or take it
     over and withdraw its mode in the same transaction. This needs a
     ruling.
+11. **Before phase 2a is built:** under the one-principal rule (§4.2), a
+    row of another principal that holds a thread and never comes back (its
+    machine's principal was renamed, or its session was abandoned) keeps
+    that thread from every later session, which gets `duplicate_route`:
+    only the holder's own attach without `host` clears it. That costs
+    nothing in phase 1, where nothing calls T3; phase 2a needs a way to
+    clear such a row (the Console, an operator command, or route expiry).
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 

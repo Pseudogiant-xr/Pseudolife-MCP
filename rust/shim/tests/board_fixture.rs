@@ -409,5 +409,7 @@ pub fn adapter_config(fixture: &Fixture, home: &Home) -> pseudolife_stdio::board
         parent: None,
         initial_snapshot: None,
         legacy_state: None,
+        host: pseudolife_stdio::board::host::Detected::None,
+        bindings: None,
     }
 }

@@ -504,8 +504,14 @@ impl Store {
                 let a = AgentRow::from_row(r);
                 (a.agent_id.clone(), a)
             })
-            .collect();
-        Ok(send_result(to, fanout, existing, &agents, now))
+            .collect::<std::collections::HashMap<String, AgentRow>>();
+        let mut existing = existing.to_vec();
+        for row in &mut existing {
+            if let Some(wake) = row.wake.as_mut() {
+                wake::replay_route(wake, agents.get(&row.recipient_agent_id));
+            }
+        }
+        Ok(send_result(to, fanout, &existing, &agents, now))
     }
 
     /// `send` (spec BS6).
@@ -857,8 +863,13 @@ impl Store {
         for recipient in &recipients {
             let seq = recipient.next_sequence + 1;
             let message_id = uuid_hex();
+            // The recipient's owner is the sender with the recipient row's own
+            // principal: only its receipt carries a T3 route's ids and the
+            // fallback that names them (spec 2026-12-09 board wake, §4.8,
+            // §4.10; the conductor's ruling of 10 December 2026).
+            let owner = sender.principal == recipient.principal;
             let mut decision = if args.lease_grant {
-                wake::lease_grant_wake(tx, &sender, recipient, now, &message_id).await?
+                wake::lease_grant_wake(tx, &sender, recipient, now, &message_id, owner).await?
             } else if args.notice {
                 let mut m = Map::new();
                 m.insert("decision".into(), json!("hinted"));
@@ -876,6 +887,7 @@ impl Store {
                     urgent,
                     &message_id,
                     maintainer,
+                    owner,
                 )
                 .await?
             };
