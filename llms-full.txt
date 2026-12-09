@@ -4692,9 +4692,11 @@ ignores it and caches as before.
    and, with the shim up, `primary_healthy: true`; after the next dream,
    `last_dream_extractor.which` should read `primary` against the `:8082`
    URL. The daemon does not check these settings at startup, so this
-   status check is how a half-configuration shows: `fallback_warning`
-   names a fallback whose host does not resolve from the daemon, and the
-   daemon logs one line the first time a dream skips such a fallback.
+   status check is how a half-configuration shows. When the fallback's
+   host does not resolve from the daemon, `fallback_warning` is a fixed
+   sentence saying so, with what the mode does with it and the fix (the
+   URL itself is in `fallback_url`), and the daemon logs one line the
+   first time a dream skips such a fallback.
 
 When the shim is unreachable or the CLI is logged out, dreams automatically
 use the fallback; the Console's Observatory shows which extractor is

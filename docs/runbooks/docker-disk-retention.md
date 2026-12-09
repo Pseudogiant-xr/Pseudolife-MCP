@@ -270,18 +270,29 @@ the project.
 
 Any other rollback tag (a legacy `-pre-` tag from the retired Python
 updater, or one with an operator suffix such as `-keep`) is never removed by
-a deploy, and each keeps the build-cache layers it holds pinned, so the age
-pass deletes their records without freeing those bytes. List them with
-`docker image ls --filter reference='*:*-pre-*'`, and remove the ones you no
-longer need with `docker image rm <tag>`, keeping the newest last-good one.
+a deploy. A rollback tag keeps its image's name: a daemon built from a
+checkout has a bare name such as `pseudolife-daemon:<version>-pre-…`, and a
+release-mode image has a registry path such as
+`ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:<version>-pre-…`. A built
+one keeps the build-cache layers it holds pinned, so the age pass deletes
+their records without freeing those bytes. A `*` in Docker's reference
+filter does not match across a `/`, so list both forms with two patterns
+(Docker lists an image that matches either):
 
-Release-mode `update` also tags the running PostgreSQL image before it
-recreates the PostgreSQL container, as `<image>-pre-update-<stamp>` (for
-example `ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>-pre-update-<stamp>`).
-Nothing prunes those yet (#2228), and each holds a pulled image's layers.
-The pattern above does not match a name with a registry path, so list them
-with `docker image ls --filter reference='*/*/*:*-pre-*'` and remove the
-old ones the same way.
+```bash
+docker image ls --filter reference='*:*-pre-*' --filter reference='*/*/*:*-pre-*'
+```
+
+Remove the ones you no longer need with `docker image rm <tag>`, keeping
+the newest last-good one.
+
+Release-mode `update` also tags the running PostgreSQL image when it
+recreates the PostgreSQL container because the release changed that
+container's definition (an update that finds the definition current makes
+no tag), as `<image>-pre-update-<stamp>` (for example
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>-pre-update-<stamp>`).
+Nothing prunes those yet (#2228), and each holds a pulled image's layers;
+the second pattern above lists them.
 
 **What these scripts will never do:** remove a tagged image (that's
 `ops/prune-rollbacks.ps1` / `.sh`), touch containers, or run
