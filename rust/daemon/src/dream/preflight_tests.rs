@@ -1,0 +1,194 @@
+//! `run_auto`'s pre-flight (`start`): the single flight is taken before the
+//! extractor is built, so a caller the flight refuses never builds (in
+//! `auto` mode with a fallback, never probes the primary's `/health`) and
+//! never overwrites the running dream's `last_dream_extractor`; and the
+//! flight is free again however the pre-flight or the pass ends.
+//!
+//! The builder is injected and counted, so these tests open no socket.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+use crate::dream::extractor::Compat;
+use crate::dream::flight::skipped_reply;
+
+/// A builder that counts its calls and returns the no-op extractor as
+/// the primary (what a lone pass with no endpoint builds).
+fn counted(calls: &AtomicUsize) -> impl FnOnce() -> std::future::Ready<Result<Built, String>> + '_ {
+    move || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Ok((Extractor::NoOp, "primary", None)))
+    }
+}
+
+fn record(state: &RunState) -> Option<Value> {
+    state.last_dream_extractor.lock().unwrap().clone()
+}
+
+fn flying<'a>(s: Start<'a>) -> (Flight<'a>, Built, Option<String>) {
+    match s {
+        Start::Flying(flight, built, base_url) => (flight, built, base_url),
+        Start::Refused(r) => panic!("refused: {r:?}"),
+        Start::NoExtractor(e) => panic!("no extractor: {e}"),
+    }
+}
+
+/// The issue's regression: with a flight held, a second pass returns the
+/// skip without building (so without dialling) and leaves the running
+/// dream's extractor record alone; its reply is exactly the skip reply.
+#[tokio::test]
+async fn a_refused_pass_builds_nothing_and_keeps_the_extractor_record() {
+    let state = RunState::default();
+    let running_record =
+        json!({"which": "fallback", "base_url": "http://10.0.0.7:8083/v1", "at": 5.0});
+    *state.last_dream_extractor.lock().unwrap() = Some(running_record.clone());
+    let held = state.flight.begin(Trigger::Sweep, 5.0).unwrap();
+    let calls = AtomicUsize::new(0);
+    let Start::Refused(reply) = start(&state, Trigger::Rest, counted(&calls)).await else {
+        panic!("a second flight was granted");
+    };
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "the refused pass built an extractor"
+    );
+    assert_eq!(
+        record(&state),
+        Some(running_record),
+        "the running dream's record moved"
+    );
+    // Byte for byte the flight's own skip reply for the running dream.
+    let (running, _) = state.flight.view();
+    let expected = {
+        let Err(progress) = state.flight.begin(Trigger::Mcp, 6.0) else {
+            panic!("the flight was free");
+        };
+        skipped_reply(&progress)
+    };
+    assert_eq!(reply, expected);
+    assert_eq!(reply["running"], running);
+    assert_eq!(
+        reply.keys().collect::<Vec<_>>(),
+        ["skipped", "pulled", "claims", "running", "detail"],
+        "no extractor key: the refused call chose none"
+    );
+    drop(held);
+}
+
+/// The near miss: a lone pass still builds once, records the extractor it
+/// built and holds the flight until the pass ends.
+#[tokio::test]
+async fn a_lone_pass_builds_records_and_holds_the_flight() {
+    let state = RunState::default();
+    let calls = AtomicUsize::new(0);
+    let url = "http://10.0.0.7:8082/v1";
+    let build = || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        let compat = Compat::new(url, "stub-model", None, 256, 5.0, None);
+        std::future::ready(Ok((Extractor::Compat(Box::new(compat)), "primary", None)))
+    };
+    let (flight, (_, which, _), base_url) = flying(start(&state, Trigger::Mcp, build).await);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(which, "primary");
+    assert_eq!(base_url.as_deref(), Some(url));
+    let rec = record(&state).expect("recorded");
+    assert_eq!(rec["which"], json!("primary"));
+    assert_eq!(rec["base_url"], json!(url));
+    assert!(rec["at"].is_number());
+    assert_eq!(state.flight.view().0["trigger"], json!("mcp"));
+    assert!(
+        state.flight.begin(Trigger::Rest, 1.0).is_err(),
+        "held while it runs"
+    );
+    flight.finish(&Ok(Map::new()));
+    assert!(state.flight.view().0.is_null());
+}
+
+/// Two passes one after the other both build and run.
+#[tokio::test]
+async fn two_sequential_passes_both_run() {
+    let state = RunState::default();
+    let calls = AtomicUsize::new(0);
+    for _ in 0..2 {
+        let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&calls)).await);
+        flight.finish(&Ok(Map::new()));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(state.flight.view().1["outcome"], json!("finished"));
+}
+
+/// An extractor that cannot be built frees the flight, and neither the
+/// last run nor the extractor record moves: no dream ran.
+#[tokio::test]
+async fn a_build_failure_frees_the_flight_and_records_nothing() {
+    let state = RunState::default();
+    let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+    flight.finish(&Ok(json!({"pulled": 2, "claims": 3})
+        .as_object()
+        .unwrap()
+        .clone()));
+    let (_, last_before) = state.flight.view();
+    let record_before = record(&state);
+    let failing = || std::future::ready(Err::<Built, _>("no fallback endpoint".to_string()));
+    let Start::NoExtractor(e) = start(&state, Trigger::Rest, failing).await else {
+        panic!("the build failure was not reported");
+    };
+    assert_eq!(e, "no fallback endpoint");
+    let (running, last) = state.flight.view();
+    assert!(running.is_null(), "the flight is still held");
+    assert_eq!(last, last_before);
+    assert_eq!(record(&state), record_before);
+    assert!(state.flight.begin(Trigger::Rest, 1.0).is_ok());
+}
+
+/// An error inside the pass (a `?` in `run_locked`, or the run's own
+/// error result) ends the flight as failed and frees it.
+#[tokio::test]
+async fn an_error_inside_the_pass_frees_the_flight() {
+    let state = RunState::default();
+    let (flight, ..) = flying(start(&state, Trigger::Sweep, counted(&AtomicUsize::new(0))).await);
+    flight.finish(&Err(ToolError::Internal(anyhow::anyhow!("boom"))));
+    let (running, last) = state.flight.view();
+    assert!(running.is_null());
+    assert_eq!(last["outcome"], json!("failed"));
+    assert!(state.flight.begin(Trigger::Sweep, 1.0).is_ok());
+}
+
+/// While the extractor is built (a slow probe), the flight is already
+/// held: the status shows the pass as running, and a second caller is
+/// refused without building. Dropping the pass mid-build (the sweep's pass
+/// at shutdown) frees the flight.
+#[tokio::test]
+async fn the_flight_is_held_while_building_and_freed_when_the_pass_is_dropped() {
+    let state = Arc::new(RunState::default());
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let s2 = state.clone();
+    let pass = tokio::spawn(async move {
+        let build = move || async move {
+            let _ = entered_tx.send(());
+            std::future::pending::<Result<Built, String>>().await
+        };
+        let _ = start(&s2, Trigger::Sweep, build).await;
+    });
+    entered_rx.await.unwrap();
+    let (running, _) = state.flight.view();
+    assert_eq!(running["trigger"], json!("sweep"));
+    assert_eq!(running["phase"], json!("pull"));
+    let calls = AtomicUsize::new(0);
+    assert!(matches!(
+        start(&state, Trigger::Rest, counted(&calls)).await,
+        Start::Refused(_)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(
+        record(&state).is_none(),
+        "nothing recorded before the build ends"
+    );
+    pass.abort();
+    let _ = pass.await;
+    assert!(
+        state.flight.view().0.is_null(),
+        "the dropped pass still holds the flight"
+    );
+    assert!(state.flight.begin(Trigger::Sweep, 1.0).is_ok());
+}
