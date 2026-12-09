@@ -36,7 +36,10 @@ CLAUDE_MD = ROOT / "CLAUDE.md"
 # Raised from 5,100 on 8 December 2026 by the maintainer's ruling, to admit
 # the approved deploy rule wording: update recreates the managed PostgreSQL
 # container before the daemon when a release changed its definition.
-WORD_CEILING = 5_120
+# Raised from 5,120 on 9 December 2026 by the maintainer's ruling, to admit
+# one maintainer-approved rule: a declined or deferred review finding is
+# recorded in a commit message, where a Codex review can read it.
+WORD_CEILING = 5_200
 
 # Files whose mentions of CLAUDE.md are history or generated copies, not citations.
 SKIP = ("CLAUDE.md", "CHANGELOG.md", "llms.txt", "llms-full.txt", "tests/test_claude_md_citations.py")

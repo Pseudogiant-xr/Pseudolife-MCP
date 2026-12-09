@@ -445,6 +445,9 @@ prove are yours.
   the PR (or commit body), each finding labelled by source with your
   verdict, disagreements surfaced rather than silently resolved; a missing,
   signed-out or failed Codex run is recorded as a single-reviewer pass.
+- A declined or deferred review finding is also recorded in a commit
+  message on the branch (cause, effect, reason), because `codex exec
+  review` reads the commits, never the pull request body.
 - **The review-pass and Codex rules bind only the session that owns the
   PR** (the opener,
   the forwarder, or the maintainer's session taking up an outside PR): a
