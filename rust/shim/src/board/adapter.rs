@@ -41,6 +41,20 @@ fn refused_parameter(failure: &Failure) -> bool {
             | "invalid_turn_end"
     )
 }
+/// A refusal of phase 2a's fields: a daemon from before them
+/// (`unexpected_parameter`), or one whose validator for one of them differs
+/// from this shim's (its own shape code). Either takes the first skew tier.
+fn t3_refusal(failure: &Failure) -> bool {
+    matches!(
+        failure.code,
+        "unexpected_parameter"
+            | "invalid_stand_down"
+            | "invalid_executor"
+            | "invalid_binding"
+            | "invalid_turn"
+            | "invalid_turn_end"
+    )
+}
 static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
 
 /// A binding that could not be saved is reported once per process.
@@ -53,8 +67,8 @@ fn report_binding_failure(code: &str) {
 }
 
 /// The fields phase 2a adds to attach and heartbeat (spec 2026-12-09 board
-/// wake, §4.1). A daemon that refuses any of them with
-/// `unexpected_parameter` gets none of them again from this process, before
+/// wake, §4.1). A daemon that refuses any of them (`t3_refusal`) gets none
+/// of them again from this process, before
 /// `host` or any older field is dropped: the first skew tier.
 const T3_FIELDS: [&str; 5] = ["stand_down", "executor", "binding", "turn", "turn_end"];
 
@@ -899,11 +913,7 @@ impl Adapter {
             // The newest fields go first: a daemon from before phase 2a
             // refuses them and still takes `host`, and one from before host
             // identity refuses `host` and still takes the ring fields.
-            if has_t3_fields(&body)
-                && attached
-                    .as_ref()
-                    .is_err_and(|failure| failure.code == "unexpected_parameter")
-            {
+            if has_t3_fields(&body) && attached.as_ref().is_err_and(t3_refusal) {
                 strip_t3_fields(&mut body);
                 t3_attach = false;
             } else if body.get("host").is_some() {
@@ -1233,7 +1243,7 @@ impl Adapter {
             match self.post_retry("heartbeat", &body).await {
                 // The first skew tier (§4.1): phase 2a's fields go before
                 // any older one, so a phase 1 daemon keeps today's liveness.
-                Err(failure) if failure.code == "unexpected_parameter" && has_t3_fields(&body) => {
+                Err(failure) if t3_refusal(&failure) && has_t3_fields(&body) => {
                     self.t3_heartbeat.store(false, Ordering::Release);
                     strip_t3_fields(&mut body);
                 }
@@ -1331,7 +1341,17 @@ impl Adapter {
         let fence = self
             .report(&claim, "spawning", None, None, &progress, false)
             .await;
-        if fence.and_then(|reply| reply.get("launch").and_then(Value::as_bool)) != Some(true) {
+        let Some(fence) = fence else {
+            // No answer: the daemon may have fenced and its reply been lost,
+            // so a retried fence was refused. Nothing launched, so say so;
+            // `not_started` is allowed from both claimed and spawning and
+            // uncharges the cap (§4.3), where silence would lapse the ring
+            // to a false `unknown`.
+            self.report(&claim, "not_started", Some("late"), None, &progress, true)
+                .await;
+            return;
+        };
+        if fence.get("launch").and_then(Value::as_bool) != Some(true) {
             progress.send_modify(|p| p.done = true);
             return;
         }
@@ -1553,11 +1573,7 @@ impl Adapter {
         }
         let mut result = self.post_retry("attach", &body).await;
         while result.as_ref().is_err_and(refused_parameter) {
-            if has_t3_fields(&body)
-                && result
-                    .as_ref()
-                    .is_err_and(|failure| failure.code == "unexpected_parameter")
-            {
+            if has_t3_fields(&body) && result.as_ref().is_err_and(t3_refusal) {
                 strip_t3_fields(&mut body);
                 self.t3_attach.store(false, Ordering::Release);
                 self.t3_heartbeat.store(false, Ordering::Release);
@@ -1973,9 +1989,6 @@ impl Adapter {
             mailbox.wake = wake.cloned();
             mailbox.wake_watermark = Some(mailbox.watermark);
         }
-        if via {
-            mailbox.ring_unwritten = None;
-        }
         if let Some(unwritten) = mailbox.ring_unwritten.clone() {
             let (decision, reason, watermark) = &unwritten;
             let seen = self
@@ -2057,10 +2070,9 @@ impl Adapter {
                 if mailbox.ring_due != Some(due) || self.closing.load(Ordering::Acquire) {
                     continue;
                 }
-                if self.stood_down.load(Ordering::Acquire) {
-                    mailbox.ring_due = None;
-                    continue;
-                }
+                // A stood-down session schedules no ring (above), so one due
+                // here was served to the listener before the stand-down, and
+                // activation left it on the listener route: it still lands.
                 mailbox.ring_due = None;
                 let wake = mailbox.last_wake.clone();
                 let watermark = mailbox.watermark;

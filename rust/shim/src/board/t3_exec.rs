@@ -45,8 +45,10 @@ impl Executor {
     }
 }
 
-/// The CLI's own time limit (§4.7): it starts at most 20 s after the claim,
-/// so it always ends inside the claim plus 60 s that `spawning` allows.
+/// The CLI's own time limit (§4.7): it starts after a fence the daemon took
+/// inside the claim's 20 s window and within `LAUNCH_WINDOW` of the request
+/// that carried the claim, so at most 25 s after the claim, and it ends
+/// inside the claim plus 60 s that `spawning` allows.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The launch deadline (§4.4): the CLI starts only within this long of the

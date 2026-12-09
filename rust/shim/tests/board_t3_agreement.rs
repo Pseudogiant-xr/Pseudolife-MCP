@@ -212,6 +212,60 @@ async fn a_phase_1_daemon_refusing_the_new_fields_keeps_host_and_the_ring_fields
 }
 
 #[tokio::test]
+async fn a_shape_refusal_of_a_new_field_drops_the_new_fields_and_keeps_host() {
+    // A daemon whose validator for a phase 2a field differs from this
+    // shim's refuses it by its own code, not `unexpected_parameter`: the
+    // same first tier applies, so the session keeps its board and host.
+    for code in [
+        "invalid_stand_down",
+        "invalid_executor",
+        "invalid_binding",
+        "invalid_turn",
+        "invalid_turn_end",
+    ] {
+        let fixture = Fixture::new(0);
+        registered(&fixture);
+        fixture.answer("attach", Answer::json(400, json!({"error":code})));
+        let home = Home::new();
+        let adapter = Adapter::enter(t3_config(&fixture, &home))
+            .await
+            .unwrap_or_else(|_| panic!("{code}: the attach failed"));
+        let attach = bodies(&fixture, "/attach");
+        assert_eq!(attach.len(), 2, "{code}");
+        assert!(attach[1].get("stand_down").is_none(), "{code}");
+        assert!(attach[1].get("turn").is_none(), "{code}");
+        assert_eq!(attach[1]["host"]["kind"], json!("t3"), "{code}");
+        // The heartbeat sends none of them again from this process.
+        adapter.heartbeat().await.unwrap();
+        let beat = &bodies(&fixture, "/heartbeat")[0];
+        assert!(beat.get("turn").is_none(), "{code}");
+        adapter.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_shape_refusal_at_the_heartbeat_drops_the_new_fields() {
+    let fixture = Fixture::new(0);
+    registered(&fixture);
+    let home = Home::new();
+    std::fs::write(file(&home, "turn-seq"), "3\n").unwrap();
+    let adapter = Adapter::enter(t3_config(&fixture, &home)).await.unwrap();
+    fixture.answer(
+        "heartbeat",
+        Answer::json(400, json!({"error":"invalid_turn"})),
+    );
+    adapter
+        .heartbeat()
+        .await
+        .expect("the beat retried without the new fields");
+    let beats = bodies(&fixture, "/heartbeat");
+    assert_eq!(beats[0]["turn"], json!(3));
+    assert!(beats[1].get("turn").is_none());
+    assert!(beats[1].get("ring_armed_until").is_some());
+    adapter.close().await;
+}
+
+#[tokio::test]
 async fn an_older_daemon_drops_the_new_fields_then_host() {
     let fixture = Fixture::new(0);
     registered(&fixture);
@@ -332,6 +386,37 @@ async fn a_stood_down_session_writes_no_ring_and_a_reply_without_ring_via_rearms
     })
     .await
     .expect("the re-armed listener rang");
+    adapter.close().await;
+}
+
+#[tokio::test]
+async fn a_listener_ring_served_before_the_stand_down_still_lands() {
+    // The daemon served a staggered listener ring, then activated the T3
+    // path before it was due. Activation moves only unserved rings, so this
+    // one stays the listener's: dropping it would lose the wake.
+    let fixture = Fixture::new(0);
+    registered(&fixture);
+    let due = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        + 1.0;
+    let mut staggered = json!({"generation":1,"pending_count":1,"pending_preview":[],
+        "wake":{"decision":"rung","reason":"anyone","ring_at":due}});
+    fixture.answer("attach", Answer::json(200, staggered.clone()));
+    let home = Home::new();
+    let adapter = Adapter::enter(t3_config(&fixture, &home)).await.unwrap();
+    staggered["ring_via"] = json!("t3");
+    fixture.answer("heartbeat", Answer::json(200, staggered));
+    adapter.heartbeat().await.unwrap();
+    assert!(!file(&home, "ring").exists(), "rang before it was due");
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !file(&home, "ring").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the ring served before the stand-down landed");
     adapter.close().await;
 }
 

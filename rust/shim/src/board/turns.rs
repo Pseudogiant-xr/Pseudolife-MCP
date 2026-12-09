@@ -127,9 +127,11 @@ pub fn parse_end(text: &str) -> Option<TurnEnd> {
         id if attachment_id(id) => Some(id.to_owned()),
         _ => return None,
     };
+    // Generations start at 1, as the daemon's `turn_end` checks: a record
+    // it would refuse is malformed here, so it never blocks a beat.
     let generation = match lines[2] {
         "" => None,
-        g => Some(counter(g)?),
+        g => Some(counter(g).filter(|g| *g >= 1)?),
     };
     let failure = match lines[3] {
         "stop" => false,

@@ -84,6 +84,9 @@ fn turn_end_records_parse_only_in_the_hooks_shape() {
         &format!("4\n{ID}\n1\nstop\nextra\n"),
         &format!("{}\n\n\nstop\n", "1".repeat(13)),
         &format!("4\n{}\n\nstop\n", ID.to_uppercase()),
+        // The daemon's `turn_end` takes a generation from 1 (t3.rs
+        // `parse_turn_end`); 0 would be refused there and block the beat.
+        &format!("4\n{ID}\n0\nstop\n"),
     ] {
         assert_eq!(parse_end(junk), None, "{junk:?}");
     }

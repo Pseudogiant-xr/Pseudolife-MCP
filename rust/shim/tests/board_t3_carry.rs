@@ -229,18 +229,37 @@ async fn a_claim_this_shim_may_not_carry_is_refused_before_any_fence() {
 
 #[tokio::test]
 async fn the_cli_starts_only_after_a_fence_that_says_launch() {
-    // Near-misses: `launch: false`, and a refused fence.
-    for fence in [
-        reply(json!({"launch": false, "outcome": "satisfied",
-                     "receipt": {"decision": "not_needed", "reason": "host_satisfied"}})),
-        Answer::json(409, json!({"error": "host_report_refused"})),
-    ] {
+    // Near-misses: `launch: false`, which the daemon decided and recorded;
+    // a refused fence; and a fence whose reply was lost (a 5xx) after the
+    // daemon committed it, so the retry is refused. With no answer the shim
+    // says it never launched (`not_started`, `late`, no fault), which the
+    // daemon takes from claimed and from spawning alike, instead of leaving
+    // the ring to lapse to a false `unknown`.
+    let refused = || Answer::json(409, json!({"error": "host_report_refused"}));
+    let cases: Vec<(Vec<Answer>, Vec<&str>)> = vec![
+        (
+            vec![reply(json!({"launch": false, "outcome": "satisfied",
+                     "receipt": {"decision": "not_needed", "reason": "host_satisfied"}}))],
+            vec!["spawning"],
+        ),
+        (vec![refused()], vec!["spawning", "not_started"]),
+        (
+            vec![
+                Answer::json(503, json!({"error": "unavailable"})),
+                refused(),
+            ],
+            vec!["spawning", "spawning", "not_started"],
+        ),
+    ];
+    for (answers, expected) in cases {
         let fixture = Fixture::new(0);
         registered(&fixture);
         let home = Home::new();
         fake_cli(&home);
         bind(&home, 3);
-        fixture.answer("host_report", fence);
+        for answer in answers {
+            fixture.answer("host_report", answer);
+        }
         let adapter = Adapter::enter(executor_config(&fixture, &home))
             .await
             .unwrap();
@@ -251,8 +270,11 @@ async fn the_cli_starts_only_after_a_fence_that_says_launch() {
             .unwrap()
             .unwrap();
         let sent = reports(&fixture);
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert_eq!(sent[0]["state"], json!("spawning"));
+        let states: Vec<&str> = sent.iter().map(|r| r["state"].as_str().unwrap()).collect();
+        assert_eq!(states, expected, "{sent:?}");
+        if expected.last() == Some(&"not_started") {
+            assert_eq!(sent.last().unwrap()["error"], json!("late"));
+        }
         assert!(!ran(&home));
         adapter.close().await;
     }
