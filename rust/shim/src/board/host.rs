@@ -59,9 +59,11 @@ impl Detected {
 }
 
 /// A T3 thread or environment id: 1 to 256 characters from
-/// `[A-Za-z0-9:%._-]`. There is no list of shapes.
+/// `[A-Za-z0-9:%._-]`, not starting with `-`, which the `t3` CLI would read
+/// as an option. There is no list of shapes.
 pub fn route_id(value: &str) -> bool {
     (1..=MAX_ROUTE_ID).contains(&value.len())
+        && !value.starts_with('-')
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b":%._-".contains(&b))

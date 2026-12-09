@@ -559,10 +559,14 @@ booleans and are public. The following were decided during the phase 1 build
 A route is reported only on positive recognition:
 
 - **The thread id:** `T3CODE_THREAD_ID` is 1 to 256 characters from
-  `[A-Za-z0-9:%._-]`. There is no list of shapes; real ids include a bare
+  `[A-Za-z0-9:%._-]`, and does not start with `-`, which the `t3` CLI
+  would read as an option (`thread_id_shape`; the conductor's ruling of
+  10 December 2026). There is no list of shapes; real ids include a bare
   UUID, `mcp:<uuid>`, `mcp:launch:<hex>` and `thread:delegated-task:…%3A…`.
+  The daemon's own check of `host` applies the same rule.
 - **The environment id** is readable from the T3 userdata under
-  `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check.
+  `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check, a leading
+  `-` included (`no_env_id`).
 - **The session is T3's provider session itself**, not a CLI started by
   hand from a thread's shell, which inherits `T3CODE_THREAD_ID`. The shim
   sends `host` only when `T3CODE_THREAD_ID` is present and the session
@@ -1866,8 +1870,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
 2. Detection admits a bare UUID, `mcp:<uuid>`, `mcp:launch:<hex>` and a
    `thread:delegated-task:…%3A…` id from a T3 Claude session. It refuses,
    with the stored reason:
-   - an id with a space, quote, `&` or `^`, or over 256 characters;
-   - a missing environment id;
+   - an id with a space, quote, `&` or `^`, over 256 characters, or
+     starting with `-` (`thread_id_shape`); near-miss: an id with `-`
+     inside it, not first, is admitted;
+   - a missing environment id, or one starting with `-` (`no_env_id`);
    - a nested Claude session's shim: entrypoint `t3-code` with
      `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_SESSION_ATTENDED` or
      `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, each name alone (three

@@ -90,6 +90,10 @@ fn a_thread_id_outside_the_character_class_is_refused_by_its_shape() {
         "caret^".to_string(),
         "a".repeat(257),
         String::new(),
+        // A leading `-` would reach the `t3` CLI as an option.
+        "-".to_string(),
+        "--help".to_string(),
+        format!("-{UUID}"),
     ] {
         assert_eq!(
             run(&provider(&thread), false),
@@ -100,6 +104,10 @@ fn a_thread_id_outside_the_character_class_is_refused_by_its_shape() {
     // 256 characters is the bound, not past it (near-miss).
     let longest = "a".repeat(256);
     assert_eq!(run(&provider(&longest), false), route(&longest));
+    // Near-miss: `-` anywhere but first is admitted.
+    for thread in ["a-", "mcp:-x", "a--b"] {
+        assert_eq!(run(&provider(thread), false), route(thread), "{thread}");
+    }
 }
 
 #[cfg(unix)]
@@ -254,10 +262,13 @@ fn the_environment_id_file_is_trimmed_and_checked() {
     assert_eq!(read_environment_id(&file).as_deref(), Some(ENV));
     std::fs::write(&file, format!("  {ENV}\r\n")).unwrap();
     assert_eq!(read_environment_id(&file).as_deref(), Some(ENV));
-    for bad in ["", "\n", "has space", "a&b"] {
+    for bad in ["", "\n", "has space", "a&b", "-", "-env\n", "--help"] {
         std::fs::write(&file, bad).unwrap();
         assert_eq!(read_environment_id(&file), None, "{bad:?}");
     }
+    // Near-miss: `-` inside the id, not first.
+    std::fs::write(&file, "env-1\n").unwrap();
+    assert_eq!(read_environment_id(&file).as_deref(), Some("env-1"));
     std::fs::write(&file, "a".repeat(2000)).unwrap();
     assert_eq!(read_environment_id(&file), None);
     assert_eq!(read_environment_id(&folder.path().join("missing")), None);
