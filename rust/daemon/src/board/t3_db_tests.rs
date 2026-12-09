@@ -853,7 +853,7 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
         )
         .await
         .unwrap();
-    f.call("agents", json!({}), &eh, "alice").await;
+    let granted = f.call("agents", json!({}), &eh, "alice").await;
     let events = f
         .rows(
             "SELECT payload FROM coordination_events WHERE event='lease_grant' AND agent_id=$1",
@@ -869,11 +869,23 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
     assert_eq!(rings[0].0.as_deref(), Some("t3"));
     assert_eq!(rings[0].3.as_deref(), Some(e.as_str()));
     assert!(rings[0].4, "the grant's ring keeps its reserved slot");
-    let beat = f.call("agents", json!({}), &eh, "alice").await;
-    let claims = beat["host_claims"].as_array().cloned().unwrap_or_default();
+    // The settle, the drain and the claim run in one call: the caller that
+    // granted is handed the grant's ring at once, and a held claim is not
+    // issued again.
+    let claims = granted["host_claims"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     assert!(
         claims.iter().any(|c| c["agent_id"] == json!(r)),
-        "the originator is handed the grant's ring: {beat}"
+        "the originator is handed the grant's ring: {granted}"
+    );
+    let again = f.call("agents", json!({}), &eh, "alice").await;
+    assert!(
+        again["host_claims"]
+            .as_array()
+            .is_none_or(|c| c.iter().all(|c| c["agent_id"] != json!(r))),
+        "{again}"
     );
     storage
         .client()
