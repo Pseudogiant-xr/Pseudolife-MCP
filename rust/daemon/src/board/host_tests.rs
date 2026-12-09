@@ -51,6 +51,7 @@ pub(super) fn row(attached: bool, capabilities: Value) -> AgentRow {
         host_env: None,
         host_generation: 0,
         host_refused: None,
+        t3: Default::default(),
     }
 }
 

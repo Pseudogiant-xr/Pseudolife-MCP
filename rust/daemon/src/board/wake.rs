@@ -876,6 +876,7 @@ mod no_path_tests {
             host_env: None,
             host_generation: 0,
             host_refused: None,
+            t3: Default::default(),
         }
     }
 

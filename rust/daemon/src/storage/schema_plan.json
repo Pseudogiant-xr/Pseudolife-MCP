@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "schema_version": 60,
+  "schema_version": 61,
   "embedding_dimension": 1024,
   "embedding_probe": "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass('public.entries') AND attname = 'embedding' AND attnum > 0 AND NOT attisdropped",
   "embedding_refusal": "Refusing to start: entries.embedding is vector({live_dim}) but this build's schema expects vector(1024). ensure_schema is additive-only and will NOT alter vector dimensions in place: that would either half-migrate four tables at startup or write 1024-d vectors into a {live_dim}-d column, corrupting the bank, so the bank is left untouched. If this is the wrong bank, set PSEUDOLIFE_MCP_DATABASE_URL to the intended one. This release has no step that re-embeds a vector({live_dim}) bank (#1938); do not run the daemon against it.",
@@ -514,7 +514,7 @@
       "op": "sql",
       "sql": "\n            INSERT INTO meta (key, value) VALUES ('schema_version', $1::jsonb)\n            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value\n            ",
       "parameters": [
-        "60"
+        "61"
       ]
     }
   ]
