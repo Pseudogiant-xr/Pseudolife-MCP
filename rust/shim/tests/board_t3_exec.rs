@@ -271,3 +271,36 @@ async fn a_late_launch_starts_nothing() {
         Outcome::NotStarted(NotStarted::Late)
     );
 }
+
+/// Live probe 25 (spec §7): the executor, through the installed T3 CLI
+/// (`resolve_cli` from this process's own environment), sends the notice to
+/// the throwaway thread named by `PSEUDOLIFE_T3_PROBE_THREAD`, which the
+/// prober creates and archives. Never run against a thread anyone uses.
+/// The thread id stays in the environment, out of the tree and the logs.
+#[tokio::test]
+#[ignore = "live probe: needs a running T3 Code and a throwaway thread"]
+async fn live_probe_the_installed_cli_sends_the_notice_to_the_named_thread() {
+    let thread = std::env::var("PSEUDOLIFE_T3_PROBE_THREAD")
+        .expect("set PSEUDOLIFE_T3_PROBE_THREAD to a throwaway thread's id");
+    let cli = resolve_cli(|name| std::env::var(name).ok())
+        .expect("an installed T3 CLI the executor accepts");
+    let outcome = send(
+        &cli,
+        &thread,
+        1,
+        tokio::time::Instant::now() + LAUNCH_WINDOW,
+        pseudolife_stdio::board::t3_exec::SEND_TIMEOUT,
+        &CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        matches!(outcome, Outcome::Sent { .. }),
+        "{:?}",
+        outcome.state()
+    );
+    println!(
+        "probe 25: {} (id has %3A: {})",
+        outcome.state(),
+        thread.contains("%3A")
+    );
+}
