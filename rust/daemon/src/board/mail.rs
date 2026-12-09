@@ -1762,9 +1762,7 @@ impl Store {
         let removable = format!(
             "(a.lease_until IS NULL OR a.lease_until<={window}) AND a.last_activity<={window} \
              AND NOT EXISTS (SELECT 1 FROM coordination_messages m \
-             WHERE m.sender_agent_id=a.agent_id OR m.recipient_agent_id=a.agent_id) \
-             AND NOT {}",
-            lease::t3_parked("a", 3)
+             WHERE m.sender_agent_id=a.agent_id OR m.recipient_agent_id=a.agent_id)"
         );
         let short = now - lease::EPHEMERAL_AGENT_RETENTION;
         let long = now - lease::AGENT_RETENTION;
@@ -1805,7 +1803,7 @@ impl Store {
                      AND NOT EXISTS (SELECT 1 FROM coordination_leases l \
                      WHERE l.holder_agent_id=a.agent_id) RETURNING a.agent_id"
                 ),
-                &[&short, &long, &now],
+                &[&short, &long],
             )
             .await?
             .iter()

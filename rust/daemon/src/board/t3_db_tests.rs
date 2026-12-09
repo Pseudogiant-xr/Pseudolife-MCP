@@ -635,3 +635,473 @@ async fn t3_ring_from_send_to_sent() {
     assert_eq!(wake, 0);
     let _ = s;
 }
+
+impl Fixture {
+    async fn rows(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> Vec<tokio_postgres::Row> {
+        let storage = self.service.snapshot().storage.unwrap();
+        storage.client().query(sql, params).await.unwrap()
+    }
+
+    /// `(route, host_state, claim_token, origin, cap_reserved)` of each ring
+    /// to `agent`, oldest first.
+    async fn rings(
+        &self,
+        agent: &str,
+    ) -> Vec<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+    )> {
+        self.rows(
+            "SELECT route,host_state,claim_token,origin_agent_id,cap_reserved \
+             FROM coordination_wakes WHERE recipient_agent_id=$1 ORDER BY wake_id",
+            &[&agent],
+        )
+        .await
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)))
+        .collect()
+    }
+}
+
+/// Park `agent` for anyone, so plain mail rings it, then release it.
+async fn park_and_release(f: &Fixture, h: &Headers, attached: &Value, attachment: char) {
+    f.call(
+        "update",
+        json!({"park_reason": "waiting_peer", "park_needs": "a review", "park_clear_by": "anyone"}),
+        h,
+        "alice",
+    )
+    .await;
+    f.call(
+        "detach",
+        json!({"attachment_id": tag(attachment), "generation": attached["generation"]}),
+        h,
+        "alice",
+    )
+    .await;
+}
+
+/// A session of `alice` on this machine with an accepted executor.
+async fn executor(f: &Fixture, label: &str, attachment: char) -> (String, Headers) {
+    let (s, sh) = f.register("alice", label, claude()).await;
+    f.call(
+        "attach",
+        json!({"attachment_id": tag(attachment), "executor": {"env": ENV}}),
+        &sh,
+        "alice",
+    )
+    .await;
+    (s, sh)
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000003";
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let (r, rh, attached) = on_t3_path(&f, thread, 'g').await;
+    park_and_release(&f, &rh, &attached, 'g').await;
+    let (_, sh) = executor(&f, "sender", 'h').await;
+    let sent = f.call("send", mail(&r, "takeover-one"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    assert_eq!(claim["agent_id"], json!(r), "{sent}");
+    assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
+
+    // Near-miss: a row of another principal claiming the pair is refused and
+    // changes nothing on the holder.
+    let (_, bh) = f.register("bob", "friend", claude()).await;
+    let foreign = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('i'), "host": host, "stand_down": true}),
+            &bh,
+            "bob",
+        )
+        .await;
+    assert_eq!(
+        foreign["host"],
+        json!({"kind": "t3", "refused": "duplicate_route"}),
+        "{foreign}"
+    );
+    assert_eq!(f.column(&r, "ring_mode").await, json!("t3"));
+    assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
+
+    // A newer row of the same principal takes the route over: the old
+    // holder's mode is withdrawn and its ring moves to the listener with its
+    // token cleared (ruling q10 b).
+    let (_, nh) = f.register("alice", "newer", claude()).await;
+    let newer = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('j'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}, "turn": 1}),
+            &nh,
+            "alice",
+        )
+        .await;
+    assert_eq!(newer["host"]["kind"], json!("t3"), "{newer}");
+    assert!(newer["host"].get("refused").is_none(), "{newer}");
+    assert_eq!(f.column(&r, "ring_mode").await, json!("listener"));
+    let rings = f.rings(&r).await;
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].0.as_deref(), Some("listener"));
+    assert_eq!(rings[0].1, None);
+    assert_eq!(rings[0].2, None);
+
+    // The old claim can no longer fence a launch.
+    assert_eq!(
+        f.refused(
+            "host_report",
+            json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": "spawning"}),
+            &sh,
+            "alice"
+        )
+        .await,
+        "host_report_refused"
+    );
+    // A replay of the send now reports the listener path, not a T3 ring.
+    let replay = f.call("send", mail(&r, "takeover-one"), &sh, "alice").await;
+    assert_eq!(replay["wake"]["route"], json!("listener"), "{replay}");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000004";
+    let lease = "claim:t3-settle-test";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'k').await;
+    let (_, hh) = f.register("alice", "holder", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('l')}), &hh, "alice")
+        .await;
+    let held = f
+        .call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
+        .await;
+    assert_eq!(held["granted"], json!(true), "{held}");
+    let queued = f
+        .call("lease", json!({"name": lease, "ttl": 600}), &rh, "alice")
+        .await;
+    assert_ne!(queued["granted"], json!(true), "{queued}");
+    park_and_release(&f, &rh, &attached, 'k').await;
+    let fr = &f;
+    let grants = |agent: String| async move {
+        fr.rows(
+            "SELECT payload FROM coordination_events WHERE event='lease_grant' AND agent_id=$1",
+            &[&agent],
+        )
+        .await
+        .len()
+    };
+    let waiting = |agent: String| async move {
+        fr.rows(
+            "SELECT 1 FROM coordination_lease_waiters WHERE name=$1 AND agent_id=$2",
+            &[&lease, &agent],
+        )
+        .await
+        .len()
+    };
+
+    // A releaser that declared no executor cannot carry the grant's ring:
+    // the waiter is passed over and keeps its ticket.
+    f.call("release", json!({"name": lease}), &hh, "alice")
+        .await;
+    assert_eq!(grants(r.clone()).await, 0);
+    assert_eq!(waiting(r.clone()).await, 1);
+
+    // An executor's settle with the thread's cap spent passes it over too.
+    let storage = f.service.snapshot().storage.unwrap();
+    let now = crate::board::store::now();
+    for i in 0..12 {
+        storage
+            .client()
+            .execute(
+                "INSERT INTO coordination_wakes (recipient_agent_id,sender_agent_id,message_id,\
+                 decision,reason,ring_at,created_at,route,host_state,cap_charged,cap_env,\
+                 cap_thread,spawned_at) VALUES ('cap-filler','cap-filler',$1,'rung','mail',\
+                 $2,$2,'t3','sent',true,$3,$4,$2)",
+                &[&format!("cap-filler-{i}"), &now, &ENV, &thread],
+            )
+            .await
+            .unwrap();
+    }
+    let (e, eh) = executor(&f, "carrier", 'm').await;
+    f.call("agents", json!({}), &eh, "alice").await;
+    assert_eq!(grants(r.clone()).await, 0);
+    assert_eq!(waiting(r.clone()).await, 1);
+
+    // One slot free: granted, the slot reserved and the originator recorded
+    // on the grant's ring, which the originator is then handed as a claim.
+    storage
+        .client()
+        .execute(
+            "DELETE FROM coordination_wakes WHERE message_id='cap-filler-0'",
+            &[],
+        )
+        .await
+        .unwrap();
+    f.call("agents", json!({}), &eh, "alice").await;
+    let events = f
+        .rows(
+            "SELECT payload FROM coordination_events WHERE event='lease_grant' AND agent_id=$1",
+            &[&r],
+        )
+        .await;
+    assert_eq!(events.len(), 1);
+    let payload: Value = serde_json::from_str(events[0].get::<_, &str>(0)).unwrap();
+    assert_eq!(payload["t3"]["origin"], json!(e), "{payload}");
+    assert_eq!(payload["t3"]["thread"], json!(thread), "{payload}");
+    let rings = f.rings(&r).await;
+    assert_eq!(rings.len(), 1, "{rings:?}");
+    assert_eq!(rings[0].0.as_deref(), Some("t3"));
+    assert_eq!(rings[0].3.as_deref(), Some(e.as_str()));
+    assert!(rings[0].4, "the grant's ring keeps its reserved slot");
+    let beat = f.call("agents", json!({}), &eh, "alice").await;
+    let claims = beat["host_claims"].as_array().cloned().unwrap_or_default();
+    assert!(
+        claims.iter().any(|c| c["agent_id"] == json!(r)),
+        "the originator is handed the grant's ring: {beat}"
+    );
+    storage
+        .client()
+        .execute(
+            "DELETE FROM coordination_wakes WHERE recipient_agent_id='cap-filler'",
+            &[],
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
+    // §9 question 11 (a), condition 3.
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000005";
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let (b, bh) = f.register("bob", "holder", claude()).await;
+    let holder = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('n'), "host": host}),
+            &bh,
+            "bob",
+        )
+        .await;
+    assert_eq!(holder["host"]["kind"], json!("t3"), "{holder}");
+    f.call(
+        "detach",
+        json!({"attachment_id": tag('n'), "generation": holder["generation"]}),
+        &bh,
+        "bob",
+    )
+    .await;
+    let (c, ch) = f.register("alice", "claimant", claude()).await;
+    let refused = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}}),
+            &ch,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        refused["host"],
+        json!({"kind": "t3", "refused": "duplicate_route"}),
+        "{refused}"
+    );
+    // Its mail keeps today's listener path.
+    let (_, sh) = executor(&f, "sender", 'p').await;
+    let sent = f
+        .call(
+            "send",
+            json!({"to": c, "text": "q11 listener", "request_id": "q11-one", "urgent": true}),
+            &sh,
+            "alice",
+        )
+        .await;
+    assert_ne!(sent["wake"]["route"], json!("t3"), "{sent}");
+    assert!(sent.get("host_claims").is_none(), "{sent}");
+
+    // Near-miss: while the holder is merely quiet, the claimant is still
+    // refused.
+    let again = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}}),
+            &ch,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        again["host"]["refused"],
+        json!("duplicate_route"),
+        "{again}"
+    );
+
+    // Once prune deletes the holder's row, the next attach is admitted.
+    let storage = f.service.snapshot().storage.unwrap();
+    let old = crate::board::store::now() - crate::board::lease::AGENT_RETENTION - 3600.0;
+    storage
+        .client()
+        .execute(
+            "UPDATE coordination_agents SET last_activity=$1,lease_until=NULL WHERE agent_id=$2",
+            &[&old, &b],
+        )
+        .await
+        .unwrap();
+    f.board
+        .with_store(|store, client| Box::pin(async move { store.prune(client, 30).await }))
+        .await
+        .unwrap();
+    assert!(
+        f.rows("SELECT 1 FROM coordination_agents WHERE agent_id=$1", &[&b])
+            .await
+            .is_empty(),
+        "prune deleted the quiet holder"
+    );
+    let admitted = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+                   "executor": {"env": ENV}}),
+            &ch,
+            "alice",
+        )
+        .await;
+    assert_eq!(admitted["host"]["kind"], json!("t3"), "{admitted}");
+    assert!(admitted["host"].get("refused").is_none(), "{admitted}");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
+    // §4.6 as ruled (option b): the roster lists a parked released T3 row
+    // past its recency window; the departure sweep and prune keep it for
+    // the resumable retention and no longer.
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000006";
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    let lease = "claim:t3-retention-test";
+    let (r, rh, attached) = on_t3_path(&f, thread, 'q').await;
+    let (_, hh) = f.register("alice", "holder", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('r')}), &hh, "alice")
+        .await;
+    f.call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
+        .await;
+    f.call("lease", json!({"name": lease, "ttl": 600}), &rh, "alice")
+        .await;
+    // Near-miss: an unparked `resumable: false` waiter.
+    let (e, eh) = f
+        .register(
+            "alice",
+            "ephemeral",
+            json!({"pull": true, "resumable": false}),
+        )
+        .await;
+    f.call("attach", json!({"attachment_id": tag('s')}), &eh, "alice")
+        .await;
+    f.call("lease", json!({"name": lease, "ttl": 600}), &eh, "alice")
+        .await;
+    park_and_release(&f, &rh, &attached, 'q').await;
+
+    let storage = f.service.snapshot().storage.unwrap();
+    let age = |agent: String, secs: f64| {
+        let storage = storage.clone();
+        async move {
+            let at = crate::board::store::now() - secs;
+            storage
+                .client()
+                .execute(
+                    "UPDATE coordination_agents SET last_activity=$1,lease_until=NULL \
+                     WHERE agent_id=$2",
+                    &[&at, &agent],
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let fr = &f;
+    let ticket = |agent: String| async move {
+        !fr.rows(
+            "SELECT 1 FROM coordination_lease_waiters WHERE name=$1 AND agent_id=$2",
+            &[&lease, &agent],
+        )
+        .await
+        .is_empty()
+    };
+    let exists = |agent: String| async move {
+        !fr.rows(
+            "SELECT 1 FROM coordination_agents WHERE agent_id=$1",
+            &[&agent],
+        )
+        .await
+        .is_empty()
+    };
+    let prune = || {
+        f.board
+            .with_store(|store, client| Box::pin(async move { store.prune(client, 30).await }))
+    };
+
+    // Two hours quiet: the release's sweep and prune take the ephemeral
+    // waiter, and keep the parked T3 row, its ticket and its roster entry.
+    age(r.clone(), 7200.0).await;
+    age(e.clone(), 7200.0).await;
+    f.call("release", json!({"name": lease}), &hh, "alice")
+        .await;
+    prune().await.unwrap();
+    assert!(!ticket(e.clone()).await, "the ephemeral waiter is swept");
+    assert!(!exists(e.clone()).await, "the ephemeral row is pruned");
+    assert!(
+        ticket(r.clone()).await,
+        "the parked T3 waiter keeps its ticket"
+    );
+    assert!(exists(r.clone()).await);
+    assert_eq!(f.listed(&rh, "alice", &r).await["agent_id"], json!(r));
+
+    // A claimant of another principal is refused while the row stands.
+    let (_, bh) = f.register("bob", "claimant", claude()).await;
+    let refused = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('t'), "host": host}),
+            &bh,
+            "bob",
+        )
+        .await;
+    assert_eq!(
+        refused["host"]["refused"],
+        json!("duplicate_route"),
+        "{refused}"
+    );
+
+    // Past the resumable retention with no mail naming it, a live park keeps
+    // nothing: the row and its ticket go, and the claimant is admitted.
+    age(r.clone(), crate::board::lease::AGENT_RETENTION + 3600.0).await;
+    prune().await.unwrap();
+    assert!(!exists(r.clone()).await, "the parked T3 row is pruned");
+    assert!(!ticket(r.clone()).await);
+    let admitted = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('t'), "host": host}),
+            &bh,
+            "bob",
+        )
+        .await;
+    assert_eq!(admitted["host"]["kind"], json!("t3"), "{admitted}");
+    assert!(admitted["host"].get("refused").is_none(), "{admitted}");
+}

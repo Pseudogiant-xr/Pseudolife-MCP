@@ -200,9 +200,11 @@ pub(crate) async fn unaccepted_grant(
 }
 
 /// A released row on the T3 path with a live park is a parked session, not
-/// a dead one (spec 2026-12-09 board wake, 4.6): the roster, the settle's
-/// departure sweep and prune keep it and its lease ticket. `$` is the
-/// parameter holding now; `a` qualifies the agent columns.
+/// a dead one (spec 2026-12-09 board wake, 4.6): the roster keeps listing it
+/// past its recency window. The departure sweep and prune need no exemption,
+/// because only a `resumable: true` row holds a route and they keep such a
+/// row for `AGENT_RETENTION`. `now_param` is the parameter holding now;
+/// `alias` qualifies the agent columns.
 pub fn t3_parked(alias: &str, now_param: usize) -> String {
     let a = if alias.is_empty() {
         String::new()
@@ -257,17 +259,16 @@ pub async fn settle(
     if row.holder_agent_id.is_none() {
         let window = "CASE WHEN a.capabilities->>'resumable'='false' THEN $2::double precision \
                       ELSE $3::double precision END";
-        let parked = t3_parked("a", 4);
         let sql = format!(
             "DELETE FROM coordination_lease_waiters w WHERE w.name=$1 AND (NOT EXISTS \
              (SELECT 1 FROM coordination_agents a WHERE a.agent_id=w.agent_id) OR EXISTS \
              (SELECT 1 FROM coordination_agents a WHERE a.agent_id=w.agent_id \
              AND (a.lease_until IS NULL OR a.lease_until<={window}) \
-             AND a.last_activity<={window} AND NOT {parked})) RETURNING w.agent_id"
+             AND a.last_activity<={window})) RETURNING w.agent_id"
         );
         let short = now - EPHEMERAL_AGENT_RETENTION;
         let long = now - AGENT_RETENTION;
-        for r in c.query(&sql, &[&name, &short, &long, &now]).await? {
+        for r in c.query(&sql, &[&name, &short, &long]).await? {
             let agent: String = r.get(0);
             events.push(
                 Event::new(
