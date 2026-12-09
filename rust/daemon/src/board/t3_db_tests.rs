@@ -1392,8 +1392,8 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     let f = Fixture::new();
     f.service.ensure_init().await.unwrap();
     let thread = "mcp:00000000-0000-4000-8000-000000000019";
-    let (r, rh, attached) = on_t3_path(&f, thread, 'g').await;
-    park_and_release(&f, &rh, &attached, 'g').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, 'c').await;
+    park_and_release(&f, &rh, &attached, 'c').await;
     let (_, sh) = executor(&f, "sender", '1').await;
 
     // A claimed ring: the gate blocks, returns it to pending with its token
@@ -1403,7 +1403,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     let claim = sent["host_claims"][0].clone();
     assert_eq!(f.newest_ring(&r).await.0.as_deref(), Some("claimed"));
     let before = crate::board::store::now();
-    let blocked = f.gate(&r, 'g', Some(1), None, None).await;
+    let blocked = f.gate(&r, 'c', Some(1), None, None).await;
     assert_eq!(blocked, json!({"gate": "block", "reason": "t3_mail"}));
     let (state, token, retry_at, _, _) = f.newest_ring(&r).await;
     assert_eq!(state.as_deref(), Some("pending"));
@@ -1445,7 +1445,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     let since = crate::board::store::now() - 3600.0;
     for (turn, generation) in [(fence_turn, fence_gen), (fence_turn + 1, fence_gen)] {
         let open = f
-            .gate(&r, 'g', Some(turn), Some(generation), Some(since))
+            .gate(&r, 'c', Some(turn), Some(generation), Some(since))
             .await;
         // Parked, and its only rung mail is a T3 ring: not `rung_since_park`.
         assert_eq!(
@@ -1455,7 +1455,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
         );
     }
     let after = f
-        .gate(&r, 'g', Some(fence_turn + 1), Some(fence_gen + 1), None)
+        .gate(&r, 'c', Some(fence_turn + 1), Some(fence_gen + 1), None)
         .await;
     assert_eq!(after, json!({"gate": "block", "reason": "t3_mail"}));
 
@@ -1507,7 +1507,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     // Tests 22 and 24 on an unparked T3 row: urgent mail while it is active
     // is `hinted`, plain mail rings nothing, and urgent mail once it is
     // idle makes one T3 ring; then one block carries both asks.
-    let (u, uh, _) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000022", 'u').await;
+    let (u, uh, _) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000022", 'd').await;
     let hinted = f
         .call(
             "send",
@@ -1540,7 +1540,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     let both = f
         .gate(
             &u,
-            'u',
+            'd',
             Some(1),
             None,
             Some(crate::board::store::now() - 1.0),
@@ -1561,8 +1561,8 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     let f = Fixture::new();
     f.service.ensure_init().await.unwrap();
     let thread = "mcp:00000000-0000-4000-8000-000000000010";
-    let (r, rh, attached) = on_t3_path(&f, thread, 'k').await;
-    park_and_release(&f, &rh, &attached, 'k').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, '8').await;
+    park_and_release(&f, &rh, &attached, '8').await;
     let (s, sh) = executor(&f, "origin", '3').await;
     let (_, sh2) = executor(&f, "second", '4').await;
     let report = |claim: &Value, state: &str, extra: Value| {
@@ -1645,8 +1645,8 @@ async fn t3_originator_fence_yields_to_a_recipient_that_attached_after_the_claim
     let f = Fixture::new();
     f.service.ensure_init().await.unwrap();
     let thread = "mcp:00000000-0000-4000-8000-000000000011";
-    let (r, rh, attached) = on_t3_path(&f, thread, 'm').await;
-    park_and_release(&f, &rh, &attached, 'm').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, '2').await;
+    park_and_release(&f, &rh, &attached, '2').await;
     let (s, sh) = executor(&f, "origin", '5').await;
     let sent = f.call("send", mail(&r, "yield-one"), &sh, "alice").await;
     let claim = sent["host_claims"][0].clone();
@@ -1657,9 +1657,9 @@ async fn t3_originator_fence_yields_to_a_recipient_that_attached_after_the_claim
     let back = f
         .call(
             "attach",
-            json!({"attachment_id": tag('n'), "host": host, "stand_down": true,
+            json!({"attachment_id": tag('3'), "host": host, "stand_down": true,
                    "executor": {"env": ENV}, "binding": 1, "turn": 1,
-                   "turn_end": {"turn": 1, "attachment": tag('n')}}),
+                   "turn_end": {"turn": 1, "attachment": tag('3')}}),
             &rh,
             "alice",
         )
@@ -1680,4 +1680,80 @@ async fn t3_originator_fence_yields_to_a_recipient_that_attached_after_the_claim
     let rings = f.rings(&r).await;
     assert_eq!(rings[0].1.as_deref(), Some("pending"), "{rings:?}");
     assert_eq!(rings[0].2, None);
+}
+
+impl Fixture {
+    /// `(host_state, retry_at)` of each ring to `agent`, oldest first.
+    async fn ring_states(&self, agent: &str) -> Vec<(Option<String>, Option<f64>)> {
+        self.rows(
+            "SELECT host_state,retry_at FROM coordination_wakes WHERE recipient_agent_id=$1              ORDER BY wake_id",
+            &[&agent],
+        )
+        .await
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect()
+    }
+}
+
+/// Continuation ordering (§4.5 "The Stop gate", test 18's interleavings):
+/// the fence commits before the gate. The turn open at the fence is not
+/// blocked and takes nothing (near-miss); a later turn's block holds every
+/// pre-fence ring off for 60 s, so the ring held behind the send is not
+/// claimed while the continuation reads, and the spawning ring is left to
+/// its own report.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000018";
+    let (r, rh, attached) = on_t3_path(&f, thread, '4').await;
+    park_and_release(&f, &rh, &attached, '4').await;
+    let (_, sh) = executor(&f, "sender", '6').await;
+    let sent = f.call("send", mail(&r, "order-one"), &sh, "alice").await;
+    let claim = sent["host_claims"][0].clone();
+    let report =
+        |state: &str| json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
+    let fence = f
+        .call("host_report", report("spawning"), &sh, "alice")
+        .await;
+    assert_eq!(fence["launch"], json!(true), "{fence}");
+    let held = f.call("send", mail(&r, "order-two"), &sh, "alice").await;
+    assert_eq!(held["wake"]["reason"], json!("held"), "{held}");
+    let rows = f
+        .rows(
+            "SELECT fence_turn,fence_generation FROM coordination_wakes \
+             WHERE wake_id=$1",
+            &[&claim["wake_id"].as_i64().unwrap()],
+        )
+        .await;
+    let fence_turn: i64 = rows[0].get::<_, Option<i64>>(0).unwrap();
+    let fence_gen: i64 = rows[0].get::<_, Option<i64>>(1).unwrap_or(0);
+    // The turn open at the fence: allowed, and nothing is taken.
+    let open = f
+        .gate(&r, '4', Some(fence_turn), Some(fence_gen), None)
+        .await;
+    assert_eq!(open, json!({"gate": "allow", "reason": "parked"}));
+    let before = f.ring_states(&r).await;
+    assert_eq!(before[0].0.as_deref(), Some("spawning"));
+    assert_eq!(before[1].1, None, "{before:?}");
+
+    // A later turn under a later generation: blocked; the held ring is held
+    // off for 60 s and the spawning ring is untouched.
+    let now = crate::board::store::now();
+    let blocked = f
+        .gate(&r, '4', Some(fence_turn + 1), Some(fence_gen + 1), None)
+        .await;
+    assert_eq!(blocked, json!({"gate": "block", "reason": "t3_mail"}));
+    let after = f.ring_states(&r).await;
+    assert_eq!(after[0], before[0], "{after:?}");
+    assert!(after[1].1.unwrap() >= now + 60.0, "{after:?}");
+
+    // The send finishes; the held ring is still not offered inside the
+    // holdoff, though its cover ended without a reading turn.
+    f.call("host_report", report("not_started"), &sh, "alice")
+        .await;
+    let listed = f.call("agents", json!({}), &sh, "alice").await;
+    assert!(listed.get("host_claims").is_none(), "{listed}");
 }
