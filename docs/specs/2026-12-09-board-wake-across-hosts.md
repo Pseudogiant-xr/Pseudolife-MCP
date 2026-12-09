@@ -16,15 +16,13 @@ sender's receipt then says truthfully what will happen to the ring.
 
 Status: design for a maintainer ruling. Refs #2230. Nothing here is
 implemented. Section 6 is proposed policy text and merges only after the
-maintainer approves it word for word. After three council rounds (scores 8
-to 8.5 out of 10), the maintainer asked for three more. Round 4 also
-scored 8 to 8.5, and so did round 5. Round 6 scored Fable 9, Astra 8 and
-Neon 8.5. The maintainer then asked for rounds 7 to 9, with each round's
-items folded in by class. Round 7 scored Fable 9, Astra 8.5 and Neon 8.5,
-round 8 Fable 9.5, Astra 8.5 and Neon 9.5, and round 9, the last, Fable
-9.5, Astra 8.5 and Neon 9, so the target of 9 from every member was not
-reached. §10.5 to §10.8 say where every item went; round 9's items were
-folded in after the round and have not been reviewed.
+maintainer approves it word for word. Ten council rounds reviewed it. The
+last, a confirmation round with an audit for over-engineering, scored
+Fable 9, Astra 8.5 and Neon 8.5, so the target of 9 from every member was
+not reached. Cuts the audit proposed to the one-time re-send of an
+`unknown` ring, to the counter floor and to rules that exist only for
+them wait on the maintainer's ruling. Each round's items, and where they
+went, are recorded on the pull request.
 
 ## 1. The problem
 
@@ -1611,6 +1609,16 @@ Items 3, 12 and 13 share one revisit trigger. If phase 2a's audit shows
 machine, and T3 declines the wake capability, revisit item 3, the single
 per-machine form, with its install and uninstall designed in.
 
+Two council suggestions were also not taken:
+
+- **A new attach once the old attachment has had no heartbeat for 45 s**,
+  closing the roughly 15 s `attachment_busy` window after a hard kill. It
+  changes the attach guard every row relies on, and a stalled but live
+  process would lose its row to a second one. The window costs only a
+  delayed attach, and turn ends written in it carry the new id (§4.5).
+- **Blocking the Stop gate on an `unknown` ring in every turn.** It gives
+  one ring two turns whenever T3 did accept the send.
+
 ## 6. Proposed policy text (for maintainer approval, word for word)
 
 ### 6.1 CLAUDE.md, "Sharing the machine"
@@ -2197,190 +2205,6 @@ Each phase is one PR and can stop there.
 8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
    or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
-
-## 10. Council items and where they went
-
-After round 3 (scores 8 to 8.5), the maintainer asked for the open items to
-be settled in the design and for up to three more rounds. Round 4 (head
-3301b3f45) scored 8 to 8.5 and found edge cases in that new machinery. Both
-lists below point at the current text.
-
-### 10.1 Round 3 items
-
-| # | Item (who raised it) | Where it is now |
-| --- | --- | --- |
-| 1 | Coalescing must defer, not satisfy (all three) | Holds that end on the covered turn's end, 60 s with no turn, or a lost session, with a 30-minute backstop, and at once on a failed cover (§4.5). Satisfaction by acknowledgement only (§4.5). Receipt rows `held` and `staggered` (§4.8). Tests 17 and 18 |
-| 2 | Stand-down needs a working executor (Fable 5.2, Astra 6.2) | Two-step offer and confirm, `ring_mode` per attachment (per row since §10.3), withdrawal on the recipient's own faults (§4.1). Tests 7 and 8 |
-| 3 | Host claims need their own selection (Fable 5.2) | `claim_host_wakes` (§4.5). Test 14 |
-| 4 | The originator of a lease grant (all three) | The authenticated caller is stamped in the `lease_grant` event (§4.3). The T3 settle test replaces the recency test (§4.6). Tests 12 and 21 |
-| 5 | Receipts owned by the daemon (Fable 5.2, Neon) | `host_report` returns the final receipt, stored as `wake.receipt` (§4.4, §4.5, §4.8). Test 23 |
-| 6 | The manual fallback must own its wake; `rejected` needs another action (Astra 6.2) | No claims during the fallback's first turn, and the Stop gate makes it read (§4.5, §4.8). `host_route_stale` (§4.8). Tests 14, 19 and 23 |
-| 7 | State and cap details (Neon) | §4.4 and §4.5. Tests 13, 16, 19 and 20 |
-| 8 | Generation, binding directory, subagent test, skew, `attention`, policy clauses, nested Claude probe | §4.1, §4.2, §4.6, §6.1, §6.2, §9. Tests 2, 4, 9 and 22 |
-| 9 | Alternatives: interval task, per-park watcher, relay | Probed and rejected; rejected; rejected (§5 items 5, 12 and 13) |
-
-### 10.2 Round 4 items
-
-Superseded in part by §10.4: the 25 s attached rule became 45 s, and turn
-ends are now tracked by sequence (§4.5).
-
-Items marked "verified" were checked in the named files before they were
-accepted; the others were accepted on the reviewers' reading and on the
-design argument.
-
-| Item (who raised it) | Verdict | Where it is now |
-| --- | --- | --- |
-| Holds release after every executor has gone, because T3 ends both sessions 120 s after their turns (Fable, Astra) | Accepted | Holds end on turn end, 60 s with no attach, or 25 s without a heartbeat, inside the 120 s windows (§4.5, §4.9 cases 4 and 5). Test 18 |
-| The attach hold rested on the prompt hook, which prints only a changed local digest that release deletes; a recovery re-attach has no turn (all three) | Accepted (verified in `coordination-prompt.sh`) | Attach no longer holds. Instead, nobody claims during a resume's first turn, and the Stop gate makes that turn read (§4.5). Test 14 |
-| A subagent's `receive` without `ack` satisfied its parent's rings; `receive` is paginated; an `origin` field would break the tool schema (Fable, Neon, Astra) | Accepted | Satisfaction by acknowledgement only; `last_receive_at` and the `origin` tag removed (§4.5). Test 17 |
-| Withdrawal was sticky and could be triggered by another executor's fault or a stale principal store; only unclaimed rings moved; activation came before the binding was confirmed (all three) | Accepted | Two-step activation; fault charging; withdrawal only on the recipient's own faults or `rejected`; every non-terminal ring moves, both ways; the fence rechecks the mode (§4.1, §4.3, §4.4). Tests 7, 8 and 10 |
-| Withdrawn rings would be invisible to the listener, whose delivery read needs a stored decision of `rung` or `hinted` (found while verifying) | Accepted | The stored `wake.decision` stays `rung`; the receipt goes in `wake.receipt` (§4.5). Test 23 |
-| The Stop-gate rule did not match `park_gate`'s query, and "spawning or later" took in states no turn carries (Fable, Astra, Neon) | Accepted | An explicit per-state predicate (§4.5). Test 19 |
-| The originator was taken before authentication; `leases` is instance-less (all three) | Accepted (verified in `dispatch.rs`) | Stamped only from authenticated requests; prune, `leases` and expiry settles are callerless (§4.3). Test 12 |
-| The settle T3 branch lacked a readiness gate and cap room; a grant ring could be held past its window (Neon, Astra, Fable) | Accepted | Readiness and cap room required; grant rings never held (§4.5, §4.6). Tests 18 and 21 |
-| `Store::prune` deletes inactive rows and their tickets; `resumable: false` rows cannot be resumed into the same row (Astra, Neon) | Accepted (verified in `mail.rs`, `board.rs`) | Prune exempts parked T3 rows; `not_resumable` refusal (§4.2, §4.6). Tests 2 and 21 |
-| "Attached" lasted 60 s after a kill (Fable) | Accepted | For T3 rows, attached means a heartbeat within 25 s (§4.3). Test 21 |
-| REST refusals carry no `accepted` list (Neon) | Accepted (verified in `error.rs`) | Tiered stripping (§4.1). Test 9 |
-| The binding directory differs per provider (Neon) | Accepted | One fixed per-user path (§4.2, §9 question 4). Test 11 |
-| A staggered send had no receipt row; the audit label overwrote `host_state` (Astra, Neon) | Accepted | `staggered` row; `unattended_at` column (§4.5, §4.8). Test 23 |
-| Park filters applied to unparked urgent rings (Neon) | Accepted | Filters only with a live park (§4.5). Test 14 |
-| The `attention` exclusion turned `hinted` into rings for T3 Claude rows, a change of decision (Fable) | Accepted as scope creep | Removed; decisions unchanged in phase 2a (§4.6). Test 22 |
-| §6.2's phase 3 text lacked the T3 Codex clause (Fable) | Accepted | Added (§6.2) |
-
-### 10.3 Found while preparing round 5
-
-Superseded in part by §10.4: `turn_open`, `fresh`, `since`, the 25 s rule
-and `lifecycle.ps1` below were replaced in round 5's revision.
-
-| Item | Verdict | Where it is now |
-| --- | --- | --- |
-| Round 4's answer ended holds at "the Stop gate runs", but the gate is never asked on a continuation's Stop, StopFailure makes no daemon call, a Stop the gate blocks does not end the turn, and a disabled or absent hook sends nothing | Accepted (verified in `stop-wake.sh`, `lifecycle.ps1`, `hooks.json`) | An explicit turn-end report on every allowed Stop and on StopFailure, none on a blocked Stop (§4.5). Tests 18 and 19a, probe 27 |
-| Stand-down assumed the reporter exists; Antigravity has no hooks | Accepted | Offered only after the row's first turn-end report; the shim declines when its hook is disabled (§4.1). Test 7 |
-| "A turn has ended since the attachment began" stalled after a recovery re-attach, which opens no turn | Accepted (verified in `adapter.rs`) | `turn_open`, set only by a process's first attach (§4.5). Test 14 |
-| A model that ignores the gate ends its turn anyway, because the gate blocks once per turn | Accepted as a bounded gap | That ring is terminal; only held rings can start one more turn, under the cap (§4.5) |
-| The 60 s no-attach rule fired for a recipient already attached at `sent_at`, letting its own shim claim during the notice's turn | Accepted | The rule applies only to a recipient not attached at `sent_at`; the covering send holds the rest until the notice's turn reports its end (§4.5, §4.9 case 3). Test 18 |
-| `ring_mode` was described both per attachment and per row; an older shim resuming a stood-down row would not withdraw | Accepted | Per row; any attach that does not confirm withdraws, including one with no `stand_down` (§4.1 step 3, skew table). Test 7 |
-| A forged turn-end report was not in the threat model | Accepted | §4.10 accepted gaps; reports are refused for rows of another principal (§4.5). Test 19a |
-
-### 10.4 Round 5 blocking items
-
-Each member gave a closed list of what blocks a 9. Every item is below,
-with where it went. "Verified" means checked in the named file.
-
-| Item (who) | Verdict | Where it is now |
-| --- | --- | --- |
-| The notice's turn was found by comparing a hook's whole-second client stamp with the daemon's `sent_at`, taken after the CLI returned (Fable 1, Neon 1, Astra 2) | Accepted | Turns are identified by order, not clock: a per-session turn sequence, attachment opening times and `spawned_at`, all compared only within one source (§4.5). Tests 18 and 19 |
-| Turn state rode on one unacknowledged post; a lost one froze `turn_open`; reports were not fenced by attachment (Fable 2, Astra 3) | Accepted | The heartbeat relays `turn` and `turn_end` from local files; the post is a fast path carrying the attachment id; `fresh` is gone (§4.5). Tests 14 and 19a |
-| A turn can end with no hook, leaving the own shim barred indefinitely (Fable 3, Neon 5) | Accepted | The own shim claims a ring due for 60 s even while a turn is open (§4.5). Test 14 |
-| The Stop gate and a claimant's fence could both act on one ring; a held sibling blocked while its cover was queued (Astra 1) | Accepted | The block takes `claimed` rings back to `pending` with `retry_at` 60 s ahead in the fence's lock; held rings follow their cover's rule (§4.5). Test 19 |
-| `park_gate`'s `rung_since_park` counts every `rung` wake, so it would block a turn the T3 rule allows (Neon 3) | Accepted (verified in `store.rs`) | Narrowed to listener rings (§4.5). Test 19 |
-| Ambiguous sends ran two 60 s deadlines back to back; §4.8 promised a resend that `unknown` never makes (Astra 4) | Accepted | Both clocks run from the claim and `spawned_at`; the receipt text no longer promises a resend (§4.5, §4.8, §4.9 case 5); round 7 added one board re-send on a no-turn signal (§10.6). Test 18 |
-| Cap room was checked, not reserved, for a grant (Astra 5) | Accepted | The settle reserves the slot in the grant's transaction (§4.5, §4.6). Tests 20 and 21 |
-| Rollback stripping missed the new fields; a `not_started` after withdrawal stranded its ring (Astra 6, Neon 4) | Accepted | One stripping rule for every phase 2a field on attach and heartbeat; any return to `pending` on a withdrawn row moves the ring to the listener (§4.1, §4.5). Tests 8 and 9 |
-| One-fault suspension stopped the recipient's own retries; a `failed` withdrawal was re-offered at once (Astra 7, Neon 2) | Accepted | Only originators are suspended; the recipient retries at 20 s and 40 s; no offer on that attachment after `failed` (§4.1, §4.3). Tests 8 and 10 |
-| §4.9 case 6 and §4.10 said the own shim claims only between turns, against §4.5 (Neon 5, Fable) | Accepted | True again for every turn, with the 60 s exception stated in both (§4.9, §4.10) |
-| Found in self-review: the 60 s exception would fire on a resume's first heartbeat for a ring that waited through a release, and stale stamp files could show a resumed turn closed | Accepted | The 60 s counts from the latest of due, attachment opening and a gate block; a new attachment is open until it reports a turn end of its own (§4.5). Test 14 |
-
-Non-blocking items: attached is now 45 s, with the 75 s margin (Fable 5);
-one combined block message (Fable 6); grant rings are claimed alongside
-(Fable 7); `lifecycle.ps1` is out of phase 2a (Fable 8). A lone failed
-notice turn stays an accepted gap (Fable 4, §4.10), because reopening it
-would retry a send T3 accepted. The `<key>.t3` marker is kept, touched and
-swept with the shim's other files (Neon 6).
-
-Corrections:
-- §10.3 said `lifecycle.ps1` would post the report, including on
-  StopFailure. It is Codex's Windows override and exits on StopFailure
-  (verified, `lifecycle.ps1`); Claude Code runs `stop-wake.sh` on every
-  platform.
-- `owner_principals` on a stale store drops only stored owners (Astra,
-  verified in `console.rs`); §4.1 and test 8 now say so.
-- T3's release does not guarantee a detach either way (Neon; §3.5, §4.3).
-- The gate no longer "uses the message's `created_at`" (Neon).
-
-### 10.5 Round 6 items
-
-Scores on commit e46d6898d: Fable 5.2 9 (assuming item 1), Astra 6.2 8,
-Neon 8.5. The maintainer asked for three more rounds, with each item fixed
-by the class it belongs to, not only the instance raised. Each row names
-the class and the forms checked against the fix.
-
-Superseded in part by §10.6: row 1's baseline rule and untagged ends were
-replaced by attachment-id tags from shim start, row 4's claim-time
-generation check by a detached check, and the lone-`unknown` gap by one
-re-send.
-
-| Item (who) | Class and forms considered | Where it is now |
-| --- | --- | --- |
-| 1. A first turn ending before the first heartbeat reads open, because the first relay became the baseline (Fable, Neon, Astra); turn-end reports were not tagged by attachment (Astra) | **Which attachment a turn end belongs to.** Forms: a first turn ending before the first heartbeat, with its post lost; one ending before the attach reply; the previous process's last end never received and relayed by the new process; a post delayed across a recovery re-attach; duplicate post and relay; a baseline taken as a report | Attach and re-attach carry the baseline; turn-end records, posts and relays carry the attachment id and attachment generation; ownership by tag, or by the baseline when untagged; all reports idempotent; a baseline never satisfies the offer (§4.1, §4.5). Tests 9, 14, 19a. One residue is an accepted gap (§4.10): a whole turn ending before the new shim starts |
-| 2. A `claimed` ring returning to `pending` before its fence left its held rings held; the gate deferred only `claimed` rings (Neon, Astra) | **Holds and deferrals that outlive their cause.** Forms: a lapse, a refused originator fence, a gate block, `not_started`, satisfaction and capping of the cover; `pending`, `not_started` and just-released rings during a continuation; an existing backoff later than the gate's | Holds re-checked against the cover on every transition of the covering ring, in that transaction; the gate's `retry_at` is the later of the old value and now + 60 s for every pre-fence ring it blocks for (§4.5). Tests 14, 18, 19 |
-| 3. A late fence stretched the cover to about 120 s after the claim (Astra) | **Windows that restart instead of running from the claim.** Forms: claim to fence, fence to report, the CLI's 30 s timeout, the detached no-turn rule, the attached no-turn rule | Fence within 20 s of the claim; `spawning` ends at the claim plus 60 s; the detached no-turn rule fires at the claim plus 80 s (§4.4, §4.5). Tests 13, 18 |
-| 4. A resumed attachment was recognised by comparing wall-clock times (Astra) | **Ordering by timestamps.** Forms: attachment against spawn; the originator's fence against a re-attach; "detached at `spawned_at`"; the offer's "since admission"; the turn open at the claim ending after a recovery re-attach | The fence snapshots the attachment generation, whether the recipient was attached, and `fence_turn`; "after the send" needs both a higher sequence and a qualifying generation; timestamps measure durations only (§4.1, §4.4, §4.5). Tests 13, 16, 18 |
-| 5. `settle` and receipts used weaker eligibility than claims; an attached waiter's grant reserved no slot (Astra) | **One answer to "who can carry this ring".** Forms: claim selection, both `settle` paths, the `recipient_executor` and `host_unattended` receipts, the stale-store split between stored owners and environment-token owners, suspension | One predicate, `can_carry`, used by all three; every T3 grant reserves a slot (§4.5, §4.6, §4.8). Tests 14, 20, 21 |
-| 6. The asynchronous Stop hook can read a sequence a queued notice already raised (Fable) | Accepted gap: upward only, at most one empty turn | §4.10; test 19a |
-| Pre-existing (Fable): an attached recipient's `unknown` send that T3 refused kept its other rings held until session-gone | **Covers with no end while the recipient stays attached.** | The attached no-turn rule (§4.5). Fable's other suggestion, blocking on `unknown` in every turn, is not taken: it gives one ring two turns whenever T3 did accept, and a lone such ring's mail waiting for the next turn is an accepted gap like a lone failed notice (§4.10). Test 18 |
-
-Fable's note that the 60 s own-shim bound should be revisited with
-`board-audit` stands; it is a tuning constant, not a design change.
-
-### 10.6 Round 7 items
-
-Scores on commit e5ecc07df: Fable 5.2 9, Astra 6.2 8.5, Neon 8.5. Each
-member also named what separates its score from 9.5; those items are
-below too, with the ones not taken and why.
-
-| Item (who) | Class and forms considered | Where it is now |
-| --- | --- | --- |
-| An untagged end from a dead process, or one left by any turn with no marker (an older shim, a refused route, an outage), is credited to a new attachment by the lower-of baseline; it can satisfy the offer and close a turn (Astra 1, Neon 1) | **Which attachment a turn end belongs to**, again. Forms: a dead process's untagged pre-reply end; stale untagged files from markerless turns; a replacement against a survivor | The shim writes its own attachment id into the marker at start, before attaching, so every end it records names it; an end belongs only to the attachment its tag names, and the baseline rule is gone (§4.5). Tests 14 (paired), 19a |
-| A Stop-gate call before the attach reply carries no usable generation, so a `sent` notice turn is allowed to end unread (Neon 2) | **Running turns judged with an incomplete tag.** Forms: a pending attach, `attachment_busy` behind an unexpired lease | A tag whose attachment id has not attached counts as a later generation; a wrong block costs a mail read (§4.5). Test 19a |
-| The attached no-turn rule waited for the end of a turn merely presumed open after a recovery re-attach (Astra 3, Neon 3) | **Presumed state used as observed state.** Forms: recovery between turns, a new attachment before its prompt hook | The fence records whether a turn was observed running (`turn` above the latest end); the rule counts from the fence otherwise, and from that turn's accepted end when there was one, whose time is now stored (§4.5, §8). Test 18 (paired) |
-| The gate's 60 s was counted twice in the own-shim claim rule (Astra 4) | **Deadlines composed from other deadlines.** | One comparison: `now` ≥ the latest of due + 60 s, opening + 60 s and `retry_at` (§4.5). Test 14, at the deadline |
-| A successful fence whose reply arrives late could launch after the daemon moved on (Astra 2) | **Daemon deadlines the shim cannot see.** Forms: a late fence request, a late fence reply | The shim's own monotonic launch deadline, 25 s from sending the request that carried the claim, checked just before spawn; a dropped launch is `not_started`, not a fault (§4.4). Test 13 |
-| `detach` also bumps the generation, so a clean detach refused an originator's fence (Neon 4); §4.4 compared a claim-time generation no column stored (Fable) | **Counters with a second writer.** | The originator's fence checks only that the recipient is detached; §4.5 uses only generations an attach returned (§4.4, §4.5). Test 13 |
-| A lone `unknown` that T3 never accepted woke nobody (Fable, for 9.5) | **Receipts whose ring can end with nothing done.** | When a no-turn rule fires on an `unknown` cover, the cover returns to `pending` once; a wrong signal costs one notice turn, bounded by the cap; a second `unknown` is terminal (§4.5, §4.8, §4.10). Test 18. This bends "never retry `unknown`" only where the design already trusts the same evidence to release held rings; the maintainer may rule it out, and §4.10 then says so |
-| Order rests on `<key>.turn-seq` never going back, and a future sweep could reset it (Fable, for 9.5) | **Counters that order events must be monotonic for life.** | The files are outside the 24-hour sweep and must stay so; a lost counter is raised by a floor from the attach reply, kept in the marker and honoured by the prompt hook, which stays the only writer (§4.5). Test 19a |
-| A lapsed cover could keep a ring held until some sweep ran (Neon, for 9.5) | **Lazy expiry** | Lapses and no-turn deadlines are applied by every read of ring state, in its transaction (§4.5). Test 13 |
-| Small edits (Fable) | | The gate call named in the sequence-race gap; a capped T3 waiter passed over even while attached (§4.6, §4.10); an `attachment_busy` resume in test 14 |
-| Allow a new attach on a T3 row once the old attachment has had no heartbeat for 45 s, closing the ~15 s `attachment_busy` window after a hard kill (Neon, for 9.5) | Not taken | It changes the attach guard every row relies on, and a stalled but live process would then lose its row to a second one. The window costs only a delayed attach, and turn ends written in it are tagged with the new id (§4.5) |
-
-### 10.7 Round 8 items
-
-Scores on commit ef9c2aed5: Fable 5.2 9.5, Astra 6.2 8.5, Neon 9.5. Neon
-found no new defect. Fable found none that makes the design wrong and
-asked for four edits to the re-send before build. Astra's four items are
-its whole list for 9.5.
-
-| Item (who) | Class and forms considered | Where it is now |
-| --- | --- | --- |
-| A re-send reused the ring's one `spawned_at`, so the first spawn's cap charge could be overwritten, and a grant's single reservation covered two spawns (Astra 1) | **Accounting keyed by ring instead of by spawn.** Forms: a re-send overwriting the first charge; a grant's reservation spent twice; `not_started` after a re-send reversing the wrong charge | The cap counts spawns: each fence records its own charge in `spawn_charges`; `not_started` removes only its own; every claim, a re-send's included, needs an unreserved slot, and a grant's reservation covers its first spawn only (§4.5 caps, §8). Test 20 |
-| With the counter files lost, the notice turn's prompt and Stop can both run before the attach reply's floor, so sequence 1 reads as not after the send and the turn ends unread (Astra 2; Fable's scope flag) | **Order judged before a lost counter is repaired.** Forms: prompt and Stop before the floor; the turn's end releasing holds; reports below the daemon's counters | The fence also records its attachment id; a turn of another attachment id with a sequence not above `fence_turn`, which only a lost counter produces, counts as after the send, and the daemon's counters only rise (§4.5). Test 19a, with the recovery re-attach near-miss |
-| A detached recipient could resume, acknowledge and detach inside the claim's 20 s, and the fence still launched an empty turn (Astra 3) | **Satisfaction checked at some steps toward a spawn but not all.** Forms: claim, hold end, fence, re-send | Satisfaction is checked at every step that can still lead to a spawn, the fence included; a satisfied ring at the fence ends `satisfied` and nothing launches (§4.4, §4.5). Test 13, paired with the unread case |
-| `host_unconfirmed` promised a re-send that may be exhausted, capped or without an executor, and its 80 s was the detached figure only (Astra 4, Fable 3, Neon) | **Receipts that promise a later action unconditionally.** Forms: the first `unknown`; a replay after the second; a cap or no executor at the deadline; an attached recipient's timing | The first text says the notice is sent once more when the cap has room and a session on the recipient's machine can carry it, with both timings; a new row says no further attempt follows after the re-send (§4.8, §4.9 case 5). Test 23 |
-| The no-turn rules were stated only as ways a hold ends, and `unknown` was not a claim candidate, so a lone `unknown` holding nothing was never revisited (Fable 1, Neon) | **Deadlines reached only through another ring.** Forms: a lone mail ring; a lease-grant ring, never held | The no-turn rules run for every `unknown` ring not yet re-sent, held rings or not, grant rings included; claim selection applies due deadlines for every recipient the caller could carry before picking (§4.5). Test 18 |
-| A read after two passed deadlines could apply the no-turn rule after session-gone had already ended the cover, re-sending a notice T3 accepted (Fable 2) | **Lazy evaluation that loses the order of events.** | Passed deadlines are applied in the order they fell due, and a ring ended first by a turn end, session-gone or the backstop is never re-sent (§4.5). Test 18 |
-| The close-time removal in `adapter.rs` also deletes hook files (Fable) | **Counters that order events must be monotonic for life**, again | Both deleters are named; each matches `<key>.turn` exactly and the sequence files must join neither (§4.5). Test 19a |
-| The shim generates its attachment id inside `enter_steps`; the fence_running clock could start from an earlier turn's end (Neon, implementation notes) | Precision | Phase 2a generates the id once at shim start, reused by every attach attempt; the clock starts from an owned end at or above `fence_turn` (§4.5, §8) |
-| Found while folding in: the lost-counter rule as first written covered any other attachment id, and deadline order leaves a killed own-shim send never re-sent | Precision; **accepted gaps named** | The rule covers only a later attachment than the fence's and ends it owns (test 19a near-miss: a stale record of an id that never attached); the killed own-shim case is an accepted gap (§4.10) |
-| The counter floor is more than the sentence and test asked for (Fable, scope flag) | Kept | It is three lines in existing writers, and with the lost-counter rule above the repaired counter and the turn before the repair are both judged correctly |
-
-### 10.8 Round 9 items
-
-Scores on commit 21201ed7e, the last round: Fable 5.2 9.5, Astra 6.2 8.5,
-Neon 9. The target of 9 from every member was not reached: Astra holds at
-8.5. Every item below was checked against the code and folded in after
-the round, by class; no member has reviewed these edits.
-
-| Item (who) | Class and forms considered | Where it is now |
-| --- | --- | --- |
-| The Stop hook asks the gate only when `<key>.agent` exists; a clean close removes it and the shim rewrites it only after its attach reply, so a notice turn whose prompt and Stop precede that reply is never gated (Astra 1, Fable 1) | **Hook inputs that arrive only with the attach reply.** Forms: the agent address, the attachment id, the generation, the admitted flag | The shim writes `<key>.agent` and the marker before its attach request; only the generation and the admitted flag wait for the reply, and the rules already handle their absence (§4.5). Test 19a through the real hook |
-| The cap was tested at the claim and charged at the fence, so a grant reserved in between could make thirteen spawns, while a literal "every claim needs an unreserved slot" capped a grant's own first spawn (Astra 2, Fable 2, Neon 2) | **Check-then-act on a shared limit.** Forms: a grant reserved between a claim and its fence; two rows naming one thread; a grant's own reservation | The fence consumes the ring's own reservation or an unreserved slot in its transaction, or ends the ring `capped` with nothing launched and no fault; claim selection runs the same test as a pre-check (§4.4, §4.5 caps). Test 20, the interleaving |
-| A replay could promise a re-send the board had ruled out, and a ring satisfied at the fence had no receipt (Astra 3 and 4, Fable) | **Terminal states without a receipt row.** | The exhausted `host_unconfirmed` row covers every `unknown` with no automatic attempt left; a `not_needed` / `host_satisfied` row covers every ring satisfied before a launch; every state a ring can end in has a row (§4.8). Tests 13, 23 |
-| A cover ended by session-gone was not stored, and an attach could erase that evidence, so a later read re-fired the attached no-turn rule and re-sent a notice T3 had accepted (Neon 1) | **Deadline outcomes recomputed from mutable liveness.** Forms: an attach before any read; an attach after a read; the backstop and a late hook | The first rule to end a cover is stored (`cover_ended`); liveness writes apply reports, then due deadlines, then the liveness change, in one transaction; the attached no-turn rule is judged only while the fence's attachment is current (§4.5). Test 18 |
-| A predecessor that died mid-turn kept a lost-counter successor open forever, because open was judged from the row's counters (Neon 3) | **Turn state judged across attachments.** | Open and observed running are judged from the current attachment's own reports (§4.5). Test 18 |
-| Found while folding in: the early `<key>.agent` write needed a defined point and its other readers named; the reduced rule had to say how a tag with the fence's id and no generation is judged, and what "observed running" means before an attachment's first end | Precision | The write is in `enter_steps` after registration and the binding check, for T3 shims only; the daemon's recorded generation judges such a tag; running needs a reported `turn` and no owned end yet or one below it (§4.5, §8). Test 19a |
-| A heartbeat carrying the notice turn's start could be beaten by the deadline it answers (Fable) | **Reports and deadlines in one transaction.** | A request's own reports are applied before deadlines (§4.5) |
-| §4.10 said session-gone always precedes the fence plus 60 s (Fable) | Precision | Only when the shim dies before its next heartbeat; otherwise the wrong-signal gap applies (§4.10) |
-| State the lost-counter rule in a reduced form (Fable) | Simplification | A later attachment's turn is after the send whatever its sequence; sequence decides only within the fence's own attachment. Equivalent to the round 8 rules, in one statement (§4.5) |
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 
