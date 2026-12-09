@@ -484,6 +484,17 @@ async fn on_t3_path(f: &Fixture, thread: &str, attachment: char) -> (String, Hea
     (r, rh, attached)
 }
 
+/// The claim on `to`'s ring in a reply, or null. Tests share the bank and
+/// any owner executor's settle may originate another test's lease grant
+/// (§4.6), so a reply may carry claims for other recipients too.
+fn claim_to(reply: &Value, to: &str) -> Value {
+    reply["host_claims"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["agent_id"] == json!(to)))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 fn mail(to: &str, request: &str) -> Value {
     json!({"to": to, "text": format!("t3 ring test {request}"), "request_id": request})
 }
@@ -723,7 +734,7 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
     park_and_release(&f, &rh, &attached, '1').await;
     let (_, sh) = executor(&f, "sender", '2').await;
     let sent = f.call("send", mail(&r, "takeover-one"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     assert_eq!(claim["agent_id"], json!(r), "{sent}");
     assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
 
@@ -1172,10 +1183,8 @@ async fn t3_claims_go_only_to_a_client_that_strips_them() {
         .dispatch_tool("agents", Map::new(), &sh, "alice")
         .await
         .unwrap();
-    let claims = tool["host_claims"].as_array().expect("claimed");
-    assert_eq!(claims.len(), 1, "{tool}");
-    assert_eq!(claims[0]["agent_id"], json!(r));
-    assert_eq!(claims[0]["message_id"], sent["message_id"]);
+    assert_eq!(claim_to(&tool, &r)["agent_id"], json!(r), "{tool}");
+    assert_eq!(claim_to(&tool, &r)["message_id"], sent["message_id"]);
     assert_eq!(f.rings(&r).await[0].1.as_deref(), Some("claimed"));
 }
 
@@ -1400,7 +1409,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     // cleared and a holdoff of at least 60 s, and the claimant's fence is
     // then refused.
     let sent = f.call("send", mail(&r, "gate-one"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     assert_eq!(f.newest_ring(&r).await.0.as_deref(), Some("claimed"));
     let before = crate::board::store::now();
     let blocked = f.gate(&r, 'c', Some(1), None, None).await;
@@ -1417,7 +1426,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     );
     // No claim is offered inside the holdoff.
     let listed = f.call("agents", json!({}), &sh, "alice").await;
-    assert!(listed.get("host_claims").is_none(), "{listed}");
+    assert!(claim_to(&listed, &r).is_null(), "{listed}");
 
     // Past the holdoff the ring is offered again and sent.
     f.rows(
@@ -1426,7 +1435,7 @@ async fn t3_stop_gate_blocks_once_and_takes_the_rings_it_blocks_for() {
     )
     .await;
     let listed = f.call("agents", json!({}), &sh, "alice").await;
-    let claim = listed["host_claims"][0].clone();
+    let claim = claim_to(&listed, &r);
     assert_eq!(claim["agent_id"], json!(r), "{listed}");
     let report =
         |state: &str| json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
@@ -1574,7 +1583,7 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     };
 
     let sent = f.call("send", mail(&r, "fault-one"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     f.call(
         "host_report",
         report(&claim, "not_started", json!({"error": "no_binding"})),
@@ -1587,10 +1596,18 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     // Suspended, the originator is offered nothing, and no other session
     // may carry its ring (near-miss: only the originator or the recipient's
     // own shim can, §4.3).
+    // Other tests share the bank, and any owner executor's settle may
+    // originate another test's lease grant (§4.6), so only claims on this
+    // test's recipient count.
+    let none_for = |reply: &Value| {
+        reply["host_claims"]
+            .as_array()
+            .is_none_or(|c| c.iter().all(|c| c["agent_id"] != json!(r)))
+    };
     let mine = f.call("agents", json!({}), &sh, "alice").await;
-    assert!(mine.get("host_claims").is_none(), "{mine}");
+    assert!(none_for(&mine), "{mine}");
     let theirs = f.call("agents", json!({}), &sh2, "alice").await;
-    assert!(theirs.get("host_claims").is_none(), "{theirs}");
+    assert!(none_for(&theirs), "{theirs}");
     // Attaching again clears the suspension, and the ring is offered to it
     // again.
     f.call(
@@ -1602,7 +1619,11 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     .await;
     assert_eq!(f.column(&s, "executor_suspended").await, json!(false));
     let mine = f.call("agents", json!({}), &sh, "alice").await;
-    let again = mine["host_claims"][0].clone();
+    let again = mine["host_claims"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["agent_id"] == json!(r)))
+        .cloned()
+        .unwrap_or_default();
     assert_eq!(again["wake_id"], claim["wake_id"], "{mine}");
 
     // The originator's send is rejected while another ring is held
@@ -1644,7 +1665,7 @@ async fn t3_originator_fault_suspends_only_it_and_a_rejected_send_withdraws_the_
     // recipient's own principal, gets the owner view the send's decision
     // would give it: the route's ids and the fallback that names them.
     let replay = f.call("send", mail(&r, "fault-two"), &sh, "alice").await;
-    let receipt = &replay["wake"]["receipt"];
+    let receipt = &replay["wake"];
     assert_eq!(receipt["route"], json!("listener"), "{replay}");
     assert_eq!(receipt["host_thread_id"], json!(thread), "{replay}");
     assert_eq!(receipt["host_env"], json!(ENV), "{replay}");
@@ -1663,7 +1684,7 @@ async fn t3_originator_fence_yields_to_a_recipient_that_attached_after_the_claim
     park_and_release(&f, &rh, &attached, '2').await;
     let (s, sh) = executor(&f, "origin", '5').await;
     let sent = f.call("send", mail(&r, "yield-one"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     assert_eq!(claim["agent_id"], json!(r), "{sent}");
 
     // The recipient's own session comes back and keeps the T3 path.
@@ -1726,7 +1747,7 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
     park_and_release(&f, &rh, &attached, '4').await;
     let (s, sh) = executor(&f, "sender", '6').await;
     let sent = f.call("send", mail(&r, "order-one"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     let report =
         |state: &str| json!({"wake_id": claim["wake_id"], "token": claim["token"], "state": state});
     let fence = f
@@ -1789,7 +1810,12 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
     let listed = f.call("agents", json!({}), &sh, "alice").await;
     let offered: Vec<i64> = listed["host_claims"]
         .as_array()
-        .map(|c| c.iter().filter_map(|c| c["wake_id"].as_i64()).collect())
+        .map(|c| {
+            c.iter()
+                .filter(|c| c["agent_id"] == json!(r))
+                .filter_map(|c| c["wake_id"].as_i64())
+                .collect()
+        })
         .unwrap_or_default();
     assert!(!offered.contains(&held_id), "{listed}");
     // Past the holdoff it is offered.
@@ -1799,11 +1825,7 @@ async fn t3_a_fence_before_the_gate_keeps_held_rings_off_during_the_continuation
     )
     .await;
     let listed = f.call("agents", json!({}), &sh, "alice").await;
-    assert_eq!(
-        listed["host_claims"][0]["wake_id"],
-        json!(held_id),
-        "{listed}"
-    );
+    assert_eq!(claim_to(&listed, &r)["wake_id"], json!(held_id), "{listed}");
 }
 
 impl Fixture {
@@ -1839,7 +1861,7 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
     let sent = f
         .call("send", mail(&inside, "window-in"), &sh, "alice")
         .await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &inside);
     f.shift_claim(&claim, 1.0).await;
     let ok = f.call("host_report", fence(&claim), &sh, "alice").await;
     assert_eq!(ok["launch"], json!(true), "{ok}");
@@ -1850,7 +1872,7 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
     let sent = f
         .call("send", mail(&late, "window-out"), &sh, "alice")
         .await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &late);
     f.shift_claim(&claim, -1.0).await;
     // The lapsed claim's fence is answered, not an error: no launch, and the
     // ring is back to pending with its token cleared.
@@ -1867,7 +1889,7 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
     let (full, fh, fa) = on_t3_path(&f, thread, 'c').await;
     park_and_release(&f, &fh, &fa, 'c').await;
     let sent = f.call("send", mail(&full, "cap"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &full);
     let now = crate::board::store::now();
     for i in 0..12 {
         f.rows(
@@ -1889,7 +1911,7 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
     let (read, rh, ra) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000134", 'd').await;
     park_and_release(&f, &rh, &ra, 'd').await;
     let sent = f.call("send", mail(&read, "acked"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &read);
     f.call(
         "ack",
         json!({"message_id": sent["message_id"]}),
@@ -1913,7 +1935,7 @@ async fn t3_the_fence_honours_the_claim_window_the_cap_and_an_acknowledgement() 
     let (stale, th, ta) = on_t3_path(&f, "mcp:00000000-0000-4000-8000-000000000135", 'f').await;
     park_and_release(&f, &th, &ta, 'f').await;
     let sent = f.call("send", mail(&stale, "stale"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &stale);
     let ok = f.call("host_report", fence(&claim), &sh, "alice").await;
     assert_eq!(ok["launch"], json!(true), "{ok}");
     f.shift_claim(&claim, -1.0).await;
@@ -2061,7 +2083,7 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
         .await;
     strips(&mut sh);
     let sent = f.call("send", mail(&r, "origin-left"), &sh, "alice").await;
-    let claim = sent["host_claims"][0].clone();
+    let claim = claim_to(&sent, &r);
     assert_eq!(claim["agent_id"], json!(r), "{sent}");
     // The claim lapses unfenced: the ring is pending again.
     f.shift_claim(&claim, -1.0).await;
@@ -2071,11 +2093,7 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
     let live = f
         .call("send", mail(&r, "origin-left"), &plain, "alice")
         .await;
-    assert_ne!(
-        live["wake"]["receipt"]["reason"],
-        json!("host_unattended"),
-        "{live}"
-    );
+    assert_ne!(live["wake"]["reason"], json!("host_unattended"), "{live}");
     f.call(
         "detach",
         json!({"attachment_id": tag('f'), "generation": joined["generation"]}),
@@ -2086,11 +2104,7 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
     let left = f
         .call("send", mail(&r, "origin-left"), &plain, "alice")
         .await;
-    assert_eq!(
-        left["wake"]["receipt"]["reason"],
-        json!("host_unattended"),
-        "{left}"
-    );
+    assert_eq!(left["wake"]["reason"], json!("host_unattended"), "{left}");
     let marked = f
         .rows(
             "SELECT unattended_at FROM coordination_wakes WHERE recipient_agent_id=$1",
