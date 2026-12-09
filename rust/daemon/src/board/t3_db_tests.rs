@@ -132,8 +132,11 @@ impl Fixture {
             .map_or(Value::Null, |j| j.0)
     }
 
-    async fn listed(&self, h: &Headers, principal: &str, agent: &str) -> Value {
-        let listed = self.call("agents", json!({}), h, principal).await;
+    /// The row as another row of `principal` sees it on the list (the list
+    /// leaves out the caller's own row).
+    async fn listed(&self, _h: &Headers, principal: &str, agent: &str) -> Value {
+        let (_, observer) = self.register(principal, "observer", json!({})).await;
+        let listed = self.call("agents", json!({}), &observer, principal).await;
         listed["agents"]
             .as_array()
             .unwrap()
