@@ -708,9 +708,9 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
     f.service.ensure_init().await.unwrap();
     let thread = "mcp:00000000-0000-4000-8000-000000000003";
     let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
-    let (r, rh, attached) = on_t3_path(&f, thread, 'g').await;
-    park_and_release(&f, &rh, &attached, 'g').await;
-    let (_, sh) = executor(&f, "sender", 'h').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, '1').await;
+    park_and_release(&f, &rh, &attached, '1').await;
+    let (_, sh) = executor(&f, "sender", '2').await;
     let sent = f.call("send", mail(&r, "takeover-one"), &sh, "alice").await;
     let claim = sent["host_claims"][0].clone();
     assert_eq!(claim["agent_id"], json!(r), "{sent}");
@@ -722,7 +722,7 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
     let foreign = f
         .call(
             "attach",
-            json!({"attachment_id": tag('i'), "host": host, "stand_down": true}),
+            json!({"attachment_id": tag('3'), "host": host, "stand_down": true}),
             &bh,
             "bob",
         )
@@ -742,7 +742,7 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
     let newer = f
         .call(
             "attach",
-            json!({"attachment_id": tag('j'), "host": host, "stand_down": true,
+            json!({"attachment_id": tag('4'), "host": host, "stand_down": true,
                    "executor": {"env": ENV}, "turn": 1}),
             &nh,
             "alice",
@@ -780,9 +780,9 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
     f.service.ensure_init().await.unwrap();
     let thread = "mcp:00000000-0000-4000-8000-000000000004";
     let lease = "claim:t3-settle-test";
-    let (r, rh, attached) = on_t3_path(&f, thread, 'k').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, '5').await;
     let (_, hh) = f.register("alice", "holder", claude()).await;
-    f.call("attach", json!({"attachment_id": tag('l')}), &hh, "alice")
+    f.call("attach", json!({"attachment_id": tag('6')}), &hh, "alice")
         .await;
     let held = f
         .call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
@@ -792,7 +792,7 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
         .call("lease", json!({"name": lease, "ttl": 600}), &rh, "alice")
         .await;
     assert_ne!(queued["granted"], json!(true), "{queued}");
-    park_and_release(&f, &rh, &attached, 'k').await;
+    park_and_release(&f, &rh, &attached, '5').await;
     let fr = &f;
     let grants = |agent: String| async move {
         fr.rows(
@@ -834,7 +834,7 @@ async fn t3_settle_grants_a_parked_waiter_only_through_a_carrier_with_a_cap_slot
             .await
             .unwrap();
     }
-    let (e, eh) = executor(&f, "carrier", 'm').await;
+    let (e, eh) = executor(&f, "carrier", '7').await;
     f.call("agents", json!({}), &eh, "alice").await;
     assert_eq!(grants(r.clone()).await, 0);
     assert_eq!(waiting(r.clone()).await, 1);
@@ -893,7 +893,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
     let holder = f
         .call(
             "attach",
-            json!({"attachment_id": tag('n'), "host": host}),
+            json!({"attachment_id": tag('8'), "host": host}),
             &bh,
             "bob",
         )
@@ -901,7 +901,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
     assert_eq!(holder["host"]["kind"], json!("t3"), "{holder}");
     f.call(
         "detach",
-        json!({"attachment_id": tag('n'), "generation": holder["generation"]}),
+        json!({"attachment_id": tag('8'), "generation": holder["generation"]}),
         &bh,
         "bob",
     )
@@ -910,7 +910,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
     let refused = f
         .call(
             "attach",
-            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+            json!({"attachment_id": tag('9'), "host": host, "stand_down": true,
                    "executor": {"env": ENV}}),
             &ch,
             "alice",
@@ -922,7 +922,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
         "{refused}"
     );
     // Its mail keeps today's listener path.
-    let (_, sh) = executor(&f, "sender", 'p').await;
+    let (_, sh) = executor(&f, "sender", '0').await;
     let sent = f
         .call(
             "send",
@@ -939,7 +939,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
     let again = f
         .call(
             "attach",
-            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+            json!({"attachment_id": tag('9'), "host": host, "stand_down": true,
                    "executor": {"env": ENV}}),
             &ch,
             "alice",
@@ -975,7 +975,7 @@ async fn t3_refused_claimant_keeps_the_listener_and_is_admitted_after_prune() {
     let admitted = f
         .call(
             "attach",
-            json!({"attachment_id": tag('o'), "host": host, "stand_down": true,
+            json!({"attachment_id": tag('9'), "host": host, "stand_down": true,
                    "executor": {"env": ENV}}),
             &ch,
             "alice",
@@ -996,9 +996,9 @@ async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
     let thread = "mcp:00000000-0000-4000-8000-000000000006";
     let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
     let lease = "claim:t3-retention-test";
-    let (r, rh, attached) = on_t3_path(&f, thread, 'q').await;
+    let (r, rh, attached) = on_t3_path(&f, thread, 'b').await;
     let (_, hh) = f.register("alice", "holder", claude()).await;
-    f.call("attach", json!({"attachment_id": tag('r')}), &hh, "alice")
+    f.call("attach", json!({"attachment_id": tag('c')}), &hh, "alice")
         .await;
     f.call("lease", json!({"name": lease, "ttl": 600}), &hh, "alice")
         .await;
@@ -1012,11 +1012,11 @@ async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
             json!({"pull": true, "resumable": false}),
         )
         .await;
-    f.call("attach", json!({"attachment_id": tag('s')}), &eh, "alice")
+    f.call("attach", json!({"attachment_id": tag('d')}), &eh, "alice")
         .await;
     f.call("lease", json!({"name": lease, "ttl": 600}), &eh, "alice")
         .await;
-    park_and_release(&f, &rh, &attached, 'q').await;
+    park_and_release(&f, &rh, &attached, 'b').await;
 
     let storage = f.service.snapshot().storage.unwrap();
     let age = |agent: String, secs: f64| {
@@ -1077,7 +1077,7 @@ async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
     let refused = f
         .call(
             "attach",
-            json!({"attachment_id": tag('t'), "host": host}),
+            json!({"attachment_id": tag('e'), "host": host}),
             &bh,
             "bob",
         )
@@ -1097,7 +1097,7 @@ async fn t3_parked_waiter_keeps_its_ticket_for_the_resumable_retention_only() {
     let admitted = f
         .call(
             "attach",
-            json!({"attachment_id": tag('t'), "host": host}),
+            json!({"attachment_id": tag('e'), "host": host}),
             &bh,
             "bob",
         )
