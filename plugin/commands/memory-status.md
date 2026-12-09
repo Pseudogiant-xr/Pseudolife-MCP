@@ -28,7 +28,9 @@ tools.
    `entries.never_read_pct` as a coverage signal — the old-and-unread
    tail, not the young entries that are expected to be unread yet.
 3. Call `memory_dream(action="status")` for consolidation state: `backlog`,
-   `idle_seconds`, `would_fire`, and any pending outcome inference.
+   `idle_seconds`, `would_fire`, `running` (a dream in flight, with its
+   trigger, phase and progress; null when idle), `last_run`, and any
+   pending outcome inference.
    `backlog` is what is still pending; `dream_cursor` is display metadata
    only and does not mark what has been consolidated. Fact/lesson counts
    and dream timing live here and in the Console, not in `memory_stats()`.

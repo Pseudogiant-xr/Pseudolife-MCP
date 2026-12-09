@@ -710,10 +710,50 @@ What gets consolidated and when is configurable under `memory.dream`
 `idle_seconds` backlog+quiescence thresholds that
 `memory_dream(action="status")` reports).
 
-Dream runs are single-flight: a `memory_dream(action="run")` that lands
-while another run holds the guard returns `{"skipped":
-"dream_in_progress"}` instead of racing it — scripted callers should treat
-that as a normal outcome (the next sweep tick retries), not an error.
+Dream runs are single-flight: a `memory_dream(action="run")` (or a
+Console or REST `POST /api/dream/run`) that lands while another run holds
+the guard returns `{"skipped": "dream_in_progress"}` instead of racing it.
+Scripted callers should treat that as a normal outcome, not an error. The
+reply also names the dream holding the guard: `running` (the same record
+the status shows, below) and `detail`, a sentence saying who started it,
+where it has got to, and that its result shows as `last_run` in the status
+when it finishes.
+
+### Is a dream running?
+
+`memory_dream(action="status")`, `GET /api/dream/status` and the `dream`
+block of `GET /api/overview` carry two records, both process-local (a
+daemon restart forgets them):
+
+- `running`: `null` when no dream runs; otherwise
+  `{trigger, started_at, phase, pulled, extracted, done, claims,
+  claims_written}`.
+  - `trigger` is what started it: `sweep` (the background sweep),
+    `session_end` (the SessionEnd hook), `rest` (the Console's "Run a dream
+    now" or any REST client; the daemon cannot tell them apart) or `mcp`
+    (an agent through `memory_dream`).
+  - `phase` is `pull`, `extract` (one extractor call for the whole batch),
+    `extract_each` (the per-memory retry after repeated batch failures),
+    `write`, `events`, `commit` or `follow_up` (relations, outcome
+    inference, lessons, digests and the graph refresh).
+  - `pulled` is `null` until the pull returns. The extractor answers for
+    the whole batch in one call, so no memory counter moves during
+    `extract`; `extracted` advances one memory at a time only in
+    `extract_each`, and `done` counts the memories whose claims and events
+    are all written, as the `write` phase goes. `claims_written` of
+    `claims` counts the claim writes.
+- `last_run`: `null` until a dream has run since the daemon started;
+  otherwise `{trigger, started_at, finished_at, outcome, pulled, claims,
+  quarantined, hold_phase, error}`, where `outcome` is `finished`, `held`
+  (the cursor was held: nothing consolidated, the next sweep retries),
+  `failed`, or `abandoned` (cancelled mid-flight, as the sweep's pass is at
+  shutdown).
+
+The record is cleared by the guard that holds the flight, however the pass
+ends, so `running` never outlives the run. The Console's Observatory shows
+"Dreaming now", who started it and its progress while one runs, disables
+"Run a dream now", re-reads the status every 10 seconds until the run ends,
+then shows how it ended.
 
 The auto-sweep (Tier 2) fires when:
 

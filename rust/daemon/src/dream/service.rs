@@ -871,6 +871,11 @@ pub async fn status(ready: &Ready, config: &Config) -> Result<Value, ToolError> 
     out.insert("idle_seconds".into(), json!(idle));
     out.insert("dream_cursor".into(), json!(cursor));
     out.insert("would_fire".into(), json!(would_fire));
+    // The dream in flight (null when none runs) and how the last one ended
+    // (null before the first since start): one short lock, no await.
+    let (running, last_run) = ready.dream_run.flight.view();
+    out.insert("running".into(), running);
+    out.insert("last_run".into(), last_run);
     out.insert(
         "infer_outcomes".into(),
         json!({"pending": infer, "retry_pending": retry}),
@@ -958,7 +963,17 @@ fn mcp_memory_dream<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFu
             let svc = service.clone();
             ready
                 .writes
-                .spawn(async move { super::run::run_auto(&svc, r2, caller, writer, limit).await })
+                .spawn(async move {
+                    super::run::run_auto(
+                        &svc,
+                        r2,
+                        caller,
+                        writer,
+                        limit,
+                        super::flight::Trigger::Mcp,
+                    )
+                    .await
+                })
                 .await
                 .map_err(internal)?
         });

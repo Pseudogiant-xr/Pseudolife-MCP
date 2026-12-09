@@ -34,7 +34,10 @@ tool tier: if your client does not list them, call
    - the extractor fields (`primary_url` / `fallback_url`): whether this
      deployment has ANY automatic cortex writer.
    - `backlog` / `would_fire`: whether unconsolidated memories are waiting
-     for the next sweep.
+     for the next sweep; `running` (null when idle) names a dream already
+     in flight, with who started it and its progress, and `last_run` how
+     the last one ended. Don't start a dream while one runs: a second
+     `run` is refused with `skipped: "dream_in_progress"`.
    - `review_queue` — pending merge / junk / link counts, the age of the
      oldest pending merge, each judge's mode, and `attention: {needed,
      reasons}`. When `attention.needed` is true, tell the user the reason

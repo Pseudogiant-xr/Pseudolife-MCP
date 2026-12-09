@@ -74,11 +74,44 @@ export interface Stall {
   ended_at?: Epoch | null;
 }
 
+/** The dream in flight (dream status `running`; null when none runs). */
+export interface DreamRunning {
+  /** "sweep" | "session_end" | "rest" | "mcp" */
+  trigger: string;
+  started_at: Epoch;
+  /** "pull" | "extract" | "extract_each" | "write" | "events" | "commit" | "follow_up" */
+  phase: string;
+  /** Null until the pull returns. */
+  pulled: number | null;
+  extracted: number;
+  /** Memories extracted with everything from them written. */
+  done: number;
+  claims: number;
+  claims_written: number;
+}
+
+/** How the last dream since the daemon started ended (`last_run`). */
+export interface DreamLastRun {
+  trigger: string;
+  started_at: Epoch;
+  finished_at: Epoch;
+  /** "finished" | "held" | "failed" | "abandoned" */
+  outcome: string;
+  pulled: number | null;
+  claims: number | null;
+  quarantined: number | null;
+  hold_phase: string | null;
+  error: string | null;
+}
+
 export interface DreamStatus {
   backlog?: number;
   idle_seconds?: number;
   dream_cursor?: Epoch | null;
   would_fire?: boolean;
+  /** Absent from older daemons. */
+  running?: DreamRunning | null;
+  last_run?: DreamLastRun | null;
   infer_outcomes?: PendingPair;
   digests?: PendingPair;
   review_queue?: ReviewQueue;
@@ -167,6 +200,9 @@ export interface DreamRunResult {
   lessons?: number;
   extractor?: string;
   skipped?: string;
+  /** With `skipped: "dream_in_progress"`: the dream already running. */
+  running?: DreamRunning;
+  detail?: string;
   error?: string;
   /** The cursor was held: nothing consolidated, the next sweep retries. */
   extractor_failed?: boolean;

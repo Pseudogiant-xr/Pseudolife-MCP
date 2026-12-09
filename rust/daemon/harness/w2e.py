@@ -280,7 +280,10 @@ DREAM_RUN_CURSORS = ("cursor_before", "cursor_after")
 # memory_dream answer keys holding wall-clock seconds (the stall record and
 # the last extractor record).
 DREAM_CLOCK_KEYS = ("since", "last_success_at", "recovered_at", "at", "finished_at",
-                    "rolled_back_at", "last_apply_at")
+                    "rolled_back_at", "last_apply_at", "started_at")
+# The dream status's in-flight and last-run records (``running``,
+# ``last_run``): their clocks keep null-or-not in a status read too.
+STATUS_RUN_CLOCK_KEYS = ("started_at", "finished_at")
 # A deep apply's snapshot file name (its UTC second differs by side).
 SNAPSHOT_NAME = re.compile(r"graph-\d{8}-\d{6}\.json")
 # memory_dream answer keys holding a dream cursor (an entry's ts).
@@ -5452,11 +5455,14 @@ def idle_diffs(py, rs, bound: float) -> list[str]:
 
 
 def idle_tokens(value):
-    """Only ``idle_seconds`` as ``dream_tokens`` leaves it (null-or-not), for
-    an answer such as the Console's dream status read whose other values
-    compare as they are. Idempotent, so a recorded answer can pass again."""
+    """Only ``idle_seconds`` and the run records' clocks
+    (``STATUS_RUN_CLOCK_KEYS``) as ``dream_tokens`` leaves them
+    (null-or-not), for an answer such as the Console's dream status read
+    whose other values compare as they are. Idempotent, so a recorded answer
+    can pass again."""
     if isinstance(value, dict):
-        return {k: _clock(x) if k == "idle_seconds" else idle_tokens(x) for k, x in value.items()}
+        return {k: _clock(x) if k == "idle_seconds" or k in STATUS_RUN_CLOCK_KEYS
+                else idle_tokens(x) for k, x in value.items()}
     if isinstance(value, list):
         return [idle_tokens(x) for x in value]
     return value

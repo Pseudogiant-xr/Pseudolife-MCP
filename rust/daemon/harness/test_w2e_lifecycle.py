@@ -1526,6 +1526,21 @@ def test_the_consoles_dream_status_read_compares_idle_like_the_dream_tool(harnes
     assert harness.idle_tokens({"value": {"idle_seconds": None}}) == {"value": {"idle_seconds": None}}
     # Near miss: another key of the answer still compares exactly.
     assert harness.idle_tokens(py) != harness.idle_tokens({**py, "value": {**py["value"], "backlog": 4}})
+    # The in-flight and last-run records keep their clocks null-or-not; the
+    # rest of each record (trigger, phase, counters, outcome) compares exactly.
+    runs = {"value": {"running": {"trigger": "sweep", "started_at": 1700000001.25, "phase": "extract",
+                                  "pulled": 1, "done": 0},
+                      "last_run": {"trigger": "rest", "started_at": 1700000000.0,
+                                   "finished_at": 1700000000.5, "outcome": "finished", "pulled": 2}}}
+    assert harness.idle_tokens(runs)["value"] == {
+        "running": {"trigger": "sweep", "started_at": "<clock>", "phase": "extract", "pulled": 1, "done": 0},
+        "last_run": {"trigger": "rest", "started_at": "<clock>", "finished_at": "<clock>",
+                     "outcome": "finished", "pulled": 2}}
+    assert harness.idle_tokens({"value": {"running": None, "last_run": None}}) == {
+        "value": {"running": None, "last_run": None}}
+    moved = {"value": {**runs["value"], "running": {**runs["value"]["running"], "done": 1}}}
+    assert harness.idle_tokens(runs) != harness.idle_tokens(moved)
+    assert harness.dream_tokens(runs, {})["value"]["running"]["started_at"] == "<clock>"
 
 
 def test_run_clocks_never_finish_before_they_start(harness):
