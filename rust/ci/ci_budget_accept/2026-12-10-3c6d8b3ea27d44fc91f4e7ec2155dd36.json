@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "040106d446b0d189",
+  "fingerprint": "43d41404d8b5285a",
+  "reason": "Adds one step, Board database regressions, to the Linux cli-store shard only: board.boundary --ci on the shard's disposable PostgreSQL (#2251), run through the native-classified pytest entry rust/daemon/harness/board/test_boundary_ci.py (its junit report joins the shard's parity reports) and gated on that shard's setup, PostgreSQL and test executable steps (the PostgreSQL step gains an id for it); extends the daemon storage test executable download from cli-startup to that one shard. That shard's price is re-estimated (8.0 -> 9.5, see its estimate); no other shard's steps or conditions changed."
+}

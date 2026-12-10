@@ -801,7 +801,9 @@ def test_shards_cover_both_systems_and_build_once():
                    if step.get("name") == "Download daemon storage test executable")
     assert stored["with"]["name"] == fetched["with"]["name"] == "daemon-storage-test-${{ runner.os }}"
     assert stored["with"]["if-no-files-found"] == "error"
-    assert fetched["if"] == "matrix.suite == 'cli-startup'"
+    # cli-startup's schema and startup goldens, and the hosted Linux
+    # cli-store shard's board database regressions (#2251), run it.
+    assert fetched["if"] == "matrix.suite == 'cli-startup' || (matrix.suite == 'cli-store' && runner.os == 'Linux')"
     assert fetched["with"]["path"] == "rust/target/storage-test"
     # Read-only: the Rust job's own key, never saved from here.
     cache = next(step for step in fixtures["steps"] if step.get("uses") == "Swatinem/rust-cache@v2")

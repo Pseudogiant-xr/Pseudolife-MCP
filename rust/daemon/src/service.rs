@@ -2424,18 +2424,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a disposable board database through board.boundary"]
     async fn board_heartbeat_during_paused_initialization() {
-        let dsn =
-            std::env::var("PL_W2F_BOARD_DSN").expect("board.boundary supplies the disposable DSN");
-        let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-        assert!(
-            parsed
-                .get_dbname()
-                .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-        );
-        assert_eq!(parsed.get_ports(), &[5434]);
-        assert!(
-            matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(h)] if h == "127.0.0.1")
-        );
+        let dsn = crate::board::fixture_dsn::board_dsn();
         let service = Arc::new(Service::new(
             Config::default(),
             DaemonEnv::from_env(&|_| None).unwrap(),
@@ -2543,17 +2532,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a disposable board database through board.boundary"]
     async fn board_json_capabilities_roundtrip() {
-        let dsn = std::env::var("PL_W2F_BOARD_DSN").expect("owned board fixture DSN");
-        let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-        assert!(
-            parsed
-                .get_dbname()
-                .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-        );
-        assert_eq!(parsed.get_ports(), &[5434]);
-        assert!(
-            matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(h)] if h == "127.0.0.1")
-        );
+        let dsn = crate::board::fixture_dsn::board_dsn();
         let service = Arc::new(Service::new(
             Config::default(),
             DaemonEnv::from_env(&|_| None).unwrap(),

@@ -27,6 +27,8 @@ mod clock_retry_tests;
 #[cfg(test)]
 mod clock_tests;
 #[cfg(test)]
+pub(crate) mod fixture_dsn;
+#[cfg(test)]
 mod host_db_tests;
 #[cfg(test)]
 mod host_tests;

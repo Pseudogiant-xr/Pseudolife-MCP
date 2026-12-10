@@ -361,9 +361,13 @@ jobs:
         # Linux engine and skip elsewhere. The real-base route cases need the
         # disposable-bank login and skip without it: 8 cases in 13s with it
         # and torch, Windows desktop, 2026-11-10, before the frozen package's
-        # search and storage cases left with torch.
+        # search and storage cases left with torch. test_boundary.py (40
+        # cases, 3.4 s on a Windows desktop, 2026-12-10, 2 s of it one
+        # timeout case's child) reads the daemon
+        # source, so an #[ignore] board database test no CI selection runs
+        # fails the pull request that adds it.
         timeout-minutes: 3
-        run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/board/test_base_delta.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_judge_settle.py rust/daemon/harness/test_w2e_real_bank_expects.py rust/daemon/harness/test_dbstate_real_bank.py rust/daemon/harness/mirror/test_seed.py rust/daemon/harness/mirror/test_forced.py rust/daemon/harness/mirror/test_base_delta.py rust/daemon/harness/mirror/test_seed_keys.py rust/daemon/harness/mirror/test_real_base_routes.py
+        run: python -m pytest -q rust/daemon/harness/board/test_norm.py rust/daemon/harness/board/test_run.py rust/daemon/harness/board/test_boundary.py rust/daemon/harness/board/test_lease_recovery.py rust/daemon/harness/board/test_maintainer_rollback.py rust/daemon/harness/board/test_base_delta.py rust/daemon/harness/test_pgdisposable_slices.py rust/daemon/harness/test_w2e_judge_settle.py rust/daemon/harness/test_w2e_real_bank_expects.py rust/daemon/harness/test_dbstate_real_bank.py rust/daemon/harness/mirror/test_seed.py rust/daemon/harness/mirror/test_forced.py rust/daemon/harness/mirror/test_base_delta.py rust/daemon/harness/mirror/test_seed_keys.py rust/daemon/harness/mirror/test_real_base_routes.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
@@ -1163,8 +1167,11 @@ jobs:
         with:
           name: rust-shim-harness-${{ runner.os }}
           path: rust/target/release
+      # cli-startup's schema and startup goldens, and the Linux cli-store
+      # shard's board database regressions, run this executable.
       - name: Download daemon storage test executable
-        if: matrix.suite == 'cli-startup'
+        id: storage_test
+        if: matrix.suite == 'cli-startup' || (matrix.suite == 'cli-store' && runner.os == 'Linux')
         uses: actions/download-artifact@v4
         with:
           name: daemon-storage-test-${{ runner.os }}
@@ -1247,6 +1254,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Prepare disposable PostgreSQL for CLI lease row
         # Every cli shard's daemon harnesses take their banks from it.
+        id: cli_postgres
         if: startsWith(matrix.suite, 'cli')
         timeout-minutes: 10
         shell: pwsh
@@ -1489,6 +1497,37 @@ jobs:
             ${{ runner.temp }}/graph-store-golden.json
             ${{ runner.temp }}/graph-read-golden.json
           if-no-files-found: error
+      # The board's #[ignore] Cargo tests that need a real PostgreSQL
+      # (#2251): every board.boundary selection CI names (boundary.CI, which
+      # board/test_boundary.py keeps complete), each on a fresh bank of the
+      # shard's disposable server, from the daemon storage test executable
+      # the Fixtures job built, so nothing compiles here. Among them is the
+      # only test of the board's host-route guards through dispatch and SQL
+      # (host-identity). Like the part 2 step after it, it runs whatever the
+      # shard's other steps did, once its setup succeeded. Linux only: the tests'
+      # SQL and guards do not differ by OS, and a Windows leg would put
+      # socket-bound tests on windows-latest, which first needs 20 clean
+      # hosted runs (CLAUDE.md). Batches run the Linux cli-store shard
+      # hosted (only cli-startup moves to the self-hosted pool); nightlies
+      # also run these steps on the self-hosted Linux runner
+      # (parity-selfhosted). The command is board/test_boundary_ci.py, a
+      # pytest file classified native in rust/ci/harness-test-selections.json,
+      # because the batch's harness reader (ops/harness_selection.py, loaded
+      # from the controller's checkout) admits that form from the repository
+      # root; it calls board.boundary --ci --ci-fixture and fails, never
+      # skips, in Actions.
+      - name: Board database regressions
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' && steps.storage_test.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_BOARD_BOUNDARY_TEST_BIN: rust/target/storage-test/pseudolife-daemon-storage-test
+        run: |
+          python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          chmod +x $env:PL_BOARD_BOUNDARY_TEST_BIN
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/board/test_boundary_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/board-database-regressions.xml')
+          exit $LASTEXITCODE
       # The second half of the updater transaction tests by test function,
       # with the same candidate and serial run as in cli (the shared fixture
       # is rust/cli_harness/update_transactions_support.py). It runs after

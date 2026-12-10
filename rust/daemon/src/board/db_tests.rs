@@ -251,13 +251,7 @@ async fn board_session_bounds_every_statement() {
 #[tokio::test]
 #[ignore = "needs a disposable board bank: PL_W2F_BOARD_DSN (pl_cf_w2f_*)"]
 async fn board_statement_timeout_keeps_a_tighter_server_bound() {
-    let dsn = std::env::var("PL_W2F_BOARD_DSN").expect("owned board fixture DSN");
-    let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-    assert!(
-        parsed
-            .get_dbname()
-            .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-    );
+    let dsn = crate::board::fixture_dsn::board_dsn();
     let sep = if dsn.contains('?') { '&' } else { '?' };
     for (preset, want) in [
         (None, "60000"),
