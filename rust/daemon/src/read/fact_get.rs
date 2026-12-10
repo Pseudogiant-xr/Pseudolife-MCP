@@ -405,6 +405,10 @@ fn lean_fact_record(rec: Value) -> Value {
 }
 
 #[cfg(test)]
+#[path = "fact_get_alias_tests.rs"]
+mod alias_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
