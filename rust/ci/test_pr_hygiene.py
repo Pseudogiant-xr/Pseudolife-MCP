@@ -90,6 +90,27 @@ def test_the_error_masks_the_address_and_names_the_fix():
     assert "users.noreply.github.com" in problem and "git rebase -r --exec" in problem
 
 
+def test_the_author_rewrite_leaves_noreply_authors_alone(tmp_path):
+    # Run the suggested command's --exec body on two commits: a co-author's
+    # noreply authorship stays, only the private address is replaced.
+    (problem,) = hygiene.author_problems([commit(author="dev@example.com", committer="noreply@github.com")])
+    body = problem.split("--exec '", 1)[1].split("' <base>", 1)[0]
+    repo = tmp_path / "r"
+    repo.mkdir()
+    run(repo, "init", "-q", "-b", "master")
+    run(repo, "config", "user.name", "fixer")
+    run(repo, "config", "user.email", "1+fixer@users.noreply.github.com")
+    for i, author in enumerate(("Co <2+co@users.noreply.github.com>", "Dev <dev@example.com>")):
+        (repo / f"f{i}").write_text(str(i))
+        run(repo, "add", ".")
+        run(repo, "commit", "-q", "-m", "c", f"--author={author}")
+    expected = {"master~1": "2+co@users.noreply.github.com", "master": "1+fixer@users.noreply.github.com"}
+    for rev, author in expected.items():
+        run(repo, "-c", "advice.detachedHead=false", "checkout", "-q", rev)
+        subprocess.run(["bash", "-c", body], cwd=repo, check=True)
+        assert run(repo, "log", "-1", "--format=%ae") == author
+
+
 # --- changelog fragment ---------------------------------------------------
 
 def changes(*pairs: str) -> list[tuple[str, str]]:
@@ -123,6 +144,8 @@ def test_a_deleted_fragment_or_the_readme_does_not():
 
 @pytest.mark.parametrize("path", (
     "docs/dev/ci-budget.md", "README.md", "llms.txt", "CHANGELOG.md",
+    # The docs lane's classifier: #2010 changed only evals/README.md.
+    "evals/README.md", "rust/daemon/README.md", "rust/daemon/spec.md",
     "tests/test_changelog_fragments.py", "tests/conftest.py", "tests/suite_classes.txt",
     "rust/ci/test_docs_scope.py", "rust/conftest.py", "evals/tests/test_ladder.py",
     "rust/shim/tests/cli_wait_mail_contract.rs", "rust/shim/src/cli/update/tests.rs",
@@ -142,7 +165,8 @@ def test_docs_test_code_and_test_data_need_no_fragment(path):
     "plugin/README.md", "examples/claude.memory.md", "pyproject.toml", ".github/workflows/ci.yml",
     "rust/ci/pr_hygiene.py", "rust/shim/src/lib.rs", "rust/shim/src/testsupport.rs", "rust/Cargo.lock",
     "ops/ci_tests.sh", "evals/run_ladder.py", "rust/daemon/src/harness.rs",
-    "plugin/hooks/test_hook.py", "ops/conftest.py",
+    "plugin/hooks/test_hook.py", "ops/conftest.py", "ops/acceptance/README.md",
+    "plugin/skills/dream/SKILL.md", "evals/prompts/extract.md",
 ))
 def test_near_misses_of_the_exemptions_still_need_one(path):
     assert hygiene.changelog_problems(changes(f"M {path}"), [commit()])

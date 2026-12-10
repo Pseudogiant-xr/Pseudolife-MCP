@@ -9,9 +9,9 @@ commits use a GitHub noreply address ("Repo hygiene").
 - **Changelog.** The pull request's net diff (its merge commit against the
   base parent, as `scope` reads it) needs an added or edited
   `changelog.d/*.md` fragment unless:
-  - every changed path is documentation (`is_docs`, the docs-only rule,
-    less the files it ships to users) or test code or test data
-    (`TEST_PATH`);
+  - every changed path is documentation (`is_docs` or
+    `is_documentation_path`, the two docs rules CI uses, less the files
+    the installer ships to users) or test code or test data (`TEST_PATH`);
   - it is a release cut, which folds the fragments into CHANGELOG.md;
   - a bot opened it (a Dependabot security update cannot add a fragment);
   - a commit message line says `Changelog: none — <reason>` (a hyphen,
@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from ops.ci_batch_passed import BATCH_PREFIX, ApiError, github_get
 
-from .parity_scope import is_docs, is_documentation_excluded
+from .parity_scope import is_docs, is_documentation_excluded, is_documentation_path
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = 100
@@ -89,7 +89,10 @@ def author_problems(commits: Iterable[Mapping]) -> list[str]:
             continue
         what = " and ".join(f"{role} address {mask(email)}" for role, email in bad.items())
         if "author" in bad:
-            rewrite = "git rebase -r --exec 'git commit --amend --no-edit --reset-author' <base>"
+            # Only commits whose author is not noreply: another contributor's
+            # correct authorship stays.
+            rewrite = ("git rebase -r --exec 'case \"$(git log -1 --format=%ae)\" in "
+                       "*@users.noreply.github.com) ;; *) git commit --amend --no-edit --reset-author ;; esac' <base>")
         else:
             # Rebasing rewrites only the committer, keeping a correct author.
             rewrite = "git rebase -r -f <base>"
@@ -103,7 +106,11 @@ def author_problems(commits: Iterable[Mapping]) -> list[str]:
 
 
 def exempt(path: str) -> bool:
-    return (is_docs(path) and not is_documentation_excluded(path)) or TEST_PATH.fullmatch(path) is not None
+    # Documentation by either classifier CI uses (`is_docs` for the Rust
+    # lanes, `is_documentation_path` for the docs lane and direct docs
+    # merges), less the files the installer ships to users.
+    docs = (is_docs(path) or is_documentation_path(path)) and not is_documentation_excluded(path)
+    return docs or TEST_PATH.fullmatch(path) is not None
 
 
 def release_cut(changes: list[tuple[str, str]]) -> bool:
