@@ -53,6 +53,7 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::writes_embed_before_taking_the_write_lock",
     "dream::run::preimage_tests::a_forget_while_a_claim_waits_for_the_lock_is_not_its_pre_image",
     "dream::run::preimage_tests::each_claim_writer_journals_the_slot_it_found",
+    "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
 )
 
 
