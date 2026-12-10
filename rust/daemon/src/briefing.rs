@@ -1327,7 +1327,7 @@ mod tests {
             Some(""),
             Some("   "),
             Some("/home/someone/project"),
-            Some("C:\\Users\\someone"),
+            Some("C:\\Users\\<user>"),
             Some("owner/repo"),
             Some("bad\u{7}name"),
             Some("two\nlines"),
