@@ -126,6 +126,10 @@
       "kind": "unit",
       "reason": "Runtime selection uses generated Python and shell stand-ins for both runtimes, including the deliberately skipped Windows stable-exe fixture."
     },
+    "rust/daemon/harness/board/test_boundary_ci.py": {
+      "kind": "native",
+      "reason": "Runs board.boundary --ci --ci-fixture: the board's #[ignore] database tests on the parity job's own PostgreSQL and the Fixtures job's daemon storage test executable (#2251). It fails rather than skips in Actions and skips elsewhere, so it belongs only to the Linux cli-store parity lane."
+    },
     "rust/daemon/harness/test_body_cases.py": {
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."

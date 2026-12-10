@@ -44,14 +44,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let dsn = std::env::var("PL_W2F_BOARD_DSN").expect("owned board fixture DSN");
-        let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-        assert!(
-            parsed
-                .get_dbname()
-                .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-        );
-        assert_eq!(parsed.get_ports(), &[5434]);
+        let dsn = super::fixture_dsn::board_dsn();
         let path = PathBuf::from(std::env::var("PL_W2F_BOARD_CONFIG").expect("fixture config"));
         let mut config = crate::config::load(&path).unwrap();
         config.coordination.allowed_principals = vec!["alice".into(), "bob".into()];
@@ -382,7 +375,7 @@ async fn host_identity_through_dispatch() {
     // a route's lock, an attach naming that route waits for it, so two
     // attaches can never both find the route free.
     let thread2 = "mcp:00000000-0000-4000-8000-000000000002";
-    let dsn = std::env::var("PL_W2F_BOARD_DSN").unwrap();
+    let dsn = super::fixture_dsn::board_dsn();
     let (mut holder, connection) = tokio_postgres::connect(&dsn, tokio_postgres::NoTls)
         .await
         .unwrap();

@@ -10,9 +10,11 @@ today that is `mail`.
 cd rust/daemon/harness
 python -m board.run golden  --rust-bin PATH [--only NAME ...] [--out FILE]
 python -m pytest board/test_norm.py board/test_run.py
+python -m pytest board/test_boundary.py
 python -m board.boundary
 python -m board.boundary --shared-clock
-python -m board.boundary --json-keys
+python -m board.boundary --select host-identity json-keys
+python -m board.boundary --ci
 ```
 
 The `live` and `mutants` modes, `--record` and the `mixed` chain ran the
@@ -138,24 +140,54 @@ the Rust wake test checks the same archive against the implementation.
 base DDL and three fixture audit rows. Copied banks start from that schema
 and chain when the tests compare base deltas.
 
-`board.boundary` creates and removes one owned disposable bank on loopback
-port 5434, then explicitly runs the otherwise ignored Cargo regression: a
-registered, attached agent must heartbeat while full initialization holds the
-service mutex after publishing storage. The normal Cargo suite also covers a
-PostgreSQL server that accepts TCP but never completes authentication. With
-`--shared-clock` (W2F-SHARED-HLC) it also writes the offline four-dimension
-embedding fixture and its config, initializes the full service, and requires
-board sends to take the service clock's next tick: above a stamp only that
-clock holds, strictly between memory ticks on either side, and below what the
-reseed a restart runs reads back from the board's stored high-water mark.
+`board.boundary` runs the board's `#[ignore]` Cargo tests that need a real
+PostgreSQL, by named selection (`SELECTIONS` in `boundary.py`; one flag per
+selection, `--select NAME ...`, or `--ci` for every selection CI runs). Each
+selection gets its own owned disposable bank and must list at least one
+ignored test and pass exactly the tests it listed, since a libtest filter
+that matches nothing exits 0. Without `--test-bin` it builds the daemon's
+binary unit test executable (default features). The default selection is the
+heartbeat regression: a registered, attached agent must heartbeat while full
+initialization holds the service mutex after publishing storage. The normal
+Cargo suite also covers a PostgreSQL server that accepts TCP but never
+completes authentication. With `--shared-clock` (W2F-SHARED-HLC) it also
+writes the offline four-dimension embedding fixture and its config,
+initializes the full service, and requires board sends to take the service
+clock's next tick: above a stamp only that clock holds, strictly between
+memory ticks on either side, and below what the reseed a restart runs reads
+back from the board's stored high-water mark. `--host-identity` is the only
+test of the host-route guards through dispatch and SQL: the owner check on a
+`host_unattended` receipt, the foreign-principal guard in `host::taken` and
+the per-route advisory lock.
 
-CI runs `test_norm.py` and `test_run.py` on Linux and Windows; the existing
-daemon checks compile the board unconditionally and build the `mutants` feature.
-The live corpus and its controls ran on the development test service until
-the Python daemon left; no hosted lane ever ran them (`board.boundary
---shared-clock` uses the four-dimension fixture for its one Cargo test). The
-original timing-sensitive goldens remain strict failing evidence, not CI
-expectations.
+The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
+with `--ci-fixture`, the loopback server a GitHub Actions job started for
+itself (`rust/cli_harness/lease_ci.py`; its login file under the job's
+`RUNNER_TEMP`). The tests read the admitted port from `PL_W2F_BOARD_PORT`
+(`rust/daemon/src/board/fixture_dsn.rs`) and still refuse any DSN that is
+not a `pl_cf_w2f_` database on 127.0.0.1 at that port.
+
+A new database-backed board test gives its `#[ignore]` reason the words
+`board.boundary`, joins a selection, and the selection joins `CI` or
+`NOT_IN_CI` with its reason: `board/test_boundary.py`, which the Rust job
+runs on every pull request, reads the daemon source and fails until each
+such test is covered, whether it is found by its reason or by its file's use
+of the board fixture DSN (`fixture_dsn`, `PL_W2F_BOARD_DSN`).
+
+CI runs `test_norm.py`, `test_run.py` and `test_boundary.py` on Linux and
+Windows; the existing daemon checks compile the board unconditionally and
+build the `mutants` feature. Since #2251 the Linux `cli-store` parity shard
+runs `board.boundary --ci --ci-fixture` through `board/test_boundary_ci.py`
+(classified native in `rust/ci/harness-test-selections.json`, so the batch's
+harness reader admits it; it fails rather than skips in Actions): hosted on every integration batch
+and the master pushes that run that shard, and on the self-hosted Linux
+runner in nightlies (`parity-selfhosted` reuses the parity steps), on the daemon
+storage test executable the Fixtures job builds (`mutants` feature, which
+changes nothing these tests run while `PSEUDOLIFE_DAEMON_MUTANT` is unset;
+`board.boundary` never passes it on). The live corpus and its controls ran on
+the development test service until the Python daemon left; no hosted lane
+ever ran them. The original timing-sensitive goldens remain strict failing
+evidence, not CI expectations.
 
 The foundation `tokens` scenario now compares the implemented board routes;
 its Console timestamp is checked against the captured request window. The
