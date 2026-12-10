@@ -371,7 +371,7 @@ jobs:
         # checked on their own pull requests (rust/ci/pr_hygiene.py says what
         # each check accepts). Last and !cancelled(), so a red guard above
         # does not hide these results: every failure shows in one run.
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m rust.ci.pr_hygiene
