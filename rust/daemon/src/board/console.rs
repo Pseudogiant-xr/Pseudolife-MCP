@@ -225,6 +225,18 @@ impl Board {
     }
 }
 
+impl super::Board {
+    /// Whether `principal` is an owner principal now (`owner_principals`):
+    /// an executor declaration is accepted, and an executor may carry a
+    /// ring, only for one (spec 2026-12-09 board wake, §4.3). Stored owners
+    /// count only while the principal store is fresh.
+    pub(crate) fn owner(&self, principal: &str) -> bool {
+        owner_principals(&self.config, &EnvTokens::from_env(), &self.principals)
+            .iter()
+            .any(|p| p == principal)
+    }
+}
+
 #[cfg(test)]
 mod owner_tests {
     use super::*;

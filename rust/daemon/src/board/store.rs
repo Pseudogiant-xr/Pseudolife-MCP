@@ -9,7 +9,7 @@ use super::db::{AgentRow, obj, opt_f64, opt_str};
 use super::error::{BoardError, Result};
 use super::secrets::refused as looks_like_secret;
 use super::text::{self, check_string, check_value};
-use super::{host, lease, mail, wake};
+use super::{host, lease, mail, t3, wake};
 use crate::storage::BANK_ID_META_KEY;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
@@ -41,6 +41,10 @@ pub fn park_cleared_warning(reason: &str) -> String {
 /// What a T3 Claude session's park result says (spec 2026-12-09 board
 /// wake, §4.8a, phase 1): T3 Code's idle release ends the Stop-hook listener.
 pub const PARK_T3_CLAUDE: &str = "T3 Code releases this session two minutes after its turn ends, which ends its Stop-hook listener, and mail then waits for its next turn. A main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps the session open and rings it when mail arrives; re-arm it after a ring or timeout.";
+/// What a park on a row with `ring_mode = t3` says (§4.8a, phase 2a): the
+/// board rings it through T3 while it is attached and from a session of its
+/// owner on its machine; anything else waits for its next turn.
+pub const PARK_T3_RINGS: &str = "T3 Code releases this session two minutes after its turn ends. While it is attached, and after that when one of your Pseudolife sessions on its machine sends it mail, the board rings it through T3. Once it is released, anything else (mail from another machine or the Console, a lease freed by an expiry) waits for its next turn, unless a main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps it open; on this row that only keeps the session attached and returns at its timeout.";
 /// What a T3 Codex session's park result says (§4.8a).
 pub const PARK_T3_CODEX: &str = "T3 Code releases this session two minutes after its turn ends, and Codex then stops its MCP servers, which ends the doorbell and any `wait-mail`. Mail then waits for this session's next turn.";
 
@@ -48,7 +52,8 @@ pub const PARK_T3_CODEX: &str = "T3 Code releases this session two minutes after
 /// row as it stands: none for a row without `host_kind = t3`, for a nested
 /// shim's row (`nested_session`, `duplicate_route`), and for a row that is
 /// neither Codex nor Claude (Antigravity runs no hooks, so no line is true
-/// for it yet).
+/// for it yet). A row with `ring_mode = t3` (phase 2a, only ever a Claude
+/// row) gets the line that says the board rings it through T3.
 pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
     if row.host_kind.as_deref() != Some(host::T3) {
         return None;
@@ -60,7 +65,13 @@ pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
         row.host_refused.as_deref(),
         Some(host::NESTED_SESSION | host::DUPLICATE_ROUTE)
     );
-    (!nested && row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
+    if nested {
+        return None;
+    }
+    if row.t3.ring_mode_t3 {
+        return Some(PARK_T3_RINGS);
+    }
+    (row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
 }
 pub const MAX_PARK_NEEDS: usize = 120;
 pub const MAX_PARK_RESUME: usize = 240;
@@ -326,6 +337,52 @@ pub struct WakePolicy {
 pub struct Store {
     pub wake: WakePolicy,
     pub maintainer_principals: Vec<String>,
+    /// The owner principals now (§4.3 of the board wake spec): who may
+    /// execute a T3 ring. Empty when unset.
+    pub owners: Owners,
+}
+
+/// The owner principals as `console::owner_principals` computes them at the
+/// moment of asking, since the principal store's freshness changes.
+#[derive(Clone, Default)]
+pub struct Owners {
+    owners: Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
+    ready: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+}
+
+impl Owners {
+    /// `owners` lists the owner principals now; `ready` says whether the
+    /// lease-grant drain can run in this request (it does nothing while the
+    /// daemon is not ready, `notice.rs`).
+    pub fn new(
+        owners: impl Fn() -> Vec<String> + Send + Sync + 'static,
+        ready: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Owners {
+        Owners {
+            owners: Some(std::sync::Arc::new(owners)),
+            ready: Some(std::sync::Arc::new(ready)),
+        }
+    }
+
+    pub fn list(&self) -> Vec<String> {
+        self.owners.as_ref().map(|f| f()).unwrap_or_default()
+    }
+
+    pub fn drain_ready(&self) -> bool {
+        self.ready.as_ref().is_some_and(|f| f())
+    }
+
+    /// What a settle run by `caller` (an authenticated request) or by
+    /// nobody (prune, an instance-less listing, an expiry) knows about who
+    /// can ring a T3 waiter (spec 2026-12-09 board wake, 4.6).
+    pub fn settle_carrier(&self, caller: Option<&AgentRow>) -> super::t3_ring::SettleCarrier {
+        let owners = self.list();
+        super::t3_ring::SettleCarrier {
+            caller: caller.map(|c| super::t3_ring::Executor::of(c, &owners)),
+            owners,
+            drain_ready: self.drain_ready(),
+        }
+    }
 }
 
 pub fn random_hex(bytes: usize) -> String {
@@ -662,6 +719,12 @@ impl Store {
             && let Some(reason) = &row.host_refused
         {
             m["host_refused"] = json!(reason);
+            if reason == host::DUPLICATE_ROUTE {
+                m["host_refused_detail"] = json!(host::DUPLICATE_ROUTE_DETAIL);
+            }
+        }
+        if viewer == Some(row.principal.as_str()) {
+            t3::owner_view(row, &mut m);
         }
         m
     }
@@ -1595,7 +1658,17 @@ impl Store {
             let now = now();
             let tx = client.transaction().await?;
             let mut events = Vec::new();
-            lease::settle_due(&tx, now, &mut events, None).await?;
+            // `agents` runs a settle for its authenticated caller (4.6).
+            let caller = tx
+                .query_opt(
+                    "SELECT * FROM coordination_agents WHERE agent_id=$1 \
+                     AND credential_hash IS NOT NULL",
+                    &[&agent_id],
+                )
+                .await?
+                .map(|r| AgentRow::from_row(&r));
+            let carrier = self.owners.settle_carrier(caller.as_ref());
+            lease::settle_due(&tx, now, &mut events, None, &carrier).await?;
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
@@ -1633,9 +1706,11 @@ impl Store {
             n + 1
         );
         let recent = format!(
-            "last_activity>CASE WHEN {leased} THEN ${}::double precision ELSE ${}::double precision END",
+            "(last_activity>CASE WHEN {leased} THEN ${}::double precision ELSE ${}::double precision END \
+             OR {})",
             n + 2,
-            n + 3
+            n + 3,
+            lease::t3_parked("", n + 1)
         );
         let order_leased = format!(
             "(attachment_id IS NOT NULL AND coalesce(lease_until,0)>${}::double precision)",
@@ -1797,6 +1872,8 @@ impl Store {
         ring: Option<&Value>,
         ring_armed_until: Option<&Value>,
         host: Option<&Value>,
+        reports: t3::Reports,
+        owner: bool,
     ) -> Result<Value> {
         let attachment_id = check_value(attachment_id, 120, "attachment_id", false)?.to_string();
         let offered = host::parse(host)?;
@@ -1854,6 +1931,44 @@ impl Store {
             host::store(&tx, agent_id, &admission).await?;
         }
         let displaced = host::displace(&tx, &row, &admission, now).await?;
+        // Phase 2a (§4.1, §4.5): the liveness change and the admission
+        // first, then this attach's own reports, then the agreement.
+        let mut after = row.clone();
+        after.attachment_id = Some(attachment_id.clone());
+        after.generation = generation;
+        after.lease_until = Some(lease_until);
+        after.host_kind = admission.kind.map(str::to_string);
+        after.host_thread_id = admission.thread_id.clone();
+        after.host_env = admission.env.clone();
+        after.host_generation = admission.generation;
+        after.host_refused = admission.refused.map(str::to_string);
+        let mut t3_events = Vec::new();
+        // A takeover withdraws the old holder's mode and moves its rings
+        // that have not reached the fence to its listener (spec 2026-12-09
+        // board wake, 4.2 and question 10).
+        for old in &displaced {
+            t3::withdraw(&tx, old, "takeover", &mut t3_events).await?;
+        }
+        let track = after.host_kind.is_some()
+            || reports.executor.is_some()
+            || row.t3 != super::db::T3Agent::default();
+        if track {
+            if admission.generation != row.host_generation || !after.t3_admitted() {
+                // Admission clears the turn-end record the offer needs, so
+                // "since admitted" is an order of events (§4.1).
+                after.t3.reported = false;
+            }
+            after.t3.executor_env = reports.executor.clone().filter(|_| owner);
+            after.t3.executor_suspended = false;
+            after.t3.stand_down = reports.stand_down == Some(true);
+            t3::start_attachment(&mut after.t3, &attachment_id, generation, now);
+            t3::apply_reports(&mut after.t3, &reports, now);
+            let agreement = t3::at_attach(&after, &reports);
+            t3::agree(&tx, &mut after, agreement, &mut t3_events).await?;
+            if after.t3 != row.t3 {
+                t3::store(&tx, agent_id, &after.t3).await?;
+            }
+        }
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
@@ -1866,18 +1981,14 @@ impl Store {
         if !displaced.is_empty() {
             payload["host_displaced"] = json!(displaced);
         }
-        append(
-            &tx,
-            vec![
-                Event::new("attach", &payload)
-                    .principal(principal)
-                    .agent(agent_id)
-                    .scope(&row.project, &row.task),
-            ],
-            now,
-            None,
-        )
-        .await?;
+        let mut events = vec![
+            Event::new("attach", &payload)
+                .principal(principal)
+                .agent(agent_id)
+                .scope(&row.project, &row.task),
+        ];
+        events.extend(t3_events);
+        append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
         let mut out = json!({"agent_id": agent_id, "generation": generation,
                              "lease_until": float_value(lease_until),
@@ -1887,6 +1998,7 @@ impl Store {
         if let Some(reply) = admission.reply() {
             out["host"] = reply;
         }
+        t3::reply_fields(&after, &mut out);
         Ok(out)
     }
 
@@ -1929,6 +2041,7 @@ impl Store {
         active: Option<&Value>,
         ring_armed_until: Option<&Value>,
         name: Option<&Value>,
+        reports: t3::Reports,
     ) -> Result<Value> {
         let active = active.cloned().unwrap_or(json!(false));
         let Some(active) = active.as_bool() else {
@@ -1979,6 +2092,25 @@ impl Store {
             .await?;
         }
         self.record_listener(&tx, &row, &armed_until).await?;
+        // Phase 2a (§4.1, §4.5): the liveness change first, then this
+        // heartbeat's reports, then the agreement.
+        let mut after = row.clone();
+        after.lease_until = Some(until);
+        if after.host_kind.is_some() || row.t3 != super::db::T3Agent::default() {
+            let mut t3_events = Vec::new();
+            t3::apply_reports(&mut after.t3, &reports, now);
+            if reports.stand_down == Some(false) {
+                after.t3.stand_down = false;
+            }
+            let agreement = t3::at_heartbeat(&after, &reports);
+            t3::agree(&tx, &mut after, agreement, &mut t3_events).await?;
+            if after.t3 != row.t3 {
+                t3::store(&tx, agent_id, &after.t3).await?;
+            }
+            if !t3_events.is_empty() {
+                append(&tx, t3_events, now, None).await?;
+            }
+        }
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         super::db::commit(tx).await?;
@@ -1987,6 +2119,7 @@ impl Store {
                              "ring_armed_until": Self::deadline_or_zero(&armed_until)});
         merge(&mut out, mailbox);
         out["wake"] = offer;
+        t3::reply_fields(&after, &mut out);
         Ok(out)
     }
 
@@ -2047,11 +2180,14 @@ impl Store {
     /// `park_gate`.
     pub async fn park_gate(
         &self,
-        c: &impl GenericClient,
+        client: &mut tokio_postgres::Client,
         agent_id: &str,
         principal: &str,
         since: Option<f64>,
+        tag: &super::t3_ring::GateTag,
     ) -> Result<Value> {
+        let tx = client.transaction().await?;
+        let c = &tx;
         let Some(row) = c
             .query_opt(
                 "SELECT * FROM coordination_agents WHERE agent_id=$1 AND principal=$2 \
@@ -2064,7 +2200,37 @@ impl Store {
             return Ok(json!({"gate": "allow", "reason": "unknown_agent"}));
         };
         let now = now();
-        if let Some(park) = wake::live_park(&row, now) {
+        // A row on the T3 path asks the ring predicate first, parked or
+        // not (spec 2026-12-09 board wake, §4.5 "The Stop gate"); its block
+        // takes the rings it blocks for, so it commits.
+        let mut events = Vec::new();
+        let t3_block = super::t3_ring::gate(c, &row, tag, &self.owners.list(), now, &mut events)
+            .await?
+            == Some(true);
+        append(c, events, now, None).await?;
+        let verdict = self.park_verdict(c, &row, since, now).await?;
+        super::db::commit(tx).await?;
+        if !t3_block {
+            return Ok(verdict);
+        }
+        let reason = if verdict["gate"] == "block" && verdict["reason"] != "rung_since_park" {
+            "t3_mail_and_park"
+        } else {
+            "t3_mail"
+        };
+        Ok(json!({"gate": "block", "reason": reason}))
+    }
+
+    /// The park gate's verdict for listener rings and the park ask.
+    async fn park_verdict(
+        &self,
+        c: &impl GenericClient,
+        row: &AgentRow,
+        since: Option<f64>,
+        now: f64,
+    ) -> Result<Value> {
+        let agent_id = row.agent_id.as_str();
+        if let Some(park) = wake::live_park(row, now) {
             if let Some(since) = since {
                 let latest: Option<f64> = c
                     .query_one(
@@ -2072,11 +2238,14 @@ impl Store {
                          m.wake->>'queued'='true' THEN w.served_at ELSE w.created_at END AS delivered_at \
                          FROM coordination_wakes w LEFT JOIN coordination_messages m \
                          ON m.message_id=w.message_id AND m.recipient_agent_id=w.recipient_agent_id \
-                         WHERE w.recipient_agent_id=$1 AND w.decision='rung') delivered WHERE delivered_at>$2",
+                         WHERE w.recipient_agent_id=$1 AND w.decision='rung'                          AND coalesce(w.route,'listener')='listener') delivered WHERE delivered_at>$2",
                         &[&agent_id, &since],
                     )
                     .await?
                     .get(0);
+                // Only listener rings: a T3 ring started (or will start) a
+                // notice turn of its own, and blocking for it too would give
+                // one ring two turns (spec 2026-12-09 board wake, §4.5).
                 if let Some(latest) = latest
                     && park.park_set_at.is_none_or(|s| s <= latest)
                 {
@@ -2149,6 +2318,48 @@ impl Store {
         .await?;
         super::db::commit(tx).await?;
         Ok(json!({"recorded": true, "rings": rings}))
+    }
+}
+
+impl Store {
+    /// A turn end the Stop hook posted (§4.5): applied only for the row's
+    /// current attachment and only when the daemon does not have it.
+    pub async fn turn_end(
+        &self,
+        client: &mut tokio_postgres::Client,
+        agent_id: &str,
+        principal: &str,
+        end: &t3::TurnEnd,
+    ) -> Result<Value> {
+        let tx = client.transaction().await?;
+        let Some(row) = tx
+            .query_opt(
+                "SELECT * FROM coordination_agents WHERE agent_id=$1 AND principal=$2                  AND credential_hash IS NOT NULL FOR UPDATE",
+                &[&agent_id, &principal],
+            )
+            .await?
+            .map(|r| AgentRow::from_row(&r))
+        else {
+            return Ok(json!({"recorded": false, "reason": "unknown_agent"}));
+        };
+        if row.attachment_id.is_none() || row.attachment_id != end.attachment {
+            return Ok(json!({"recorded": false, "reason": "not_current"}));
+        }
+        let now = now();
+        let mut t3 = row.t3.clone();
+        let new = t3::apply_end(&mut t3, end, now);
+        if new {
+            t3::store(&tx, agent_id, &t3).await?;
+            // The post's own report first, then the lapses it makes due
+            // (§4.5 "Lapses apply when read").
+            let mut after = row.clone();
+            after.t3 = t3;
+            let mut events = Vec::new();
+            super::t3_ring::apply_due(&tx, &after, &self.owners.list(), now, &mut events).await?;
+            append(&tx, events, now, None).await?;
+        }
+        super::db::commit(tx).await?;
+        Ok(json!({"recorded": new}))
     }
 }
 

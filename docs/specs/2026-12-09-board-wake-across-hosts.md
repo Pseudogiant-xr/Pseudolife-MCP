@@ -495,6 +495,8 @@ two steps:
     makes it nearly unreachable), three local faults at the
     recipient's own shim (`failed`), or that shim declining at attach
     (`stand_down: false`, or a binding for another generation, step 3).
+    A takeover of the route by a newer row of the same principal (§4.2)
+    withdraws it too: that row is the thread's current session.
   - **It is not triggered by:**
     - another executor's local fault, which is charged to that executor
       (§4.3);
@@ -567,6 +569,10 @@ A route is reported only on positive recognition:
 - **The environment id** is readable from the T3 userdata under
   `T3CODE_HOME`, otherwise `~/.t3`, and passes the same check, a leading
   `-` included (`no_env_id`).
+- **A leading `-` is refused at two layers** (the conductor's ruling of
+  10 December 2026): detection and the daemon's check of `host` refuse it
+  as above, and the executor refuses it again at the spawn boundary
+  (§4.7). `--` before the id is not relied on, because it is unprobed.
 - **The session is T3's provider session itself**, not a CLI started by
   hand from a thread's shell, which inherits `T3CODE_THREAD_ID`. The shim
   sends `host` only when `T3CODE_THREAD_ID` is present and the session
@@ -643,6 +649,43 @@ under the maintainer's delegation of 10 December 2026):
   what it does not recognise and a foreign principal must never be able to
   strip another's route (the conductor's ruling under the maintainer's
   delegation of 10 December 2026, made during the phase 1 build).
+- **A foreign holder that never returns is an accepted gap** (§9
+  question 11, the conductor's ruling under the maintainer's delegation
+  of 10 December 2026). Phase 2a adds no mechanism: no expiry, Console
+  action or operator command strips another principal's route. A
+  principal that squats a pair denies another principal only the T3 ring
+  for that thread, never mail or listener rings. The pair is freed when
+  the holder attaches without `host`, or when prune deletes the holder's
+  row (`Store::prune`, `rust/daemon/src/board/mail.rs`):
+  - Prune deletes a row whose `lease_until` and `last_activity` are both
+    older than `AGENT_RETENTION` (7 days, `board/lease.rs`; 1 hour,
+    `EPHEMERAL_AGENT_RETENTION`, for a row registered `resumable: false`,
+    which never holds a route), that holds no lease, and that no retained
+    message names as sender or recipient.
+  - A message row is deleted once it is `DEDUPE_RETENTION` (7 days,
+    `board/mail.rs`) old, its 24-hour body expiry having passed.
+  - A held lease expires at most `LEASE_TTL_MAX` (24 hours) after its last
+    grant or renewal and is vacated in the same prune, so it never extends
+    the bound. A park, its expiry and a lease queue position do not keep a
+    row.
+  - Prune runs on a `register`, `send` or `heartbeat` at most once a
+    minute, so it needs some board traffic.
+  - Worst case, when nobody mails the holder after it goes quiet: 7 days
+    after the later of its last activity, its attachment lease and its
+    last message, plus the wait for the next prune.
+  - **No fixed upper bound while peers keep mailing the holder
+    directly:** a direct send or reply checks only that the row has a
+    credential, which a release keeps, so each message to the quiet holder
+    keeps its row 7 more days. Fan-out (`all`, `project:`) skips rows
+    without a live attachment and does not extend it.
+  - The refused claimant's owner sees `host_refused: duplicate_route`
+    with `host_refused_detail` ("Refusal reasons" below), which names the cause, says that
+    mail and listener rings still reach the session, and says when it
+    clears. The claimant is admitted at its next attach after the pair is
+    freed (its next start under T3).
+  - Declined: (b) letting any principal take over a holder that is not
+    live, and (c) route expiry or an operator command. Revisit on the
+    first real report of a stuck `duplicate_route`.
 - **Phase 1's test.** A live attachment here, and "detached" in §4.8, use
   today's attachment test: an attachment is set and `lease_until > now`.
   A holder also needs its credential to count as live here, since a row
@@ -653,10 +696,29 @@ under the maintainer's delegation of 10 December 2026):
   ids gets once the recipient no longer holds that route, because the ids
   would then start a turn in a session that reads another mailbox.
 - **Phase 2a** replaces the attachment test with §4.3's (a heartbeat
-  within 45 s). §4.6 also keeps `ring_mode = t3` on a released row under
-  a live park, and the takeover as written would clear that row's route
-  while it still holds the mode. How phase 2a reconciles the two is open
-  (§9 question 10).
+  within 45 s).
+- **A takeover withdraws the old holder's mode** (§9 question 10, the
+  conductor's ruling under the maintainer's delegation of 10 December
+  2026). A released row that keeps `ring_mode = t3` under a live park
+  (§4.6) is not a live holder for this test: a new row admitted for the
+  same `(host_env, host_thread_id)` is the thread's current session, and
+  the old row can no longer be resumed into. So when a row is admitted
+  for a pair that another row of the same principal holds without a live
+  attachment, the claimant takes the route over, and in the same
+  transaction the daemon clears the old holder's route fields, withdraws
+  its `ring_mode`, and moves its `pending`, `held`, `claimed` and
+  `not_started` rings to `route = listener` with their claim tokens
+  cleared, exactly as a `rejected` send does (§4.1, §4.5). No ring is left
+  naming a route that no longer exists, and the old row's senders get
+  truthful receipts. A claim from a different principal against any
+  holder, live or not, gets `duplicate_route` and displaces nothing.
+  - A ring of the old holder already `spawning` or `sent` is not
+    recalled. A `sent` ring is terminal. A `spawning` ring's report
+    applies as usual: `sent`, `unknown` and `rejected` are terminal, and
+    `not_started` returns it toward `pending`, which on a row whose mode
+    was withdrawn moves it to `route = listener` (§4.5). A claim the
+    takeover moved is refused at its fence, because its token is cleared
+    and its `route` is no longer `t3`. So no second notice follows.
 
 **The local binding.** When the daemon admits a route that differs from
 the row's stored one, it increments `host_generation`. A re-attach naming
@@ -690,7 +752,16 @@ T3's own and so sends `host`:
 the thread and environment ids and the fallback line (§4.8). Every
 refused row keeps today's receipt for its listener, and its owner sees
 `host_refused` (the conductor's ruling under the maintainer's delegation
-of 10 December 2026).
+of 10 December 2026). Beside `duplicate_route` that view also carries
+`host_refused_detail`, because the bare code does not say what the owner can
+do (§9 question 11). Phase 2a's text: "Another session holds this T3
+thread's route, so the board does not ring this session through T3 Code;
+mail and listener rings still reach it. When the holder is a session of this
+principal, this session takes the route over at its next attach after the
+holder's attachment lapses. When it belongs to another principal, the
+route is freed only when that session attaches without a T3 route or its
+row is pruned after 7 days with no activity, lease or mail to or from it;
+nothing on this side clears it sooner."
 
 ### 4.3 Executors
 
@@ -835,10 +906,15 @@ mail if the row falls back to listening (§4.1). So every query that looks for
 sees T3 rings, and each one says below how it treats them.
 
 New wake columns (phase 2a bump): `route`, `origin_agent_id`, `claimed_by`,
-`claim_token`, `claimed_at`, `claim_until`, `host_state`, `host_attempts`,
-`retry_at`, `held_by`, `spawned_at`, `fence_attachment`,
-`fence_generation`, `fence_attached`, `fence_turn`, `fence_running`,
-`sent_at`, `unattended_at`. New agent columns: the current attachment's
+`claim_token`, `claimed_at`, `claim_until`, `claim_generation` (the route
+generation the claim was issued under), `host_state`, `host_attempts`,
+`retry_at`, `server_backoff` (the no-running-server retry clock),
+`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`,
+`fence_turn`, `fence_running`, `cap_env`, `cap_thread`, `cap_reserved`,
+`cap_charged` (the cap's route snapshot, a grant's reserved slot and the
+fence's charge), `sent_at`, `host_run_id`, `host_error` and
+`unattended_at`. A hold is not a column: it is judged at each read from the
+covering ring's state. New agent columns: the current attachment's
 latest `turn` and latest owned turn end (with the attachment generation
 that end came under), the attachment generation of its latest attach, and
 when the daemon accepted that owned end (a duration anchor for the
@@ -1107,10 +1183,9 @@ the same recipient covers it:
   ends `not_started`, `rejected`, `failed`, `satisfied` or `capped`, or it
   returns to `pending` before the fence, whether by a lapse, a refused
   originator fence or a Stop-gate block. Holds are not a stored fact that
-  can go stale: `held_by` is re-checked against the cover's state in the
-  same transaction as every transition of the covering ring, so no path
-  out of `claimed` or `spawning` leaves a ring held behind a cover that no
-  longer covers it.
+  can go stale: every read derives a ring's hold from the cover's current
+  state, so no path out of `claimed` or `spawning` leaves a ring held
+  behind a cover that no longer covers it.
 - **Backstop:** 30 minutes after the covering spawn, whatever else is true.
 - **Never held:** a lease-grant ring, because its grant lapses about five
   minutes after it is made (`lease.rs`, the grant window), and a hold
@@ -1222,7 +1297,9 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
 - **A ring whose row left the T3 path goes back to the listener.** Any
   return to `pending` (a lapse, a `not_started` after the fence, a hold
   ending) on a row whose `ring_mode` is no longer `t3` moves the ring to
-  `route = listener` and clears its token, in the same transaction.
+  `route = listener` and clears its token, in the same transaction. That
+  includes a row whose route another row of its principal took over
+  (§4.2), whose mode the takeover withdrew.
 
 **Caps.** The existing caps apply before the ring is decided. One new
 daemon cap counts spawns, not rings: per recipient row and per
@@ -1287,11 +1364,21 @@ it is reachable only when an executor is in hand.
 - **The ticket and the row survive the release.** Two sweeps would delete a
   released waiter: settle's departure sweep (`lease.rs`, `lease_dequeue` /
   `departed`), and `Store::prune`, which deletes an inactive agent row with
-  no mail and then every lease ticket whose row is gone (`mail.rs`). Both
-  exempt a row with `ring_mode = t3` while its park is live, as the roster
-  does below.
+  no mail and then every lease ticket whose row is gone (`mail.rs`). Neither
+  needs an exemption: both keep a `resumable: true` row for
+  `AGENT_RETENTION` (7 days) and only such a row is admitted to a route
+  (§4.2), while the 1-hour window applies only to `resumable: false`. A
+  park never keeps a row (§4.2), so a parked T3 row quiet past
+  `AGENT_RETENTION` with no mail naming it is pruned with its ticket like
+  any resumable row. Exempting a live park was declined (the conductor's
+  ruling, option b, 10 December 2026): it bought almost nothing, since
+  `PARK_MAX_TTL` is also 7 days, and it would have broken §4.2's bound on
+  a foreign holder.
 - **`ring_mode` outlives the attachment.** A released row keeps its mode
-  until an attach that does not confirm it withdraws it (§4.1, step 3).
+  until an attach that does not confirm it withdraws it (§4.1, step 3), or
+  a newer row of its principal takes its route over (§4.2). A live park
+  does not make it a live holder: a new row admitted for its thread
+  displaces it (§9 question 10).
 - **`Store::roster_read`** keeps listing a released row with `ring_mode =
   t3` while its park is live, instead of dropping it after an hour.
 - **`fanout_scope` is unchanged.** Whether released T3 rows should receive
@@ -1314,6 +1401,12 @@ it is reachable only when an executor is in hand.
     itself an executor. A guard refuses what it does not recognise.
   - The command is `thread send --json <thread id> -`. The fixed notice goes
     on stdin, so no message text is ever an argument.
+  - The executor checks the thread id against the admitted character class
+    again just before the spawn, and refuses an id whose first character
+    is `-` there too, as a local fault (`not_started`), whatever the claim
+    says (§4.2; the conductor's ruling of 10 December 2026). An id with
+    `-` anywhere else is sent unchanged. `--` before the id is used only
+    if probe 25 shows the installed CLI accepts it, as a third layer.
 - **Windows.** `t3.cmd` is a batch file, so `cmd.exe` parses its
   arguments, and real thread ids contain `%`. The executor relies on Rust's
   batch-file argument escaping. On the installed wrapper, ids built with
@@ -1379,9 +1472,13 @@ it is reachable only when an executor is in hand.
 ### 4.8 Receipts
 
 The receipt says what happened to this ring, and nothing the daemon cannot
-know. A new field `wake.route` (`t3`, `listener` or `none`, from phase
-2a; phase 1 sends none) names the path; the name avoids the send result's
-existing top-level `path`. One new `decision` value, `pending`, means a
+know. A new field `wake.route` (from phase 2a; phase 1 sends none) names
+the path, and only on a receipt whose recipient has `ring_mode = t3`: `t3`
+for a ring through T3, `listener` for a ring a withdrawal or takeover moved
+off T3. Every other receipt stays byte for byte, so a sender reads `route`
+only for a T3 Code recipient (the conductor's ruling q12 under the
+maintainer's delegation of 10 December 2026, which dropped a third value,
+`none`). The name avoids the send result's existing top-level `path`. One new `decision` value, `pending`, means a
 path exists and holds the ring, and the sender has nothing to do. The daemon computes every receipt below, in
 the send's response or in a `host_report` response (§4.4).
 
@@ -1966,6 +2063,28 @@ Each test is watched RED before its fix. Near-miss cases are marked
    - A `spawning` ring whose report comes back `not_started` after the
      row's mode was withdrawn moves to `route = listener` and is served by
      `serve_wake`.
+   - **Takeover** (§4.2, §9 question 10). A new row of the same principal
+     admitted for the thread of a released, parked row with `ring_mode =
+     t3` takes the route over in one transaction: the old row's route
+     fields are cleared and its mode withdrawn; its `pending`, `held`,
+     `claimed` and `not_started` rings move to `route = listener` with
+     their tokens cleared, and `serve_wake` serves them; the old
+     claimant's fence is refused; its `spawning` ring's later report
+     finishes without a second notice (`not_started` moves it to the
+     listener); and its `sent` ring is unchanged. The old row's senders
+     get listener receipts, never `host_unattended` with the thread's
+     ids. Near-miss: a row of a different principal claiming the same
+     pair, against a holder live or released, gets `duplicate_route`, and
+     the holder's route, mode and rings are untouched.
+   - **A foreign holder** (§4.2, §9 question 11). The refused claimant of
+     another principal keeps today's listener path: mail to it gets a
+     listener receipt and its ring is written, so no ring is lost. Its
+     owner's `memory_agents` list shows `host_refused: duplicate_route`
+     and `host_refused_detail`; another principal's list shows neither.
+     Once prune deletes the quiet holder's row (no activity, lease or
+     message within `AGENT_RETENTION`), the claimant's next attach is
+     admitted. Near-miss: while a direct message to the holder is
+     retained, prune keeps the row and the claimant is still refused.
 9. **Skew.** Over REST, a refused attach or re-attach is retried without
    every phase 2a field (`stand_down`, `executor`, `binding`, `turn` and
    the turn-end record), then without `host`, at most twice; a refused
@@ -2101,6 +2220,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
       maps as it does with LF (near-miss), and stderr of two lines is
       `unknown`.
     - A refusal by T3 becomes `rejected` and marks the route stale.
+    - An id whose first character is `-` is refused at the spawn boundary
+      as a local fault, with nothing spawned (near-miss: an id with `-`
+      inside it, not first, is sent unchanged).
     - `spawning` sets `spawned_at`, its charge and the snapshot; `sent` sets
       `served_at` and `sent_at`; `unknown` keeps both and is never
       re-sent.
@@ -2278,9 +2400,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
       heartbeat stopped 50 s ago (near-miss: the old recency test, and the
       lease alone, would grant), and keeps its ticket.
     - A released T3 row without a park is still passed over.
-    - The roster, the departure sweep and `Store::prune` all keep a parked
-      released T3 row and its lease ticket beyond an hour (near-miss: an
-      unparked `resumable: false` row is still pruned with its ticket).
+    - The roster keeps listing a parked released T3 row beyond an hour,
+      and the departure sweep and `Store::prune` keep it and its lease
+      ticket for the resumable retention (near-miss: an unparked
+      `resumable: false` row is swept and pruned with its ticket at an
+      hour). Past `AGENT_RETENTION` with no mail naming it, the parked row
+      is pruned like any resumable row, and a claimant of another
+      principal is then admitted to its thread.
 22. **Decisions unchanged.** Urgent mail to an unparked, recently active T3
     Claude row is `hinted`, as for a Claude CLI row; `attention` is still
     Codex-only.
@@ -2383,7 +2509,8 @@ Each phase is one PR and can stop there.
     and shim changes, so the deploy needs the client step (CLAUDE.md,
     shipping checklist item 6); `hooks.json` and `lifecycle.ps1` are
     unchanged, because no Codex row can be stood down in phase 2a.
-  - `settle`, the departure sweep, `Store::prune` and the roster.
+  - `settle` and the roster (the departure sweep and `Store::prune` are
+    unchanged).
   - The launch contract, its exit-1 mapping and the `pending` decision.
   - The park result's phase 2a line (§4.8a).
   - The check §6 assigns: read the two CLAUDE.md bullets and the example's
@@ -2495,21 +2622,28 @@ Each phase is one PR and can stop there.
 8. **Separately:** #2233, Antigravity's MCP config carries no daemon URL
    or token, so it never joins the board.
 9. **After phase 2a:** the `host_unattended` rate, which decides phase 2b.
-10. **Before phase 2a is built:** phase 1 takes over a holder of the same
-    thread whose attachment is not live (§4.2). §4.6 keeps `ring_mode = t3`
-    on a released row under a live park, so the takeover as written would
-    clear that row's route while it still holds the mode and its rings.
-    Phase 2a must either count such a row as a live holder (a later
-    claimant gets `duplicate_route` until the park lapses), or take it
-    over and withdraw its mode in the same transaction. This needs a
-    ruling.
-11. **Before phase 2a is built:** under the one-principal rule (§4.2), a
-    row of another principal that holds a thread and never comes back (its
-    machine's principal was renamed, or its session was abandoned) keeps
-    that thread from every later session, which gets `duplicate_route`:
-    only the holder's own attach without `host` clears it. That costs
-    nothing in phase 1, where nothing calls T3; phase 2a needs a way to
-    clear such a row (the Console, an operator command, or route expiry).
+10. **Ruled (10 December 2026):** a takeover by a row of the same
+    principal withdraws the old holder's `ring_mode` in the same
+    transaction and moves its non-terminal rings to the listener, as a
+    `rejected` send does; a released row under a live park is not a live
+    holder; a different principal gets `duplicate_route` and displaces
+    nothing (§4.2, test 8). This is the conductor's ruling under the
+    maintainer's delegation of 10 December 2026.
+11. **Ruled (10 December 2026), option (a):** a row of another principal
+    that holds a thread and never comes back (its machine's principal was
+    renamed, or its session was abandoned) keeps the T3 ring for that
+    thread from every later session of another principal, which gets
+    `duplicate_route`, until the holder attaches without `host` or prune
+    deletes its row. Phase 2a adds no mechanism, and a foreign principal
+    never strips another principal's route, by expiry or otherwise. This
+    is an accepted gap: the squatter denies only the T3 ring, never mail
+    or listener rings. §4.2 states the bound from the prune code (7 days
+    after the holder's last activity or message, unbounded while peers keep
+    mailing it directly). Declined: (b) cross-principal takeover of a
+    holder that is not live, and (c) route expiry or an operator command.
+    Revisit on the first real report of a stuck `duplicate_route`. This is
+    the conductor's ruling under the maintainer's delegation of 10
+    December 2026.
 
 ## Appendix A. Probe log (9 December 2026, AEDT; UTC in brackets)
 

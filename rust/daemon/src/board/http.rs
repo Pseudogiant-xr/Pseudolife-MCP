@@ -53,6 +53,36 @@ pub const PARK_GATE_RUNG_MESSAGE: &str = "Before ending: board mail rang for you
 board status and park to match (memory_agents update park_reason=... park_needs=... \
 park_clear_by=... park_resume=...), or set a done status if nothing is left.";
 
+/// `PARK_GATE_T3_MESSAGE`: the block for unread mail with a T3 ring this
+/// turn must read (reasons `t3_mail` and, with the park ask after it,
+/// `t3_mail_and_park`; spec 2026-12-09 board wake, §4.5).
+pub const PARK_GATE_T3_MESSAGE: &str = "Before ending: board mail that rang this session is unread. \
+Read it with memory_message receive and ack: true, and act on it.";
+
+/// The Stop gate's turn tag (§4.5): `turn` (up to 12 digits), the marker's
+/// `attachment` (32 lowercase hex) and its `generation` (a positive
+/// integer, only beside an attachment). A malformed value is left out.
+fn gate_tag(query: &HashMap<String, String>) -> crate::board::t3_ring::GateTag {
+    let digits = |s: &String| {
+        (!s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let attachment = query
+        .get("attachment")
+        .filter(|a| crate::board::t3::attachment_tag(a))
+        .cloned();
+    let generation = attachment
+        .as_ref()
+        .and(query.get("generation").and_then(digits))
+        .filter(|g| *g >= 1);
+    crate::board::t3_ring::GateTag {
+        turn: query.get("turn").and_then(digits),
+        attachment,
+        generation,
+    }
+}
+
 /// The request headers as `web/api.py` hands them to the board: names
 /// lower-cased, values latin-1, the last of a repeated header winning.
 pub fn header_dict(h: &HeaderMap) -> HashMap<String, String> {
@@ -269,16 +299,24 @@ pub async fn hook_park_gate(app: &App, h: &HeaderMap, query: &HashMap<String, St
     let Ok(principal) = authenticated_principal(app, &headers) else {
         return allow();
     };
+    let tag = gate_tag(query);
     let verdict = app.board.with_store(|store, client| {
         let agent = agent.to_string();
-        Box::pin(async move { store.park_gate(&*client, &agent, &principal, since).await })
+        Box::pin(async move {
+            store
+                .park_gate(client, &agent, &principal, since, &tag)
+                .await
+        })
     });
     match verdict.await {
         Ok(v) if v["gate"] == "block" => {
-            let message = if v["reason"] == "rung_since_park" {
-                PARK_GATE_RUNG_MESSAGE
-            } else {
-                PARK_GATE_MESSAGE
+            let message = match v["reason"].as_str() {
+                Some("rung_since_park") => PARK_GATE_RUNG_MESSAGE.to_string(),
+                Some("t3_mail") => PARK_GATE_T3_MESSAGE.to_string(),
+                Some("t3_mail_and_park") => {
+                    format!("{PARK_GATE_T3_MESSAGE} Then: {PARK_GATE_MESSAGE}")
+                }
+                _ => PARK_GATE_MESSAGE.to_string(),
             };
             text(format!("block\n{message}\n"), None)
         }
@@ -306,6 +344,66 @@ pub async fn hook_woke(app: &App, h: &HeaderMap, query: &HashMap<String, String>
         })
         .await;
     recorded(result)
+}
+
+/// `POST /api/hook/turn-end` for an authorized caller: the Stop hook's
+/// fast path for a turn end (spec 2026-12-09 board wake, §4.5), sent only
+/// when the marker says the row's T3 route is admitted. The daemon applies
+/// it only for the row's current attachment; a lost or refused post is
+/// repaired by the next heartbeat's relay, so the answer is ignored.
+pub async fn hook_turn_end(app: &App, h: &HeaderMap, query: &HashMap<String, String>) -> Response {
+    let headers = header_dict(h);
+    if unavailable_reason(app, &headers).is_some() {
+        return text(String::new(), None);
+    }
+    let Some(agent) = agent_param(query.get("agent")) else {
+        return text(String::new(), None);
+    };
+    let Some(end) = turn_end_param(query) else {
+        return text(String::new(), None);
+    };
+    let Ok(principal) = authenticated_principal(app, &headers) else {
+        return text(String::new(), None);
+    };
+    let agent = agent.to_string();
+    let result = app
+        .board
+        .with_store(|store, client| {
+            Box::pin(async move { store.turn_end(client, &agent, &principal, &end).await })
+        })
+        .await;
+    recorded(result)
+}
+
+/// The post's turn end: `attachment` (32 lowercase hex), `turn` (up to 12
+/// digits), an optional `generation` (a positive integer) and `failure=1`.
+/// Anything else is no record.
+fn turn_end_param(query: &HashMap<String, String>) -> Option<crate::board::t3::TurnEnd> {
+    let digits = |s: &String| {
+        (!s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let attachment = query
+        .get("attachment")
+        .filter(|a| crate::board::t3::attachment_tag(a))?
+        .clone();
+    let turn = digits(query.get("turn")?)?;
+    let generation = match query.get("generation") {
+        None => None,
+        Some(g) => Some(digits(g).filter(|g| *g >= 1)?),
+    };
+    let failure = match query.get("failure").map(String::as_str) {
+        None => false,
+        Some("1") => true,
+        Some(_) => return None,
+    };
+    Some(crate::board::t3::TurnEnd {
+        turn,
+        attachment: Some(attachment),
+        generation,
+        failure,
+    })
 }
 
 /// `POST /api/hook/subagent` for an authorized caller.

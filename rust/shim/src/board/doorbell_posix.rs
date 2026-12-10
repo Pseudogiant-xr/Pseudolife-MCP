@@ -6,11 +6,11 @@ use tokio::process::Command;
 #[path = "doorbell_linux_cleanup.rs"]
 mod linux_cleanup;
 #[cfg(target_os = "linux")]
-pub(super) use linux_cleanup::kill_cancelled_group;
+pub(in crate::board) use linux_cleanup::kill_cancelled_group;
 
 /// Runs the resolved doorbell CLI after ProcessSession's setsid hook, without execvp's shell fallback.
 #[derive(Debug)]
-pub(super) struct ExecveOnly;
+pub(in crate::board) struct ExecveOnly;
 
 impl CommandWrapper for ExecveOnly {
     #[allow(unsafe_code)]

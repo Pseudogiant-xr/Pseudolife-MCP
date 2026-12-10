@@ -158,7 +158,10 @@ memory ticks on either side, and below what the reseed a restart runs reads
 back from the board's stored high-water mark. `--host-identity` is the only
 test of the host-route guards through dispatch and SQL: the owner check on a
 `host_unattended` receipt, the foreign-principal guard in `host::taken` and
-the per-route advisory lock.
+the per-route advisory lock. `--t3-rings` runs the board wake phase 2a
+tests through dispatch and SQL: the two-step T3 agreement and its turn
+counters, ring claims, the fence and report, the hourly cap and the T3
+grants `settle` makes.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for

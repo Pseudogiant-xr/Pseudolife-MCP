@@ -199,11 +199,30 @@ pub(crate) async fn unaccepted_grant(
         .transpose()
 }
 
+/// A released row on the T3 path with a live park is a parked session, not
+/// a dead one (spec 2026-12-09 board wake, 4.6): the roster keeps listing it
+/// past its recency window. The departure sweep and prune need no exemption,
+/// because only a `resumable: true` row holds a route and they keep such a
+/// row for `AGENT_RETENTION`. `now_param` is the parameter holding now;
+/// `alias` qualifies the agent columns.
+pub fn t3_parked(alias: &str, now_param: usize) -> String {
+    let a = if alias.is_empty() {
+        String::new()
+    } else {
+        format!("{alias}.")
+    };
+    format!(
+        "({a}ring_mode='t3' AND {a}park_reason IS NOT NULL \
+         AND ({a}park_expires IS NULL OR {a}park_expires>${now_param}::double precision))"
+    )
+}
+
 pub async fn settle(
     c: &impl GenericClient,
     name: &str,
     now: f64,
     events: &mut Vec<Event>,
+    carrier: &super::t3_ring::SettleCarrier,
 ) -> Result<Option<LeaseRow>> {
     let Some(row) = c
         .query_opt(
@@ -264,16 +283,51 @@ pub async fn settle(
             drop_reserved_waiters(c, name, events).await?;
             return Ok(Some(row));
         }
-        let waiter = c
-            .query_opt(
-                "SELECT w.* FROM coordination_lease_waiters w JOIN coordination_agents a \
+        // Every other waiter keeps the recency test; a waiter on the T3 path
+        // takes the T3 test instead, which can also refuse it a grant while
+        // it would pass recency (spec 2026-12-09 board wake, 4.6). A waiter
+        // passed over keeps its ticket.
+        let candidates = c
+            .query(
+                "SELECT w.*,a.ring_mode='t3' AS t3,(a.lease_until>$2::double precision \
+                 OR a.last_activity>$2::double precision) AS recent \
+                 FROM coordination_lease_waiters w JOIN coordination_agents a \
                  ON a.agent_id=w.agent_id AND a.credential_hash IS NOT NULL \
-                 WHERE w.name=$1 AND (a.lease_until>$2::double precision \
+                 WHERE w.name=$1 AND (a.ring_mode='t3' OR a.lease_until>$2::double precision \
                  OR a.last_activity>$2::double precision) \
-                 ORDER BY w.ticket LIMIT 1 FOR UPDATE OF w",
+                 ORDER BY w.ticket FOR UPDATE OF w",
                 &[&name, &(now - ATTACHMENT_LEASE)],
             )
             .await?;
+        let mut waiter = None;
+        let mut reservation: Option<Value> = None;
+        for w in candidates {
+            if !w.get::<_, bool>("t3") {
+                if w.get::<_, bool>("recent") {
+                    waiter = Some(w);
+                    break;
+                }
+                continue;
+            }
+            let agent: String = w.get("agent_id");
+            // A plain read: the grant is judged here, its ring later under
+            // the recipient's row lock.
+            let Some(row) = c
+                .query_opt(
+                    "SELECT * FROM coordination_agents WHERE agent_id=$1",
+                    &[&agent],
+                )
+                .await?
+                .map(|r| super::db::AgentRow::from_row(&r))
+            else {
+                continue;
+            };
+            if let Some(t3) = super::t3_ring::grantable(c, &row, carrier, now, events).await? {
+                reservation = Some(t3);
+                waiter = Some(w);
+                break;
+            }
+        }
         if let Some(w) = waiter {
             let agent: String = w.get("agent_id");
             let principal: String = w.get("principal");
@@ -314,6 +368,11 @@ pub async fn settle(
                                      "expect": expect, "purpose": purpose});
             if retry {
                 payload["retry"] = json!(true);
+            }
+            if let Some(t3) = reservation {
+                // The grant's cap slot, reserved in this transaction, and
+                // the originator the drain copies onto its ring (4.3, 4.5).
+                payload["t3"] = t3;
             }
             events.push(
                 Event::new("lease_grant", &payload)
@@ -365,6 +424,7 @@ pub async fn settle_due(
     now: f64,
     events: &mut Vec<Event>,
     name: Option<&str>,
+    carrier: &super::t3_ring::SettleCarrier,
 ) -> Result<()> {
     let base = "SELECT name FROM coordination_leases l WHERE ((l.holder_agent_id IS NOT NULL \
                 AND l.expires_at<=$1) OR (l.holder_agent_id IS NULL AND EXISTS (SELECT 1 FROM \
@@ -384,7 +444,7 @@ pub async fn settle_due(
     };
     for r in rows {
         let n: String = r.get(0);
-        settle(c, &n, now, events).await?;
+        settle(c, &n, now, events, carrier).await?;
     }
     Ok(())
 }
@@ -565,9 +625,15 @@ impl Store {
             &[&now, &agent_id],
         )
         .await?;
-        let row = settle(&tx, &name, now, &mut events)
-            .await?
-            .expect("lease row inserted above");
+        let row = settle(
+            &tx,
+            &name,
+            now,
+            &mut events,
+            &self.owners.settle_carrier(Some(&agent)),
+        )
+        .await?
+        .expect("lease row inserted above");
         let scoped = |e: Event| {
             e.principal(principal)
                 .agent(agent_id)
@@ -720,7 +786,14 @@ impl Store {
                 "lease_release",
                 &json!({"name": name, "fence": row.fence}),
             )));
-            settle(&tx, &name, now, &mut events).await?;
+            settle(
+                &tx,
+                &name,
+                now,
+                &mut events,
+                &self.owners.settle_carrier(Some(&agent)),
+            )
+            .await?;
             result = json!({"name": name, "released": true, "dequeued": false});
         } else if tx
             .query_opt(
@@ -753,13 +826,15 @@ pub async fn list_leases(
     client: &mut tokio_postgres::Client,
     name: Option<&str>,
     limit: i64,
-    settle_due_first: bool,
+    settle_due_first: Option<&super::t3_ring::SettleCarrier>,
 ) -> Result<Value> {
     let now = now();
-    if settle_due_first {
+    if let Some(carrier) = settle_due_first {
         let tx = client.transaction().await?;
         let mut events = Vec::new();
-        settle_due(&tx, now, &mut events, name).await?;
+        // Instance-less: no originator (4.3), but the owners still decide
+        // whether an attached T3 waiter's own shim can carry its grant.
+        settle_due(&tx, now, &mut events, name, carrier).await?;
         append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
     }
@@ -878,6 +953,7 @@ pub async fn lease_page(
 pub async fn leases_action(
     client: &mut tokio_postgres::Client,
     params: &serde_json::Map<String, Value>,
+    carrier: &super::t3_ring::SettleCarrier,
 ) -> Result<Value> {
     let name = match params.get("name").filter(|v| !v.is_null()) {
         Some(v) => Some(lease_args(v, None, None, None)?.0),
@@ -888,5 +964,5 @@ pub async fn leases_action(
             .get("limit")
             .unwrap_or(&json!(super::store::MAX_PAGE)),
     )?;
-    list_leases(client, name.as_deref(), limit, true).await
+    list_leases(client, name.as_deref(), limit, Some(carrier)).await
 }

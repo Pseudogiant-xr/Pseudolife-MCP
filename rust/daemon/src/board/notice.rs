@@ -248,6 +248,8 @@ impl Board {
                         notice: true,
                         lease_grant: false,
                         maintainer_proof: None,
+                        claim: false,
+                        grant_fence: None,
                     },
                 )
                 .await;
@@ -351,6 +353,8 @@ impl Store {
                 notice: false,
                 lease_grant: true,
                 maintainer_proof: None,
+                claim: false,
+                grant_fence: Some(fence),
             },
         )
         .await?;

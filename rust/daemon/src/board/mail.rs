@@ -9,7 +9,7 @@ use super::store::{
     append, chain_head, check_limit, now, random_hex, refuse_secret, uuid_hex,
 };
 use super::text::{self, check_string, check_value};
-use super::{lease, wake};
+use super::{lease, t3_ring, wake};
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
 
@@ -220,7 +220,7 @@ fn send_result(
         .map(|row| {
             let mut m = receipt(row);
             m.insert("recipient_agent_id".into(), json!(row.recipient_agent_id));
-            m.insert("wake".into(), row.wake.clone().unwrap_or(Value::Null));
+            m.insert("wake".into(), presented(row.wake.as_ref()));
             m.insert(
                 "path".into(),
                 json!(
@@ -236,6 +236,25 @@ fn send_result(
         return receipts.into_iter().next().unwrap_or(Value::Null);
     }
     json!({"to": to, "recipients": receipts.len(), "receipts": receipts})
+}
+
+/// The wake a sender sees: a T3 ring's stored receipt (§4.8), every other
+/// decision as stored. The stored object keeps `decision: rung` for a T3
+/// ring, because the delivery read and `serve_wake` read its top level.
+fn presented(wake: Option<&Value>) -> Value {
+    match wake {
+        Some(w) if w.get("route") == Some(&json!(super::t3::T3)) => {
+            w.get("receipt").cloned().unwrap_or_else(|| w.clone())
+        }
+        Some(w) => w.clone(),
+        None => Value::Null,
+    }
+}
+
+fn t3_wake(row: &MessageRow) -> bool {
+    row.wake
+        .as_ref()
+        .is_some_and(|w| w.get("route") == Some(&json!(super::t3::T3)))
 }
 
 /// `_fanout_target`.
@@ -305,6 +324,11 @@ pub struct SendArgs<'a> {
     pub notice: bool,
     pub lease_grant: bool,
     pub maintainer_proof: Option<Value>,
+    /// The sender's own response carries the T3 claims it can take now
+    /// (`host_claims`, §4.4): an agent's `send` only.
+    pub claim: bool,
+    /// A lease grant's fence, so its ring finds what the settle reserved.
+    pub grant_fence: Option<i64>,
 }
 
 impl Store {
@@ -506,11 +530,21 @@ impl Store {
             })
             .collect::<std::collections::HashMap<String, AgentRow>>();
         let mut existing = existing.to_vec();
+        let owners = self.owners.list();
+        let mut events = Vec::new();
         for row in &mut existing {
+            // A replay issues no claim; it applies due lapses and returns,
+            // and stores, the receipt computed from the ring's state now
+            // (§4.4 "Replays"), so a hold or cover that ended since the last
+            // report never leaves a stale receipt.
+            if t3_wake(row) {
+                self.t3_receipt(c, row, &owners, now, &mut events).await?;
+            }
             if let Some(wake) = row.wake.as_mut() {
                 wake::replay_route(wake, agents.get(&row.recipient_agent_id));
             }
         }
+        append(c, events, now, None).await?;
         Ok(send_result(to, fanout, &existing, &agents, now))
     }
 
@@ -869,7 +903,16 @@ impl Store {
             // §4.10; the conductor's ruling of 10 December 2026).
             let owner = sender.principal == recipient.principal;
             let mut decision = if args.lease_grant {
-                wake::lease_grant_wake(tx, &sender, recipient, now, &message_id, owner).await?
+                wake::lease_grant_wake(
+                    tx,
+                    &sender,
+                    recipient,
+                    now,
+                    &message_id,
+                    owner,
+                    args.grant_fence,
+                )
+                .await?
             } else if args.notice {
                 let mut m = Map::new();
                 m.insert("decision".into(), json!("hinted"));
@@ -977,17 +1020,87 @@ impl Store {
             .await?;
         }
         append(tx, events, now, None).await?;
+        // After the send events: a ring's `park_authorized` is read from its
+        // own send event, which must exist before the ring is judged.
+        let mut claims = Vec::new();
+        if rows.iter().any(t3_wake) || args.claim {
+            let owners = self.owners.list();
+            let mut ring_events = Vec::new();
+            if args.claim {
+                claims = t3_ring::claim(tx, &sender, &owners, now, &mut ring_events).await?;
+            }
+            for row in rows.iter_mut().filter(|r| t3_wake(r)) {
+                self.t3_receipt(tx, row, &owners, now, &mut ring_events)
+                    .await?;
+            }
+            append(tx, ring_events, now, None).await?;
+        }
         let agents = recipients
             .into_iter()
             .map(|r| (r.agent_id.clone(), r))
             .collect();
-        Ok(send_result(
-            to.as_deref(),
-            fanout.is_some(),
-            &rows,
-            &agents,
+        let mut result = send_result(to.as_deref(), fanout.is_some(), &rows, &agents, now);
+        if !claims.is_empty() {
+            result["host_claims"] = json!(claims);
+        }
+        Ok(result)
+    }
+
+    /// Recompute a T3 ring's receipt into the row's stored wake. A ring the
+    /// row's withdrawal moved back to the listener gets the listener's
+    /// receipt as today's decision would give it.
+    async fn t3_receipt(
+        &self,
+        c: &impl GenericClient,
+        row: &mut MessageRow,
+        owners: &[String],
+        now: f64,
+        events: &mut Vec<super::store::Event>,
+    ) -> Result<()> {
+        let receipt = t3_ring::receipt_for(
+            c,
+            &row.message_id,
+            &row.recipient_agent_id,
+            owners,
             now,
-        ))
+            events,
+        )
+        .await?;
+        let Some(wake) = row.wake.as_mut().and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        match receipt {
+            Some(receipt) => {
+                wake.insert("receipt".into(), receipt);
+            }
+            None => {
+                let recipient = c
+                    .query_opt(
+                        "SELECT * FROM coordination_agents WHERE agent_id=$1",
+                        &[&row.recipient_agent_id],
+                    )
+                    .await?
+                    .map(|r| AgentRow::from_row(&r));
+                if let Some(recipient) = recipient {
+                    // The owner view, as the send's own decision gives it: a
+                    // sender with the recipient's principal gets its ids and
+                    // the fallback that names them.
+                    let owner = row.sender_principal == recipient.principal;
+                    let mut listener = match super::store::listener_path(&recipient, now) {
+                        Some(missing) => wake::no_path(&recipient, missing, now, owner),
+                        None => {
+                            let mut m = Map::new();
+                            m.insert("decision".into(), json!("rung"));
+                            m.insert("reason".into(), wake["reason"].clone());
+                            m
+                        }
+                    };
+                    listener.insert("route".into(), json!(super::t3::LISTENER));
+                    wake.insert("receipt".into(), Value::Object(listener));
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn existing(
@@ -1658,7 +1771,11 @@ impl Store {
         let short = now - lease::EPHEMERAL_AGENT_RETENTION;
         let long = now - lease::AGENT_RETENTION;
         let mut events = Vec::new();
-        lease::settle_due(&tx, now, &mut events, None).await?;
+        // Prune runs before any credential is checked: no originator (4.3),
+        // but the owners still decide whether an attached T3 waiter's own
+        // shim can carry its grant.
+        let carrier = self.owners.settle_carrier(None);
+        lease::settle_due(&tx, now, &mut events, None, &carrier).await?;
         let mut expired: Vec<String> = tx
             .query(
                 "UPDATE coordination_messages SET text=NULL \

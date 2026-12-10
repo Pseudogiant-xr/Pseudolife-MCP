@@ -69,3 +69,6 @@ tests/test_codex_shim_health.py | test_health_ttl_is_configurable | time.sleep(0
 
 
 tests/test_wsl_suite_launcher.py | test_a_run_reopens_a_lock_file_removed_while_it_waited | time.sleep(0.3) | minimum: lets the launcher block in flock first; a late block only weakens the case
+
+rust/shim/tests/board_t3_agreement.rs | a_stood_down_session_writes_no_ring_and_a_reply_without_ring_via_rearms | tokio::time::sleep(Duration::from_millis(300)).await; | negative: a stood-down session must not ring; an armed listener rings at once (a_listening_session_still_rings), so slowness only gives it longer to appear
+rust/shim/tests/board_t3_agreement.rs | a_resumed_process_confirms_its_saved_binding_in_its_first_attach | tokio::time::sleep(Duration::from_millis(300)).await; | negative: a resumed process that confirmed its binding must not arm a listener; slowness only gives a wrong ring longer to appear

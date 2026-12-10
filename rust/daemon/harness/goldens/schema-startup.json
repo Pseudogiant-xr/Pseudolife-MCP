@@ -4,16 +4,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -24,12 +24,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -176,7 +176,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -268,7 +281,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -689,7 +727,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -969,16 +1007,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -989,12 +1027,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -1141,7 +1179,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -1233,7 +1284,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -1654,7 +1730,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -5308,16 +5384,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -5328,12 +5404,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -5480,7 +5556,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -5572,7 +5661,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -5993,7 +6107,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -6273,16 +6387,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -6293,12 +6407,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -6445,7 +6559,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -6537,7 +6664,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -6958,7 +7110,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -7572,16 +7724,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -7592,12 +7744,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -7744,7 +7896,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -7836,7 +8001,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -8257,7 +8447,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -8537,16 +8727,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -8557,12 +8747,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -8709,7 +8899,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -8801,7 +9004,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -9222,7 +9450,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -9504,16 +9732,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -9524,12 +9752,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -9676,7 +9904,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -9768,7 +10009,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -10189,7 +10455,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -10469,16 +10735,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -10489,12 +10755,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -10641,7 +10907,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -10733,7 +11012,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -11154,7 +11458,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -12102,16 +12406,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -12122,12 +12426,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -12274,7 +12578,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -12366,7 +12683,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -12787,7 +13129,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -13067,16 +13409,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -13087,12 +13429,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -13239,7 +13581,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -13331,7 +13686,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -13752,7 +14132,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -14034,16 +14414,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -14054,12 +14434,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -14206,7 +14586,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -14298,7 +14691,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -14719,7 +15137,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -14999,16 +15417,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -15019,12 +15437,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -15171,7 +15589,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -15263,7 +15694,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -15684,7 +16140,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -16440,16 +16896,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -16460,12 +16916,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -16612,7 +17068,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -16704,7 +17173,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -17125,7 +17619,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -17405,16 +17899,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -17425,12 +17919,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -17577,7 +18071,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -17669,7 +18176,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -18090,7 +18622,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -18372,16 +18904,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "d95c89e2c0e8eef1676a3e98"
+      "rows": 584,
+      "sha256": "d55b371a2e66b0d3077401ea"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "622e7ba86a3fbf8a3039dd44"
+      "rows": 584,
+      "sha256": "5cde7bc568c1f61657b6dc3f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -18392,12 +18924,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -18544,7 +19076,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -18636,7 +19181,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -19057,7 +19627,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -19337,16 +19907,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "d95c89e2c0e8eef1676a3e98"
+      "rows": 584,
+      "sha256": "d55b371a2e66b0d3077401ea"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "622e7ba86a3fbf8a3039dd44"
+      "rows": 584,
+      "sha256": "5cde7bc568c1f61657b6dc3f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -19357,12 +19927,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -19509,7 +20079,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -19601,7 +20184,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -20022,7 +20630,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -20304,16 +20912,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -20324,12 +20932,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -20476,7 +21084,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -20568,7 +21189,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -20989,7 +21635,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -21269,16 +21915,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -21289,12 +21935,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -21441,7 +22087,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -21533,7 +22192,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -21954,7 +22638,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -22236,16 +22920,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -22256,12 +22940,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -22408,7 +23092,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -22500,7 +23197,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -22921,7 +23643,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -23201,16 +23923,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -23221,12 +23943,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -23373,7 +24095,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -23465,7 +24200,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -23886,7 +24646,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -25492,16 +26252,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -25512,12 +26272,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -25664,7 +26424,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -25756,7 +26529,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -26177,7 +26975,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -26457,16 +27255,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -26477,12 +27275,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -26629,7 +27427,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -26721,7 +27532,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -27142,7 +27978,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -27424,16 +28260,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -27444,12 +28280,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -27596,7 +28432,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -27688,7 +28537,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -28109,7 +28983,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -28389,16 +29263,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -28409,12 +29283,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -28561,7 +29435,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -28653,7 +29540,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -29074,7 +29986,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -30022,16 +30934,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -30042,12 +30954,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -30194,7 +31106,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -30286,7 +31211,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -30707,7 +31657,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -30987,16 +31937,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -31007,12 +31957,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -31159,7 +32109,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -31251,7 +32214,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -31672,7 +32660,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -31954,16 +32942,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -31974,12 +32962,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -32126,7 +33114,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -32218,7 +33219,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -32639,7 +33665,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -32919,16 +33945,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -32939,12 +33965,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -33091,7 +34117,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -33183,7 +34222,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -33604,7 +34668,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -34568,16 +35632,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -34588,12 +35652,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -34740,7 +35804,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -34832,7 +35909,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -35253,7 +36355,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -35533,16 +36635,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -35553,12 +36655,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -35705,7 +36807,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -35797,7 +36912,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -36218,7 +37358,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -36500,16 +37640,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "77887a2ac5054698ef4b335c"
+      "rows": 584,
+      "sha256": "60fd6adf1d48bb270ab5b716"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "5240637fd9af21a4b701d08a"
+      "rows": 584,
+      "sha256": "6115d59102c02b1d5c0b4b6b"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -36520,12 +37660,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -36672,7 +37812,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -36764,7 +37917,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -37185,7 +38363,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -37465,16 +38643,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "77887a2ac5054698ef4b335c"
+      "rows": 584,
+      "sha256": "60fd6adf1d48bb270ab5b716"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "5240637fd9af21a4b701d08a"
+      "rows": 584,
+      "sha256": "6115d59102c02b1d5c0b4b6b"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -37485,12 +38663,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -37637,7 +38815,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -37729,7 +38920,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -38150,7 +39366,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -38432,16 +39648,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -38452,12 +39668,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -38604,7 +39820,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -38696,7 +39925,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -39117,7 +40371,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -39397,16 +40651,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -39417,12 +40671,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -39569,7 +40823,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -39661,7 +40928,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -40082,7 +41374,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -40364,16 +41656,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -40384,12 +41676,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -40536,7 +41828,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -40628,7 +41933,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -41049,7 +42379,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -41329,16 +42659,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -41349,12 +42679,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -41501,7 +42831,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -41593,7 +42936,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -42014,7 +43382,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -42296,16 +43664,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -42316,12 +43684,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -42468,7 +43836,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -42560,7 +43941,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -42981,7 +44387,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -43261,16 +44667,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -43281,12 +44687,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -43433,7 +44839,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -43525,7 +44944,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -43946,7 +45390,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -45206,16 +46650,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -45226,12 +46670,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -45378,7 +46822,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -45470,7 +46927,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -45891,7 +47373,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -46171,16 +47653,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -46191,12 +47673,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -46343,7 +47825,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -46435,7 +47930,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -46856,7 +48376,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -47138,16 +48658,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -47158,12 +48678,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -47310,7 +48830,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -47402,7 +48935,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -47823,7 +49381,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -48103,16 +49661,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -48123,12 +49681,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -48275,7 +49833,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -48367,7 +49938,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -48788,7 +50384,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -49660,16 +51256,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -49680,12 +51276,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -49832,7 +51428,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -49924,7 +51533,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -50345,7 +51979,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -50625,16 +52259,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -50645,12 +52279,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -50797,7 +52431,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -50889,7 +52536,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -51310,7 +52982,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -51592,16 +53264,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -51612,12 +53284,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -51764,7 +53436,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -51856,7 +53541,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -52277,7 +53987,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -52557,16 +54267,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "ee67af3199c2fe667611ccd1"
+      "rows": 584,
+      "sha256": "cab1c016f2708c842d24a342"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "1f6e0b13f0058faec2a5dc64"
+      "rows": 584,
+      "sha256": "ad7887971e732c94297f30eb"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -52577,12 +54287,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -52729,7 +54439,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -52821,7 +54544,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -53242,7 +54990,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -53524,16 +55272,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -53544,12 +55292,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -53696,7 +55444,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -53788,7 +55549,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -54209,7 +55995,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -54489,16 +56275,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -54509,12 +56295,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -54661,7 +56447,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -54753,7 +56552,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -55174,7 +56998,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -55456,16 +57280,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -55476,12 +57300,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -55628,7 +57452,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -55720,7 +57557,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -56141,7 +58003,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -56421,16 +58283,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -56441,12 +58303,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -56593,7 +58455,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -56685,7 +58560,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -57106,7 +59006,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -57388,16 +59288,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -57408,12 +59308,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -57560,7 +59460,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -57652,7 +59565,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -58073,7 +60011,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -58353,16 +60291,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "c2546ad4c08325bf7fca7ad5"
+      "rows": 584,
+      "sha256": "91c7231779fd613c26610298"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "6c51639351883b653f6c95c6"
+      "rows": 584,
+      "sha256": "238055e91808ab2a8452c62c"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -58373,12 +60311,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -58525,7 +60463,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -58617,7 +60568,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -59038,7 +61014,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -59320,16 +61296,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -59340,12 +61316,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -59492,7 +61468,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -59584,7 +61573,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -60005,7 +62019,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -60285,16 +62299,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -60305,12 +62319,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -60457,7 +62471,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -60549,7 +62576,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -60970,7 +63022,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -61782,16 +63834,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -61802,12 +63854,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -61954,7 +64006,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -62046,7 +64111,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -62467,7 +64557,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -62747,16 +64837,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -62767,12 +64857,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -62919,7 +65009,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -63011,7 +65114,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -63432,7 +65560,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -63714,16 +65842,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "d95c89e2c0e8eef1676a3e98"
+      "rows": 584,
+      "sha256": "d55b371a2e66b0d3077401ea"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "622e7ba86a3fbf8a3039dd44"
+      "rows": 584,
+      "sha256": "5cde7bc568c1f61657b6dc3f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -63734,12 +65862,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -63886,7 +66014,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -63978,7 +66119,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -64399,7 +66565,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -64679,16 +66845,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "d95c89e2c0e8eef1676a3e98"
+      "rows": 584,
+      "sha256": "d55b371a2e66b0d3077401ea"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "622e7ba86a3fbf8a3039dd44"
+      "rows": 584,
+      "sha256": "5cde7bc568c1f61657b6dc3f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -64699,12 +66865,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -64851,7 +67017,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -64943,7 +67122,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -65364,7 +67568,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -65646,16 +67850,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -65666,12 +67870,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -65818,7 +68022,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -65910,7 +68127,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -66331,7 +68573,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -66611,16 +68853,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -66631,12 +68873,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -66783,7 +69025,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -66875,7 +69130,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -67296,7 +69576,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -67578,16 +69858,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -67598,12 +69878,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -67750,7 +70030,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -67842,7 +70135,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -68263,7 +70581,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -68543,16 +70861,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -68563,12 +70881,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -68715,7 +71033,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -68807,7 +71138,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -69228,7 +71584,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -70096,16 +72452,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -70116,12 +72472,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -70268,7 +72624,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -70360,7 +72729,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -70781,7 +73175,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -71061,16 +73455,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -71081,12 +73475,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -71233,7 +73627,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -71325,7 +73732,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -71746,7 +74178,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -72028,16 +74460,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -72048,12 +74480,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -72200,7 +74632,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -72292,7 +74737,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -72713,7 +75183,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -72993,16 +75463,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -73013,12 +75483,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -73165,7 +75635,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -73257,7 +75740,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -73678,7 +76186,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -73960,16 +76468,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -73980,12 +76488,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -74132,7 +76640,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -74224,7 +76745,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -74645,7 +77191,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -74925,16 +77471,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "67745fe6f87659cbfdda32a6"
+      "rows": 584,
+      "sha256": "32df8b97470935768791ff5f"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "ee56aff3b452b65dff2f0be5"
+      "rows": 584,
+      "sha256": "c7795fcac26d4d900dc03eec"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -74945,12 +77491,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -75097,7 +77643,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -75189,7 +77748,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -75610,7 +78194,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -75892,16 +78476,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -75912,12 +78496,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -76064,7 +78648,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -76156,7 +78753,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -76577,7 +79199,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -76857,16 +79479,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -76877,12 +79499,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -77029,7 +79651,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -77121,7 +79756,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -77542,7 +80202,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -77824,16 +80484,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -77844,12 +80504,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -77996,7 +80656,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -78088,7 +80761,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -78509,7 +81207,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -78789,16 +81487,16 @@
    {
     "catalog": {
      "column_types": {
-      "rows": 546,
-      "sha256": "9e5fdd10e258c593f8448110"
+      "rows": 584,
+      "sha256": "8e38bca93563d7edf031e871"
      },
      "columns": {
-      "rows": 546,
-      "sha256": "75efa4058899d829096b5966"
+      "rows": 584,
+      "sha256": "7c5e046f3616e6e352858d7f"
      },
      "constraints": {
-      "rows": 405,
-      "sha256": "474069dbb04c5f79b6b601ab"
+      "rows": 412,
+      "sha256": "75af4a9fcc64691d77e96dad"
      },
      "extensions": {
       "rows": 2,
@@ -78809,12 +81507,12 @@
       "sha256": "4f53cda18c2baa0c0354bb5f"
      },
      "indexes": {
-      "rows": 107,
-      "sha256": "23d2a0af007401704066aaf5"
+      "rows": 108,
+      "sha256": "8532cf6fc166cf5f2e0e61db"
      },
      "owners_and_comments": {
-      "rows": 175,
-      "sha256": "dc54134521168c387634b8bb"
+      "rows": 176,
+      "sha256": "9e86a171821f646a60d78d82"
      },
      "schemas": {
       "rows": 1,
@@ -78961,7 +81659,20 @@
        "host_thread_id",
        "host_env",
        "host_generation",
-       "host_refused"
+       "host_refused",
+       "ring_mode",
+       "executor_env",
+       "executor_suspended",
+       "t3_stand_down",
+       "t3_reported",
+       "t3_failed_attachment",
+       "t3_attachment",
+       "t3_attach_gen",
+       "t3_opened_at",
+       "t3_turn",
+       "t3_end_turn",
+       "t3_end_gen",
+       "t3_end_at"
       ],
       "rows": []
      },
@@ -79053,7 +81764,32 @@
        "urgent",
        "ring_at",
        "created_at",
-       "served_at"
+       "served_at",
+       "route",
+       "host_state",
+       "origin_agent_id",
+       "claimed_by",
+       "claim_token",
+       "claimed_at",
+       "claim_until",
+       "claim_generation",
+       "host_attempts",
+       "retry_at",
+       "server_backoff",
+       "spawned_at",
+       "fence_attachment",
+       "fence_generation",
+       "fence_attached",
+       "fence_turn",
+       "fence_running",
+       "cap_env",
+       "cap_thread",
+       "cap_reserved",
+       "cap_charged",
+       "sent_at",
+       "host_run_id",
+       "host_error",
+       "unattended_at"
       ],
       "rows": []
      },
@@ -79474,7 +82210,7 @@
       "rows": [
        [
         "schema_version",
-        60
+        61
        ],
        [
         "writer_lease_epoch",
@@ -79761,218 +82497,218 @@
  "oracle_head": "9de1e0fa3c65b078a042318724d0a5b34d5d94b8",
  "recorded_from_candidate": {
   "029e6a6ba81a6882dc87506bea410aab14a3f00f": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "2caa40b4bf203f3419799f42763079590030cc83": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "3d9311bf8203c79b46b5373b3c440d0b1a54fcbf": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "468470071edfe9bfd7e526678864ac8fab92403b": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "474c6b44f332baafc9c98e6fb536b01213abef93": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "47d7daa1c4834ef17094451c87e42d5fb0aa749f": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "4a855c2cb555a203cf441ffadea3d775fdce3467": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "533491e00ee704bfe99ec63138ba629ef5288b60": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "5767ab84d8e7b0078e964d55a153cb4d9a001757": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "58517ab986e7e7f1d8f31c072bc2b9674eabdfcd": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "643e6b587ee6d411870b2dcb1a8d775489c443a8": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "700a674ca3839009324f1b0b58811e83dd8c4712": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "75af7fd7fe9a3b1da7464be851d89ee1da0b5a7f": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "78fd2696e67d07d2ebb73b367a1d0485f504c680": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "9321ee9f1e9009317a08d53538b5689ebbde67c9": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "95d954971160ed867e62a55a19039562aa0a4243": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "962369d76242e0e42b8586ad65c0a490adc24951": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "978f9ec86ae271155462fd6ffd9d693a965fc6ba": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "9e52443b8cbefd341fc0f6003c78bb7866d04f5b": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "a6c2c3c72e329c21a82a877e861dcbcbeca81772": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "a8562bdb6ff28cdee57dc04071392669cbcfdf0c": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "af8e9c11d0543519fd568437baf04909a10174d6": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "b22a8e09064e539931d97f9029d5a4c95077aa4b": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "b37e7d6e6a66c138b72e862f2e1fd8fe6bd19a34": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "b81942cf0245757f240d6b48ab7409cba030f012": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "b9b9ad569478a250321009d749fb1266d88c2a9b": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "c2837cd6ccae1d2d6b5a0e6fcd55a008f9f6af39": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "d483f72de7235f9daa1769f9b3e5c771284c3883": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "d5333d4b35d21d7e9be98a3ca0157c79a93def06": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "d7fcbd8a3d2637abb2df134e1dcee1e2f9989f34": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "ddc24b74b362c623cd68afe271993e7f262d3f48": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "f32c71d395149a6d7d738083eba15fd03561750b": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "f5a944b0640acd60fed7dfce02a062e6205ccef5": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "f723306e63123a1c0d1267ac9f9c9340b7c71603": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "f981be7912610eb38e1cca51b5b709750c6d3f4a": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   },
   "fresh": {
-   "candidate_sha256": "4a41a7f00dc19976a2fc10424aaf5b49b2454b83ed0c986f07f8c31fbbe33b5c",
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "candidate_sha256": "917acb34d73a5f39c8754f77f05eb8e9b437c9936cbdacaee1ab22302a9bff1a",
+   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
    "platform": "linux",
    "rust_tree": "clean"
   }
