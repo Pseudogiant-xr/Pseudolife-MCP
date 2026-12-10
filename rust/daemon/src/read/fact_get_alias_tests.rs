@@ -286,7 +286,12 @@ async fn contenders_follow_the_slot_an_alias_read_returns() {
     assistant_join(&app, "Atlas Cluster", "operators", parked_member).await;
 
     // 6. A park under the typed name itself while the alias retry serves
-    //    the canonical's settled scalar: the park stays visible.
+    //    the canonical's settled scalar: the park stays visible. Through
+    //    the tools the park comes from an assistant join of a set under the
+    //    alias (FG1 serves the canonical's scalar before that set, so the
+    //    set's own member never shows); the dream's currentless quarantine
+    //    park of a scalar is covered by the unit test of
+    //    `answer_contenders`, since building one needs a dream.
     call(
         &app,
         "memory_fact_set",
