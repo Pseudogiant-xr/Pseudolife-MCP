@@ -708,13 +708,27 @@ async fn briefing(argv: &[Argument]) -> u8 {
     else {
         return 0;
     };
+    // The session's project, by name only: the daemon ranks the briefing's
+    // lessons by how well they fit it (issue #1515).
+    let project = super::project_name::current()
+        .map(|name| format!("project={}", quote(&name)))
+        .unwrap_or_default();
     let target = if args.coordination {
         "/api/hook/coordination-start".into()
     } else if args.hook {
-        format!("/api/hook/session-start{}", launcher_query())
+        let launcher = launcher_query();
+        let sep = if project.is_empty() {
+            ""
+        } else if launcher.is_empty() {
+            "?"
+        } else {
+            "&"
+        };
+        format!("/api/hook/session-start{launcher}{sep}{project}")
     } else {
+        let sep = if project.is_empty() { "" } else { "&" };
         format!(
-            "/api/briefing?max_unsure={}&max_lessons={}&max_world={}",
+            "/api/briefing?max_unsure={}&max_lessons={}&max_world={}{sep}{project}",
             args.caps[0], args.caps[1], args.caps[2]
         )
     };

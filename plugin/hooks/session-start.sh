@@ -369,6 +369,93 @@ fi
 if [ -n "$PLUGIN_HOOKS_DIGEST" ]; then
     QS="${QS:-?}${QS:+&}plugin_hooks_digest=${PLUGIN_HOOKS_DIGEST}"
 fi
+# The session's project, by name only, so the daemon can show the lessons
+# that fit it (issue #1515): in a repository, the origin remote's repository
+# name when the origin is a remote URL (a scheme URL other than file://, or
+# scp-form host:path), else the main checkout's folder name (a worktree
+# gives its main checkout's); outside one, this folder's name. Never a path,
+# and nothing from the home folder or a filesystem root, nor a repository
+# rooted at either (dotfiles at home). Same rule as lifecycle.ps1 and the
+# native client's `briefing` (rust/shim/src/cli/project_name.rs).
+LETTERS=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+unnamed_dir() {
+    local here home
+    case "$1" in
+        /|/[$LETTERS]|/[$LETTERS]/) return 0 ;;
+    esac
+    here=$(cd "$1" 2>/dev/null && pwd -P) || here=$1
+    home=$(cd "${HOME:-/}" 2>/dev/null && pwd -P) || home=${HOME:-/}
+    [ "$here" = / ] || [ "$here" = "$home" ]
+}
+# The path part of a remote URL: after the authority of a scheme:// URL
+# (any scheme but file), or after the colon of host:path (a colon before any
+# slash, a host of two or more characters so a drive letter is not one, no
+# backslash). Nothing for a local path, whose folder may be the user's.
+remote_path() {
+    local url=$1 scheme rest host
+    case "$url" in
+        *://*)
+            scheme=${url%%://*}
+            case "$scheme" in
+                ''|[!$LETTERS]*|*[!${LETTERS}0123456789+.-]*|[Ff][Ii][Ll][Ee]) return 0 ;;
+            esac
+            rest=${url#*://}
+            case "$rest" in */*) printf '%s' "${rest#*/}" ;; esac
+            ;;
+        *:*)
+            host=${url%%:*}
+            case "$host" in */*) return 0 ;; esac
+            case "$url" in *\\*) return 0 ;; esac
+            [ "${#host}" -gt 1 ] && printf '%s' "${url#*:}"
+            ;;
+    esac
+    return 0
+}
+project_name() {
+    local dir="$PWD" url path common checkout name
+    unnamed_dir "$dir" && return 0
+    # --git-common-dir prints a path relative to $dir, or an absolute one.
+    if common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) &&
+       [ -n "$common" ] && checkout=$(cd "$dir" && cd "$common" 2>/dev/null && pwd -P); then
+        case "${checkout##*/}" in
+            .git) checkout=${checkout%/*} ;;
+        esac
+        # A repository rooted at home or a root names nothing, whatever its
+        # origin says.
+        [ -n "$checkout" ] || return 0
+        unnamed_dir "$checkout" && return 0
+        url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null) || url=""
+        path=$(remote_path "$url")
+        while [ "${path%/}" != "$path" ]; do path=${path%/}; done
+        path=${path%.git}
+        name=${path##*/}
+        name=${name##*\\}
+        if [ -z "$name" ]; then
+            name=${checkout##*/}
+            name=${name%.git}
+        fi
+    else
+        name=${dir##*/}
+    fi
+    case "$name" in *[[:cntrl:]]*) return 0 ;; esac
+    [ -n "$name" ] && [ "${#name}" -le 100 ] || return 0
+    printf '%s' "$name"
+}
+url_encode() {
+    local LC_ALL=C s="$1" out="" c i
+    for ((i = 0; i < ${#s}; i++)); do
+        c=${s:i:1}
+        case "$c" in
+            [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-]) out+=$c ;;
+            *) out+=%$(printf '%s' "$c" | od -An -tx1 | tr -d ' \n' | tr abcdef ABCDEF) ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+PROJECT=$(project_name 2>/dev/null) || PROJECT=""
+if [ -n "$PROJECT" ]; then
+    QS="${QS:-?}${QS:+&}project=$(url_encode "$PROJECT")"
+fi
 # The shim launcher (pseudolife_memory/runtimes.py), when PATH does not find
 # it: the installers do not put its directory on PATH, so the served update
 # notices name it by its path instead of a bare `pseudolife-mcp`. The daemon
