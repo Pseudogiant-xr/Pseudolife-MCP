@@ -214,6 +214,11 @@ impl QueueProcess {
         Ok(assigned)
     }
 
+    /// The leader, for a caller that pipes its streams (the T3 executor).
+    pub fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.child.wait().await
     }

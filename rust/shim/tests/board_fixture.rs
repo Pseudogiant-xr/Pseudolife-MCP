@@ -411,5 +411,8 @@ pub fn adapter_config(fixture: &Fixture, home: &Home) -> pseudolife_stdio::board
         legacy_state: None,
         host: pseudolife_stdio::board::host::Detected::None,
         bindings: None,
+        attachment: None,
+        stand_down: false,
+        executor: None,
     }
 }

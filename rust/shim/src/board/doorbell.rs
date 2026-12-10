@@ -25,7 +25,7 @@ pub mod windows_process;
 
 #[cfg(unix)]
 #[path = "doorbell_posix.rs"]
-mod posix_process;
+pub(in crate::board) mod posix_process;
 
 pub fn resolve_command(mut env: impl FnMut(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(explicit) = env("PSEUDOLIFE_CODEX_BIN").filter(|value| !value.trim().is_empty()) {
@@ -635,7 +635,7 @@ impl Doorbell {
     }
 }
 
-fn definitely_unstarted(error: &std::io::Error) -> bool {
+pub(in crate::board) fn definitely_unstarted(error: &std::io::Error) -> bool {
     #[cfg(windows)]
     if let Some(code) = error.raw_os_error() {
         // CPython's Windows errno conversion, rather than Rust's broader kinds.

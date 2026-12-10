@@ -1737,11 +1737,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgUFc5WS1DWjBFLUJWU1YgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjozOSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFBXOVktQ1owRS1CVlNWDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgV1lDUS1XV0dULVhDWVogICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFdZQ1EtV1dHVC1YQ1laDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
    "stderr": "",
    "window": [
-    1796833479.7535384,
-    1796833479.8743339
+    1796858800.0391436,
+    1796858800.1689994
    ],
    "requests": [
     {
@@ -1756,7 +1756,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54919",
+   "argv_port": "54444",
    "ttl": 900,
    "seed_rows": [
     {
@@ -1825,16 +1825,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833479.866499, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858800.161458, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"e00b479df68c7d1cbb1b268dd13fa67d4547915e0e0192dc6f2431885238181e\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833479.865163, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834379.865148, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"b3b0967032c00dc81339f3dc7c6909997027f904d43405a9977075a74bc282c5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858800.160254, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859700.16024, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -2374,6 +2374,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -2574,6 +2590,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -2585,6 +2609,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -3062,6 +3166,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -3078,10 +3254,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -3102,10 +3358,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -3118,7 +3390,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -6428,6 +6732,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -7050,6 +7359,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -7125,8 +7439,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -7360,6 +7689,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -7367,6 +7706,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -8814,11 +9158,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICI5RjJYLTdLWlMtUjJZMSIsDQogICJleHBpcmVzX2F0IjogMTc5NjgzNDM4Mi44MTM1MDEsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDlGMlgtN0taUy1SMlkxIg0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICIzVDZGLUNLNjMtUkcyNiIsDQogICJleHBpcmVzX2F0IjogMTc5Njg1OTcwMy40NDA5NTgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDNUNkYtQ0s2My1SRzI2Ig0KfQ0K",
    "stderr": "",
    "window": [
-    1796833482.7099197,
-    1796833482.8203847
+    1796858803.33207,
+    1796858803.4479191
    ],
    "requests": [
     {
@@ -8833,7 +9177,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54920",
+   "argv_port": "54445",
    "ttl": 900,
    "seed_rows": [
     {
@@ -8902,16 +9246,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833482.814723, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858803.442221, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"0e8123f9d77e7b9e76b29593b431ebbeca0c38747bca7e04a0c85a48786cb3b7\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833482.813518, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834382.813501, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"b25ccdf78e29e126dc2f5427249df2ef246df74381b6c442260fc70ab365fecc\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858803.440971, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859703.440958, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -9451,6 +9795,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -9651,6 +10011,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -9662,6 +10030,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -10139,6 +10587,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -10155,10 +10675,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -10179,10 +10779,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -10195,7 +10811,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -13505,6 +14153,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -14127,6 +14780,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -14202,8 +14860,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -14437,6 +15110,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -14444,6 +15127,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -15891,11 +16579,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYNCiAgY29kZSAgICAgQlcyMi1FVkZXLVBaOVMgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjozOSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIEJXMjItRVZGVy1QWjlTDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
+   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYNCiAgY29kZSAgICAgMkVRRi1XRlY1LTE3OE0gICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MSBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDJFUUYtV0ZWNS0xNzhNDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uDQo=",
    "stderr": "",
    "window": [
-    1796833485.6180508,
-    1796833485.732554
+    1796858806.6531906,
+    1796858806.7869232
    ],
    "requests": [
     {
@@ -15910,7 +16598,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54921",
+   "argv_port": "54446",
    "ttl": 900,
    "seed_rows": [
     {
@@ -15979,15 +16667,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833485.72696, \"principal\": \"bravo\"}"
+      "{\"at\": 1796858806.78037, \"principal\": \"bravo\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"f528bd48f38d3eb12144691fa1c5647b960287be4131e9ae5856937e7b0b0f42\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834385.725674, \"paired_code_hash\": null}",
+      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"d6bc502fb15dcfd296a39bc7cac9a9ad7f428af831ac7d5ae29e854bfff01731\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859706.778983, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -16527,6 +17215,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -16727,6 +17431,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -16738,6 +17450,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -17215,6 +18007,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -17231,10 +18095,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -17255,10 +18199,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -17271,7 +18231,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -20581,6 +21573,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -21203,6 +22200,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -21278,8 +22280,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -21513,6 +22530,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -21520,6 +22547,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -23192,11 +24224,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJQMERGLUU2SFQtRDQxOSIsDQogICJleHBpcmVzX2F0IjogMTc5NjgzNDM5Ny45OTQ2MjUsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFAwREYtRTZIVC1ENDE5Ig0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICJaU1BILUNYOVEtMUQ0QiIsDQogICJleHBpcmVzX2F0IjogMTc5Njg1OTcxOC4zODE4MjgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFpTUEgtQ1g5US0xRDRCIg0KfQ0K",
    "stderr": "",
    "window": [
-    1796833497.8906825,
-    1796833498.0010424
+    1796858818.257341,
+    1796858818.3937972
    ],
    "requests": [
     {
@@ -23211,7 +24243,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54926",
+   "argv_port": "54451",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -23255,15 +24287,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833497.995622, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858818.383543, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"b60a8e4e3df65bddd15b9f8bcfd2c360b689fd0bf227647cfa1f70c236a126fc\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833497.994637, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834397.994625, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"0d5eff600c4b69c4a46458ed2f6275cab2cda5eab2ee6a4220b5247e6c81c605\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858818.381847, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859718.381828, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -23802,6 +24834,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -24002,6 +25050,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -24013,6 +25069,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -24490,6 +25626,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -24506,10 +25714,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -24530,10 +25818,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -24546,7 +25850,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -27864,6 +29200,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -28486,6 +29827,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -28561,8 +29907,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -28796,6 +30157,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -28803,6 +30174,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -30255,11 +31631,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgOU5EMC1KREhULVc2NzIgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjo0MCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDlORDAtSkRIVC1XNjcyDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgTU5RUi0zR1FLLUUxNVkgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIE1OUVItM0dRSy1FMTVZDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796833500.8496351,
-    1796833500.9680104
+    1796858821.4262397,
+    1796858821.5520394
    ],
    "requests": [
     {
@@ -30317,15 +31693,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833500.960241, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858821.543908, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"71b987661dfd4de602528621a6e0468595a4eb8b645856c58882a6fa48550212\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833500.958909, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834400.958897, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"6c5abd1bdabe3b9d99c58ee9e71344d28facec38f0306a8d2e8b2b8a02b0bc55\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858821.542713, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859721.5427, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -30864,6 +32240,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -31064,6 +32456,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -31075,6 +32475,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -31552,6 +33032,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -31568,10 +33120,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -31592,10 +33224,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -31608,7 +33256,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -34926,6 +36606,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -35548,6 +37233,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -35623,8 +37313,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -35858,6 +37563,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -35865,6 +37580,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -37317,11 +39037,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICI3M000LVBaN04tU1pEMyIsDQogICJleHBpcmVzX2F0IjogMTc5NjgzNDQwMy44MjQ2MzgsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDczTTQtUFo3Ti1TWkQzIg0KfQ0K",
+   "stdout": "ew0KICAiZXJyb3IiOiBudWxsLA0KICAibm90ZXMiOiBbDQogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsDQogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIg0KICBdLA0KICAiZXhpdCI6IDAsDQogICJkYWVtb24iOiB7DQogICAgImF1dGgiOiB0cnVlLA0KICAgICJzY2hlbWEiOiA1NSwNCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIg0KICB9LA0KICAicHJpbmNpcGFsIjogInp1bHUuMSIsDQogICJzdGF0ZSI6ICJuZXciLA0KICAiY29kZSI6ICI0R004LTUxNlEtNkNZOSIsDQogICJleHBpcmVzX2F0IjogMTc5Njg1OTcyNC42NDcxMzMsDQogICJ0aWVyIjogbnVsbCwNCiAgImJvYXJkIjogdHJ1ZSwNCiAgIm93bmVkIjogdHJ1ZSwNCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLA0KICAicGFpcl9jb21tYW5kIjogInBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDRHTTgtNTE2US02Q1k5Ig0KfQ0K",
    "stderr": "",
    "window": [
-    1796833503.7106826,
-    1796833503.8326013
+    1796858824.5392425,
+    1796858824.6558049
    ],
    "requests": [
     {
@@ -37379,15 +39099,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833503.825717, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858824.648272, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"f2257e9bf433f0ba32db4a23207a23dfed2623a73477e796008efba29d3b00e5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833503.82465, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834403.824638, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"879820286c7c30470fbd06f2e18f638668bc1f1dbea545809f2ee578bf3d591c\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858824.647145, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859724.647133, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -37926,6 +39646,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -38126,6 +39862,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -38137,6 +39881,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -38614,6 +40438,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -38630,10 +40526,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -38654,10 +40630,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -38670,7 +40662,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -41988,6 +44012,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -42610,6 +44639,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -42685,8 +44719,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -42920,6 +44969,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -42927,6 +44986,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -44379,11 +46443,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgUkpCRS1OUENaLVhSQ00gICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjo0MCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFJKQkUtTlBDWi1YUkNNDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgMjNHQi1KR0pGLVhGNEEgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDIzR0ItSkdKRi1YRjRBDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796833506.6637745,
-    1796833506.787527
+    1796858827.707234,
+    1796858827.8181927
    ],
    "requests": [
     {
@@ -44398,7 +46462,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54929",
+   "argv_port": "54454",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -44442,15 +46506,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833506.778112, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796858827.812168, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"c3f5f1cb5f5d2a1f65606f2d4d9348074ffb6f451e7a8faa7383ae90bedb7c76\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796833506.777, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834406.776987, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"c6637f4a5f309acff0ae6be1b87d82432dd0efcc16c0a6b3a691ba5a800948b3\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796858827.811109, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859727.811095, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -44989,6 +47053,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -45189,6 +47269,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -45200,6 +47288,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -45677,6 +47845,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -45693,10 +47933,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -45717,10 +48037,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -45733,7 +48069,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -49051,6 +51419,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -49673,6 +52046,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -49748,8 +52126,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -49983,6 +52376,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -49990,6 +52393,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -52580,11 +54988,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgWDk0VC05RldKLUpLS0QgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjo0MCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL290aGVyLmV4YW1wbGUuY29tIFg5NFQtOUZXSi1KS0tEDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgQ1JTSC00UFhFLUdYV1cgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL290aGVyLmV4YW1wbGUuY29tIENSU0gtNFBYRS1HWFdXDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796833537.5006626,
-    1796833537.6147912
+    1796858858.403233,
+    1796858858.5198178
    ],
    "requests": [
     {
@@ -52599,7 +55007,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54946",
+   "argv_port": "54471",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -52643,15 +55051,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833537.608315, \"principal\": \"laptop\"}"
+      "{\"at\": 1796858858.51338, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"19be3ac4f7de5e2df9aa825f40a1b4704a493cf98b365a8711ef91c5187cf11a\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796833537.607256, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834437.607241, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"ebb04b592ece3f09e109030a7961f8af04cf4a308348076e30f80141630601bc\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796858858.511904, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859758.511892, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -53190,6 +55598,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -53390,6 +55814,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -53401,6 +55833,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -53878,6 +56390,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -53894,10 +56478,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -53918,10 +56582,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -53934,7 +56614,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -57252,6 +59964,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -57874,6 +60591,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -57949,8 +60671,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -58184,6 +60921,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -58191,6 +60938,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -59643,11 +62395,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgWEI0Si03VE5HLTZYWEUgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjo0MCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIFhCNEotN1RORy02WFhFDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNVNTQi01MFZHLUpQMEYgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDVTU0ItNTBWRy1KUDBGDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796833540.4599686,
-    1796833540.5767562
+    1796858861.4514759,
+    1796858861.5682437
    ],
    "requests": [
     {
@@ -59662,7 +62414,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54947",
+   "argv_port": "54472",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -59706,15 +62458,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833540.569682, \"principal\": \"laptop\"}"
+      "{\"at\": 1796858861.559848, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"eb408c65d0a7bd5bd22d73edcc7ccd3d8a65fe55a7bc6d6ef33883d95fcb83e1\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796833540.568561, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834440.568549, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"b8233548688b7124380e29b83ff3017a595a89abad019fac4fbb289ed6f33828\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796858861.558616, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859761.558603, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -60253,6 +63005,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -60453,6 +63221,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -60464,6 +63240,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -60941,6 +63797,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -60957,10 +63885,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -60981,10 +63989,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -60997,7 +64021,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -64315,6 +67371,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -64937,6 +67998,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -65012,8 +68078,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -65247,6 +68328,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -65254,6 +68345,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -66706,11 +69802,11 @@
    "home": null,
    "utc_offset": 39600,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgNDdKRS1XR0pTLTBSR1IgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAxNjo0MCBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDQ3SkUtV0dKUy0wUkdSDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24NCiAgY29kZSAgICAgOFE2Vy1CMFJNLU1YS0QgICBzaW5nbGUgdXNlLCBleHBpcmVzIGluIDE1IG1pbiAoMjAyNi0xMi0wOSAyMzo0MiBVVEMpDQogIG9uIHRoZSBuZXcgbWFjaGluZTogIHBzZXVkb2xpZmUtbWNwIHBhaXIgaHR0cDovL2V4YW1wbGUuY29tIDhRNlctQjBSTS1NWEtEDQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4NCmZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KQ0KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24NCg==",
    "stderr": "",
    "window": [
-    1796833543.4050276,
-    1796833543.525813
+    1796858864.564726,
+    1796858864.6887813
    ],
    "requests": [
     {
@@ -66725,7 +69821,7 @@
     "cwd": "dir"
    },
    "before_modes": {},
-   "argv_port": "54948",
+   "argv_port": "54473",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -66769,15 +69865,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 60}"
+      "{\"key\": \"schema_version\", \"value\": 61}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796833543.517787, \"principal\": \"laptop\"}"
+      "{\"at\": 1796858864.681291, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"859d605b5353b41bcaa55080860e67e3a2cd5d9a0a41575276c8d1a1687dc08b\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796833543.516786, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796834443.516774, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"711b31bc06b3abaa2f868eada919233dc5ff0e1871f6d0c98d2d4bdd6f75657f\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796858864.680135, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796859764.680124, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -67316,6 +70412,22 @@
      ],
      [
       "coordination_agents",
+      "executor_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "executor_suspended",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
       "generation",
       "bigint",
       "int8",
@@ -67516,6 +70628,14 @@
      ],
      [
       "coordination_agents",
+      "ring_mode",
+      "text",
+      "text",
+      "NO",
+      "'listener'::text"
+     ],
+     [
+      "coordination_agents",
       "status",
       "text",
       "text",
@@ -67527,6 +70647,86 @@
       "status_expires_at",
       "double precision",
       "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attach_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_gen",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_end_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_failed_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_opened_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_agents",
+      "t3_reported",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_stand_down",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_agents",
+      "t3_turn",
+      "bigint",
+      "int8",
       "YES",
       null
      ],
@@ -68004,6 +71204,78 @@
      ],
      [
       "coordination_wakes",
+      "cap_charged",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_env",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "cap_reserved",
+      "boolean",
+      "bool",
+      "NO",
+      "false"
+     ],
+     [
+      "coordination_wakes",
+      "cap_thread",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_token",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claim_until",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "claimed_by",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "created_at",
       "double precision",
       "float8",
@@ -68020,10 +71292,90 @@
      ],
      [
       "coordination_wakes",
+      "fence_attached",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_attachment",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_generation",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_running",
+      "boolean",
+      "bool",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "fence_turn",
+      "bigint",
+      "int8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_attempts",
+      "integer",
+      "int4",
+      "NO",
+      "0"
+     ],
+     [
+      "coordination_wakes",
+      "host_error",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_run_id",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "host_state",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "message_id",
       "text",
       "text",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "origin_agent_id",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -68044,10 +71396,26 @@
      ],
      [
       "coordination_wakes",
+      "retry_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "ring_at",
       "double precision",
       "float8",
       "NO",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "route",
+      "text",
+      "text",
+      "YES",
       null
      ],
      [
@@ -68060,7 +71428,39 @@
      ],
      [
       "coordination_wakes",
+      "sent_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
       "served_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "server_backoff",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "spawned_at",
+      "double precision",
+      "float8",
+      "YES",
+      null
+     ],
+     [
+      "coordination_wakes",
+      "unattended_at",
       "double precision",
       "float8",
       "YES",
@@ -71378,6 +74778,11 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_t3_idx",
+      "CREATE INDEX coordination_wakes_t3_idx ON public.coordination_wakes USING btree (recipient_agent_id, wake_id) WHERE (route = 't3'::text)"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_time_idx",
       "CREATE INDEX coordination_wakes_time_idx ON public.coordination_wakes USING btree (created_at)"
      ],
@@ -72000,6 +75405,11 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_executor_suspended_not_null",
+      "NOT NULL executor_suspended"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_generation_not_null",
       "NOT NULL generation"
      ],
@@ -72075,8 +75485,23 @@
      ],
      [
       "coordination_agents",
+      "coordination_agents_ring_mode_not_null",
+      "NOT NULL ring_mode"
+     ],
+     [
+      "coordination_agents",
       "coordination_agents_status_not_null",
       "NOT NULL status"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_reported_not_null",
+      "NOT NULL t3_reported"
+     ],
+     [
+      "coordination_agents",
+      "coordination_agents_t3_stand_down_not_null",
+      "NOT NULL t3_stand_down"
      ],
      [
       "coordination_agents",
@@ -72310,6 +75735,16 @@
      ],
      [
       "coordination_wakes",
+      "coordination_wakes_cap_charged_not_null",
+      "NOT NULL cap_charged"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_cap_reserved_not_null",
+      "NOT NULL cap_reserved"
+     ],
+     [
+      "coordination_wakes",
       "coordination_wakes_created_at_not_null",
       "NOT NULL created_at"
      ],
@@ -72317,6 +75752,11 @@
       "coordination_wakes",
       "coordination_wakes_decision_not_null",
       "NOT NULL decision"
+     ],
+     [
+      "coordination_wakes",
+      "coordination_wakes_host_attempts_not_null",
+      "NOT NULL host_attempts"
      ],
      [
       "coordination_wakes",
@@ -73780,16 +77220,16 @@
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
   "defer-env-port-spelling": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "defer-equals-spelling": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "defer-expires-too-short": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -73816,10 +77256,10 @@
    "candidate_sha256": "a838e61b15475210df7a053925bffd302156d96f75a90b9c7735911f74aa056d"
   },
   "defer-repeated-option": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "defer-unknown-tier": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",
@@ -73864,46 +77304,46 @@
    "candidate_sha256": "9f9584f71859ca9c1cba32b9be3b277dc9ed2f71061ffc2dea30f3e4985ae514"
   },
   "invite-empty-bank": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "invite-forwarded": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "invite-v021-forward": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "invite-v021-forward-json": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "prev59-invite": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "prev59-invite-json": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "prev59-reinvite": {
-   "commit": "6876ea13e0cfd0f88263df2b5ac5b9f4805d9cc0",
+   "commit": "9ee7739bdf3505ea5864a2498b7685be9fae2582",
    "rust_tree": "clean",
    "platform": "windows",
-   "candidate_sha256": "d7226254d287baa6af4336909e1e526ce98f3f12210bd5a24c9e51d359bab7ba"
+   "candidate_sha256": "9df96d4c105603169f281e4c0ab48a9c032809e1ab627a2a9e8783e446ac5a12"
   },
   "usage-bad-name": {
    "commit": "7265ae9f05c19938f6a2f9447e9a555ab61b7a87",

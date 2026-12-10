@@ -51,6 +51,7 @@ pub(super) fn row(attached: bool, capabilities: Value) -> AgentRow {
         host_env: None,
         host_generation: 0,
         host_refused: None,
+        t3: Default::default(),
     }
 }
 
@@ -245,6 +246,7 @@ fn store() -> Store {
             maintainer_per_recipient_per_hour: 1,
         },
         maintainer_principals: vec![],
+        owners: Default::default(),
     }
 }
 
@@ -278,6 +280,23 @@ fn the_owner_sees_host_refused_and_no_one_else_does() {
         );
         assert!(s.public_for(&r, Some("bob")).get("host_refused").is_none());
         assert_eq!(s.public(&r)["host_kind"], json!("t3"));
+        // Only `duplicate_route` carries the detail, and only to the owner
+        // (§9 question 11); every other reason's view is unchanged.
+        let detail = s
+            .public_for(&r, Some("alice"))
+            .get("host_refused_detail")
+            .cloned();
+        if reason == host::DUPLICATE_ROUTE {
+            assert_eq!(detail, Some(json!(host::DUPLICATE_ROUTE_DETAIL)));
+        } else {
+            assert_eq!(detail, None, "{reason}");
+        }
+        assert!(
+            s.public_for(&r, Some("bob"))
+                .get("host_refused_detail")
+                .is_none()
+        );
+        assert!(s.public(&r).get("host_refused_detail").is_none());
     }
 }
 
@@ -533,5 +552,51 @@ fn the_park_lines_are_the_specs_text() {
         "T3 Code releases this session two minutes after its turn ends, and Codex then stops \
          its MCP servers, which ends the doorbell and any `wait-mail`. Mail then waits for this \
          session's next turn."
+    );
+}
+
+// ---- test 24a: the park result after agreement ----------------------------------
+
+#[test]
+fn a_row_on_the_t3_path_parks_with_the_phase_2a_line() {
+    let mut agreed = admitted(false);
+    agreed.t3.ring_mode_t3 = true;
+    assert_eq!(store::park_host_line(&agreed), Some(store::PARK_T3_RINGS));
+    // Near-misses keep their phase 1 line: a withdrawn mode, a phase 1
+    // shim's row and a new row before the offer all lack `ring_mode = t3`.
+    agreed.t3.ring_mode_t3 = false;
+    assert_eq!(store::park_host_line(&agreed), Some(store::PARK_T3_CLAUDE));
+    // A refused route keeps its phase 1 line, and a Codex row the Codex one.
+    let mut refused_route = refused(true, claude(), "thread_id_shape");
+    refused_route.t3.ring_mode_t3 = false;
+    assert_eq!(
+        store::park_host_line(&refused_route),
+        Some(store::PARK_T3_CLAUDE)
+    );
+    let mut codex_row = refused(true, codex(), "no_marker");
+    codex_row.t3.ring_mode_t3 = true;
+    assert_eq!(
+        store::park_host_line(&codex_row),
+        Some(store::PARK_T3_CODEX)
+    );
+    // A nested shim's row and a non-T3 row get no line whatever the mode.
+    let mut nested = refused(true, claude(), "duplicate_route");
+    nested.t3.ring_mode_t3 = true;
+    assert_eq!(store::park_host_line(&nested), None);
+    let mut plain = row(true, claude());
+    plain.t3.ring_mode_t3 = true;
+    assert_eq!(store::park_host_line(&plain), None);
+}
+
+#[test]
+fn the_phase_2a_park_line_is_the_specs_text() {
+    assert_eq!(
+        store::PARK_T3_RINGS,
+        "T3 Code releases this session two minutes after its turn ends. While it is attached, \
+         and after that when one of your Pseudolife sessions on its machine sends it mail, the \
+         board rings it through T3. Once it is released, anything else (mail from another \
+         machine or the Console, a lease freed by an expiry) waits for its next turn, unless a \
+         main-session background `pseudolife-mcp wait-mail --timeout 7000` keeps it open; on \
+         this row that only keeps the session attached and returns at its timeout."
     );
 }

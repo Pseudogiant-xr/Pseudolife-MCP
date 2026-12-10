@@ -175,6 +175,47 @@ pub struct AgentRow {
     pub host_env: Option<String>,
     pub host_generation: i64,
     pub host_refused: Option<String>,
+    /// v61: the T3 ring path's agreement and turn counters (§4.1, §4.5).
+    pub t3: T3Agent,
+}
+
+/// v61 columns of `coordination_agents` (spec 2026-12-09 board wake,
+/// phase 2a). See `schema.sql` for what each one means.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct T3Agent {
+    pub ring_mode_t3: bool,
+    pub executor_env: Option<String>,
+    pub executor_suspended: bool,
+    pub stand_down: bool,
+    pub reported: bool,
+    pub failed_attachment: Option<String>,
+    pub attachment: Option<String>,
+    pub attach_gen: Option<i64>,
+    pub opened_at: Option<f64>,
+    pub turn: Option<i64>,
+    pub end_turn: Option<i64>,
+    pub end_gen: Option<i64>,
+    pub end_at: Option<f64>,
+}
+
+impl T3Agent {
+    pub fn from_row(r: &Row) -> T3Agent {
+        T3Agent {
+            ring_mode_t3: r.get::<_, String>("ring_mode") == "t3",
+            executor_env: r.get("executor_env"),
+            executor_suspended: r.get("executor_suspended"),
+            stand_down: r.get("t3_stand_down"),
+            reported: r.get("t3_reported"),
+            failed_attachment: r.get("t3_failed_attachment"),
+            attachment: r.get("t3_attachment"),
+            attach_gen: r.get("t3_attach_gen"),
+            opened_at: r.get("t3_opened_at"),
+            turn: r.get("t3_turn"),
+            end_turn: r.get("t3_end_turn"),
+            end_gen: r.get("t3_end_gen"),
+            end_at: r.get("t3_end_at"),
+        }
+    }
 }
 
 impl AgentRow {
@@ -216,6 +257,7 @@ impl AgentRow {
             host_env: r.get("host_env"),
             host_generation: r.get("host_generation"),
             host_refused: r.get("host_refused"),
+            t3: T3Agent::from_row(r),
         }
     }
 

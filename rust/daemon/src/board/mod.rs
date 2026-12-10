@@ -17,6 +17,8 @@ pub mod mail;
 pub mod mcp;
 pub mod notice;
 pub mod store;
+pub mod t3;
+pub mod t3_ring;
 pub mod text;
 pub mod wake;
 
@@ -30,6 +32,8 @@ pub(crate) mod fixture_dsn;
 mod host_db_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod t3_db_tests;
 
 // The shim's byte-exact credential-shape guard and its pinned CPython 3.11
 // Unicode tables, compiled into this crate from the same source files.
@@ -107,6 +111,27 @@ impl Board {
             store: Store {
                 wake,
                 maintainer_principals: config.maintainer_principals.clone(),
+                owners: {
+                    let config = config.clone();
+                    let principals = principals.clone();
+                    let service = service.clone();
+                    store::Owners::new(
+                        move || {
+                            console::owner_principals(
+                                &config,
+                                &crate::auth::EnvTokens::from_env(),
+                                &principals,
+                            )
+                        },
+                        move || {
+                            service.snapshot().ready.is_some_and(|ready| {
+                                !service.config.read_only
+                                    && !ready.startup.clock_state().hlc_reseed_pending
+                                    && ready.storage.resident_invalidated().is_none()
+                            })
+                        },
+                    )
+                },
             },
             config,
             conn: tokio::sync::Mutex::new(

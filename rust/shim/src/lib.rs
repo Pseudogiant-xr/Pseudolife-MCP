@@ -81,6 +81,8 @@ impl Proxy {
                 ErrorCode::INTERNAL_ERROR,
             ));
         }
+        // A claim's launch deadline runs from before the request (§4.4).
+        let sent_at = tokio::time::Instant::now();
         let (mut result, mut raw) = self
             .upstream
             .call_tool_with_timeout(
@@ -90,11 +92,17 @@ impl Proxy {
                 remaining,
             )
             .await?;
-        let hint = finish_owned(
-            &self.upstream.ownership,
-            &context.ct,
-            self.board.finish_call(&prepared, &mut result),
-        )
+        // Claims leave every copy of the result first; the adapter's tasks
+        // own the sends, so cancelling this call never stops one (§4.4).
+        let own = self
+            .board
+            .carry_claims(&prepared, &mut result, &mut raw, sent_at);
+        let hint = finish_owned(&self.upstream.ownership, &context.ct, async {
+            if let Some(progress) = own {
+                board::t3_claims::settle_receipt(progress, &mut result, &mut raw).await;
+            }
+            self.board.finish_call(&prepared, &mut result).await
+        })
         .await?;
         if let Some(hint) = hint
             && let Some(raw) = raw.as_mut()

@@ -232,7 +232,39 @@ WAKES="$DIGEST_DIR/$KEY.wakes"
 RING="$DIGEST_DIR/$KEY.ring"
 AGENT="$DIGEST_DIR/$KEY.agent"
 TURN="$DIGEST_DIR/$KEY.turn"
+TURN_SEQ="$DIGEST_DIR/$KEY.turn-seq"
+TURN_END="$DIGEST_DIR/$KEY.turn-end"
+MARKER="$DIGEST_DIR/$KEY.t3"
 [ -L "$FILE" ] && exit 0
+# Turn order for T3 rings (board wake across hosts, §4.5), read once so the
+# gate call and the turn-end record carry the same values. SEQ_NOW is the
+# prompt hook's counter (<key>.turn-seq). The tag comes from the shim's
+# marker (<key>.t3): line 1 its attachment id (32 lower-case hex), line 2
+# that attachment's generation once an attach reply gave one (decimal, else
+# empty), line 3 "admitted" when the row's T3 route is admitted. No marker,
+# or a malformed one, is no tag. The hook runs asynchronously, so a queued
+# turn may already have raised the counter: the error is only ever upward.
+SEQ_NOW=""
+if [ -f "$TURN_SEQ" ] && [ ! -L "$TURN_SEQ" ]; then
+    IFS= read -r SEQ_NOW < "$TURN_SEQ"
+    SEQ_NOW=${SEQ_NOW%$'\r'}
+fi
+case "$SEQ_NOW" in ''|*[!0123456789]*) SEQ_NOW="" ;; esac
+[ "${#SEQ_NOW}" -le 12 ] || SEQ_NOW=""
+[ -z "$SEQ_NOW" ] || SEQ_NOW=$((10#$SEQ_NOW))
+TAG_ID="" TAG_GEN="" TAG_ADMITTED=""
+if [ -f "$MARKER" ] && [ ! -L "$MARKER" ]; then
+    { IFS= read -r TAG_ID; IFS= read -r TAG_GEN; IFS= read -r TAG_ADMITTED; } < "$MARKER"
+    TAG_ID=${TAG_ID%$'\r'} TAG_GEN=${TAG_GEN%$'\r'} TAG_ADMITTED=${TAG_ADMITTED%$'\r'}
+    case "$TAG_ID" in *[!0123456789abcdef]*) TAG_ID="" ;; esac
+    [ "${#TAG_ID}" -eq 32 ] || TAG_ID=""
+    case "$TAG_GEN" in *[!0123456789]*) TAG_GEN="" ;; esac
+    [ "${#TAG_GEN}" -le 12 ] || TAG_GEN=""
+    [ -z "$TAG_GEN" ] || TAG_GEN=$((10#$TAG_GEN))
+    # A generation without its attachment id is no tag at all.
+    [ -n "$TAG_ID" ] || { TAG_GEN=""; TAG_ADMITTED=""; }
+    [ "$TAG_ADMITTED" = admitted ] || TAG_ADMITTED=""
+fi
 # Whether the digest was there when the Stop fired. The watch's first look
 # comes after the park gate and the lease write: one spawn later on an idle
 # host, seconds on a loaded Windows one. A digest the shim removed inside
@@ -525,6 +557,11 @@ if [ -z "$ACTIVE" ] && [ -f "$AGENT" ] && [ ! -L "$AGENT" ]; then
         [ "${#SINCE}" -le 12 ] || SINCE=""
         QUERY="agent=$AGENT_ID"
         [ -n "$SINCE" ] && QUERY="$QUERY&since=$SINCE"
+        # The running turn's order, for the T3 ring gate; a daemon that
+        # predates it ignores the extra keys.
+        [ -n "$SEQ_NOW" ] && QUERY="$QUERY&turn=$SEQ_NOW"
+        [ -n "$TAG_ID" ] && QUERY="$QUERY&attachment=$TAG_ID"
+        [ -n "$TAG_GEN" ] && QUERY="$QUERY&generation=$TAG_GEN"
         ANSWER=$(gate_answer "$QUERY") || ANSWER=""
         ANSWER=${ANSWER//$'\r'/}
         case "$ANSWER" in
@@ -556,6 +593,41 @@ if [ -z "$ACTIVE" ] && [ -f "$AGENT" ] && [ ! -L "$AGENT" ]; then
 fi
 # The wake is Claude Code's; Codex's is the doorbell.
 [ -z "$CODEX_HOOK_CONTEXT" ] || exit 0
+
+# The turn is ending: an allowed Stop, a continuation's Stop or StopFailure
+# (a Stop the gate blocked exited above and writes nothing, because its turn
+# goes on). Record which turn ended, as <key>.turn-end: line 1 the sequence,
+# lines 2 and 3 the marker's attachment id and generation (empty without a
+# marker), line 4 "failure" or "stop". The shim relays it on every
+# heartbeat. Only Claude Code writes it: no Codex row is stood down for T3
+# rings, and lifecycle.ps1, Codex's Windows hook, is unchanged. Without a
+# sequence (no prompt hook ran) there is no turn to name.
+if [ -n "$SEQ_NOW" ] && [ ! -L "$TURN_END" ]; then
+    ENDED=stop
+    [ "$MODE" = stop-failure ] && ENDED=failure
+    printf '%s\n%s\n%s\n%s\n' "$SEQ_NOW" "$TAG_ID" "$TAG_GEN" "$ENDED" > "$TURN_END.$$" &&
+        mv -f "$TURN_END.$$" "$TURN_END" || rm -f "$TURN_END.$$"
+    # The fast path: tell the daemon now, when the marker says the route is
+    # admitted, in the background with every output closed and a 2 s limit,
+    # like the woke marker. The answer is ignored; a lost post is repaired by
+    # the next heartbeat's relay.
+    if [ -n "$TAG_ADMITTED" ] && [ -f "$AGENT" ] && [ ! -L "$AGENT" ]; then
+        POST_AGENT=""
+        IFS= read -r POST_AGENT < "$AGENT"
+        POST_AGENT=${POST_AGENT%$'\r'}
+        case "$POST_AGENT" in *[!0123456789abcdef]*) POST_AGENT="" ;; esac
+        [ "${#POST_AGENT}" -eq 32 ] || POST_AGENT=""
+        if [ -n "$POST_AGENT" ] && claude_connection; then
+            POST_QUERY="agent=$POST_AGENT&attachment=$TAG_ID"
+            [ -n "$TAG_GEN" ] && POST_QUERY="$POST_QUERY&generation=$TAG_GEN"
+            POST_QUERY="$POST_QUERY&turn=$SEQ_NOW"
+            [ "$ENDED" = failure ] && POST_QUERY="$POST_QUERY&failure=1"
+            curl -L -sf -X POST --max-redirs 0 --connect-timeout 1 --max-time 2 \
+                "${GATE_AUTH[@]}" "$GATE_URL/api/hook/turn-end?$POST_QUERY" \
+                >/dev/null 2>&1 3>&- </dev/null &
+        fi
+    fi
+fi
 
 WAIT=${PSEUDOLIFE_AGENT_WAKE_HOOK_WAIT:-$MAX_WAIT}
 case "$WAIT" in ''|*[!0123456789]*) WAIT=$MAX_WAIT ;; esac

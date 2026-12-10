@@ -629,6 +629,9 @@ async fn adapter(
         legacy_state: None,
         host: crate::board::host::Detected::None,
         bindings: None,
+        attachment: None,
+        stand_down: false,
+        executor: None,
     })
     .await
     .map_err(|_| "RuntimeError")?;

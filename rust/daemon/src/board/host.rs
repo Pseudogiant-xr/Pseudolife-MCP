@@ -24,6 +24,11 @@ pub const SHIM_REASONS: [&str; 4] = [
 ];
 pub const NOT_RESUMABLE: &str = "not_resumable";
 pub const DUPLICATE_ROUTE: &str = "duplicate_route";
+/// What the owner's view says beside `duplicate_route` (§4.2, §9 question
+/// 11): the bare code names no cause or way out, and the refused session
+/// keeps its listener path while a holder of another principal can keep
+/// the pair until prune deletes its row.
+pub const DUPLICATE_ROUTE_DETAIL: &str = "Another session holds this T3 thread's route, so the board does not ring this session through T3 Code; mail and listener rings still reach it. When the holder is a session of this principal, this session takes the route over at its next attach after the holder's attachment lapses. When it belongs to another principal, the route is freed only when that session attaches without a T3 route or its row is pruned after 7 days with no activity, lease or mail to or from it; nothing on this side clears it sooner.";
 pub const NO_MARKER: &str = "no_marker";
 pub const NESTED_SESSION: &str = "nested_session";
 pub const MAX_ROUTE_ID: usize = 256;
@@ -227,14 +232,16 @@ pub async fn lock_route(c: &impl GenericClient, offered: &Offered) -> Result<()>
     Ok(())
 }
 
-/// Another row's attachment is live: phase 1's reachability (§4.6), the
-/// attachment-and-lease test `wake::no_path` makes, plus a credential,
+/// Another row's attachment is live: attached in §4.3's sense (a heartbeat
+/// within `t3::ATTACHED_WINDOW`, so `lease_until` more than
+/// `t3::LIVE_MARGIN` ahead; phase 2a replaces phase 1's bare lease test,
+/// which counted a killed session as live for a minute), plus a credential,
 /// because a row whose credential was cleared can never heartbeat or resume
 /// that attachment. Every path that clears a credential today (coordination
 /// recovery) clears the attachment with it, so the two tests agree on every
 /// row that can exist.
 const LIVE: &str = "credential_hash IS NOT NULL AND attachment_id IS NOT NULL \
-                    AND coalesce(lease_until,0)>$4";
+                    AND coalesce(lease_until,0)>$4::float8+15";
 
 /// Whether another row holds this route so that this one may not take it:
 /// a holder with a live attachment, or a holder of another principal live
@@ -324,6 +331,12 @@ pub async fn store(c: &impl GenericClient, agent_id: &str, admission: &Admission
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_holder_is_attached_in_the_t3_sense() {
+        assert_eq!(super::super::t3::LIVE_MARGIN, 15.0);
+        assert!(LIVE.ends_with(">$4::float8+15"));
+    }
 
     #[test]
     fn route_ids_are_admitted_by_character_class_alone() {

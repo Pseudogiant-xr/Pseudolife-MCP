@@ -1,20 +1,23 @@
 use super::{
+    host,
     identity::{self, Context},
     policy,
     state::{self, Reservation},
+    t3_claims::{self, Claim},
+    t3_exec, turns,
 };
 use crate::credentials::{CredentialProvider, CredentialSnapshot};
 use reqwest::{
     Client,
     header::{HeaderMap, HeaderValue},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -22,11 +25,35 @@ use tokio::sync::Mutex;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 /// A refusal that may name a parameter this daemon does not take: the
-/// generic `unexpected_parameter`, or `invalid_host` for a `host` shape a
-/// daemon does not recognise (a later shim's), which the attach retries
-/// without `host` instead of failing.
+/// generic `unexpected_parameter`, `invalid_host` for a `host` shape a
+/// daemon does not recognise (a later shim's), or a phase 2a field's shape
+/// refused, which the request retries without those fields instead of
+/// failing (spec 2026-12-09 board wake, §4.1, "Older daemons").
 fn refused_parameter(failure: &Failure) -> bool {
-    matches!(failure.code, "unexpected_parameter" | "invalid_host")
+    matches!(
+        failure.code,
+        "unexpected_parameter"
+            | "invalid_host"
+            | "invalid_stand_down"
+            | "invalid_executor"
+            | "invalid_binding"
+            | "invalid_turn"
+            | "invalid_turn_end"
+    )
+}
+/// A refusal of phase 2a's fields: a daemon from before them
+/// (`unexpected_parameter`), or one whose validator for one of them differs
+/// from this shim's (its own shape code). Either takes the first skew tier.
+fn t3_refusal(failure: &Failure) -> bool {
+    matches!(
+        failure.code,
+        "unexpected_parameter"
+            | "invalid_stand_down"
+            | "invalid_executor"
+            | "invalid_binding"
+            | "invalid_turn"
+            | "invalid_turn_end"
+    )
 }
 static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -34,9 +61,62 @@ static BINDING_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
 fn report_binding_failure(code: &str) {
     if !BINDING_FAILURE_REPORTED.swap(true, Ordering::AcqRel) {
         crate::stderrln!(
-            "pseudolife-mcp: could not save this session's T3 Code route binding ({code}); nothing reads it yet, and board mail is unaffected."
+            "pseudolife-mcp: could not save this session's T3 Code route binding ({code}); the board keeps ringing this session through its own listeners."
         );
     }
+}
+
+/// The fields phase 2a adds to attach and heartbeat (spec 2026-12-09 board
+/// wake, §4.1). A daemon that refuses any of them (`t3_refusal`) gets none
+/// of them again from this process, before
+/// `host` or any older field is dropped: the first skew tier.
+const T3_FIELDS: [&str; 5] = ["stand_down", "executor", "binding", "turn", "turn_end"];
+
+fn has_t3_fields(body: &Value) -> bool {
+    T3_FIELDS.iter().any(|key| body.get(key).is_some())
+}
+
+fn strip_t3_fields(body: &mut Value) {
+    if let Some(map) = body.as_object_mut() {
+        for key in T3_FIELDS {
+            map.remove(key);
+        }
+    }
+}
+
+/// Phase 2a's attach fields (§4.1, §4.3, §4.5): the executor declaration,
+/// and for a shim offering a T3 route, `stand_down`, the binding it holds
+/// for the route's current generation, and the hooks' `turn` and
+/// `turn_end`. `stand_down` is false when the wake hook does not run, so a
+/// session restarted with the hook off leaves the T3 path.
+fn t3_attach_fields(config: &Config, stand_down: bool, binding: Option<i64>) -> Map<String, Value> {
+    let mut fields = Map::new();
+    if let Some(executor) = &config.executor {
+        fields.insert("executor".into(), executor.parameter());
+    }
+    if matches!(config.host, host::Detected::Route { .. }) {
+        fields.insert("stand_down".into(), json!(stand_down && config.stand_down));
+        if let Some(generation) = binding {
+            fields.insert("binding".into(), json!(generation));
+        }
+        if let Some(digest) = &config.digest {
+            fields.extend(turns::report(digest));
+        }
+    }
+    fields
+}
+
+/// The binding this process finds on disk for its own route and agent, and
+/// its route generation: what a resumed process confirms in its first
+/// attach (§4.1 step 3). Any field that differs is no binding.
+fn saved_binding(config: &Config, bank: &str, agent: &str) -> Option<i64> {
+    let host::Detected::Route { thread_id, env } = &config.host else {
+        return None;
+    };
+    let path = host::binding_path(config.bindings.as_ref()?, bank, agent)?;
+    let binding = host::read_binding(&path)?;
+    (binding.agent_id == agent && &binding.thread_id == thread_id && &binding.env == env)
+        .then_some(binding.generation)
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +234,14 @@ pub struct Config {
     pub host: super::host::Detected,
     /// Where admitted routes' local bindings are written; `None` writes none.
     pub bindings: Option<PathBuf>,
+    /// The attachment id every attach attempt of this session uses, minted
+    /// once per process by the board; `None` mints one per adapter.
+    pub attachment: Option<String>,
+    /// Whether this shim may stand down from its listeners for the T3 ring
+    /// path: false when its wake hook does not run (§4.1).
+    pub stand_down: bool,
+    /// The executor this shim declares at attach (§4.3), if any.
+    pub executor: Option<super::t3_exec::Executor>,
 }
 struct Mailbox {
     identity: Value,
@@ -177,6 +265,10 @@ struct Mailbox {
     digest_written: Option<tokio::time::Instant>,
     agent_written: Option<String>,
     failed_generation: Option<crate::credentials::Generation>,
+    /// What `<key>.t3` should hold, for a shim that writes one (§4.5), and
+    /// what was last written.
+    marker: Option<turns::Marker>,
+    marker_written: Option<turns::Marker>,
 }
 #[derive(Clone)]
 pub struct View {
@@ -187,7 +279,23 @@ pub struct View {
     pub wake: Option<Value>,
     pub wake_watermark: Option<u64>,
 }
+/// How far a carried claim has got (§4.4): the daemon's latest receipt for
+/// its ring, and whether its last report was answered or abandoned.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub receipt: Option<Value>,
+    pub done: bool,
+}
+
+/// A claim this adapter is carrying: its ring's message and its progress.
+pub struct Carried {
+    pub message_id: String,
+    pub progress: tokio::sync::watch::Receiver<Progress>,
+}
+
 pub struct Adapter {
+    /// This adapter, for the tasks it spawns to own (claims, §4.4).
+    me: Weak<Adapter>,
     config: Config,
     client: Client,
     attachment: String,
@@ -209,6 +317,20 @@ pub struct Adapter {
     /// writes run as tracked tasks, and this orders them so an older
     /// generation never replaces a newer one.
     bound_generation: Arc<Mutex<i64>>,
+    /// Whether attach still carries phase 2a's fields, and whether heartbeat
+    /// does: each cleared for this process once a daemon refuses them.
+    t3_attach: AtomicBool,
+    t3_heartbeat: AtomicBool,
+    /// The last attach, re-attach or heartbeat reply said `ring_via: "t3"`:
+    /// this session's rings go through T3, so it writes no `.ring` (§4.1).
+    stood_down: AtomicBool,
+    /// The route generation whose binding this process wrote and confirms
+    /// with `binding` (0: none).
+    confirmed: AtomicI64,
+    /// The binding write for an offer failed: say `stand_down: false`.
+    binding_failed: AtomicBool,
+    /// Wakes the renewal loop for an immediate heartbeat (the confirm step).
+    beat: tokio::sync::Notify,
     ring_listener: std::sync::RwLock<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     #[cfg(feature = "codex-delivery")]
     inbox_active: AtomicBool,
@@ -247,9 +369,17 @@ async fn request(
     snapshot: &CredentialSnapshot,
     action: &str,
     body: &Value,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
 ) -> Result<Value, Failure> {
     current(&config.provider, snapshot)?;
+    // Only a shim that runs claims asks for them (§4.4); it strips them from
+    // every reply before anything else reads it.
+    if config.executor.is_some() {
+        headers.insert(
+            t3_claims::HEADER,
+            HeaderValue::from_static(t3_claims::STRIP),
+        );
+    }
     let response = client
         .post(format!("{}/api/coordination/{action}", config.url))
         .headers(headers)
@@ -701,12 +831,65 @@ impl Adapter {
         context
             .check_binding(&identity)
             .map_err(|_| Failure::binding(&context, &identity).about(&source))?;
-        let attachment = uuid::Uuid::new_v4().simple().to_string();
+        let attachment = config
+            .attachment
+            .clone()
+            .filter(|id| turns::attachment_id(id))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let agent = identity
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        // What the hooks need is on disk before the attach request (§4.5):
+        // a shim offering a T3 route writes its marker, holding this
+        // attachment id, and `<key>.agent`, so a turn whose prompt and Stop
+        // both come before the attach reply is tagged and gated.
+        let marker = matches!(config.host, host::Detected::Route { .. })
+            .then_some(config.digest.as_ref())
+            .flatten()
+            .map(|digest| {
+                (
+                    digest.clone(),
+                    turns::Marker {
+                        attachment: attachment.clone(),
+                        generation: None,
+                        admitted: false,
+                    },
+                )
+            });
+        let mut early_agent = None;
+        if let Some((digest, marker)) = &marker {
+            let (marker_file, agent_file) =
+                (turns::marker_path(digest), digest.with_extension("agent"));
+            let (bytes, body) = (
+                marker.bytes(),
+                format!(
+                    "{agent}
+"
+                ),
+            );
+            let written = state::offload(digest, move || {
+                trusted_digest_folder(&marker_file)?;
+                state::atomic_write(&marker_file, &bytes, None)?;
+                state::atomic_write(&agent_file, body.as_bytes(), None)
+            })
+            .await;
+            // A write that failed is retried by the reply's check below; an
+            // attach that then fails for good leaves what was written, which
+            // names this session's own registration and attachment, for the
+            // next start to replace.
+            if written.is_ok() {
+                early_agent = Some(agent.clone());
+            }
+        }
+        let binding = saved_binding(&config, &context.bank_id, &agent);
         let mut body =
             json!({"attachment_id":attachment,"wake_enabled":config.wake,"ring":config.ring});
         let mut ring_liveness = true;
         let mut ring_attach = true;
         let mut host_attach = true;
+        let mut t3_attach = true;
         if config.ring {
             body["ring_armed_until"] =
                 json!(super::liveness::armed_until(config.digest.as_deref()));
@@ -714,6 +897,9 @@ impl Adapter {
         if let Some(host) = config.host.parameter() {
             body["host"] = host;
         }
+        body.as_object_mut()
+            .unwrap()
+            .extend(t3_attach_fields(&config, true, binding));
         let mut attached = request(
             &client,
             &config,
@@ -724,9 +910,13 @@ impl Adapter {
         )
         .await;
         while attached.as_ref().is_err_and(refused_parameter) {
-            // The newest field goes first: a daemon from before host
+            // The newest fields go first: a daemon from before phase 2a
+            // refuses them and still takes `host`, and one from before host
             // identity refuses `host` and still takes the ring fields.
-            if body.get("host").is_some() {
+            if has_t3_fields(&body) && attached.as_ref().is_err_and(t3_refusal) {
+                strip_t3_fields(&mut body);
+                t3_attach = false;
+            } else if body.get("host").is_some() {
                 body.as_object_mut().unwrap().remove("host");
                 host_attach = false;
             } else if attached
@@ -827,15 +1017,20 @@ impl Adapter {
             ring_due: None,
             ring_unwritten: None,
             digest_written: None,
-            agent_written: None,
+            agent_written: early_agent.clone(),
             failed_generation: None,
+            marker: marker.as_ref().map(|(_, marker)| marker.clone()),
+            marker_written: marker
+                .filter(|_| early_agent.is_some())
+                .map(|(_, marker)| marker),
         };
         let (changes, _) = tokio::sync::watch::channel(0);
         if let Some(path) = &config.digest {
             sweep_stale(path);
         }
         let wake = config.wake;
-        let adapter = Arc::new(Self {
+        let adapter = Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             config,
             client,
             attachment,
@@ -851,12 +1046,20 @@ impl Adapter {
             ring_attach: AtomicBool::new(ring_attach),
             host_attach: AtomicBool::new(host_attach),
             bound_generation: Arc::new(Mutex::new(0)),
+            t3_attach: AtomicBool::new(t3_attach),
+            t3_heartbeat: AtomicBool::new(true),
+            stood_down: AtomicBool::new(false),
+            confirmed: AtomicI64::new(if t3_attach { binding.unwrap_or(0) } else { 0 }),
+            binding_failed: AtomicBool::new(false),
+            beat: tokio::sync::Notify::new(),
             ring_listener: std::sync::RwLock::new(None),
             #[cfg(feature = "codex-delivery")]
             inbox_active: AtomicBool::new(false),
         });
+        adapter.note_attach(&attached).await;
         adapter.update_mailbox(&attached).await;
         adapter.bind_route(&attached).await;
+        adapter.agree(&attached).await;
         let owned = adapter.clone();
         adapter.tasks.spawn(async move {
             owned.renew().await;
@@ -1029,8 +1232,21 @@ impl Adapter {
         if active {
             body["active"] = json!(true);
         }
-        let value = loop {
+        if self.t3_heartbeat.load(Ordering::Acquire) {
+            body.as_object_mut()
+                .unwrap()
+                .extend(self.t3_heartbeat_fields());
+        }
+        // The launch deadline runs from before the request (§4.4).
+        let sent_at = tokio::time::Instant::now();
+        let mut value = loop {
             match self.post_retry("heartbeat", &body).await {
+                // The first skew tier (§4.1): phase 2a's fields go before
+                // any older one, so a phase 1 daemon keeps today's liveness.
+                Err(failure) if t3_refusal(&failure) && has_t3_fields(&body) => {
+                    self.t3_heartbeat.store(false, Ordering::Release);
+                    strip_t3_fields(&mut body);
+                }
                 Err(failure)
                     if failure.code == "unexpected_parameter"
                         && body.get("ring_armed_until").is_some() =>
@@ -1053,11 +1269,283 @@ impl Adapter {
                 Ok(value) => break value,
             }
         };
+        // Claims leave the reply before anything reads it (§4.4).
+        let claims = t3_claims::take(&mut value);
+        self.carry(claims, sent_at);
         if value.get("generation").and_then(Value::as_i64) != Some(generation) {
             return Err(Failure::local("attachment_not_current"));
         }
         self.update_mailbox(&value).await;
+        self.agree(&value).await;
         Ok(())
+    }
+
+    /// Whether this shim declared an executor, so asks for claims (§4.3).
+    pub fn executes(&self) -> bool {
+        self.config.executor.is_some()
+    }
+
+    /// Run each claim in a task this adapter owns, so a cancelled tool call
+    /// never cancels a send (§4.4). `sent_at` is when the request whose
+    /// reply carried them was sent: the launch deadline runs from there.
+    pub fn carry(&self, claims: Vec<Value>, sent_at: tokio::time::Instant) -> Vec<Carried> {
+        let Some(me) = self.me.upgrade() else {
+            return Vec::new();
+        };
+        if self.closing.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        claims
+            .iter()
+            .filter_map(Claim::parse)
+            .map(|claim| {
+                let (progress, receiver) = tokio::sync::watch::channel(Progress::default());
+                let message_id = claim.message_id.clone();
+                let owned = me.clone();
+                self.tasks.spawn(async move {
+                    owned.carry_one(claim, sent_at, progress).await;
+                });
+                Carried {
+                    message_id,
+                    progress: receiver,
+                }
+            })
+            .collect()
+    }
+
+    /// One claim (§4.4): refuse it from `claimed` when this shim may not
+    /// carry it, else fence, launch inside the deadline, and report the
+    /// outcome. The CLI starts only after the daemon answered the fence
+    /// with `launch: true`.
+    async fn carry_one(
+        &self,
+        claim: Claim,
+        sent_at: tokio::time::Instant,
+        progress: tokio::sync::watch::Sender<Progress>,
+    ) {
+        let Some(executor) = self.config.executor.clone() else {
+            progress.send_modify(|p| p.done = true);
+            return;
+        };
+        if let Some(why) = self.refusal(&claim, &executor).await {
+            self.report(&claim, "not_started", Some(why), None, &progress, true)
+                .await;
+            return;
+        }
+        let deadline = sent_at + t3_exec::LAUNCH_WINDOW;
+        if tokio::time::Instant::now() > deadline {
+            self.report(&claim, "not_started", Some("late"), None, &progress, true)
+                .await;
+            return;
+        }
+        let fence = self
+            .report(&claim, "spawning", None, None, &progress, false)
+            .await;
+        let Some(fence) = fence else {
+            // No answer: the daemon may have fenced and its reply been lost,
+            // so a retried fence was refused. Nothing launched, so say so;
+            // `not_started` is allowed from both claimed and spawning and
+            // uncharges the cap (§4.3), where silence would lapse the ring
+            // to a false `unknown`.
+            self.report(&claim, "not_started", Some("late"), None, &progress, true)
+                .await;
+            return;
+        };
+        if fence.get("launch").and_then(Value::as_bool) != Some(true) {
+            progress.send_modify(|p| p.done = true);
+            return;
+        }
+        let outcome = t3_exec::send(
+            &executor.cli,
+            &claim.thread_id,
+            claim.count,
+            deadline,
+            t3_exec::SEND_TIMEOUT,
+            &self.cancel,
+        )
+        .await;
+        let run_id = match &outcome {
+            t3_exec::Outcome::Sent { run_id } => run_id.clone(),
+            _ => None,
+        };
+        self.report(
+            &claim,
+            outcome.state(),
+            outcome.error(),
+            run_id,
+            &progress,
+            true,
+        )
+        .await;
+    }
+
+    /// Why this shim may not carry `claim`, checked before any fence
+    /// (§4.4, §4.10): another environment, a thread id outside the class
+    /// the spawn admits, or a local route binding that does not match the
+    /// claim exactly in agent, thread, environment and generation.
+    async fn refusal(&self, claim: &Claim, executor: &t3_exec::Executor) -> Option<&'static str> {
+        if claim.env != executor.env {
+            return Some("other_env");
+        }
+        if !t3_exec::valid_thread_id(&claim.thread_id) {
+            return Some("thread_id");
+        }
+        let Some(root) = self.config.bindings.as_ref() else {
+            return Some("no_binding");
+        };
+        let bank = self.mailbox.lock().await.context.bank_id.clone();
+        let Some(path) = host::binding_path(root, &bank, &claim.agent_id) else {
+            return Some("no_binding");
+        };
+        let target = path.clone();
+        let found = state::offload(&path, move || Ok(host::read_binding(&target)))
+            .await
+            .ok()
+            .flatten();
+        let expected = host::Binding {
+            agent_id: claim.agent_id.clone(),
+            thread_id: claim.thread_id.clone(),
+            env: claim.env.clone(),
+            generation: claim.generation,
+        };
+        (found != Some(expected)).then_some("no_binding")
+    }
+
+    /// One `host_report` (§4.4). Its reply's receipt becomes the claim's
+    /// progress; `last` marks the claim done whatever the answer.
+    async fn report(
+        &self,
+        claim: &Claim,
+        state: &str,
+        error: Option<&str>,
+        run_id: Option<String>,
+        progress: &tokio::sync::watch::Sender<Progress>,
+        last: bool,
+    ) -> Option<Value> {
+        let mut body = json!({"wake_id": claim.wake_id, "token": claim.token, "state": state});
+        if let Some(error) = error {
+            body["error"] = json!(error);
+        }
+        if let Some(run_id) = run_id {
+            body["run_id"] = json!(run_id);
+        }
+        let reply = self.post_retry("host_report", &body).await.ok();
+        let receipt = reply.as_ref().and_then(|r| r.get("receipt")).cloned();
+        progress.send_modify(|p| {
+            if receipt.is_some() {
+                p.receipt = receipt;
+            }
+            if last {
+                p.done = true;
+            }
+        });
+        reply
+    }
+    /// Phase 2a's heartbeat fields (§4.1, §4.5): for a shim offering a T3
+    /// route, the binding it confirms, `stand_down: false` once a binding
+    /// write failed, and the hooks' `turn` and `turn_end` (the relay).
+    fn t3_heartbeat_fields(&self) -> Map<String, Value> {
+        let mut fields = Map::new();
+        if !matches!(self.config.host, host::Detected::Route { .. }) {
+            return fields;
+        }
+        if self.binding_failed.load(Ordering::Acquire) || !self.config.stand_down {
+            fields.insert("stand_down".into(), json!(false));
+        } else {
+            let confirmed = self.confirmed.load(Ordering::Acquire);
+            if confirmed > 0 {
+                fields.insert("binding".into(), json!(confirmed));
+            }
+        }
+        if let Some(digest) = &self.config.digest {
+            fields.extend(turns::report(digest));
+        }
+        fields
+    }
+    /// After an attach or re-attach reply: the marker gains the attachment
+    /// generation and whether the route was admitted (§4.5).
+    async fn note_attach(&self, reply: &Value) {
+        let generation = reply.get("generation").and_then(Value::as_i64);
+        let admitted = host::admitted_generation(reply).is_some();
+        if let Some(marker) = self.mailbox.lock().await.marker.as_mut() {
+            marker.generation = generation;
+            marker.admitted = admitted;
+        }
+    }
+    /// The confirm step (§4.1 step 2): on `ring_offer`, write the binding for
+    /// the offered route generation, read it back, and heartbeat at once
+    /// with `binding: <generation>`, or with `stand_down: false` when the
+    /// write failed. The shim stands down only when a reply says
+    /// `ring_via: "t3"` (see `update_mailbox`).
+    async fn agree(&self, reply: &Value) {
+        let Some(offered) = host::offered_generation(reply) else {
+            return;
+        };
+        if !self.t3_heartbeat.load(Ordering::Acquire)
+            || !self.config.stand_down
+            || self.closing.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let previous = self.confirmed.load(Ordering::Acquire);
+        if self.bind_now(offered).await {
+            self.confirmed.store(offered, Ordering::Release);
+            self.binding_failed.store(false, Ordering::Release);
+            if previous == offered {
+                // Already confirmed: the next regular heartbeat carries it,
+                // so a daemon that offers again never drives a tight loop.
+                return;
+            }
+        } else {
+            if self.binding_failed.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            report_binding_failure("write_failed");
+        }
+        self.beat.notify_one();
+    }
+    /// Write this route's binding for `generation` and read it back.
+    async fn bind_now(&self, generation: i64) -> bool {
+        let host::Detected::Route { thread_id, env } = &self.config.host else {
+            return false;
+        };
+        let Some(root) = self.config.bindings.as_ref() else {
+            return false;
+        };
+        let (bank, agent) = {
+            let mailbox = self.mailbox.lock().await;
+            (
+                mailbox.context.bank_id.clone(),
+                mailbox.identity["agent_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        };
+        let Some(path) = host::binding_path(root, &bank, &agent) else {
+            return false;
+        };
+        let expected = host::Binding {
+            agent_id: agent.clone(),
+            thread_id: thread_id.clone(),
+            env: env.clone(),
+            generation,
+        };
+        let bytes = host::binding_bytes(&agent, thread_id, env, generation);
+        let mut written = self.bound_generation.lock().await;
+        let target = path.clone();
+        let read = state::offload(&path, move || {
+            host::write_binding(&target, &bytes)?;
+            Ok(host::read_binding(&target))
+        })
+        .await;
+        match read {
+            Ok(Some(binding)) if binding == expected => {
+                *written = (*written).max(generation);
+                true
+            }
+            _ => false,
+        }
     }
     pub async fn reattach(&self) -> Result<(), Failure> {
         let mut body = json!({"attachment_id":self.attachment,"wake_enabled":self.wake.load(Ordering::Acquire)});
@@ -1072,9 +1560,24 @@ impl Adapter {
         {
             body["host"] = host;
         }
+        if self.host_attach.load(Ordering::Acquire) && self.t3_attach.load(Ordering::Acquire) {
+            // A re-attach confirms what this process holds (§4.1 step 3), and
+            // gives a failed binding write another chance.
+            self.binding_failed.store(false, Ordering::Release);
+            let confirmed = self.confirmed.load(Ordering::Acquire);
+            body.as_object_mut().unwrap().extend(t3_attach_fields(
+                &self.config,
+                true,
+                (confirmed > 0).then_some(confirmed),
+            ));
+        }
         let mut result = self.post_retry("attach", &body).await;
         while result.as_ref().is_err_and(refused_parameter) {
-            if body.get("host").is_some() {
+            if has_t3_fields(&body) && result.as_ref().is_err_and(t3_refusal) {
+                strip_t3_fields(&mut body);
+                self.t3_attach.store(false, Ordering::Release);
+                self.t3_heartbeat.store(false, Ordering::Release);
+            } else if body.get("host").is_some() {
                 body.as_object_mut().unwrap().remove("host");
                 self.host_attach.store(false, Ordering::Release);
             } else if result
@@ -1107,15 +1610,18 @@ impl Adapter {
             mailbox.generation = generation;
             mailbox.failure = None;
         }
+        self.note_attach(&value).await;
         self.update_mailbox(&value).await;
         self.bind_route(&value).await;
+        self.agree(&value).await;
         Ok(())
     }
     /// Write the local binding for a route the attach reply admitted (spec
     /// 2026-12-09 board wake, §4.2): `<bindings>/<bank id>/<agent id>`. A
-    /// refusal, an older daemon or a non-T3 session writes nothing. Phase 1
-    /// has no reader of the file, so a failed write changes nothing else and
-    /// is reported once. The write runs as a tracked task, because a slow
+    /// refusal, an older daemon or a non-T3 session writes nothing. A failed
+    /// write is reported once; the confirm step writes again and awaits its
+    /// own write (`bind_now`), and nothing stands down without it. The
+    /// write here runs as a tracked task, because a slow
     /// filesystem (a Windows `sync_all` has taken 3.1 s on this path) must
     /// not spend the attach's startup deadline after the daemon committed it.
     async fn bind_route(&self, reply: &Value) {
@@ -1266,7 +1772,7 @@ impl Adapter {
                     recovering = true;
                 }
             } else {
-                tokio::select! {_=self.cancel.cancelled()=>break,_=self.degraded.notified()=>continue,_=tokio::time::sleep(Duration::from_secs(20))=>{}}
+                tokio::select! {_=self.cancel.cancelled()=>break,_=self.degraded.notified()=>continue,_=self.beat.notified()=>{},_=tokio::time::sleep(Duration::from_secs(20))=>{}}
             }
             let result = tokio::select! {_=self.cancel.cancelled()=>break,result=async {if recovering {self.reattach().await} else {self.heartbeat().await}}=>result};
             match result {
@@ -1315,6 +1821,7 @@ impl Adapter {
         // a newer digest before an older marker has landed.
         let mut digest_write = None;
         let mut agent_write = None;
+        let mut marker_write = None;
         let mut ring_write = None;
         let mut ring_removal = None;
         let mut mailbox = self.mailbox.lock().await;
@@ -1322,6 +1829,15 @@ impl Adapter {
         // must not be followed by fresh digest files.
         if self.closing.load(Ordering::Acquire) {
             return;
+        }
+        // The T3 ring path (§4.1): only a reply saying `ring_via: "t3"` stands
+        // this session down, and every reply repeats it, so one without it
+        // re-arms the listeners at once: the wake is judged afresh below.
+        let via = host::rings_via_t3(value);
+        if !via && self.stood_down.swap(false, Ordering::AcqRel) {
+            mailbox.last_wake = None;
+        } else if via {
+            self.stood_down.store(true, Ordering::Release);
         }
         mailbox.count = value.get("pending_count").and_then(Value::as_u64);
         mailbox.preview = value
@@ -1411,6 +1927,23 @@ impl Adapter {
                 }),
             ));
         }
+        // The marker, for a shim that writes one: after every attach reply's
+        // generation, and again whenever it is missing (a removal that raced
+        // a predecessor's close), each file checked for its own absence.
+        if let Some(path) = &self.config.digest
+            && let Some(marker) = mailbox.marker.clone()
+            && (mailbox.marker_written.as_ref() != Some(&marker)
+                || !turns::marker_path(path).exists())
+        {
+            let (file, bytes) = (turns::marker_path(path), marker.bytes());
+            marker_write = Some((
+                marker,
+                state::offload(path, move || {
+                    trusted_digest_folder(&file)?;
+                    state::atomic_write(&file, &bytes, None)
+                }),
+            ));
+        }
         let wake = value.get("wake");
         let signature = wake.and_then(|wake| {
             let decision = wake.get("decision")?.as_str()?;
@@ -1441,9 +1974,10 @@ impl Adapter {
                 }));
             }
         } else if signature.is_some() && signature != mailbox.last_wake {
+            // A stood-down session writes no `.ring`: its rings go through T3.
             mailbox.ring_due = signature
                 .as_ref()
-                .filter(|(decision, _, _)| decision == "rung")
+                .filter(|(decision, _, _)| decision == "rung" && !via)
                 .map(|(_, _, time)| {
                     tokio::time::Instant::now()
                         + Duration::from_secs_f64(
@@ -1486,6 +2020,11 @@ impl Adapter {
             && written.await.is_ok()
         {
             self.mailbox.lock().await.agent_written = Some(agent);
+        }
+        if let Some((marker, written)) = marker_write
+            && written.await.is_ok()
+        {
+            self.mailbox.lock().await.marker_written = Some(marker);
         }
         if let Some((unwritten, written)) = ring_write
             && written.await
@@ -1531,6 +2070,9 @@ impl Adapter {
                 if mailbox.ring_due != Some(due) || self.closing.load(Ordering::Acquire) {
                     continue;
                 }
+                // A stood-down session schedules no ring (above), so one due
+                // here was served to the listener before the stand-down, and
+                // activation left it on the listener route: it still lands.
                 mailbox.ring_due = None;
                 let wake = mailbox.last_wake.clone();
                 let watermark = mailbox.watermark;
@@ -1677,15 +2219,37 @@ impl Adapter {
                     let _ = std::fs::remove_file(marker.path());
                 }
             }
-            let targets = [
+            let mut targets = vec![
                 path.clone(),
                 path.with_extension("seen"),
                 path.with_extension("ring"),
-                path.with_extension("agent"),
                 path.with_extension("turn"),
             ];
+            // A shim that writes the marker removes `<key>.agent` and the
+            // marker only while the marker still holds its own attachment id,
+            // so a predecessor closing after its successor started leaves the
+            // successor's files (§4.5). The hooks' `.turn-seq` and
+            // `.turn-end` are never removed: the sequence keeps rising across
+            // a release and resume.
+            let marker = self
+                .mailbox
+                .lock()
+                .await
+                .marker
+                .is_some()
+                .then(|| turns::marker_path(path));
+            let (agent, own) = (path.with_extension("agent"), self.attachment.clone());
             // On the digest's queue, behind any write a cancelled task left running.
             let _ = state::offload(path, move || {
+                match marker {
+                    Some(marker) => {
+                        if turns::marker_attachment(&marker).as_deref() == Some(own.as_str()) {
+                            targets.push(agent);
+                            targets.push(marker);
+                        }
+                    }
+                    None => targets.push(agent),
+                }
                 for target in targets {
                     let _ = std::fs::remove_file(target);
                 }
@@ -1929,6 +2493,7 @@ fn sweep_stale(digest: &std::path::Path) {
         digest.with_extension("agent"),
         digest.with_extension("turn"),
         digest.with_extension("reprint"),
+        turns::marker_path(digest),
     ];
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
@@ -1942,6 +2507,7 @@ fn sweep_stale(digest: &std::path::Path) {
                     ".agent",
                     ".turn",
                     ".reprint",
+                    ".t3",
                     ".wait-armed",
                     ".wake-armed",
                 ]

@@ -192,7 +192,9 @@ async fn break_held(
         .actor("maintainer")
         .agent(agent_id),
     );
-    settle(tx, name, now, events).await.map_err(board_error)?;
+    settle(tx, name, now, events, &Default::default())
+        .await
+        .map_err(board_error)?;
     Ok(Some(name.to_string()))
 }
 
@@ -205,7 +207,9 @@ async fn retire_legacy_conductor(
 ) -> Outcome<Option<String>> {
     let name = format!("{LEGACY_CONDUCTOR_PREFIX}{project}");
     drop_reserved_waiters(tx, &name, events).await?;
-    let row = settle(tx, &name, now, events).await.map_err(board_error)?;
+    let row = settle(tx, &name, now, events, &Default::default())
+        .await
+        .map_err(board_error)?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -244,7 +248,7 @@ async fn break_lease(tx: &Transaction<'_>, name: &str) -> Outcome<Value> {
             .actor("maintainer")
             .agent(&holder),
     ];
-    settle(tx, name, now, &mut events)
+    settle(tx, name, now, &mut events, &Default::default())
         .await
         .map_err(board_error)?;
     append(tx, events, now, None).await.map_err(board_error)?;
@@ -332,7 +336,7 @@ pub(super) async fn role(
         also = break_held(tx, &other_name, &agent.agent_id, now, &mut events).await?;
         drop_reserved_waiters(tx, &name, &mut events).await?;
         let legacy = retire_legacy_conductor(tx, &project, now, &mut events).await?;
-        let row = settle(tx, &name, now, &mut events)
+        let row = settle(tx, &name, now, &mut events, &Default::default())
             .await
             .map_err(board_error)?
             .expect("locked role lease");

@@ -11,6 +11,9 @@ pub mod liveness;
 pub mod notice;
 pub mod policy;
 pub mod state;
+pub mod t3_claims;
+pub mod t3_exec;
+pub mod turns;
 mod unicode14;
 
 use crate::{lifecycle::Runtime, upstream::OperationContext};
@@ -86,6 +89,12 @@ pub struct Options {
     pub host: host::Detected,
     /// The per-user home, for the T3 route bindings.
     pub home: PathBuf,
+    /// Whether the plugin's wake hook runs in this environment (the test
+    /// `hooks.json` applies); a shim whose hook does not run never stands
+    /// down from its listeners (spec 2026-12-09 board wake, §4.1).
+    pub wake_hook: bool,
+    /// This shim's executor declaration (§4.3), found with the host.
+    pub executor: Option<t3_exec::Executor>,
     pub timing: Timing,
 }
 impl Options {
@@ -148,6 +157,8 @@ impl Options {
                 .and_then(|value| policy::canonical_uuid(&value)),
             host: host::Detected::None,
             home,
+            wake_hook: turns::wake_hook_enabled(&mut env),
+            executor: None,
             timing: Timing::default(),
         }
     }
@@ -159,6 +170,10 @@ impl Options {
         self.host = host::detect(&lookup, self.codex, self.shared, || {
             host::read_environment_id(&file)
         });
+        self.executor = t3_exec::Executor::detect(
+            || t3_exec::resolve_cli(|key| lookup(key).and_then(|v| v.into_string().ok())),
+            || host::read_environment_id(&file),
+        );
         self
     }
 }
@@ -187,6 +202,10 @@ struct ThreadEntry {
 pub struct Board {
     runtime: Arc<Runtime>,
     options: Options,
+    /// The main session's attachment id, minted once per process so every
+    /// attach attempt and the `<key>.t3` marker carry one id (spec
+    /// 2026-12-09 board wake, §4.5).
+    attachment: String,
     status: Mutex<Status>,
     threads: Mutex<HashMap<String, Arc<Mutex<ThreadEntry>>>>,
     closing: AtomicBool,
@@ -256,6 +275,7 @@ impl Board {
         let board = Arc::new(Self {
             runtime,
             options,
+            attachment: uuid::Uuid::new_v4().simple().to_string(),
             status: Mutex::new(Status {
                 mode: Mode::Off,
                 checkin: false,
@@ -552,6 +572,9 @@ impl Board {
             legacy_state: None,
             host: self.options.host.clone(),
             bindings: Some(host::bindings_root(&self.options.home)),
+            attachment: thread.is_none().then(|| self.attachment.clone()),
+            stand_down: self.options.wake_hook,
+            executor: self.options.executor.clone(),
         }
     }
     pub async fn probe(&self) -> Option<bool> {
@@ -1038,6 +1061,14 @@ impl Board {
                 .note_call(thread, name, &Value::Object(original.clone()), false)
                 .await;
         }
+        // Only a shim that runs claims asks for them on its tool calls; it
+        // strips them from the result in `carry_claims` (§4.4).
+        if adapter.as_ref().is_some_and(|bound| bound.executes()) {
+            headers.insert(
+                t3_claims::HEADER,
+                reqwest::header::HeaderValue::from_static(t3_claims::STRIP),
+            );
+        }
         Ok(Preparation::Forward(PreparedCall {
             arguments,
             operation: OperationContext { snapshot, headers },
@@ -1113,6 +1144,36 @@ impl Board {
             Some(hint)
         }
     }
+    /// Take the T3 claims out of every copy of a tool result before anything
+    /// else reads it, and hand them to the call's adapter, whose tasks own
+    /// the sends (§4.4). Returns the progress of the send's own ring's claim
+    /// when this call is a single-recipient send that carried one.
+    pub fn carry_claims(
+        &self,
+        call: &PreparedCall,
+        result: &mut rmcp::model::CallToolResult,
+        raw: &mut Option<Value>,
+        sent_at: tokio::time::Instant,
+    ) -> Option<tokio::sync::watch::Receiver<adapter::Progress>> {
+        let claims = t3_claims::strip(result, raw);
+        let adapter = call.adapter.as_ref()?;
+        if claims.is_empty() {
+            return None;
+        }
+        let carried = adapter.carry(claims, sent_at);
+        let sending = call.name == "memory_message"
+            && call
+                .original
+                .get("action")
+                .and_then(Value::as_str)
+                .is_none_or(|action| action == "send");
+        let own = sending.then(|| t3_claims::sent_message(result)).flatten()?;
+        carried
+            .into_iter()
+            .find(|c| c.message_id == own)
+            .map(|c| c.progress)
+    }
+
     pub async fn close(&self) {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;

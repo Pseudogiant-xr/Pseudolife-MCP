@@ -85,6 +85,19 @@ def test_schema_version_history_table_reaches_current() -> None:
         f"v{schema_version} — add the missing row")
     assert sorted(rows) == list(range(min(rows), schema_version + 1)), (
         f"history table has gaps: {sorted(rows)}")
+    # Every row must sit in the one table Markdown renders: a blank line
+    # (a stray carriage return reads as one) ends the table, and the rows
+    # after it render as plain text although the pattern above still finds
+    # them.
+    lines = section[1].splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("| v"))
+    end = next((i for i in range(first, len(lines)) if not lines[i].startswith("|")), len(lines))
+    table = [int(v) for v in re.findall(r"^\| v(\d+) \|", "\n".join(lines[first:end]),
+                                        flags=re.MULTILINE)]
+    assert table == rows, (
+        f"the history table's rendered run ends after v{table[-1]}; rows "
+        f"{[v for v in rows if v not in table]} fall outside it (a blank "
+        "line or a stray carriage return splits the table)")
 
 
 def test_readme_carries_mcp_registry_marker() -> None:

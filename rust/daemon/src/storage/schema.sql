@@ -1,4 +1,4 @@
--- schema_version 60
+-- schema_version 61
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -784,6 +784,96 @@ BEGIN
             ADD COLUMN IF NOT EXISTS host_refused TEXT;
     END IF;
 END $$;
+-- v61: T3 rings (spec docs/specs/2026-12-09-board-wake-across-hosts.md,
+-- phase 2a). On coordination_agents:
+--   ring_mode: 'listener' (today's path) or 't3', set only by a confirmed
+--     offer and cleared only by a withdrawal (§4.1); it outlives a release.
+--   executor_env: the T3 environment an accepted executor declaration names
+--     (NULL when none was sent or it was not accepted, §4.3);
+--     executor_suspended: an originator's fault suspends its claims until
+--     its next attach.
+--   t3_stand_down: the latest attach's stand_down; t3_reported: an owned
+--     turn end arrived since the route was admitted at its current
+--     generation (admission clears it); t3_failed_attachment: the
+--     attachment on which the recipient's own shim failed, which gets no
+--     offer or claim.
+--   t3_attachment, t3_attach_gen, t3_opened_at: the latest attach's id,
+--     attachment generation and time; t3_turn: the highest turn that
+--     attachment reported; t3_end_turn, t3_end_gen, t3_end_at: its highest
+--     owned turn end, the attachment generation it came under and when the
+--     daemon accepted it. Order comes from these counters, never from
+--     comparing timestamps (§4.5).
+-- On coordination_wakes (one row per ring, as today):
+--   route: NULL or 'listener' for today's rings, 't3' for a ring carried by
+--     `t3 thread send`; host_state: pending, claimed, spawning, sent,
+--     unknown, not_started, rejected, failed, satisfied or capped. A hold is
+--     judged at each read from the covering ring's state, never stored.
+--   origin_agent_id: the authenticated row whose request produced the ring;
+--   claimed_by, claim_token, claimed_at, claim_until, claim_generation: the
+--     current claim and the route generation it was issued under;
+--   host_attempts, retry_at, server_backoff: faults charged to the
+--     recipient's own shim and the retry clock (no running server doubles
+--     server_backoff from 20 s to 10 minutes);
+--   spawned_at and fence_*: the fence and its snapshot (§4.4, §4.5);
+--   cap_env, cap_thread, cap_reserved, cap_charged: the host-send cap's
+--     route snapshot, a lease grant's reserved slot and the fence's charge;
+--   sent_at, host_run_id, host_error, unattended_at: outcome and audit.
+-- Guarded like the v60 columns: one probe per table, then the ALTER only
+-- when missing.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                   WHERE attrelid = 'coordination_agents'::regclass
+                     AND attname = 't3_end_at' AND attnum > 0 AND NOT attisdropped) THEN
+        ALTER TABLE coordination_agents
+            ADD COLUMN IF NOT EXISTS ring_mode TEXT NOT NULL DEFAULT 'listener',
+            ADD COLUMN IF NOT EXISTS executor_env TEXT,
+            ADD COLUMN IF NOT EXISTS executor_suspended BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS t3_stand_down BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS t3_reported BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS t3_failed_attachment TEXT,
+            ADD COLUMN IF NOT EXISTS t3_attachment TEXT,
+            ADD COLUMN IF NOT EXISTS t3_attach_gen BIGINT,
+            ADD COLUMN IF NOT EXISTS t3_opened_at DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS t3_turn BIGINT,
+            ADD COLUMN IF NOT EXISTS t3_end_turn BIGINT,
+            ADD COLUMN IF NOT EXISTS t3_end_gen BIGINT,
+            ADD COLUMN IF NOT EXISTS t3_end_at DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                   WHERE attrelid = 'coordination_wakes'::regclass
+                     AND attname = 'unattended_at' AND attnum > 0 AND NOT attisdropped) THEN
+        ALTER TABLE coordination_wakes
+            ADD COLUMN IF NOT EXISTS route TEXT,
+            ADD COLUMN IF NOT EXISTS host_state TEXT,
+            ADD COLUMN IF NOT EXISTS origin_agent_id TEXT,
+            ADD COLUMN IF NOT EXISTS claimed_by TEXT,
+            ADD COLUMN IF NOT EXISTS claim_token TEXT,
+            ADD COLUMN IF NOT EXISTS claimed_at DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS claim_until DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS claim_generation BIGINT,
+            ADD COLUMN IF NOT EXISTS host_attempts INTEGER NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS retry_at DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS server_backoff DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS spawned_at DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS fence_attachment TEXT,
+            ADD COLUMN IF NOT EXISTS fence_generation BIGINT,
+            ADD COLUMN IF NOT EXISTS fence_attached BOOLEAN,
+            ADD COLUMN IF NOT EXISTS fence_turn BIGINT,
+            ADD COLUMN IF NOT EXISTS fence_running BOOLEAN,
+            ADD COLUMN IF NOT EXISTS cap_env TEXT,
+            ADD COLUMN IF NOT EXISTS cap_thread TEXT,
+            ADD COLUMN IF NOT EXISTS cap_reserved BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS cap_charged BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS sent_at DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS host_run_id TEXT,
+            ADD COLUMN IF NOT EXISTS host_error TEXT,
+            ADD COLUMN IF NOT EXISTS unattended_at DOUBLE PRECISION;
+    END IF;
+END $$;
+-- v61: claim selection and the cap read only T3 rings.
+CREATE INDEX IF NOT EXISTS coordination_wakes_t3_idx
+    ON coordination_wakes (recipient_agent_id, wake_id) WHERE route = 't3';
 
 CREATE TABLE IF NOT EXISTS principals (
     principal        TEXT PRIMARY KEY,
