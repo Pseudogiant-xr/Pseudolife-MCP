@@ -125,15 +125,20 @@ function Get-SessionProjectName {
         $dir = (Get-Location -PSProvider FileSystem).ProviderPath
         $name = ''
         $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        $url = if ($git) { [string](& $git.Source -C $dir config --get remote.origin.url 2>$null) } else { '' }
+        $url = ''
+        if ($git) { $url = "$(& $git.Source -C $dir config --get remote.origin.url 2>$null)" }
         $url = $url.Trim().TrimEnd('/')
         if ($url.EndsWith('.git')) { $url = $url.Substring(0, $url.Length - 4) }
         if ($url) {
             $name = ($url -split '[/\\:]')[-1]
         } else {
-            $common = if ($git) { [string](& $git.Source -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null) } else { '' }
+            $common = ''
+            if ($git) {
+                $common = "$(& $git.Source -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null)"
+                if ($LASTEXITCODE -ne 0) { $common = '' }
+            }
             $common = $common.Trim().TrimEnd('/', '\')
-            if ($common -and $LASTEXITCODE -eq 0) {
+            if ($common) {
                 $leaf = Split-Path -Leaf $common
                 if ($leaf -eq '.git') { $name = Split-Path -Leaf (Split-Path -Parent $common) }
                 else { $name = $leaf -replace '\.git$', '' }
