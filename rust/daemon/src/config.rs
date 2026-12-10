@@ -115,7 +115,11 @@ pub struct MemoryConfig {
     /// a project's own lessons scored 0.53-0.64 against its repository name,
     /// another project's top lesson stayed below 0.53, and a folder name with
     /// one related lesson gave it 0.51 against 0.38-0.40 for the rest. Tied
-    /// to that embedder: another model's scores need their own floor.
+    /// to that embedder: another model's scores need their own floor. A
+    /// default to revisit with real-bank data: in a synthetic end-to-end run
+    /// on 11 December 2026 (3,980 lessons) a multi-word project name reached
+    /// only 0.488 against clearly related lessons, and showing none was
+    /// preferred to showing another project's.
     pub lessons_briefing_min_score: f64,
     /// `memory.lessons.synthesis_max_signals` (200; 0 drains everything).
     pub lessons_synthesis_max_signals: i64,
