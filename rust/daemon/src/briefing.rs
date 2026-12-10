@@ -9,6 +9,7 @@
 use crate::board::text::{collapse_spaces, py_strip};
 use crate::config::Config;
 use crate::service::Ready;
+use crate::stores::lessons::LessonRecord;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -99,6 +100,38 @@ pub fn select_lessons(entries: Vec<Map<String, Value>>, max: i64) -> Vec<Map<Str
     avoid.truncate(keep);
     avoid
 }
+
+/// How the session's project ranks lessons: the project name's query
+/// embedding and the score a lesson must reach to count as fitting.
+pub struct SessionFit<'a> {
+    pub query: &'a [f32],
+    pub floor: f64,
+}
+
+/// The lessons the briefing shows, as indexes into `records` (RED stand-in:
+/// master's alphabetical cut).
+pub fn choose_lessons(
+    records: &[LessonRecord],
+    _fit: Option<&SessionFit<'_>>,
+    max: i64,
+) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..records.len())
+        .filter(|&i| records[i].status == "current")
+        .collect();
+    let key = |s: &str| crate::storage::graph::py_lower(s);
+    idx.sort_by_cached_key(|&i| (key(&records[i].entity), key(&records[i].attribute)));
+    idx.truncate(LESSON_POOL);
+    let avoid = |i: &usize| {
+        records[*i].polarity == "-" || AVOID_OUTCOMES.contains(&records[*i].outcome.as_str())
+    };
+    let (mut first, rest): (Vec<usize>, Vec<usize>) = idx.into_iter().partition(avoid);
+    first.extend(rest);
+    first.truncate(py_head_len(first.len(), max));
+    first
+}
+
+/// The most lessons the briefing ranks into its pool before the cap.
+const LESSON_POOL: usize = 120;
 
 fn fmt_surprise(s: &Map<String, Value>) -> Result<String, String> {
     let src = one_line(&text_or(s, "src", "?")?);
@@ -841,6 +874,215 @@ mod tests {
             .map(|r| r["lesson"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(got, ["b", "c", "a"]);
+    }
+
+    const DIM: usize = 9;
+
+    /// A unit vector mostly along axis `main`, tilted toward axis `side` by
+    /// `tilt` (so lessons of one project differ in how well they fit).
+    fn toward(main: usize, side: usize, tilt: f32) -> Vec<f32> {
+        let mut v = vec![0.0f32; DIM];
+        v[main] = 1.0;
+        v[side] += tilt;
+        crate::stores::cortex::unit_f32(&v)
+    }
+
+    fn lesson(task: &str, polarity: &str, outcome: &str, at: f64, unit: Option<Vec<f32>>) -> LessonRecord {
+        LessonRecord {
+            entity: task.into(),
+            attribute: "approach".into(),
+            value: format!("lesson for {task}"),
+            about: None,
+            polarity: polarity.into(),
+            outcome: outcome.into(),
+            confidence: 0.7,
+            status: "current".into(),
+            origin: None,
+            support: vec![],
+            provenance: vec![],
+            asserted_at: at,
+            last_confirmed: at,
+            supersedes_value: None,
+            superseded_by_value: None,
+            superseded_at: None,
+            embedding: None,
+            tx_time: None,
+            valid_time: None,
+            hlc_phys: None,
+            hlc_logical: None,
+            writer_id: None,
+            session_id: None,
+            version: 1,
+            key: crate::stores::cortex::slot_key(task, "approach"),
+            unit: unit.map(Arc::from),
+        }
+    }
+
+    fn tasks(records: &[LessonRecord], chosen: &[usize]) -> Vec<String> {
+        chosen.iter().map(|&i| records[i].entity.clone()).collect()
+    }
+
+    /// Master's pick: case-folded task order, avoid-class first, capped.
+    fn alphabetical_pick(records: &[LessonRecord], max: usize) -> Vec<String> {
+        let mut rows: Vec<&LessonRecord> = records.iter().filter(|r| r.status == "current").collect();
+        rows.sort_by_key(|r| r.entity.to_lowercase());
+        let avoid = |r: &&LessonRecord| r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str());
+        let (mut first, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(avoid);
+        first.extend(rest);
+        first.into_iter().take(max).map(|r| r.entity.clone()).collect()
+    }
+
+    /// Issue #1515's regression: more than 120 current lessons across two
+    /// projects with varied task names and timestamps. Project B's tasks
+    /// sort first and include avoid-class rows, so master's pick is B's
+    /// alphabetically first rows for every session.
+    fn two_projects() -> Vec<LessonRecord> {
+        let mut records = Vec::new();
+        for i in 0..80usize {
+            // Project A along axis 0, B along axis 1; the tilt varies fit.
+            let tilt = (i % 7) as f32 * 0.1;
+            let at = 1_000.0 + ((i * 37) % 80) as f64;
+            records.push(lesson(
+                &format!("zz ledger task {i:03}"),
+                "+",
+                "success",
+                at,
+                Some(toward(0, 2 + i % 6, tilt)),
+            ));
+            records.push(lesson(
+                &format!("aa render task {i:03}"),
+                if i % 3 == 0 { "-" } else { "+" },
+                "success",
+                at + 0.5,
+                Some(toward(1, 2 + i % 6, tilt)),
+            ));
+        }
+        records
+    }
+
+    #[test]
+    fn each_project_sees_its_own_lessons_not_the_alphabetical_first() {
+        let records = two_projects();
+        assert!(records.len() > 120);
+        let (qa, qb) = (toward(0, 0, 0.0), toward(1, 1, 0.0));
+        let fit_a = SessionFit { query: &qa, floor: 0.5 };
+        let fit_b = SessionFit { query: &qb, floor: 0.5 };
+        let a = tasks(&records, &choose_lessons(&records, Some(&fit_a), 3));
+        let b = tasks(&records, &choose_lessons(&records, Some(&fit_b), 3));
+        assert_eq!(a.len(), 3, "{a:?}");
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert_ne!(a, b);
+        assert!(a.iter().all(|t| t.starts_with("zz ledger")), "{a:?}");
+        assert!(b.iter().all(|t| t.starts_with("aa render")), "{b:?}");
+        let alphabetical = alphabetical_pick(&records, 3);
+        assert_ne!(a, alphabetical);
+        assert_ne!(b, alphabetical);
+        // The best fits win: tilt 0 lessons (i % 7 == 0) fit exactly.
+        let best: Vec<usize> = choose_lessons(&records, Some(&fit_a), 3);
+        assert!(best.iter().all(|&i| records[i].unit.as_deref().unwrap()[0] > 0.999), "{a:?}");
+    }
+
+    #[test]
+    fn equal_fit_prefers_the_most_recently_confirmed() {
+        let unit = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("old", "+", "success", 10.0, Some(unit.clone())),
+            lesson("newest", "+", "success", 30.0, Some(unit.clone())),
+            lesson("middle", "+", "success", 20.0, Some(unit.clone())),
+        ];
+        let fit = SessionFit { query: &unit, floor: 0.5 };
+        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 2)), ["newest", "middle"]);
+    }
+
+    #[test]
+    fn nothing_fitting_shows_nothing_rather_than_backfilling() {
+        let records = two_projects();
+        let unrelated = toward(8, 8, 0.0);
+        let fit = SessionFit { query: &unrelated, floor: 0.5 };
+        assert!(choose_lessons(&records, Some(&fit), 3).is_empty());
+    }
+
+    #[test]
+    fn an_empty_bank_shows_nothing_with_or_without_a_project() {
+        let q = toward(0, 0, 0.0);
+        let fit = SessionFit { query: &q, floor: 0.5 };
+        assert!(choose_lessons(&[], Some(&fit), 3).is_empty());
+        assert!(choose_lessons(&[], None, 3).is_empty());
+    }
+
+    #[test]
+    fn fewer_lessons_than_the_cap_show_only_those_that_fit() {
+        let records = vec![
+            lesson("fits", "+", "success", 10.0, Some(toward(0, 3, 0.2))),
+            lesson("other project", "+", "success", 20.0, Some(toward(1, 3, 0.2))),
+        ];
+        let q = toward(0, 0, 0.0);
+        let fit = SessionFit { query: &q, floor: 0.5 };
+        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 3)), ["fits"]);
+        // No known project: both, newest first.
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, None, 3)),
+            ["other project", "fits"]
+        );
+    }
+
+    #[test]
+    fn no_known_project_ranks_the_whole_set_by_recency_not_by_name() {
+        let mut records = two_projects();
+        // The newest lesson sorts last by name, past the first 120 rows.
+        records.push(lesson("zzzz newest", "+", "success", 5_000.0, None));
+        records.push(lesson("zzzz second", "+", "success", 4_000.0, None));
+        records.push(lesson("zzzz third", "+", "success", 3_000.0, None));
+        let got = tasks(&records, &choose_lessons(&records, None, 3));
+        assert_eq!(got, ["zzzz newest", "zzzz second", "zzzz third"]);
+        assert_ne!(got, alphabetical_pick(&records, 3));
+    }
+
+    #[test]
+    fn avoid_class_shows_first_among_the_chosen_and_breaks_ties() {
+        let unit = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("prefer newest", "+", "success", 30.0, Some(unit.clone())),
+            lesson("avoid older", "-", "failure", 20.0, Some(unit.clone())),
+            lesson("prefer tied", "+", "success", 10.0, Some(unit.clone())),
+            lesson("avoid tied", "-", "success", 10.0, Some(unit.clone())),
+            lesson("avoid oldest", "-", "success", 5.0, Some(unit.clone())),
+        ];
+        let fit = SessionFit { query: &unit, floor: 0.5 };
+        // Chosen by fit then recency, with "avoid tied" winning its tie; the
+        // avoid-class rows of the chosen three are listed first.
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["avoid older", "avoid tied", "prefer newest"]
+        );
+    }
+
+    #[test]
+    fn lessons_without_a_comparable_vector_never_fit_and_never_fail() {
+        let q = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("no vector", "+", "success", 50.0, None),
+            lesson("short vector", "+", "success", 40.0, Some(vec![1.0, 0.0])),
+            lesson("fits", "+", "success", 10.0, Some(q.clone())),
+        ];
+        let fit = SessionFit { query: &q, floor: 0.5 };
+        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 3)), ["fits"]);
+    }
+
+    #[test]
+    fn only_current_lessons_are_candidates_and_caps_slice_as_python() {
+        let unit = toward(0, 0, 0.0);
+        let mut retired = lesson("retired", "+", "success", 99.0, Some(unit.clone()));
+        retired.status = "retired".into();
+        let records = vec![
+            retired,
+            lesson("b", "+", "success", 20.0, Some(unit.clone())),
+            lesson("a", "+", "success", 10.0, Some(unit.clone())),
+        ];
+        let fit = SessionFit { query: &unit, floor: 0.5 };
+        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 9)), ["b", "a"]);
+        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), -1)), ["b"]);
+        assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
     }
 
     #[test]
