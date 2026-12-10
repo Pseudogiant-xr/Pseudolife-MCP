@@ -6,6 +6,62 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-10 — The board knows when a session runs in T3 Code and says when a send cannot wake it, and a running dream shows who started it and how far it has got in the status and the Console
+
+### Fixed (2026-12-10 — a dream run refused because one is already running answers at once and leaves the running dream's extractor record alone) [#2242]
+
+- A `run` refused with `skipped: "dream_in_progress"` (the Console's "Run a
+  dream now", `memory_dream(action="run")`, `POST /api/dream/run`, a sweep or
+  a session-end dream) now answers at once. Before, it first built its own
+  extractor, which with `extractor_mode` `auto` and a fallback probes the
+  primary's `/health` (up to two tries, two seconds apart), and recorded that
+  choice as the dream status's `last_dream_extractor`, so the status could
+  name the refused call's extractor and time instead of the running dream's.
+  The single flight is now taken before the extractor is built.
+- The refused reply no longer carries `extractor`: the refused call chooses
+  none, so the reply is exactly `skipped`, `pulled`, `claims`, `running` and
+  `detail`. A run that does dream still ends its reply with `extractor`.
+- While a dream's extractor is being built, the dream status already shows
+  it as running, in phase `pull` ("pulling the backlog"), for the seconds a
+  primary probe can take. Settings no extractor can be built from
+  (`extractor_mode` `fallback` with no fallback endpoint) are still answered
+  with their `error` before the flight is taken, so such a run never shows
+  as running and never refuses another, and `last_run` stays as it was.
+
+### Added (2026-12-10 — The board knows when a session runs in T3 Code) [#2230]
+- A session run by T3 Code is released two minutes after its turn ends, so mail sent to it could only wait, with nothing telling the sender or the session. The shim now tells the daemon which T3 thread and environment it runs in when it attaches (schema v60: `coordination_agents.host_kind`, `host_thread_id`, `host_env`, `host_generation`, `host_refused`), and a send that would wake such a session while it is not attached (one that clears its park, an urgent send, a lease grant, or the maintainer's or conductor's) answers `no_path` with reason `host_unattended` instead of reporting a ring; any other send keeps its queued receipt. A sender under the recipient's own principal also gets the thread and environment ids and a fixed line it may send with T3 Code's `t3_thread_send`; any other sender sees neither.
+- A park from a T3 Code session returns a `warning` saying when its mail waits for its next turn, and for a Claude session how a background `pseudolife-mcp wait-mail` keeps it reachable.
+- The daemon admits at most one attached session per T3 thread, and a session of another principal never takes a thread another row holds; a shim nested in another session's tool shell, a Codex session (T3 Code does not mark one yet), or a session that cannot be resumed records why in `host_refused`, visible only to its own principal, and keeps today's receipts. `memory_agents` list shows other principals only `host_kind`.
+- Needs both the daemon and the client update: an older shim attaches without a host, and its sessions keep today's receipts.
+
+### Fixed (2026-12-09 — a running dream is visible, with its progress, in the status and the Console) [#2240]
+
+- The dream status (`memory_dream(action="status")`, `GET /api/dream/status`
+  and the `dream` block of `GET /api/overview`) now reports `running`: the
+  dream in flight, what started it (`sweep`, `session_end`, `rest` for the
+  Console or a REST client, `mcp` for an agent), when, its phase and its
+  progress (memories pulled, extracted and done, claims handled), or `null`
+  when none runs. `last_run` says how the last dream since the daemon
+  started ended (`finished`, `held`, `failed` or `abandoned`) and its
+  cause in words when it has one (`detail`). The single
+  flight keeps the record, so it is cleared however a run ends, a panic or
+  a shutdown-dropped sweep pass included.
+- A `run` refused because another dream holds the single flight keeps
+  `skipped: "dream_in_progress"` and adds `running` and a `detail` sentence
+  naming who started the running dream, where it has got to, that its
+  result shows as `last_run` when it finishes, and that the refused request
+  was not queued.
+- The Console's Observatory says "Dreaming now" with who started the dream
+  and its progress while one runs and disables "Run a dream now". While the
+  page is visible it re-reads the dream status alone, not the whole
+  overview, every 10 seconds during a run (every 30 seconds otherwise, so
+  it notices one starting), and then shows how the run ended and why.
+  "A dream is due on the next sweep" now shows only when no dream runs, and
+  the headline no longer says "consolidating" because a dream is merely due
+  or "dreaming on the fallback" when no dream runs.
+  A press that races into a running dream gets a plain warning naming it,
+  not "The dream was skipped: dream in progress."
+
 ## [0.28.1] - 2026-12-09 — Update moves PostgreSQL onto each release's image after a backup and restarts the extractor shim onto its new runtime, the dream extractor's outage notice names its cause and clears on recovery, and Claude extraction stops loading your hooks and paying for unread cache writes
 
 ### Fixed (2026-12-08 — `update` restarts a registered extractor shim onto the new runtime)

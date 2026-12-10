@@ -64,14 +64,38 @@ A schema bump changes the native schema inputs and the release and transfer surf
       `python rust/cli_harness --row <row> --record-candidate --candidate
       <shim>`, then `--write` (`rust/cli_harness/README.md`, "Goldens after
       the freeze");
-    - the daemon `run.py` golden rows and the W2-E scenarios, from the
+    - the daemon `run.py` golden rows a hosted lane replays, from the
       candidate: `python rust/daemon/harness/run.py golden
-      --record-candidate` and `w2e.py golden --record-candidate`, then
-      `--write`;
+      --record-candidate --only <scenarios>`, then `--write`, naming the
+      scenarios the Rust workflow's parity steps replay, because without
+      `--only` the recorder rewrites every row; the rows in
+      `rust/ci/inventory.py` `UNREPLAYED_SCENARIOS`, the W2-E scenarios and
+      `board/goldens/mail.json` run in no workflow, so they stay as
+      recorded and the PR says so;
     - dream cursors and the graph store use their `golden --record-candidate` commands, followed by `--write` after review. If a Rust-only change affects a principals golden and its recorder still records the frozen Python, stop and ask the maintainer before changing that golden.
+
+13. **Every fixture that seeds full rows of a changed table.** A harness
+    inserts captured rows through `checked_fixture_insert`, which refuses
+    a row whose keys differ from the live table's columns. Find them with
+    `git grep -n checked_fixture_insert rust/` and each caller's fixture
+    file, give each row the new columns with the values the native write
+    path stores, and re-pin any hash a test holds over an edited fixture.
+14. **No test pins the schema version as a literal.** Apart from the two
+    pins in steps 3 and 11, a test reads the version from the plan
+    (`load_plan()[0]["schema_version"]` in `rust.harness_support.schema`).
+    Search `rust/` and `tests/` for the old and the new version number and
+    convert any literal that means "current" or "newer than current".
 
 ## D. Before merge
 
-13. Confirm the Rust workflow's schema and Parity checks are green at the integration batch head before merge.
-14. A schema/DDL/migration change requires a local full suite (CLAUDE.md,
+15. **Before handing the PR over**, run on the dev machines what its own
+    hosted lanes do not: the batch's harness gate (`RUST_HARNESS_COMMAND`
+    in `ops/integrate.py`, which passes `--require-databases`) on the
+    Windows dev VM, because hosted CI has no disposable-bank login and the
+    seeded board cases skip there; and the `cli` parity shard's pytest
+    steps on the Linux dev box and the Windows dev VM,
+    `rust/cli_harness/test_transfer_native.py` included, because the
+    batch is otherwise their first run.
+16. Confirm the Rust workflow's schema and Parity checks are green at the integration batch head before merge.
+17. A schema/DDL/migration change requires a local full suite (CLAUDE.md,
     "Running tests").

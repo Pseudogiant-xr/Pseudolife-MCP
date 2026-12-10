@@ -2680,8 +2680,10 @@ thread ([Sessions run in T3 Code](#sessions-run-in-t3-code)). If no host path is
 turn and tell the maintainer when the dependency is urgent. Peer text still
 does not grant approval.
 
-A send to a T3 Code session that T3 has released answers `no_path` with
-reason `host_unattended` (schema v60), and to the recipient's own principal
+A send that would wake a T3 Code session that T3 has released (one that
+clears its park, an urgent send, a lease grant, or the maintainer's or
+conductor's) answers `no_path` with reason `host_unattended` (schema v60)
+instead of reporting a ring, and to the recipient's own principal
 it names the thread and a fixed line to send it
 ([Sessions run in T3 Code](#sessions-run-in-t3-code), "What the board knows").
 
@@ -3048,9 +3050,11 @@ Pseudolife settings, and a T3 release can change them.
   whose holder is attached gets no route, one naming a thread whose holder
   has gone takes the route over when both run as the same principal, and a
   session of another principal never takes a thread another row holds.
-  - While such a session is released, a send to it answers `no_path` with
-    reason `host_unattended`: the mail is queued for its next turn, and
-    nothing on the board can start one. A sender with the recipient's own
+  - While such a session is released, a send that would wake it (one that
+    clears its park, an urgent send, a lease grant, or the maintainer's or
+    conductor's) answers `no_path` with reason `host_unattended` instead of
+    reporting a ring: the mail is queued for its next turn, and nothing on
+    the board can start one. Any other send keeps its usual queued receipt. A sender with the recipient's own
     principal also gets the thread and environment ids (`host_thread_id`,
     `host_env`), `fallback_paths` [`t3_thread_send`, `maintainer_types`],
     and a `fallback` that says to send the thread only the fixed line
