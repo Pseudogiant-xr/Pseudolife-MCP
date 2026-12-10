@@ -177,7 +177,9 @@ def test_ci_runs_the_selections_in_the_linux_cli_store_shard():
     assert "matrix.suite == 'cli-store'" in condition and "runner.os == 'Linux'" in condition
     for step_id in ("shard_setup", "cli_postgres", "storage_test"):
         assert f"steps.{step_id}.outcome == 'success'" in condition
-    assert "python -m board.boundary --ci --ci-fixture --test-bin" in step
+    assert "python -m pytest -q -p no:cacheprovider -ra rust/daemon/harness/board/test_boundary_ci.py" in step
+    assert "working-directory:" not in step, "harness_selection reads parity commands from the root"
+    assert "PL_BOARD_BOUNDARY_TEST_BIN: rust/target/storage-test/pseudolife-daemon-storage-test" in step
 
 
 @pytest.fixture
@@ -339,3 +341,79 @@ def test_a_setup_error_fails_only_its_selection(monkeypatch):
     monkeypatch.setattr(boundary.pg, "create", refuse)
     why = boundary.run(Path("unused"), "host-identity", "5434")
     assert why == "setup failed (SystemExit): no test login"
+
+
+# The CI entry (board/test_boundary_ci.py): it never passes by skipping
+# inside GitHub Actions, and outside Actions it skips with a reason.
+from board import test_boundary_ci as ci_entry  # noqa: E402
+
+
+def entry_outcome(capsys) -> tuple[str, str]:
+    """The CI entry's outcome as data: a skip inside a test here would mark
+    this test skipped, never failed, so it is caught and compared instead."""
+    try:
+        ci_entry.test_every_ci_selection_passes_on_the_jobs_own_server(capsys)
+    except pytest.skip.Exception as skipped:
+        return "skipped", str(skipped)
+    except pytest.fail.Exception as failed:
+        return "failed", str(failed)
+    return "passed", ""
+
+
+@pytest.fixture
+def in_actions(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    binary = tmp_path / "pseudolife-daemon-storage-test"
+    binary.write_bytes(b"")
+    monkeypatch.setenv(ci_entry.TEST_BIN_ENV, str(binary))
+    return binary
+
+
+def test_the_ci_entry_skips_outside_github_actions(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(boundary, "main", lambda argv: pytest.fail("ran outside Actions"))
+    outcome, why = entry_outcome(capsys)
+    assert outcome == "skipped" and "python -m board.boundary --ci" in why
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "no/such/executable"])
+def test_the_ci_entry_fails_without_its_executable_in_actions(in_actions, monkeypatch, capsys, value):
+    if value is None:
+        monkeypatch.delenv(ci_entry.TEST_BIN_ENV)
+    else:
+        monkeypatch.setenv(ci_entry.TEST_BIN_ENV, value)
+    monkeypatch.setattr(boundary, "main", lambda argv: pytest.fail("ran without an executable"))
+    outcome, why = entry_outcome(capsys)
+    assert outcome == "failed" and ci_entry.TEST_BIN_ENV in why and "ran without" not in why
+
+
+def test_the_ci_entry_fails_on_a_refused_server(in_actions, monkeypatch, capsys):
+    def refuse(argv):
+        raise SystemExit("--ci-fixture admits only a GitHub Actions job's own loopback server")
+    monkeypatch.setattr(boundary, "main", refuse)
+    outcome, why = entry_outcome(capsys)
+    assert outcome == "failed" and "refused to run: --ci-fixture admits" in why
+
+
+def test_the_ci_entry_runs_the_ci_set_and_names_each_failed_selection(in_actions, monkeypatch, capsys):
+    seen = []
+
+    def failing(argv):
+        seen.append(argv)
+        print("board.boundary heartbeat: 1 test(s): service::tests::x")
+        print("board.boundary heartbeat: passed")
+        print("board.boundary host-identity: FAILED: the filter matches no ignored test")
+        return 1
+    monkeypatch.setattr(boundary, "main", failing)
+    outcome, why = entry_outcome(capsys)
+    assert outcome == "failed"
+    assert seen == [["--ci", "--ci-fixture", "--test-bin", str(in_actions)]]
+    assert "board.boundary host-identity: FAILED: the filter matches no ignored test" in why
+    assert "board.boundary heartbeat: passed" in why and "1 test(s)" not in why
+    # The selections' output stays in the report.
+    assert "host-identity: FAILED" in capsys.readouterr().out
+
+
+def test_the_ci_entry_passes_when_every_selection_passed(in_actions, monkeypatch, capsys):
+    monkeypatch.setattr(boundary, "main", lambda argv: 0)
+    assert entry_outcome(capsys) == ("passed", "")

@@ -1510,18 +1510,23 @@ jobs:
       # hosted runs (CLAUDE.md). Batches run the Linux cli-store shard
       # hosted (only cli-startup moves to the self-hosted pool); nightlies
       # also run these steps on the self-hosted Linux runner
-      # (parity-selfhosted).
+      # (parity-selfhosted). The command is board/test_boundary_ci.py, a
+      # pytest file classified native in rust/ci/harness-test-selections.json,
+      # because the batch's harness reader (ops/harness_selection.py, loaded
+      # from the controller's checkout) admits that form from the repository
+      # root; it calls board.boundary --ci --ci-fixture and fails, never
+      # skips, in Actions.
       - name: Board database regressions
         if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' && steps.storage_test.outcome == 'success' }}
         timeout-minutes: 10
-        working-directory: rust/daemon/harness
         shell: pwsh
+        env:
+          PL_BOARD_BOUNDARY_TEST_BIN: rust/target/storage-test/pseudolife-daemon-storage-test
         run: |
           python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $testBin = (Resolve-Path '../../target/storage-test/pseudolife-daemon-storage-test').Path
-          chmod +x $testBin
-          python -m board.boundary --ci --ci-fixture --test-bin $testBin
+          chmod +x $env:PL_BOARD_BOUNDARY_TEST_BIN
+          python -m pytest -q -p no:cacheprovider -ra rust/daemon/harness/board/test_boundary_ci.py
           exit $LASTEXITCODE
       # The second half of the updater transaction tests by test function,
       # with the same candidate and serial run as in cli (the shared fixture

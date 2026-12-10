@@ -6,7 +6,9 @@ Usage from the harness directory:
   python -m board.boundary --host-identity     # one selection by its flag
   python -m board.boundary --select host-identity shared-clock
   python -m board.boundary --ci                # every selection CI runs
-  python -m board.boundary --ci --ci-fixture --test-bin PATH   # as CI runs it
+
+CI runs ``--ci --ci-fixture --test-bin PATH`` through
+``board/test_boundary_ci.py`` (rust.yml "Board database regressions").
 
 Each selection names ``#[ignore]`` tests in the daemon's test executable
 (``SELECTIONS``). Without ``--test-bin`` the executable is built with

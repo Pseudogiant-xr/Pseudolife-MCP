@@ -9,6 +9,7 @@ scope selects the shard for a change under ``rust/daemon/src/board/``.
 """
 
 from pathlib import Path, PurePosixPath
+import json
 import posixpath
 import re
 import sys
@@ -24,6 +25,8 @@ WORKFLOW = ROOT / ".github/workflows/rust.yml"
 STEP = "Board database regressions"
 EXECUTABLE = "rust/target/storage-test/pseudolife-daemon-storage-test"
 ARTIFACT = "daemon-storage-test-${{ runner.os }}"
+WRAPPER = "rust/daemon/harness/board/test_boundary_ci.py"
+TEST_BIN_ENV = "PL_BOARD_BOUNDARY_TEST_BIN"
 
 
 def jobs() -> dict:
@@ -72,13 +75,32 @@ def test_the_step_reads_the_executable_the_fixtures_job_uploads():
     assert download["uses"].startswith("actions/download-artifact@")
     assert download["with"] == {"name": ARTIFACT, "path": posixpath.dirname(EXECUTABLE)}
     step = board_step()
-    test_bin = re.search(r"Resolve-Path '([^']+)'", step["run"])[1]
-    resolved = posixpath.normpath(posixpath.join(step["working-directory"], test_bin))
-    assert resolved == EXECUTABLE
-    assert re.search(r"python -m board\.boundary --ci --ci-fixture --test-bin \$testBin\b",
-                     step["run"])
-    assert step["working-directory"] == "rust/daemon/harness"
-    assert (ROOT / step["working-directory"] / "board" / "boundary.py").is_file()
+    # From the repository root: ops/harness_selection.py refuses a parity
+    # command run from another directory.
+    assert "working-directory" not in step
+    assert posixpath.normpath(step["env"][TEST_BIN_ENV]) == EXECUTABLE
+    assert f"chmod +x $env:{TEST_BIN_ENV}" in step["run"]
+    assert re.search(rf"python -m pytest -q -p no:cacheprovider -ra {re.escape(WRAPPER)}\s*$",
+                     step["run"], re.M)
+    assert (ROOT / WRAPPER).is_file()
+    # The wrapper reads the variable the step sets and runs board.boundary's CI set.
+    source = (ROOT / WRAPPER).read_text(encoding="utf-8")
+    assert f'TEST_BIN_ENV = "{TEST_BIN_ENV}"' in source
+    assert 'boundary.main(["--ci", "--ci-fixture", "--test-bin", str(binary)])' in source
+
+
+def test_the_batch_harness_reader_admits_the_step_as_a_native_file():
+    """What decides the batch: ops/harness_selection.py reads the step as a
+    parity pytest file classified native, so the controller's checkout admits
+    it and the local harness run leaves it to this lane."""
+    entry = json.loads((ROOT / "rust/ci/harness-test-selections.json").read_text(
+        encoding="utf-8"))["files"][WRAPPER]
+    assert entry["kind"] == "native" and entry["reason"].strip()
+    sys.path.insert(0, str(ROOT / "ops"))
+    import harness_selection
+    paths = tuple(p.relative_to(ROOT).as_posix() for p in (ROOT / "rust").rglob("test_*.py"))
+    recipe = harness_selection.recipe(lambda path: (ROOT / path).read_text(encoding="utf-8"), paths)
+    assert all(WRAPPER not in path for command in recipe.commands for path in command.paths)
 
 
 def test_a_board_change_selects_the_shard_on_hosted_linux():

@@ -177,7 +177,9 @@ of the board fixture DSN (`fixture_dsn`, `PL_W2F_BOARD_DSN`).
 CI runs `test_norm.py`, `test_run.py` and `test_boundary.py` on Linux and
 Windows; the existing daemon checks compile the board unconditionally and
 build the `mutants` feature. Since #2251 the Linux `cli-store` parity shard
-runs `board.boundary --ci --ci-fixture`: hosted on every integration batch
+runs `board.boundary --ci --ci-fixture` through `board/test_boundary_ci.py`
+(classified native in `rust/ci/harness-test-selections.json`, so the batch's
+harness reader admits it; it fails rather than skips in Actions): hosted on every integration batch
 and the master pushes that run that shard, and on the self-hosted Linux
 runner in nightlies (`parity-selfhosted` reuses the parity steps), on the daemon
 storage test executable the Fixtures job builds (`mutants` feature, which
