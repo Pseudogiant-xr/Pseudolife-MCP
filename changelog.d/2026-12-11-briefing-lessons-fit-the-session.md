@@ -9,10 +9,13 @@
   project by name only: the origin remote's repository name, else the main
   checkout's folder name (a worktree gives its main checkout's), else the
   folder's own name. They never send a path, and send nothing from the home
-  folder or a filesystem root. The daemon reads the name, does not log it,
-  and does not store it.
+  folder or a filesystem root, nor for a repository rooted at either
+  (dotfiles at home, whose folder name is the user's). The daemon reads the
+  name, does not log it, and does not store it.
 - With a project name, the daemon embeds it once per session start, outside
-  every lock and within one second. Then it shows only lessons whose
+  the write lock and within one second; when the embedder is still busy with
+  other work at that deadline, the embedding is skipped instead of queued.
+  Then it shows only lessons whose
   similarity to it reaches the new `memory.lessons.briefing_min_score`
   (default `0.5`), best fit first, then most recently confirmed. A lesson
   below the floor is left out rather than shown, so a session may see fewer
@@ -20,7 +23,9 @@
 - Without a project name (an older client, or a folder with no project), or
   when the embedding fails or times out, the briefing shows the most recently
   confirmed lessons. The rest of the briefing is unaffected either way.
-- Avoid-class lessons still come first among those shown and win ties.
+- Avoid-class lessons still come first among those shown and win ties, but
+  no longer displace a better-fitting or newer lesson: the old selection put
+  every avoid-class lesson of its pool ahead of every other before the cut.
 - The 120-lesson pool is now cut after ranking, not before, and staleness is
   checked only for the lessons shown.
 - Old and new clients and daemons work in either pairing. An older daemon

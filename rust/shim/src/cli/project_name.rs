@@ -14,14 +14,25 @@ const MAX_CHARS: usize = 100;
 
 /// The project name for `dir`, with `home` the user's home folder.
 pub(super) fn project_name(dir: &Path, home: Option<&Path>) -> Option<String> {
+    // Home and a root name no project even inside a repository (a dotfiles
+    // repository at home would otherwise name the user).
+    let unnamed = |d: &Path| d.parent().is_none() || home.is_some_and(|h| same_dir(h, d));
+    if unnamed(dir) {
+        return None;
+    }
     let name = match common_dir(dir) {
-        Some(common) => origin_name(&common).or_else(|| checkout_name(&common))?,
-        None => {
-            if dir.parent().is_none() || home.is_some_and(|h| same_dir(h, dir)) {
-                return None;
+        Some(common) => match origin_name(&common) {
+            Some(name) => name,
+            None => {
+                let checkout = checkout_dir(&common)?;
+                if unnamed(&checkout) {
+                    return None;
+                }
+                let leaf = checkout.file_name()?.to_string_lossy().into_owned();
+                leaf.strip_suffix(".git").unwrap_or(&leaf).to_string()
             }
-            dir.file_name()?.to_string_lossy().into_owned()
-        }
+        },
+        None => dir.file_name()?.to_string_lossy().into_owned(),
     };
     let ok = !name.is_empty()
         && name.chars().count() <= MAX_CHARS
@@ -62,23 +73,25 @@ fn common_dir(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The last component of `remote.origin.url` in the repository's config,
-/// without a trailing `/` or `.git`.
+/// The last component of `remote.origin.url` in the repository's config
+/// (its last value, as `git config --get` reads it), without trailing `/`
+/// or `.git`; None when it has no such component.
 fn origin_name(common: &Path) -> Option<String> {
     let config = fs::read_to_string(common.join("config")).ok()?;
     let mut in_origin = false;
+    let mut url = None;
     for raw in config.lines() {
         let line = raw.trim();
         if line.starts_with('[') {
-            let header: String = line
-                .trim_start_matches('[')
-                .split(']')
-                .next()
-                .unwrap_or("")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            in_origin = header.eq_ignore_ascii_case("remote \"origin\"");
+            let header = line.trim_start_matches('[').split(']').next().unwrap_or("");
+            // The section name ignores case; the quoted subsection does not.
+            in_origin =
+                header
+                    .trim()
+                    .split_once(char::is_whitespace)
+                    .is_some_and(|(section, sub)| {
+                        section.eq_ignore_ascii_case("remote") && sub.trim() == "\"origin\""
+                    });
             continue;
         }
         if !in_origin {
@@ -87,27 +100,40 @@ fn origin_name(common: &Path) -> Option<String> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if !key.trim().eq_ignore_ascii_case("url") {
-            continue;
+        if key.trim().eq_ignore_ascii_case("url") {
+            url = Some(config_value(value));
         }
-        let url = value.trim().trim_matches('"');
-        let url = url.trim_end_matches('/');
-        let url = url.strip_suffix(".git").unwrap_or(url);
-        let name = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
-        return (!name.is_empty()).then(|| name.to_string());
     }
-    None
+    let url = url?;
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let name = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    (!name.is_empty()).then(|| name.to_string())
 }
 
-/// The main checkout's folder name (`<checkout>/.git`), or a bare
-/// repository's own name without `.git`.
-fn checkout_name(common: &Path) -> Option<String> {
+/// A config value: a quoted one without its quotes, else up to an inline
+/// `#` or `;` comment, trimmed.
+fn config_value(raw: &str) -> String {
+    let raw = raw.trim();
+    match raw.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or("").to_string(),
+        None => raw
+            .split(['#', ';'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    }
+}
+
+/// The main checkout's folder (the parent of `<checkout>/.git`), or a bare
+/// repository's own folder.
+fn checkout_dir(common: &Path) -> Option<PathBuf> {
     let common = fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
-    let leaf = common.file_name()?.to_string_lossy().into_owned();
-    if leaf == ".git" {
-        Some(common.parent()?.file_name()?.to_string_lossy().into_owned())
+    if common.file_name()? == ".git" {
+        Some(common.parent()?.to_path_buf())
     } else {
-        Some(leaf.strip_suffix(".git").unwrap_or(&leaf).to_string())
+        Some(common)
     }
 }
 
@@ -219,5 +245,61 @@ mod tests {
         assert_eq!(project_name(&root, None), None);
         repo(&root, Some("https://example.com/owner/bad\u{7}name"));
         assert_eq!(project_name(&root, None), None);
+    }
+
+    /// A repository rooted at home (dotfiles) names no project from home or
+    /// below unless its origin does, since its folder name is the user's.
+    #[test]
+    fn a_repository_at_home_never_sends_the_home_folders_name() {
+        let tmp = Scratch::new();
+        let home = tmp.path().join("someone");
+        let sub = home.join(".config");
+        fs::create_dir_all(&sub).unwrap();
+        repo(&home, None);
+        assert_eq!(project_name(&home, Some(&home)), None);
+        assert_eq!(project_name(&sub, Some(&home)), None);
+        repo(&home, Some("https://example.com/someone/dotfiles.git"));
+        assert_eq!(project_name(&home, Some(&home)), None);
+        assert_eq!(project_name(&sub, Some(&home)).as_deref(), Some("dotfiles"));
+    }
+
+    /// `git config --get` semantics: the last `url` of `[remote "origin"]`
+    /// (subsection case matters), quotes and inline comments removed, every
+    /// trailing `/` dropped; an origin with no last component falls back to
+    /// the checkout's name.
+    #[test]
+    fn the_origin_url_is_read_as_git_reads_it() {
+        let tmp = Scratch::new();
+        let root = tmp.path().join("checkout-folder");
+        let git = repo(&root, None);
+        for (config, want) in [
+            (
+                "[remote \"origin\"]\n\turl = https://example.com/o/first.git\n\turl = https://example.com/o/second.git\n",
+                "second",
+            ),
+            (
+                "[remote \"ORIGIN\"]\n\turl = https://example.com/o/shouty.git\n",
+                "checkout-folder",
+            ),
+            (
+                "[Remote \"origin\"]\n\turl = https://example.com/o/widget.git # moved\n",
+                "widget",
+            ),
+            (
+                "[remote \"origin\"]\n\turl = \"https://example.com/o/quoted.git\"\n",
+                "quoted",
+            ),
+            (
+                "[remote \"origin\"]\n\turl = https://example.com/o/repo//\n",
+                "repo",
+            ),
+            (
+                "[remote \"origin\"]\n\turl = git@example.com:\n",
+                "checkout-folder",
+            ),
+        ] {
+            fs::write(git.join("config"), config).unwrap();
+            assert_eq!(project_name(&root, None).as_deref(), Some(want), "{config}");
+        }
     }
 }

@@ -110,7 +110,10 @@ fn record_is_avoid(r: &LessonRecord) -> bool {
 /// avoid-class one, then by case-folded task and aspect, so the choice is
 /// deterministic. The ranked pool is cut to 120 (the old pool size) and then
 /// to `max` with Python slice semantics (a negative cap drops from the end),
-/// and the chosen lessons are listed avoid-class first, as before.
+/// and the chosen lessons are listed avoid-class first. Unlike the old
+/// selection, which put every avoid-class lesson of its pool ahead before
+/// the cut, an avoid-class lesson no longer displaces a better-fitting or
+/// newer one; it wins only a tie.
 pub fn choose_lessons(
     records: &[LessonRecord],
     fit: Option<&SessionFit<'_>>,
@@ -723,12 +726,27 @@ fn head_items(
 /// The project name's query embedding, as `memory_lesson_search` embeds a
 /// query (the embedder's own cache serves a repeated name), within
 /// `FIT_EMBED_BUDGET`. None on a timeout or an error, so the briefing ranks
-/// as if no project were known; the name itself is never logged.
+/// as if no project were known; the name itself is never logged. A job the
+/// budget gave up on is refused once the embedder frees up, so it never
+/// runs a forward pass that nobody waits for.
 async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
     let embedder = ready.embedder.clone();
     let text = project.to_string();
-    let job = tokio::task::spawn_blocking(move || embedder.embed_query(&text));
-    match tokio::time::timeout(FIT_EMBED_BUDGET, job).await {
+    within_budget(FIT_EMBED_BUDGET, move |deadline| {
+        embedder.embed_query_before(&text, deadline)
+    })
+    .await
+}
+
+/// Runs `embed` on the blocking pool and waits at most `budget` for it;
+/// `embed` gets the deadline so it can refuse to start late work.
+async fn within_budget<F>(budget: std::time::Duration, embed: F) -> Option<Vec<f32>>
+where
+    F: FnOnce(std::time::Instant) -> anyhow::Result<Vec<f32>> + Send + 'static,
+{
+    let deadline = std::time::Instant::now() + budget;
+    let job = tokio::task::spawn_blocking(move || embed(deadline));
+    match tokio::time::timeout(budget, job).await {
         Ok(Ok(Ok(v))) => Some(v),
         Ok(Ok(Err(e))) => {
             eprintln!("briefing: project embedding failed, ranking lessons by recency: {e:#}");
@@ -741,7 +759,7 @@ async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
         Err(_) => {
             eprintln!(
                 "briefing: project embedding took over {} ms, ranking lessons by recency",
-                FIT_EMBED_BUDGET.as_millis()
+                budget.as_millis()
             );
             None
         }
@@ -749,7 +767,7 @@ async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
 }
 
 /// The briefing's lessons: the project's query embedding first (outside
-/// every lock), then under the write lock the refreshed lesson snapshot,
+/// the write lock), then under it the refreshed lesson snapshot,
 /// `choose_lessons`, and the staleness annotation of the chosen rows only.
 async fn briefing_lessons(
     ready: &Ready,
@@ -1222,10 +1240,86 @@ mod tests {
         assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
     }
 
+    /// The pool is cut to 120 after ranking, so a negative cap drops from
+    /// the end of those 120, not of every candidate.
+    #[test]
+    fn a_negative_cap_slices_the_ranked_pool_of_120() {
+        let records: Vec<LessonRecord> = (0..130)
+            .map(|n| lesson(&format!("t{n:03}"), "+", "success", f64::from(n), None))
+            .collect();
+        let chosen = choose_lessons(&records, None, -1);
+        assert_eq!(chosen.len(), LESSON_POOL - 1);
+        assert_eq!(tasks(&records, &chosen[..1]), ["t129"]);
+        assert_eq!(tasks(&records, &chosen[chosen.len() - 1..]), ["t011"]);
+    }
+
+    /// Without a project, equal recency goes to the more confident lesson,
+    /// then to the case-folded task name.
+    #[test]
+    fn equal_recency_prefers_confidence_then_the_case_folded_name() {
+        let mut sure = lesson("zeta", "+", "success", 5.0, None);
+        sure.confidence = 0.9;
+        let records = vec![
+            lesson("beta", "+", "success", 5.0, None),
+            lesson("Alpha", "+", "success", 5.0, None),
+            sure,
+        ];
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, None, 3)),
+            ["zeta", "Alpha", "beta"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_fit_budget_falls_back_on_error_panic_and_timeout() {
+        let budget = std::time::Duration::from_millis(50);
+        assert_eq!(
+            within_budget(budget, |_| Ok(vec![1.0])).await,
+            Some(vec![1.0])
+        );
+        assert_eq!(
+            within_budget(budget, |_| Err(anyhow::anyhow!("no model"))).await,
+            None
+        );
+        assert_eq!(
+            within_budget(budget, |_| panic!("embedder panicked")).await,
+            None
+        );
+        let started = std::time::Instant::now();
+        let slow = within_budget(budget, |_| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            Ok(vec![1.0])
+        })
+        .await;
+        assert_eq!(slow, None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(300));
+    }
+
+    /// The job gets the deadline the budget expires at, so the embedder
+    /// can refuse work it would only start after the caller gave up.
+    #[tokio::test]
+    async fn the_fit_job_sees_the_budget_deadline() {
+        let budget = std::time::Duration::from_millis(200);
+        let before = std::time::Instant::now();
+        let seen = within_budget(budget, move |deadline| {
+            let ahead = deadline.saturating_duration_since(before);
+            Ok(vec![ahead.as_secs_f32()])
+        })
+        .await
+        .unwrap();
+        assert!((0.19..=0.3).contains(&seen[0]), "{seen:?}");
+    }
+
     #[test]
     fn a_project_is_a_name_never_a_path_or_blank() {
-        assert_eq!(project_name(Some("  Widget-Tool ")).as_deref(), Some("Widget-Tool"));
-        assert_eq!(project_name(Some("Notes & café")).as_deref(), Some("Notes & café"));
+        assert_eq!(
+            project_name(Some("  Widget-Tool ")).as_deref(),
+            Some("Widget-Tool")
+        );
+        assert_eq!(
+            project_name(Some("Notes & café")).as_deref(),
+            Some("Notes & café")
+        );
         let longest = "x".repeat(100);
         assert_eq!(project_name(Some(&longest)), Some(longest.clone()));
         for refused in [

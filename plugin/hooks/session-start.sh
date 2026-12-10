@@ -372,43 +372,56 @@ fi
 # The session's project, by name only, so the daemon can show the lessons
 # that fit it (issue #1515): the origin remote's repository name, else the
 # main checkout's folder name (a worktree gives its main checkout's), else
-# this folder's name. Never a path, and nothing for the home folder or a
-# filesystem root. Same rule as lifecycle.ps1 and the native client's
-# `briefing` (rust/shim/src/cli/project_name.rs).
+# this folder's name. Never a path, and nothing from the home folder or a
+# filesystem root, nor a checkout rooted at either (dotfiles at home). Same
+# rule as lifecycle.ps1 and the native client's `briefing`
+# (rust/shim/src/cli/project_name.rs).
+unnamed_dir() {
+    local here home
+    case "$1" in
+        /|/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]|/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]/) return 0 ;;
+    esac
+    here=$(cd "$1" 2>/dev/null && pwd -P) || here=$1
+    home=$(cd "${HOME:-/}" 2>/dev/null && pwd -P) || home=${HOME:-/}
+    [ "$here" = / ] || [ "$here" = "$home" ]
+}
 project_name() {
-    local dir="$PWD" url common name
+    local dir="$PWD" url common checkout name
+    unnamed_dir "$dir" && return 0
     url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null) || url=""
-    url=${url%/}
+    while [ "${url%/}" != "$url" ]; do url=${url%/}; done
     url=${url%.git}
-    if [ -n "$url" ]; then
-        name=${url##*/}
-        name=${name##*\\}
-        name=${name##*:}
-    elif common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-         [ -n "$common" ]; then
-        common=${common%/}
-        case "${common##*/}" in
-            .git) common=${common%/*}; name=${common##*/} ;;
-            *) name=${common##*/}; name=${name%.git} ;;
-        esac
-    else
-        case "$dir" in
-            /|/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]|"${HOME:-/}") return 0 ;;
-        esac
-        name=${dir##*/}
+    name=${url##*/}
+    name=${name##*\\}
+    name=${name##*:}
+    if [ -z "$name" ]; then
+        # --git-common-dir prints a path relative to $dir, or an absolute one.
+        if common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) &&
+           [ -n "$common" ] && checkout=$(cd "$dir" && cd "$common" 2>/dev/null && pwd -P); then
+            case "${checkout##*/}" in
+                .git) checkout=${checkout%/*} ;;
+            esac
+            [ -n "$checkout" ] || return 0
+            unnamed_dir "$checkout" && return 0
+            name=${checkout##*/}
+            name=${name%.git}
+        else
+            name=${dir##*/}
+        fi
     fi
     case "$name" in *[[:cntrl:]]*) return 0 ;; esac
     [ -n "$name" ] && [ "${#name}" -le 100 ] || return 0
     printf '%s' "$name"
 }
-# Percent-encodes every byte but the unreserved ones.
+# Percent-encodes every byte but the unreserved ones; od reads each byte, so
+# no shell's printf or locale decides a non-ASCII byte's code.
 url_encode() {
     local LC_ALL=C s="$1" out="" c i
     for ((i = 0; i < ${#s}; i++)); do
         c=${s:i:1}
         case "$c" in
             [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-]) out+=$c ;;
-            *) out+=$(printf '%%%02X' "'$c") ;;
+            *) out+=%$(printf '%s' "$c" | od -An -tx1 | tr -d ' \n' | tr abcdef ABCDEF) ;;
         esac
     done
     printf '%s' "$out"

@@ -11,9 +11,9 @@ reliably — without the agent having to remember:
 
 1. **SessionStart briefing.** `pseudolife-mcp briefing` prints a compact
    block: **what your memory is unsure about** (surprising graph links +
-   open questions), **lessons from past work** (avoid / prefer; those that
-   fit the session's project, else the most recently confirmed, see
-   `memory.lessons.briefing_min_score` in
+   open questions), **lessons from past work** (avoid / prefer; with a
+   known project only those that fit it, possibly none, and without one the
+   most recently confirmed, see `memory.lessons.briefing_min_score` in
    [Configuration](configuration.md)),
    **verified world facts** (fresh, cited, age-ranked), and **where we left
    off** (a one-line recap of your last closed session). Empty sections are

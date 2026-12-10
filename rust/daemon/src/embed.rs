@@ -515,10 +515,25 @@ impl Embedder {
     }
 
     pub fn encode(&self, texts: &[String], normalize: bool) -> Result<Vec<Vec<f32>>> {
+        self.encode_by(texts, normalize, None)
+    }
+
+    /// `encode`, refused once `deadline` has passed by the time the
+    /// embedder is free, so a caller that stopped waiting (the briefing's
+    /// project fit) never queues a forward pass behind other work.
+    fn encode_by(
+        &self,
+        texts: &[String],
+        normalize: bool,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Vec<Vec<f32>>> {
         let mut state = self
             .state
             .lock()
             .map_err(|_| anyhow!("embedding lock poisoned"))?;
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            bail!("the embedder was busy past the caller's deadline");
+        }
         let capacity = if crate::mutants::active("embedding-cache-disabled") {
             0
         } else {
@@ -581,13 +596,25 @@ impl Embedder {
         self.encode_query(text, true)
     }
     pub fn encode_query(&self, text: &str, normalize: bool) -> Result<Vec<f32>> {
+        self.encode_query_by(text, normalize, None)
+    }
+    /// `embed_query`, refused when the embedder is still busy at `deadline`.
+    pub fn embed_query_before(&self, text: &str, deadline: std::time::Instant) -> Result<Vec<f32>> {
+        self.encode_query_by(text, true, Some(deadline))
+    }
+    fn encode_query_by(
+        &self,
+        text: &str,
+        normalize: bool,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Vec<f32>> {
         let prefix = if crate::mutants::active("embedding-no-prefix") {
             ""
         } else {
             &self.config.query_prefix
         };
         Ok(self
-            .encode(&[format!("{prefix}{text}")], normalize)?
+            .encode_by(&[format!("{prefix}{text}")], normalize, deadline)?
             .remove(0))
     }
     pub fn forwards(&self) -> Result<usize> {
