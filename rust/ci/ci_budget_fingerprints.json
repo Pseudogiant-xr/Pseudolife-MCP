@@ -6,7 +6,7 @@
       "guards": "7f902d4a7ee1932b",
       "scope": "690678d14e188358",
       "test": "16ed15d57786eb69",
-      "test-lite-macos": "425c12fa3dee12a9",
+      "test-lite-macos": "4a59891038564e48",
       "test-lite-windows": "65a006d01d2c06f3"
     },
     "codeql.yml": {
