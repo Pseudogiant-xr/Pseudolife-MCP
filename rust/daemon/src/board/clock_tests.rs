@@ -17,17 +17,7 @@ fn params(v: Value) -> Map<String, Value> {
 }
 
 fn fixture() -> (String, PathBuf) {
-    let dsn = std::env::var("PL_W2F_BOARD_DSN").expect("owned board fixture DSN");
-    let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-    assert!(
-        parsed
-            .get_dbname()
-            .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-    );
-    assert_eq!(parsed.get_ports(), &[5434]);
-    assert!(
-        matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(h)] if h == "127.0.0.1")
-    );
+    let dsn = super::fixture_dsn::board_dsn();
     let config = PathBuf::from(std::env::var("PL_W2F_BOARD_CONFIG").expect("fixture config"));
     (dsn, config)
 }

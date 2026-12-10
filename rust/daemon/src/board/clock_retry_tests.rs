@@ -33,14 +33,7 @@ fn params(v: Value) -> Map<String, Value> {
 }
 
 fn fixture() -> (String, PathBuf) {
-    let dsn = std::env::var("PL_W2F_BOARD_DSN").expect("owned board fixture DSN");
-    let parsed = crate::storage::parse_dsn(&dsn).unwrap();
-    assert!(
-        parsed
-            .get_dbname()
-            .is_some_and(|n| n.starts_with("pl_cf_w2f_"))
-    );
-    assert_eq!(parsed.get_ports(), &[5434]);
+    let dsn = super::fixture_dsn::board_dsn();
     let config = PathBuf::from(std::env::var("PL_W2F_BOARD_CONFIG").expect("fixture config"));
     (dsn, config)
 }
@@ -269,9 +262,14 @@ async fn other_writer(client: &tokio_postgres::Client) {
 #[ignore = "requires a disposable board database through board.boundary --clock-retry"]
 async fn a_send_after_a_half_open_writer_session_is_delivered() {
     let (dsn, config) = fixture();
-    let upstream = "127.0.0.1:5434".parse().unwrap();
+    let admitted = super::fixture_dsn::admitted_port();
+    let upstream = std::net::SocketAddr::from(([127, 0, 0, 1], admitted));
     let (port, cuts) = half_open_proxy(upstream).await;
-    let proxied = dsn.replacen(":5434", &format!(":{port}"), 1);
+    let proxied = dsn.replacen(
+        &format!("@127.0.0.1:{admitted}/"),
+        &format!("@127.0.0.1:{port}/"),
+        1,
+    );
     assert_ne!(proxied, dsn, "the fixture DSN names its port");
     let (service, board) = service(&proxied, &dsn, &config);
     let (headers, to) = agents(&board).await;

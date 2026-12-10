@@ -1,67 +1,310 @@
-"""Run board lifecycle regressions on an owned disposable bank.
+"""Run the board's database-backed regressions, each on its own disposable bank.
 
-Usage from the harness directory: python -m board.boundary
-The fixture deliberately requires the loopback test PostgreSQL on port 5434.
-``--shared-clock`` initializes the full service, so it also writes the offline
-embedding fixture and its config (``embedding_fixture``, ``writer_session_cases``).
+Usage from the harness directory:
+
+  python -m board.boundary                     # the heartbeat selection
+  python -m board.boundary --host-identity     # one selection by its flag
+  python -m board.boundary --select host-identity shared-clock
+  python -m board.boundary --ci                # every selection CI runs
+
+CI runs ``--ci --ci-fixture --test-bin PATH`` through
+``board/test_boundary_ci.py`` (rust.yml "Board database regressions").
+
+Each selection names ``#[ignore]`` tests in the daemon's test executable
+(``SELECTIONS``). Without ``--test-bin`` the executable is built with
+``cargo test --no-run`` (default features). CI passes the daemon storage
+test executable its fixtures job already built (``schema_ci.py
+--build-only``, the ``mutants`` feature, which changes nothing a selection
+runs unless ``PSEUDOLIFE_DAEMON_MUTANT`` is set, and this script never
+passes it on).
+
+Every selection gets a fresh bank and must list at least one ignored test
+and pass exactly the tests it listed, because a libtest filter that matches
+nothing exits 0. A failed selection does not stop the others; the exit
+status is nonzero when any failed.
+
+The server is the Linux dev boxes' test PostgreSQL at 127.0.0.1:5434, or
+with ``--ci-fixture`` the loopback server a GitHub Actions job started for
+itself (``rust/cli_harness/lease_ci.py``: any loopback port, its login file
+under the job's ``RUNNER_TEMP``). The admitted port reaches the tests as
+``PL_W2F_BOARD_PORT`` (``rust/daemon/src/board/fixture_dsn.rs``).
+
+Selections that initialize the full service write the offline
+four-dimension embedding fixture and its config (``embedding_fixture``,
+``writer_session_cases``), so they need ``onnx`` and ``onnxruntime``.
+
+To add a selection, give its tests' ``#[ignore]`` reason the words
+``board.boundary``, add it to ``SELECTIONS``, and add its name to ``CI`` or
+to ``NOT_IN_CI`` with the reason (``board/test_boundary.py`` requires each).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 from board.run import REPO, pg
 
+PACKAGE = "pseudolife-daemon"
+# The dev boxes' test server (docs/dev/dev-machines.md "Test databases").
+DEV_BOX_HOST_PORT = "127.0.0.1:5434"
+# A mutants build honours this; a selection must run the code as shipped.
+MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
+# One selection's tests take 0.03 to 5 s on a Linux dev box (20 runs of the
+# CI set, 10 December 2026); a hung test is killed well inside the CI step's
+# 10 minutes, so the selections after it still run and report.
+SELECTION_TIMEOUT_SECONDS = 120
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--clock", action="store_true", help="exercise failed clock seeding before send")
-    group.add_argument("--json-keys", action="store_true", help="exercise reserved JSON keys in capabilities")
-    group.add_argument("--shared-clock", action="store_true",
-                       help="board sends on the service clock, interleaved with memory ticks")
-    group.add_argument("--clock-retry", action="store_true",
-                       help="a send whose clock epoch moved: recover once or refuse unwritten")
-    group.add_argument("--host-identity", action="store_true",
-                       help="attach's host, the redacted list, receipts by sender and the park result")
-    group.add_argument("--handover", action="store_true",
-                       help="a send while the bank changes hands waits for the reseed")
-    args = parser.parse_args()
-    if args.json_keys:
-        test = "service::tests::board_json_capabilities_roundtrip"
-    elif args.clock:
-        raise SystemExit("--clock retired: the board ticks the service clock; run --shared-clock")
-    elif args.shared_clock:
-        test = "board::clock_tests::board_sends_tick_the_service_clock"
-    elif args.clock_retry:
-        test = "board::clock_retry_tests::"
-    elif args.handover:
-        test = "board::clock_tests::a_send_during_a_bank_handover_stamps_past_the_other_writer"
-    elif args.host_identity:
-        test = "board::host_db_tests::host_identity_through_dispatch"
-    else:
-        test = "service::tests::board_heartbeat_during_paused_initialization"
-    if pg.HOST_PORT != "127.0.0.1:5434":
-        raise SystemExit("board boundary fixture requires test PostgreSQL at 127.0.0.1:5434")
-    name = pg.name("pl_cf_w2f_init_boundary")
+
+@dataclass(frozen=True)
+class Selection:
+    """A libtest filter over the daemon's test executable.
+
+    ``exact`` names one test by its full path; otherwise ``test`` is a
+    module prefix such as ``board::clock_retry_tests::``. ``service`` writes
+    the offline embedding fixture and its config for a full service."""
+
+    test: str
+    exact: bool
+    service: bool
+    help: str
+
+
+SELECTIONS: dict[str, Selection] = {
+    "heartbeat": Selection(
+        "service::tests::board_heartbeat_during_paused_initialization", True, False,
+        "an attached agent heartbeats while full initialization holds the service mutex"),
+    "json-keys": Selection(
+        "service::tests::board_json_capabilities_roundtrip", True, False,
+        "reserved JSON keys in capabilities, byte for byte through roster and Console"),
+    "statement-timeout": Selection(
+        "board::db::tests::board_statement_timeout_keeps_a_tighter_server_bound", True, False,
+        "the board session's 60 s statement timeout keeps a tighter server bound"),
+    "shared-clock": Selection(
+        "board::clock_tests::board_sends_tick_the_service_clock", True, True,
+        "board sends on the service clock, interleaved with memory ticks"),
+    "clock-retry": Selection(
+        "board::clock_retry_tests::", False, True,
+        "a send whose clock epoch moved: recover once or refuse unwritten"),
+    "handover": Selection(
+        "board::clock_tests::a_send_during_a_bank_handover_stamps_past_the_other_writer", True, True,
+        "a send while the bank changes hands waits for the reseed"),
+    "host-identity": Selection(
+        "board::host_db_tests::host_identity_through_dispatch", True, True,
+        "attach's host, the redacted list, receipts by sender and the park result"),
+}
+
+# What the Linux cli-store parity shard runs (rust.yml "Board database
+# regressions"): hosted on every integration batch and on master pushes that
+# run that shard, and on the self-hosted Linux runner in nightlies that reuse
+# the parity steps. A new selection joins CI by its name here.
+CI: tuple[str, ...] = (
+    "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
+    "host-identity",
+)
+# Registered selections CI leaves out, each with the reason.
+NOT_IN_CI: dict[str, str] = {}
+
+# A libtest summary line: "test result: ok. 1 passed; 0 failed; 6 ignored; ...".
+RESULT = re.compile(r"^test result: (\w+)\. (\d+) passed; (\d+) failed;", re.M)
+
+
+def admit(ci_fixture: bool) -> str | None:
+    """The refusal for this server, or None when it is admitted."""
+    if pg.HOST_PORT == DEV_BOX_HOST_PORT:
+        return None
+    if not ci_fixture:
+        return (f"board boundary fixture requires test PostgreSQL at {DEV_BOX_HOST_PORT} "
+                f"(got {pg.HOST_PORT}); in a GitHub Actions job that started its own server, "
+                "pass --ci-fixture")
+    host, _, port = pg.HOST_PORT.rpartition(":")
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if (os.environ.get("GITHUB_ACTIONS") == "true" and host == "127.0.0.1"
+            and port.isascii() and port.isdigit() and 1 <= int(port) <= 65535
+            and bool(runner_temp)
+            and Path(pg.LOGIN_FILE).resolve().is_relative_to(Path(runner_temp).resolve())):
+        return None
+    return ("--ci-fixture admits only a GitHub Actions job's own loopback server: "
+            "GITHUB_ACTIONS=true, PSEUDOLIFE_TEST_PG_HOST_PORT=127.0.0.1:<port> and "
+            "PSEUDOLIFE_TEST_PG_LOGIN_FILE under RUNNER_TEMP (rust/cli_harness/lease_ci.py "
+            f"exports both); got {pg.HOST_PORT}")
+
+
+def build() -> Path:
+    """The daemon's binary unit test executable, built with default features."""
+    from schema_ci import test_artifact
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "--manifest-path", str(REPO / "rust" / "Cargo.toml"),
+         "-p", PACKAGE, "--bin", PACKAGE, "--no-run", "--message-format=json", "-j", "4"],
+        stdout=subprocess.PIPE, text=True, encoding="utf-8", check=False)
+    if result.returncode:
+        print_compiler_messages(result.stdout)
+        raise SystemExit(f"cargo test --no-run failed (exit {result.returncode})")
+    return test_artifact(result.stdout)
+
+
+def print_compiler_messages(output: str) -> None:
+    """Print the compiler's rendered messages from a failed JSON build."""
+    for line in output.splitlines():
+        try:
+            rendered = json.loads(line).get("message", {}).get("rendered")
+        except (ValueError, AttributeError):
+            continue
+        if rendered:
+            print(rendered, end="", file=sys.stderr)
+
+
+def filter_args(selection: Selection) -> list[str]:
+    return [selection.test, *(["--exact"] if selection.exact else [])]
+
+
+def listed(binary: Path, selection: Selection) -> list[str]:
+    """The ignored tests the selection's filter matches."""
+    result = subprocess.run([str(binary), *filter_args(selection), "--ignored", "--list"],
+                            stdout=subprocess.PIPE, text=True, encoding="utf-8", check=False)
+    if result.returncode:
+        raise SystemExit(f"{binary} --list failed (exit {result.returncode})")
+    return [line[:-len(": test")] for line in result.stdout.splitlines() if line.endswith(": test")]
+
+
+def verdict(returncode: int, output: str, expected: list[str]) -> str | None:
+    """Why a run is not a pass, or None: every listed test ran and passed."""
+    if not expected:
+        return "the filter matches no ignored test"
+    results = RESULT.findall(output)
+    if returncode:
+        return f"the test executable exited {returncode}"
+    if len(results) != 1:
+        return f"expected one libtest summary, found {len(results)}"
+    status, passed, failed = results[0][0], int(results[0][1]), int(results[0][2])
+    if status != "ok" or failed or passed != len(expected):
+        return f"{passed} passed and {failed} failed of {len(expected)} listed"
+    return None
+
+
+def redact(text: str, dsn: str, password: str | None = None) -> str:
+    """The test output with the bank's DSN and password masked (the login
+    file's password unless one is given)."""
+    from urllib.parse import quote
+    if dsn:
+        text = text.replace(dsn, "<redacted dsn>")
+    if password is None:
+        password = pg._login()[1]
+    if password:
+        text = text.replace(password, "***").replace(quote(password, safe=""), "***")
+    return re.sub(r"(postgres(?:ql)?://)[^\s/@]+@", r"\1***@", text, flags=re.I)
+
+
+def run(binary: Path, name: str, port: str) -> str | None:
+    """Run one selection on a fresh bank; its failure, or None. Setup errors
+    are this selection's failure, so the selections after it still run."""
+    selection = SELECTIONS[name]
     try:
-        dsn = pg.create(name)
-        env = dict(os.environ, PL_W2F_BOARD_DSN=dsn)
+        expected = listed(binary, selection)
+    except (OSError, SystemExit) as error:
+        return f"listing its tests failed: {error}"
+    print(f"board.boundary {name}: {len(expected)} test(s): {', '.join(expected) or '-'}", flush=True)
+    if not expected:
+        return verdict(0, "", expected)
+    bank = pg.name("pl_cf_w2f_init_boundary")
+    created = False
+    try:
+        dsn = pg.create(bank)
+        created = True
+        env = {key: value for key, value in os.environ.items() if key != MUTANT_ENV}
+        env.update(PL_W2F_BOARD_DSN=dsn, PL_W2F_BOARD_PORT=port)
         with tempfile.TemporaryDirectory(prefix="pl-w2f-boundary-") as scratch:
-            if args.shared_clock or args.clock_retry or args.handover or args.host_identity:
+            if selection.service:
                 env.update(_fixture_service(Path(scratch)))
-            result = subprocess.run([
-                "cargo", "test", "--locked", "--manifest-path", str(REPO / "rust" / "Cargo.toml"),
-                "-p", "pseudolife-daemon", "-j", "4", test,
-                "--", *([] if args.clock_retry else ["--exact"]), "--ignored", "--nocapture",
-                "--test-threads", "1",
-            ], env=env, check=False)
-        return result.returncode
+            returncode, output = stream(
+                [str(binary), *filter_args(selection), "--ignored", "--nocapture",
+                 "--test-threads", "1"], env, dsn)
+        if returncode is None:
+            return f"timed out after {SELECTION_TIMEOUT_SECONDS} s and was stopped"
+        return verdict(returncode, output, expected)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - this selection's setup only
+        return f"setup failed ({type(error).__name__}): {redact(str(error), '')}"
     finally:
-        pg.drop(name)
+        if created:
+            try:
+                pg.drop(bank)
+            except Exception as error:  # noqa: BLE001
+                print(f"board.boundary {name}: dropping its bank failed ({type(error).__name__})",
+                      flush=True)
+
+
+def stream(command: list[str], env: dict[str, str], dsn: str) -> tuple[int | None, str]:
+    """Run the test executable, printing its output redacted as it comes.
+
+    Returns its exit code, or None when it outran SELECTION_TIMEOUT_SECONDS
+    and was stopped (the process this call started, by its handle), and the
+    output it printed."""
+    password = pg._login()[1]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace")
+    lines: list[str] = []
+
+    def pump() -> None:
+        for line in process.stdout:
+            lines.append(line)
+            # CI logs are public: no connection string or password reaches them.
+            sys.stdout.write(redact(line, dsn, password))
+            sys.stdout.flush()
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    try:
+        returncode = process.wait(timeout=SELECTION_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        returncode = None
+    reader.join(timeout=10)
+    return returncode, "".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--select", nargs="+", choices=sorted(SELECTIONS), metavar="NAME",
+                       help=f"selections to run, of: {', '.join(SELECTIONS)}")
+    group.add_argument("--ci", action="store_true", help=f"every selection CI runs: {', '.join(CI)}")
+    group.add_argument("--clock", action="store_true", help="retired; run --shared-clock")
+    for name, selection in SELECTIONS.items():
+        if name != "heartbeat":
+            group.add_argument(f"--{name}", dest=name.replace("-", "_"), action="store_true",
+                               help=selection.help)
+    parser.add_argument("--test-bin", type=Path,
+                        help="a built daemon binary unit test executable, instead of building one")
+    parser.add_argument("--ci-fixture", action="store_true",
+                        help="admit a GitHub Actions job's own loopback test PostgreSQL")
+    args = parser.parse_args(argv)
+    if args.clock:
+        raise SystemExit("--clock retired: the board ticks the service clock; run --shared-clock")
+    if args.select:
+        names = list(dict.fromkeys(args.select))
+    elif args.ci:
+        names = list(CI)
+    else:
+        names = [name for name in SELECTIONS
+                 if name != "heartbeat" and getattr(args, name.replace("-", "_"))] or ["heartbeat"]
+    refusal = admit(args.ci_fixture)
+    if refusal:
+        raise SystemExit(refusal)
+    port = pg.HOST_PORT.rpartition(":")[2]
+    binary = args.test_bin.resolve() if args.test_bin else build()
+    if not binary.is_file():
+        raise SystemExit(f"no daemon test executable at {binary}")
+    failures = {name: why for name in names if (why := run(binary, name, port))}
+    for name in names:
+        print(f"board.boundary {name}: {'FAILED: ' + failures[name] if name in failures else 'passed'}")
+    return 1 if failures else 0
 
 
 # The writer-session fixture's service config (writer_session_cases.CONFIG).

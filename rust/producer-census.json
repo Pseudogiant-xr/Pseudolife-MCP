@@ -277,7 +277,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "6c6d5da9f63a93ef99e49f7c9c2c2660f2756c7e396df7f9012294e29c3484f1",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "2ab9270017023bf8e36bbfae791cdc4c86f525f02b778d38ab826afcf27bfb82",
+    "ops/integrate.py": "a5b761eed9a80acaa5c8f8fbc264b62c86f86294efeb7c87db4312ddb4fbb87b",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/pg-image-identity.json": "589fc63f03a5de31d89095edb0289f0905c92f5648ed64d23532258ee68df940",
@@ -53889,7 +53889,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5159",
+          "location": "ops/integrate.py:5160",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -53904,7 +53904,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5400",
+          "location": "ops/integrate.py:5401",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54309,7 +54309,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:6365",
+          "location": "ops/integrate.py:6366",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -78770,7 +78770,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:185",
+      "location": "ops/integrate.py:186",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -78784,7 +78784,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5310",
+      "location": "ops/integrate.py:5311",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -88409,7 +88409,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "ops/integrate.py:181",
+      "location": "ops/integrate.py:182",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -90576,7 +90576,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5389",
+      "location": "ops/integrate.py:5390",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -90592,7 +90592,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5401",
+      "location": "ops/integrate.py:5402",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -111901,19 +111901,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:185",
+      "location": "ops/integrate.py:186",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_RUST_CHECK_WHERE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5310",
+      "location": "ops/integrate.py:5311",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:6365",
+      "location": "ops/integrate.py:6366",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
