@@ -25,7 +25,7 @@ x-logging: &id001
     max-file: '3'
 services:
   pseudolife-pg:
-    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.1
+    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.29.0
     container_name: pseudolife-mcp-postgres
     restart: unless-stopped
     user: 999:999
@@ -50,7 +50,7 @@ services:
       timeout: 5s
       retries: 5
   pseudolife-daemon:
-    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.28.1}
+    image: ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:${PSEUDOLIFE_IMAGE_TAG:-0.29.0}
     container_name: pseudolife-mcp-daemon
     labels:
       org.pseudolife.engine: rust
