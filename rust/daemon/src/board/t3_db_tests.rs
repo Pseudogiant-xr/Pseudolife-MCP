@@ -2051,6 +2051,13 @@ async fn t3_one_settle_reserves_the_last_slot_once_and_a_callerless_settle_grant
         &[],
     )
     .await;
+    // The selection runs every test on one bank: drop the ticket the second
+    // lease kept, so no later test's settle grants it to another executor.
+    f.rows(
+        "DELETE FROM coordination_lease_waiters WHERE agent_id=$1",
+        &[&r],
+    )
+    .await;
 }
 
 /// §4.9 case 2: a ring whose originator's session ended while the recipient

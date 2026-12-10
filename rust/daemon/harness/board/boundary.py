@@ -58,7 +58,8 @@ DEV_BOX_HOST_PORT = "127.0.0.1:5434"
 # A mutants build honours this; a selection must run the code as shipped.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
 # One selection's tests take 0.03 to 5 s on a Linux dev box (20 runs of the
-# CI set, 10 December 2026); a hung test is killed well inside the CI step's
+# CI set, 10 December 2026; t3-rings' 17 tests took 5.0 s in one run the same
+# day, the longest selection); a hung test is killed well inside the CI step's
 # 10 minutes, so the selections after it still run and report.
 SELECTION_TIMEOUT_SECONDS = 120
 
