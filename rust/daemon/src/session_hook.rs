@@ -370,6 +370,7 @@ async fn session_start_context(
     ready: Option<&Arc<Ready>>,
     authorized: bool,
     session_id: Option<&str>,
+    project: Option<&str>,
     max_bytes: i64,
 ) -> String {
     let variant = memory_policy_variant(&app.service.config.memory_policy, session_id);
@@ -412,7 +413,10 @@ async fn session_start_context(
                 crate::briefing::session_briefing(
                     ready,
                     &app.service.config,
-                    &crate::briefing::HOOK_OPTIONS,
+                    &crate::briefing::BriefingOptions {
+                        project: crate::briefing::project_name(project),
+                        ..crate::briefing::HOOK_OPTIONS
+                    },
                 )
                 .await
                 .ok()
@@ -597,6 +601,9 @@ pub struct SessionStartQuery<'a> {
     pub plugin_version: Option<&'a str>,
     pub plugin_hooks_digest: Option<&'a str>,
     pub launcher: Option<&'a str>,
+    /// The session's project name, as the plugin's hook sends it (a name,
+    /// never a path); it ranks the briefing's lessons and is not stored.
+    pub project: Option<&'a str>,
     /// The caller presented a bearer the daemon matched to no principal.
     pub token_rejected: bool,
 }
@@ -708,7 +715,8 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
         ),
         None => {
             let session = if authorized { q.session_id } else { None };
-            session_start_context(app, ready.as_ref(), authorized, session, budget).await
+            let project = if authorized { q.project } else { None };
+            session_start_context(app, ready.as_ref(), authorized, session, project, budget).await
         }
     };
     if !prefix.is_empty() && !body.is_empty() {

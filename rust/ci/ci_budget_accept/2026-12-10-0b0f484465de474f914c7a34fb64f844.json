@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "425c12fa3dee12a9",
+  "fingerprint": "4a59891038564e48",
+  "reason": "Adds tests/test_hook_project_name.py (issue #1515: the session-start hooks' project naming and byte encoding, session-start.sh under bash 3.2 and lifecycle.ps1 under pwsh) to the existing pytest step; no other step changed. Measured at e8c075448 on the Linux dev box: 40 tests in 15.5 s serially (the 20 bash cases 1.9 s, the rest pwsh startup). Doubled for the hosted macOS runner that is about 0.5 min on the job's 21.3-minute estimate: ci.yml's priced sum would go from 96.1 to 96.6 of its 97 runner-minute limit, and the job stays far below the 41-minute longest-job and critical-path limits, so no limit moves."
+}

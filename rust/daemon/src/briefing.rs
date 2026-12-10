@@ -9,6 +9,7 @@
 use crate::board::text::{collapse_spaces, py_strip};
 use crate::config::Config;
 use crate::service::Ready;
+use crate::stores::lessons::LessonRecord;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -23,6 +24,9 @@ pub struct BriefingOptions {
     /// coordination and it is enabled. The transport computes it (the board
     /// owns awareness), so the briefing never reaches into the board.
     pub coordination: Option<Value>,
+    /// The session's project name (`project_name`), which ranks the
+    /// lessons by fit; None ranks them by recency.
+    pub project: Option<String>,
     pub include_dream_stall: bool,
     pub include_review_queue: bool,
 }
@@ -34,6 +38,7 @@ pub const HOOK_OPTIONS: BriefingOptions = BriefingOptions {
     max_lessons: 3,
     max_world: 3,
     coordination: None,
+    project: None,
     include_dream_stall: false,
     include_review_queue: false,
 };
@@ -79,25 +84,109 @@ fn py_head_len(len: usize, n: i64) -> usize {
 
 const AVOID_OUTCOMES: [&str; 2] = ["failure", "correction"];
 
-fn is_avoid(e: &Map<String, Value>) -> bool {
-    e.get("polarity").and_then(Value::as_str) == Some("-")
-        || e.get("outcome")
-            .and_then(Value::as_str)
-            .is_some_and(|o| AVOID_OUTCOMES.contains(&o))
+/// How the session's project ranks lessons: the project name's query
+/// embedding and the score a lesson must reach to count as fitting.
+pub struct SessionFit<'a> {
+    pub query: &'a [f32],
+    pub floor: f64,
 }
 
-/// `select_lessons`: avoid-first, then the rest in input order, capped.
-pub fn select_lessons(entries: Vec<Map<String, Value>>, max: i64) -> Vec<Map<String, Value>> {
+fn record_is_avoid(r: &LessonRecord) -> bool {
+    r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str())
+}
+
+/// The lessons the briefing shows, as indexes into `records`, chosen from
+/// every current lesson (issue #1515: never the alphabetically first rows).
+///
+/// - With the session's project (`fit`): only lessons whose cosine to the
+///   project name's query embedding reaches `fit.floor` are candidates, best
+///   fit first. A lesson below the floor is left out, never backfilled, so
+///   fewer than `max` (or none) may come back. A lesson with no vector, or
+///   one of another length, never fits.
+/// - Without one: the whole current set, most recently confirmed first, then
+///   the most confident.
+///
+/// Ties then go to the more recently confirmed lesson, then to the
+/// avoid-class one, then by case-folded task and aspect, so the choice is
+/// deterministic. The ranked pool is cut to 120 (the old pool size) and then
+/// to `max` with Python slice semantics (a negative cap drops from the end),
+/// and the chosen lessons are listed avoid-class first. Unlike the old
+/// selection, which put every avoid-class lesson of its pool ahead before
+/// the cut, an avoid-class lesson no longer displaces a better-fitting or
+/// newer one; it wins only a tie.
+pub fn choose_lessons(
+    records: &[LessonRecord],
+    fit: Option<&SessionFit<'_>>,
+    max: i64,
+) -> Vec<usize> {
+    let query = fit.map(|f| crate::stores::cortex::unit_f32(f.query));
+    let mut scored: Vec<(usize, f64)> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == "current")
+        .filter_map(|(i, r)| match (&query, fit) {
+            (Some(q), Some(f)) => {
+                let unit = r.unit.as_deref().filter(|u| u.len() == q.len())?;
+                let score = f64::from(crate::stores::cortex::dot_f32(unit, q));
+                (score >= f.floor).then_some((i, score))
+            }
+            _ => Some((i, r.confidence)),
+        })
+        .collect();
+    let key = |s: &str| crate::storage::graph::py_lower(s);
+    let confirmed = |r: &LessonRecord| r.last_confirmed.max(r.asserted_at);
+    scored.sort_by(|&(a, sa), &(b, sb)| {
+        let (ra, rb) = (&records[a], &records[b]);
+        let by_fit = if fit.is_some() {
+            sb.total_cmp(&sa)
+        } else {
+            Ordering::Equal
+        };
+        by_fit
+            .then_with(|| confirmed(rb).total_cmp(&confirmed(ra)))
+            // Without a project the score is the confidence: newest first,
+            // then the most confident.
+            .then_with(|| sb.total_cmp(&sa))
+            .then_with(|| record_is_avoid(rb).cmp(&record_is_avoid(ra)))
+            .then_with(|| {
+                (key(&ra.entity), key(&ra.attribute)).cmp(&(key(&rb.entity), key(&rb.attribute)))
+            })
+    });
+    scored.truncate(LESSON_POOL);
+    let keep = py_head_len(scored.len(), max);
+    scored.truncate(keep);
     if crate::mutants::active("briefing-no-avoid-first") {
-        let mut entries = entries;
-        entries.truncate(py_head_len(entries.len(), max));
-        return entries;
+        return scored.into_iter().map(|(i, _)| i).collect();
     }
-    let (mut avoid, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_avoid);
+    let (mut avoid, rest): (Vec<usize>, Vec<usize>) = scored
+        .into_iter()
+        .map(|(i, _)| i)
+        .partition(|&i| record_is_avoid(&records[i]));
     avoid.extend(rest);
-    let keep = py_head_len(avoid.len(), max);
-    avoid.truncate(keep);
     avoid
+}
+
+/// The most lessons the briefing ranks into its pool before the cap (the
+/// pool `lessons_dump(limit=120)` cut before ranking; now cut after it).
+const LESSON_POOL: usize = 120;
+
+/// How long the briefing waits for the project name's query embedding
+/// before it ranks as if no project were known. A chosen bound, not a
+/// measured one: well under the hooks' 5-second request timeout, and far
+/// above one short query's forward pass on CPU.
+pub const FIT_EMBED_BUDGET: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+/// The session's project as a name the briefing may use: trimmed, at most
+/// 100 characters, with no path separator or control character. Anything
+/// else (a path, an empty value) means no known project, never a refusal.
+pub fn project_name(raw: Option<&str>) -> Option<String> {
+    let name = py_strip(raw?);
+    let ok = !name.is_empty()
+        && name.chars().count() <= 100
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control());
+    ok.then(|| name.to_string())
 }
 
 fn fmt_surprise(s: &Map<String, Value>) -> Result<String, String> {
@@ -634,20 +723,73 @@ fn head_items(
         .collect()
 }
 
-/// `lessons_dump(limit=120)`: current lessons sorted by task and aspect
-/// (case-folded), cut, then annotated for staleness.
-async fn lessons_dump(ready: &Ready, limit: usize) -> Result<Vec<Map<String, Value>>, String> {
+/// The project name's query embedding, as `memory_lesson_search` embeds a
+/// query (the embedder's own cache serves a repeated name), within
+/// `FIT_EMBED_BUDGET`. None on a timeout or an error, so the briefing ranks
+/// as if no project were known; the name itself is never logged. A job the
+/// budget gave up on is refused once the embedder frees up, so it never
+/// runs a forward pass that nobody waits for.
+async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
+    let embedder = ready.embedder.clone();
+    let text = project.to_string();
+    within_budget(FIT_EMBED_BUDGET, move |deadline| {
+        embedder.embed_query_before(&text, deadline)
+    })
+    .await
+}
+
+/// Runs `embed` on the blocking pool and waits at most `budget` for it;
+/// `embed` gets the deadline so it can refuse to start late work.
+async fn within_budget<F>(budget: std::time::Duration, embed: F) -> Option<Vec<f32>>
+where
+    F: FnOnce(std::time::Instant) -> anyhow::Result<Vec<f32>> + Send + 'static,
+{
+    let deadline = std::time::Instant::now() + budget;
+    let job = tokio::task::spawn_blocking(move || embed(deadline));
+    match tokio::time::timeout(budget, job).await {
+        Ok(Ok(Ok(v))) => Some(v),
+        Ok(Ok(Err(e))) => {
+            eprintln!("briefing: project embedding failed, ranking lessons by recency: {e:#}");
+            None
+        }
+        Ok(Err(e)) => {
+            eprintln!("briefing: project embedding failed, ranking lessons by recency: {e}");
+            None
+        }
+        Err(_) => {
+            eprintln!(
+                "briefing: project embedding took over {} ms, ranking lessons by recency",
+                budget.as_millis()
+            );
+            None
+        }
+    }
+}
+
+/// The briefing's lessons: the project's query embedding first (outside
+/// the write lock), then under it the refreshed lesson snapshot,
+/// `choose_lessons`, and the staleness annotation of the chosen rows only.
+async fn briefing_lessons(
+    ready: &Ready,
+    config: &Config,
+    project: Option<&str>,
+    max: i64,
+) -> Result<Vec<Map<String, Value>>, String> {
+    let query = match project {
+        Some(p) => fit_query(ready, p).await,
+        None => None,
+    };
+    let _ws = ready.write.lock().await;
     crate::forget_tools::ensure_lessons_refreshed(ready).await?;
     let lessons = ready.lessons.snapshot();
-    let mut rows: Vec<Map<String, Value>> = lessons
-        .current_records()
-        .map(crate::lesson_tools::record_to_dict)
+    let fit = query.as_deref().map(|q| SessionFit {
+        query: q,
+        floor: config.memory.lessons_briefing_min_score,
+    });
+    let mut rows: Vec<Map<String, Value>> = choose_lessons(&lessons.records, fit.as_ref(), max)
+        .into_iter()
+        .map(|i| crate::lesson_tools::record_to_dict(&lessons.records[i]))
         .collect();
-    let key = |d: &Map<String, Value>, k: &str| {
-        crate::storage::graph::py_lower(d.get(k).and_then(Value::as_str).unwrap_or(""))
-    };
-    rows.sort_by_cached_key(|d| (key(d, "task"), key(d, "aspect")));
-    rows.truncate(limit);
     let cortex = ready.cortex.snapshot();
     crate::lesson_tools::annotate_staleness(ready.storage.client(), &cortex, &mut rows)
         .await
@@ -756,11 +898,8 @@ pub async fn session_briefing(
         surprises = head_items(&d, "surprises", opts.max_unsure)?;
         questions = head_items(&d, "questions", opts.max_unsure)?;
     }
-    let lessons = {
-        let _ws = ready.write.lock().await;
-        lessons_dump(ready, 120).await?
-    };
-    let lessons = select_lessons(lessons, opts.max_lessons);
+    let lessons =
+        briefing_lessons(ready, config, opts.project.as_deref(), opts.max_lessons).await?;
     let world = fresh_world(ready, config, opts.max_world);
     let band_order: Vec<String> = config
         .memory
@@ -828,19 +967,374 @@ mod tests {
         v.as_object().cloned().expect("object")
     }
 
+    const DIM: usize = 9;
+
+    /// A unit vector mostly along axis `main`, tilted toward axis `side` by
+    /// `tilt` (so lessons of one project differ in how well they fit).
+    fn toward(main: usize, side: usize, tilt: f32) -> Vec<f32> {
+        let mut v = vec![0.0f32; DIM];
+        v[main] = 1.0;
+        v[side] += tilt;
+        crate::stores::cortex::unit_f32(&v)
+    }
+
+    fn lesson(
+        task: &str,
+        polarity: &str,
+        outcome: &str,
+        at: f64,
+        unit: Option<Vec<f32>>,
+    ) -> LessonRecord {
+        LessonRecord {
+            entity: task.into(),
+            attribute: "approach".into(),
+            value: format!("lesson for {task}"),
+            about: None,
+            polarity: polarity.into(),
+            outcome: outcome.into(),
+            confidence: 0.7,
+            status: "current".into(),
+            origin: None,
+            support: vec![],
+            provenance: vec![],
+            asserted_at: at,
+            last_confirmed: at,
+            supersedes_value: None,
+            superseded_by_value: None,
+            superseded_at: None,
+            embedding: None,
+            tx_time: None,
+            valid_time: None,
+            hlc_phys: None,
+            hlc_logical: None,
+            writer_id: None,
+            session_id: None,
+            version: 1,
+            key: crate::stores::cortex::slot_key(task, "approach"),
+            unit: unit.map(Arc::from),
+        }
+    }
+
+    fn tasks(records: &[LessonRecord], chosen: &[usize]) -> Vec<String> {
+        chosen.iter().map(|&i| records[i].entity.clone()).collect()
+    }
+
+    /// Master's pick: case-folded task order, avoid-class first, capped.
+    fn alphabetical_pick(records: &[LessonRecord], max: usize) -> Vec<String> {
+        let mut rows: Vec<&LessonRecord> =
+            records.iter().filter(|r| r.status == "current").collect();
+        rows.sort_by_key(|r| r.entity.to_lowercase());
+        let avoid =
+            |r: &&LessonRecord| r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str());
+        let (mut first, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(avoid);
+        first.extend(rest);
+        first
+            .into_iter()
+            .take(max)
+            .map(|r| r.entity.clone())
+            .collect()
+    }
+
+    /// Issue #1515's regression: more than 120 current lessons across two
+    /// projects with varied task names and timestamps. Project B's tasks
+    /// sort first and include avoid-class rows, so master's pick is B's
+    /// alphabetically first rows for every session.
+    fn two_projects() -> Vec<LessonRecord> {
+        let mut records = Vec::new();
+        for i in 0..80usize {
+            // Project A along axis 0, B along axis 1; the tilt varies fit.
+            let tilt = (i % 7) as f32 * 0.1;
+            let at = 1_000.0 + ((i * 37) % 80) as f64;
+            records.push(lesson(
+                &format!("zz ledger task {i:03}"),
+                "+",
+                "success",
+                at,
+                Some(toward(0, 2 + i % 6, tilt)),
+            ));
+            records.push(lesson(
+                &format!("aa render task {i:03}"),
+                if i % 3 == 0 { "-" } else { "+" },
+                "success",
+                at + 0.5,
+                Some(toward(1, 2 + i % 6, tilt)),
+            ));
+        }
+        records
+    }
+
     #[test]
-    fn lessons_put_avoid_first_and_cap() {
-        let rows = vec![
-            obj(json!({"polarity": "+", "outcome": "success", "lesson": "a"})),
-            obj(json!({"polarity": "+", "outcome": "correction", "lesson": "b"})),
-            obj(json!({"polarity": "-", "outcome": "success", "lesson": "c"})),
-            obj(json!({"polarity": "+", "outcome": "success", "lesson": "d"})),
+    fn each_project_sees_its_own_lessons_not_the_alphabetical_first() {
+        let records = two_projects();
+        assert!(records.len() > 120);
+        let (qa, qb) = (toward(0, 0, 0.0), toward(1, 1, 0.0));
+        let fit_a = SessionFit {
+            query: &qa,
+            floor: 0.5,
+        };
+        let fit_b = SessionFit {
+            query: &qb,
+            floor: 0.5,
+        };
+        let a = tasks(&records, &choose_lessons(&records, Some(&fit_a), 3));
+        let b = tasks(&records, &choose_lessons(&records, Some(&fit_b), 3));
+        assert_eq!(a.len(), 3, "{a:?}");
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert_ne!(a, b);
+        assert!(a.iter().all(|t| t.starts_with("zz ledger")), "{a:?}");
+        assert!(b.iter().all(|t| t.starts_with("aa render")), "{b:?}");
+        let alphabetical = alphabetical_pick(&records, 3);
+        assert_ne!(a, alphabetical);
+        assert_ne!(b, alphabetical);
+        // The best fits win: tilt 0 lessons (i % 7 == 0) fit exactly.
+        let best: Vec<usize> = choose_lessons(&records, Some(&fit_a), 3);
+        assert!(
+            best.iter()
+                .all(|&i| records[i].unit.as_deref().unwrap()[0] > 0.999),
+            "{a:?}"
+        );
+    }
+
+    #[test]
+    fn equal_fit_prefers_the_most_recently_confirmed() {
+        let unit = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("old", "+", "success", 10.0, Some(unit.clone())),
+            lesson("newest", "+", "success", 30.0, Some(unit.clone())),
+            lesson("middle", "+", "success", 20.0, Some(unit.clone())),
         ];
-        let got: Vec<String> = select_lessons(rows, 3)
-            .iter()
-            .map(|r| r["lesson"].as_str().unwrap().to_string())
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 2)),
+            ["newest", "middle"]
+        );
+    }
+
+    #[test]
+    fn nothing_fitting_shows_nothing_rather_than_backfilling() {
+        let records = two_projects();
+        let unrelated = toward(8, 8, 0.0);
+        let fit = SessionFit {
+            query: &unrelated,
+            floor: 0.5,
+        };
+        assert!(choose_lessons(&records, Some(&fit), 3).is_empty());
+    }
+
+    #[test]
+    fn an_empty_bank_shows_nothing_with_or_without_a_project() {
+        let q = toward(0, 0, 0.0);
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
+        assert!(choose_lessons(&[], Some(&fit), 3).is_empty());
+        assert!(choose_lessons(&[], None, 3).is_empty());
+    }
+
+    #[test]
+    fn fewer_lessons_than_the_cap_show_only_those_that_fit() {
+        let records = vec![
+            lesson("fits", "+", "success", 10.0, Some(toward(0, 3, 0.2))),
+            lesson(
+                "other project",
+                "+",
+                "success",
+                20.0,
+                Some(toward(1, 3, 0.2)),
+            ),
+        ];
+        let q = toward(0, 0, 0.0);
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["fits"]
+        );
+        // No known project: both, newest first.
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, None, 3)),
+            ["other project", "fits"]
+        );
+    }
+
+    #[test]
+    fn no_known_project_ranks_the_whole_set_by_recency_not_by_name() {
+        let mut records = two_projects();
+        // The newest lesson sorts last by name, past the first 120 rows.
+        records.push(lesson("zzzz newest", "+", "success", 5_000.0, None));
+        records.push(lesson("zzzz second", "+", "success", 4_000.0, None));
+        records.push(lesson("zzzz third", "+", "success", 3_000.0, None));
+        let got = tasks(&records, &choose_lessons(&records, None, 3));
+        assert_eq!(got, ["zzzz newest", "zzzz second", "zzzz third"]);
+        assert_ne!(got, alphabetical_pick(&records, 3));
+    }
+
+    #[test]
+    fn avoid_class_shows_first_among_the_chosen_and_breaks_ties() {
+        let unit = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("prefer newest", "+", "success", 30.0, Some(unit.clone())),
+            lesson("avoid older", "-", "failure", 20.0, Some(unit.clone())),
+            lesson("prefer tied", "+", "success", 10.0, Some(unit.clone())),
+            lesson("avoid tied", "-", "success", 10.0, Some(unit.clone())),
+            lesson("avoid oldest", "-", "success", 5.0, Some(unit.clone())),
+        ];
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
+        // Chosen by fit then recency, with "avoid tied" winning its tie; the
+        // avoid-class rows of the chosen three are listed first.
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["avoid older", "avoid tied", "prefer newest"]
+        );
+    }
+
+    #[test]
+    fn lessons_without_a_comparable_vector_never_fit_and_never_fail() {
+        let q = toward(0, 0, 0.0);
+        let records = vec![
+            lesson("no vector", "+", "success", 50.0, None),
+            lesson("short vector", "+", "success", 40.0, Some(vec![1.0, 0.0])),
+            lesson("fits", "+", "success", 10.0, Some(q.clone())),
+        ];
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["fits"]
+        );
+    }
+
+    #[test]
+    fn only_current_lessons_are_candidates_and_caps_slice_as_python() {
+        let unit = toward(0, 0, 0.0);
+        let mut retired = lesson("retired", "+", "success", 99.0, Some(unit.clone()));
+        retired.status = "retired".into();
+        let records = vec![
+            retired,
+            lesson("b", "+", "success", 20.0, Some(unit.clone())),
+            lesson("a", "+", "success", 10.0, Some(unit.clone())),
+        ];
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 9)),
+            ["b", "a"]
+        );
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), -1)),
+            ["b"]
+        );
+        assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
+    }
+
+    /// The pool is cut to 120 after ranking, so a negative cap drops from
+    /// the end of those 120, not of every candidate.
+    #[test]
+    fn a_negative_cap_slices_the_ranked_pool_of_120() {
+        let records: Vec<LessonRecord> = (0..130)
+            .map(|n| lesson(&format!("t{n:03}"), "+", "success", f64::from(n), None))
             .collect();
-        assert_eq!(got, ["b", "c", "a"]);
+        let chosen = choose_lessons(&records, None, -1);
+        assert_eq!(chosen.len(), LESSON_POOL - 1);
+        assert_eq!(tasks(&records, &chosen[..1]), ["t129"]);
+        assert_eq!(tasks(&records, &chosen[chosen.len() - 1..]), ["t011"]);
+    }
+
+    /// Without a project, equal recency goes to the more confident lesson,
+    /// then to the case-folded task name.
+    #[test]
+    fn equal_recency_prefers_confidence_then_the_case_folded_name() {
+        let mut sure = lesson("zeta", "+", "success", 5.0, None);
+        sure.confidence = 0.9;
+        let records = vec![
+            lesson("beta", "+", "success", 5.0, None),
+            lesson("Alpha", "+", "success", 5.0, None),
+            sure,
+        ];
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, None, 3)),
+            ["zeta", "Alpha", "beta"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_fit_budget_falls_back_on_error_panic_and_timeout() {
+        let budget = std::time::Duration::from_millis(50);
+        assert_eq!(
+            within_budget(budget, |_| Ok(vec![1.0])).await,
+            Some(vec![1.0])
+        );
+        assert_eq!(
+            within_budget(budget, |_| Err(anyhow::anyhow!("no model"))).await,
+            None
+        );
+        assert_eq!(
+            within_budget(budget, |_| panic!("embedder panicked")).await,
+            None
+        );
+        let started = std::time::Instant::now();
+        let slow = within_budget(budget, |_| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            Ok(vec![1.0])
+        })
+        .await;
+        assert_eq!(slow, None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(300));
+    }
+
+    /// The job gets the deadline the budget expires at, so the embedder
+    /// can refuse work it would only start after the caller gave up.
+    #[tokio::test]
+    async fn the_fit_job_sees_the_budget_deadline() {
+        let budget = std::time::Duration::from_millis(200);
+        let before = std::time::Instant::now();
+        let seen = within_budget(budget, move |deadline| {
+            let ahead = deadline.saturating_duration_since(before);
+            Ok(vec![ahead.as_secs_f32()])
+        })
+        .await
+        .unwrap();
+        assert!((0.19..=0.3).contains(&seen[0]), "{seen:?}");
+    }
+
+    #[test]
+    fn a_project_is_a_name_never_a_path_or_blank() {
+        assert_eq!(
+            project_name(Some("  Widget-Tool ")).as_deref(),
+            Some("Widget-Tool")
+        );
+        assert_eq!(
+            project_name(Some("Notes & café")).as_deref(),
+            Some("Notes & café")
+        );
+        let longest = "x".repeat(100);
+        assert_eq!(project_name(Some(&longest)), Some(longest.clone()));
+        for refused in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("/home/someone/project"),
+            Some("C:\\Users\\<user>"),
+            Some("owner/repo"),
+            Some("bad\u{7}name"),
+            Some("two\nlines"),
+        ] {
+            assert_eq!(project_name(refused), None, "{refused:?}");
+        }
+        assert_eq!(project_name(Some(&"x".repeat(101))), None);
     }
 
     #[test]

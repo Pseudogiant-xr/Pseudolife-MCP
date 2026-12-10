@@ -101,6 +101,7 @@ async fn briefing(req: &mut Request<'_>) -> Response {
         max_lessons: query_int(req, "max_lessons", 3),
         max_world: query_int(req, "max_world", 3),
         coordination,
+        project: crate::briefing::project_name(req.params.get("project").map(String::as_str)),
         include_dream_stall: true,
         include_review_queue: true,
     };
