@@ -2,11 +2,13 @@
 
 Both session-start hooks (``session-start.sh`` under bash, Git Bash on
 Windows; ``lifecycle.ps1`` under PowerShell 7) send the session's project by
-name only, so the daemon can show the lessons that fit it: the origin
-remote's repository name, else the main checkout's folder (a linked worktree
-gives its main checkout's), else the folder's own name. Never a path, and
-nothing from the home folder or a filesystem root, nor for a checkout rooted
-at either (dotfiles at home would otherwise send the user's name). The
+name only, so the daemon can show the lessons that fit it: in a repository,
+the origin remote's repository name when the origin is a remote URL (a
+scheme URL other than ``file://``, or scp-form ``host:path``), else the main
+checkout's folder (a linked worktree gives its main checkout's); outside
+one, the folder's own name. Never a path, and nothing from the home folder
+or a filesystem root, nor for a repository rooted at either, whatever its
+origin (dotfiles at home are the user's own). The
 native client's ``briefing`` follows the same rule
 (``rust/shim/src/cli/project_name.rs``).
 
@@ -106,6 +108,15 @@ def _sent_query(daemon, run, cwd, env):
     ("https://example.com/owner/repo.git//", "repo"),
     # No last component: the checkout's folder names it instead.
     ("git@example.com:", "checkout-folder"),
+    ("https://example.com", "checkout-folder"),
+    # A local origin is a path whose folder may be the user's: the checkout's
+    # own name stands instead.
+    ("/c/Users/<user>", "checkout-folder"),
+    ("/srv/git/widget.git", "checkout-folder"),
+    ("file:///srv/git/widget.git", "checkout-folder"),
+    ("C:/repos/widget.git", "checkout-folder"),
+    ("C:\\repos\\widget", "checkout-folder"),
+    ("../widget", "checkout-folder"),
 ])
 def test_session_start_sends_the_origin_repository_name(tmp_path, daemon, run, origin, want):
     repo = _checkout(tmp_path / "checkout-folder", origin)
@@ -162,9 +173,18 @@ def test_a_repository_at_home_never_sends_the_home_folders_name(tmp_path, daemon
 
 
 @pytest.mark.parametrize("run", HOOK_RUNNERS)
-def test_a_repository_at_home_with_an_origin_sends_the_origin_name(tmp_path, daemon, run):
+@pytest.mark.parametrize("origin", ["https://example.com/someone/dotfiles.git",
+                                    "/c/Users/<user>"])
+def test_a_repository_at_home_sends_nothing_whatever_its_origin(tmp_path, daemon, run,
+                                                                origin):
     env = _env(tmp_path, daemon[0])
-    home = _checkout(Path(env["HOME"]), "https://example.com/someone/dotfiles.git")
+    home = _checkout(Path(env["HOME"]), origin)
     config = home / ".config"
     config.mkdir()
-    assert _sent_query(daemon, run, config, env).get("project") == ["dotfiles"]
+    query = _sent_query(daemon, run, config, env)
+    assert "project" not in query, query
+    # The near miss: the same origin on a checkout below home names it.
+    daemon[1].clear()
+    nested = _checkout(Path(env["HOME"]) / "code" / "dotfiles-copy", origin)
+    want = "dotfiles" if "://" in origin else "dotfiles-copy"
+    assert _sent_query(daemon, run, nested, env).get("project") == [want]

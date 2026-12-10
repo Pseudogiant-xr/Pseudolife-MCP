@@ -3819,10 +3819,12 @@ The LongMemEval measurements cited in this section came from the Python engine.
   gated. `0` disables.
 - **Session-start lessons fit the session's project**
   (`memory.lessons.briefing_min_score = 0.45`). The session-start hooks and
-  `pseudolife-mcp briefing` send the session's project by name: the origin
-  remote's repository name, else the main checkout's folder name, else the
-  folder's own name, and nothing from the home folder or a drive root (nor
-  from a repository rooted at either). The briefing embeds that name and
+  `pseudolife-mcp briefing` send the session's project by name: in a
+  repository, the origin remote's repository name when the origin is a
+  remote URL (not a local path), else the main checkout's folder name;
+  outside one, the folder's own name; and nothing from the home folder or a
+  drive root, nor from a repository rooted at either, whatever its origin.
+  The briefing embeds that name and
   shows only lessons whose similarity to it reaches this floor, best fit
   first, then the most recently confirmed; when none reaches it, the block
   is empty rather than filled with unrelated lessons. Without a name, or

@@ -6,12 +6,15 @@
   and shows the best three for the session.
 - The plugin's session-start hooks (`session-start.sh`, `lifecycle.ps1`) and
   `pseudolife-mcp briefing` (plain and `--hook-json`) send the session's
-  project by name only: the origin remote's repository name, else the main
-  checkout's folder name (a worktree gives its main checkout's), else the
-  folder's own name. They never send a path, and send nothing from the home
-  folder or a filesystem root, nor for a repository rooted at either
-  (dotfiles at home, whose folder name is the user's). The daemon reads the
-  name, does not log it, and does not store it.
+  project by name only. In a repository that is the origin remote's
+  repository name when the origin is a remote URL (a scheme URL other than
+  `file://`, or `host:path`), else the main checkout's folder name (a
+  worktree gives its main checkout's); outside one it is the folder's own
+  name. They never send a path or a name taken from a local origin path,
+  and send nothing from the home folder or a filesystem root, nor for a
+  repository rooted at either, whatever its origin (dotfiles at home are the
+  user's own). The daemon reads the name, does not log it, and does not
+  store it.
 - With a project name, the daemon embeds it once per session start, outside
   the write lock and within one second; when the embedder is still busy with
   other work at that deadline, the embedding is skipped instead of queued.

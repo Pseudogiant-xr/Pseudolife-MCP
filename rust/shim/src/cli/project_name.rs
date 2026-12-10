@@ -1,10 +1,13 @@
 //! The session's project, by name only, for the briefing (issue #1515): the
-//! daemon shows the lessons that fit it. The origin remote's repository
-//! name, else the main checkout's folder name (a linked worktree gives its
-//! main checkout's), else the folder's own name. Never a path, and nothing
-//! for the home folder or a filesystem root. Same rule as the plugin's
-//! `session-start.sh` and `lifecycle.ps1`, which ask `git`; this reads the
-//! repository's files instead, so the briefing starts no process.
+//! daemon shows the lessons that fit it. In a repository, the origin
+//! remote's repository name when the origin is a remote URL (a scheme URL
+//! other than `file://`, or the scp `host:path` form), else the main
+//! checkout's folder name (a linked worktree gives its main checkout's);
+//! outside one, the folder's own name. Never a path, and nothing for the
+//! home folder or a filesystem root, nor for a repository rooted at either.
+//! Same rule as the plugin's `session-start.sh` and `lifecycle.ps1`, which
+//! ask `git`; this reads the repository's files instead, so the briefing
+//! starts no process.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,17 +24,21 @@ pub(super) fn project_name(dir: &Path, home: Option<&Path>) -> Option<String> {
         return None;
     }
     let name = match common_dir(dir) {
-        Some(common) => match origin_name(&common) {
-            Some(name) => name,
-            None => {
-                let checkout = checkout_dir(&common)?;
-                if unnamed(&checkout) {
-                    return None;
-                }
-                let leaf = checkout.file_name()?.to_string_lossy().into_owned();
-                leaf.strip_suffix(".git").unwrap_or(&leaf).to_string()
+        Some(common) => {
+            // A repository rooted at home or a root names no project, whatever
+            // its origin says (a dotfiles repository is the user's own).
+            let checkout = checkout_dir(&common)?;
+            if unnamed(&checkout) {
+                return None;
             }
-        },
+            match origin_name(&common) {
+                Some(name) => name,
+                None => {
+                    let leaf = checkout.file_name()?.to_string_lossy().into_owned();
+                    leaf.strip_suffix(".git").unwrap_or(&leaf).to_string()
+                }
+            }
+        }
         None => dir.file_name()?.to_string_lossy().into_owned(),
     };
     let ok = !name.is_empty()
@@ -73,9 +80,10 @@ fn common_dir(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The last component of `remote.origin.url` in the repository's config
-/// (its last value, as `git config --get` reads it), without trailing `/`
-/// or `.git`; None when it has no such component.
+/// The repository name in `remote.origin.url` (its last value, as `git
+/// config --get` reads it): the last path component without trailing `/` or
+/// `.git`. None when the origin is a local path (absolute, relative, a drive
+/// path or `file://`), whose folder may be the user's, or has no component.
 fn origin_name(common: &Path) -> Option<String> {
     let config = fs::read_to_string(common.join("config")).ok()?;
     let mut in_origin = false;
@@ -105,10 +113,30 @@ fn origin_name(common: &Path) -> Option<String> {
         }
     }
     let url = url?;
-    let url = url.trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    let name = url.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let path = remote_path(&url)?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The path part of a remote URL: after the authority of a `scheme://` URL
+/// (any scheme but `file`), or after the colon of the scp form `host:path`
+/// (a colon before any slash, a host of two or more characters so a drive
+/// letter is not one, no backslash). None for anything else, a local path.
+fn remote_path(url: &str) -> Option<&str> {
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let scheme_shaped = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if !scheme_shaped || scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        return rest.split_once('/').map(|(_, path)| path);
+    }
+    let (host, path) = url.split_once(':')?;
+    (host.chars().count() > 1 && !host.contains('/') && !url.contains('\\')).then_some(path)
 }
 
 /// A config value: a quoted one without its quotes, else up to an inline
@@ -182,8 +210,19 @@ mod tests {
             ("git@example.com:owner/widget.git", "widget"),
             ("git@example.com:widget.git", "widget"),
             ("ssh://git@example.com:2222/owner/widget", "widget"),
-            ("C:\\repos\\widget", "widget"),
-            ("/srv/git/widget.git", "widget"),
+            ("git+ssh://example.com/owner/widget.git", "widget"),
+            // A local origin is a path, and its folder may be the user's:
+            // the checkout's own name stands instead.
+            ("C:\\repos\\widget", "checkout-folder"),
+            ("C:/repos/widget.git", "checkout-folder"),
+            ("/srv/git/widget.git", "checkout-folder"),
+            ("/c/Users/<user>", "checkout-folder"),
+            ("file:///srv/git/widget.git", "checkout-folder"),
+            ("FILE://localhost/c/Users/<user>", "checkout-folder"),
+            ("../widget", "checkout-folder"),
+            ("./a:b/widget", "checkout-folder"),
+            ("\\\\server\\share\\widget", "checkout-folder"),
+            ("https://example.com", "checkout-folder"),
         ] {
             let root = tmp.path().join("checkout-folder");
             let _ = fs::remove_dir_all(&root);
@@ -248,7 +287,7 @@ mod tests {
     }
 
     /// A repository rooted at home (dotfiles) names no project from home or
-    /// below unless its origin does, since its folder name is the user's.
+    /// below, whatever its origin, since it is the user's own.
     #[test]
     fn a_repository_at_home_never_sends_the_home_folders_name() {
         let tmp = Scratch::new();
@@ -260,7 +299,9 @@ mod tests {
         assert_eq!(project_name(&sub, Some(&home)), None);
         repo(&home, Some("https://example.com/someone/dotfiles.git"));
         assert_eq!(project_name(&home, Some(&home)), None);
-        assert_eq!(project_name(&sub, Some(&home)).as_deref(), Some("dotfiles"));
+        assert_eq!(project_name(&sub, Some(&home)), None);
+        repo(&home, Some("/c/Users/<user>"));
+        assert_eq!(project_name(&sub, Some(&home)), None);
     }
 
     /// `git config --get` semantics: the last `url` of `[remote "origin"]`
