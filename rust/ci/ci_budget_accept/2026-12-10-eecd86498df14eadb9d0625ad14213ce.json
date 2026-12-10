@@ -4,5 +4,5 @@
   "job": "rust",
   "before": "a079a6d560dc038f",
   "fingerprint": "aac3f81c3c1700d2",
-  "reason": "The Board harness lifecycle and normalization step also runs rust/daemon/harness/board/test_boundary.py: 36 cases in 0.5 s on a Windows desktop (2026-12-10), reading the daemon source and the workflow only, inside the step's 3-minute bound. No other step changed; the job's minutes hold."
+  "reason": "The Board harness lifecycle and normalization step also runs rust/daemon/harness/board/test_boundary.py: 40 cases in about 3.4 s on a Windows desktop (2026-12-10; 2 s of it one timeout case's child process), reading the daemon source and the workflow and starting no server, inside the step's 3-minute bound. No other step changed; the job's minutes hold."
 }
