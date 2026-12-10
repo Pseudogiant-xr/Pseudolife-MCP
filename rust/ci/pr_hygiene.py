@@ -8,14 +8,14 @@ commits use a GitHub noreply address ("Repo hygiene").
 
 - **Changelog.** The pull request's net diff (its merge commit against the
   base parent, as `scope` reads it) needs an added or edited
-  `changelog.d/*.md` fragment unless every changed path is documentation
-  (`is_docs`, the docs-only rule) or test code or test data (`TEST_PATH`:
-  `tests/`, `test_*.py`, Rust test files, the harnesses and fixtures under
-  `rust/`). A release cut, which folds the fragments into CHANGELOG.md
-  (deleting fragments and editing CHANGELOG.md), needs none. Any other
-  change that needs none says so in a commit message line
-  `Changelog: none — <reason>` (a hyphen or colon also separates), with a
-  reason.
+  `changelog.d/*.md` fragment unless:
+  - every changed path is documentation (`is_docs`, the docs-only rule,
+    less the files it ships to users) or test code or test data
+    (`TEST_PATH`);
+  - it is a release cut, which folds the fragments into CHANGELOG.md;
+  - a bot opened it (a Dependabot security update cannot add a fragment);
+  - a commit message line says `Changelog: none — <reason>` (a hyphen,
+    colon or other punctuation also separates), with a reason.
 - **Noreply addresses.** Each commit the pull request adds (the compare of
   its base and head, so master commits merged forward are not counted)
   has an author and a committer address of the form
@@ -23,10 +23,11 @@ commits use a GitHub noreply address ("Repo hygiene").
   `noreply@github.com`. CI sees a commit only after it is pushed, so this
   is a backstop that keeps such a commit off master, not prevention.
 
-Integration batches (`integrate/*`) are not checked: their members carry
-the fragments and passed these checks on their own pull requests. Fork
-pull requests are checked like any other; the job's read-only token is
-enough.
+Integration batches (an `integrate/*` branch of this repository) are not
+checked: their members carry the fragments and passed these checks on
+their own pull requests. Fork pull requests are checked like any other,
+an `integrate/*` branch on a fork included; the job's read-only token is
+enough. Standard library only: the step runs whatever the job installed.
 """
 from __future__ import annotations
 
@@ -40,23 +41,22 @@ from collections.abc import Callable, Iterable, Mapping
 
 from ops.ci_batch_passed import BATCH_PREFIX, ApiError, github_get
 
-from .parity_scope import is_docs
+from .parity_scope import is_docs, is_documentation_excluded
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = 100
 NOREPLY = re.compile(
-    r"(?:\d+\+)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?@users\.noreply\.github\.com")
+    r"(?:\d+\+)?[a-z0-9][a-z0-9-]{0,38}(?:\[bot\])?@users\.noreply\.github\.com", re.IGNORECASE)
 GITHUB_ITSELF = "noreply@github.com"
 FRAGMENT = re.compile(r"changelog\.d/(?!README\.md$)[^/]+\.md")
 # Test code and test data: the written rule exempts test-only changes.
 TEST_PATH = re.compile(
     r"tests/.+"
-    r"|(?:.+/)?test_[A-Za-z0-9_]*\.py"
-    r"|rust/(?:.+/)?tests/.+|rust/.+/tests\.rs|rust/.+_tests\.rs"
-    r"|rust/(?:daemon/harness|cli_harness|harness_support|extractor_harness)/.+"
-    r"|rust/(?:.+/)?fixtures/.+")
+    r"|(?:rust|evals)/(?:.+/)?(?:test_[A-Za-z0-9_]*\.py|conftest\.py)"
+    r"|rust/(?:.+/)?(?:tests|testdata|fixtures)/.+|rust/.+/tests\.rs|rust/.+_tests\.rs"
+    r"|rust/(?:daemon/harness|cli_harness|harness_support|extractor_harness)/.+")
 NONE_LINE = re.compile(r"(?im)^[ \t]*changelog:[ \t]*none\b(.*)$")
-NONE_REASON = re.compile(r"[ \t]*[-—–:][ \t]*(\S.*)")
+NONE_REASON = re.compile(r"[ \t]*[-—–:;,.(][ \t]*(\S.*)")
 SIGNAL = "Changelog: none — <reason>"
 SHOWN = 8
 
@@ -80,21 +80,30 @@ def author_problems(commits: Iterable[Mapping]) -> list[str]:
     problems = []
     for item in commits:
         sha = str(item.get("sha", ""))[:12]
+        bad = {}
         for role in ("author", "committer"):
             email = str(((item.get("commit") or {}).get(role) or {}).get("email") or "")
             if not noreply(email):
-                problems.append(
-                    f"Commit {sha}: the {role} address {mask(email)} is not a GitHub noreply address. "
-                    "Fix: set `git config user.email <id>+<login>@users.noreply.github.com` "
-                    "(GitHub's Settings > Emails shows yours), rewrite the pull request's commits with "
-                    "`git rebase --exec 'git commit --amend --no-edit --reset-author' <base>`, and force-push. "
-                    "The old commit stays readable through this pull request's refs, so a private "
-                    "address that was pushed is already public.")
+                bad[role] = email
+        if not bad:
+            continue
+        what = " and ".join(f"{role} address {mask(email)}" for role, email in bad.items())
+        if "author" in bad:
+            rewrite = "git rebase -r --exec 'git commit --amend --no-edit --reset-author' <base>"
+        else:
+            # Rebasing rewrites only the committer, keeping a correct author.
+            rewrite = "git rebase -r -f <base>"
+        problems.append(
+            f"Commit {sha}: the {what} {'is' if len(bad) == 1 else 'are'} not a GitHub noreply address. "
+            "Fix: set `git config user.email <id>+<login>@users.noreply.github.com` "
+            f"(GitHub's Settings > Emails shows yours), rewrite the pull request's commits with `{rewrite}`, "
+            "and force-push. The old commit stays readable through this pull request's refs, so a "
+            "private address that was pushed is already public.")
     return problems
 
 
 def exempt(path: str) -> bool:
-    return is_docs(path) or TEST_PATH.fullmatch(path) is not None
+    return (is_docs(path) and not is_documentation_excluded(path)) or TEST_PATH.fullmatch(path) is not None
 
 
 def release_cut(changes: list[tuple[str, str]]) -> bool:
@@ -121,9 +130,9 @@ def changelog_problems(changes: Iterable[tuple[str, str]], commits: Iterable[Map
             bare = True
     shown = ", ".join(needing[:SHOWN]) + (f" and {len(needing) - SHOWN} more" if len(needing) > SHOWN else "")
     if bare:
-        return [f"Changelog: a commit says `Changelog: none` without a reason, and the pull request "
-                f"changes {shown}. Fix: give the reason on that line, as `{SIGNAL}`, or add a "
-                "changelog.d/ fragment."]
+        return [f"Changelog: a commit has a `Changelog: none` line with no reason after a dash or colon, "
+                f"and the pull request changes {shown}. Fix: give the reason on that line, as "
+                f"`{SIGNAL}`, or add a changelog.d/ fragment."]
     return [f"Changelog: this pull request changes {shown} and adds no changelog.d/ fragment. "
             "Fix: add changelog.d/<YYYY-MM-DD>-<slug>.md (format: changelog.d/README.md), or, if "
             f"the change needs none, put the line `{SIGNAL}` in a commit message."]
@@ -133,19 +142,27 @@ def skip_reason(event: Mapping) -> str | None:
     pull = event.get("pull_request")
     if not isinstance(pull, Mapping):
         return "not a pull request"
-    ref = str((pull.get("head") or {}).get("ref") or "")
-    if ref.startswith(BATCH_PREFIX):
+    head, base = pull.get("head") or {}, pull.get("base") or {}
+    ref = str(head.get("ref") or "")
+    head_repo = (head.get("repo") or {}).get("full_name")
+    own = head_repo is not None and head_repo == (base.get("repo") or {}).get("full_name")
+    if ref.startswith(BATCH_PREFIX) and own:
         return f"{ref} is an integration batch; its members were checked on their own pull requests"
     return None
 
 
+def opened_by_bot(event: Mapping) -> bool:
+    return ((event.get("pull_request") or {}).get("user") or {}).get("type") == "Bot"
+
+
 def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapping]:
     """Every commit `head` adds to `base`, read page by page; a listing that
-    stops short of the stated total fails rather than checking part."""
-    commits: list[Mapping] = []
+    stops short of the stated total, or repeats a commit, fails rather than
+    checking part."""
+    commits: dict[str, Mapping] = {}
     total = None
     page = 1
-    while total is None or len(commits) < total:
+    while total is None or page <= -(-total // PAGE):
         body = get(f"/repos/{repo}/compare/{base}...{head}?per_page={PAGE}&page={page}")
         if not isinstance(body, Mapping) or not isinstance(body.get("total_commits"), int):
             raise ApiError(f"no comparison of {base[:12]}...{head[:12]}")
@@ -153,42 +170,54 @@ def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapp
         listed = body.get("commits")
         if not isinstance(listed, list) or not listed:
             break
-        commits.extend(listed)
+        for item in listed:
+            commits[str(item.get("sha"))] = item
         page += 1
     if len(commits) != total:
-        raise ApiError(f"listed {len(commits)} of {total} commits in {base[:12]}...{head[:12]}")
-    return commits
+        raise ApiError(f"listed {len(commits)} distinct of {total} commits in {base[:12]}...{head[:12]}")
+    return list(commits.values())
 
 
-def git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=ROOT, timeout=45).decode("utf-8")
+def git(*args: str, cwd: Path = ROOT) -> str:
+    return subprocess.check_output(["git", *args], cwd=cwd, timeout=45).decode("utf-8", "replace")
 
 
-def net_changes() -> list[tuple[str, str]]:
+def net_changes(cwd: Path = ROOT) -> list[tuple[str, str]]:
     """(status, path) of the merge commit against its base parent."""
-    raw = git("diff", "--name-status", "-z", "--no-renames", "HEAD^1", "HEAD", "--")
+    raw = git("diff", "--name-status", "-z", "--no-renames", "HEAD^1", "HEAD", "--", cwd=cwd)
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) % 2:
         raise ValueError("malformed git diff --name-status output")
     return list(zip(fields[0::2], fields[1::2]))
 
 
-def main(env: Mapping[str, str] = os.environ) -> int:
+def main(env: Mapping[str, str] = os.environ, get: Get | None = None, cwd: Path = ROOT) -> int:
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     reason = skip_reason(event)
     if reason:
         print(f"pull request checks skipped: {reason}")
         return 0
-    base, head = git("rev-parse", "HEAD^1").strip(), git("rev-parse", "HEAD^2").strip()
     try:
-        commits = pull_request_commits(
-            github_get(env["GITHUB_TOKEN"], env.get("GITHUB_API_URL", "https://api.github.com")),
-            env["GITHUB_REPOSITORY"], base, head)
-    except ApiError as error:
-        print(f"Could not read this pull request's commits ({error}). Fix: rerun the job; "
-              "a GitHub API outage is the usual cause.", file=sys.stderr)
+        base, head = git("rev-parse", "HEAD^1", cwd=cwd).strip(), git("rev-parse", "HEAD^2", cwd=cwd).strip()
+        changes = net_changes(cwd)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
+        print(f"Could not read the pull request's merge commit and its parents ({error}). Fix: the step "
+              "needs the pull_request event's merge checkout with fetch-depth: 2 (actions/checkout).",
+              file=sys.stderr)
         return 1
-    problems = author_problems(commits) + changelog_problems(net_changes(), commits)
+    get = get or github_get(env["GITHUB_TOKEN"], env.get("GITHUB_API_URL", "https://api.github.com"))
+    try:
+        commits = pull_request_commits(get, env["GITHUB_REPOSITORY"], base, head)
+    except (ApiError, OSError, ValueError) as error:
+        print(f"Could not read this pull request's commits ({error}). Fix: rerun the job if GitHub "
+              "had an outage or a timeout; an HTTP 4xx or a short listing repeats on a rerun and needs "
+              "the maintainer to look at the comparison of the base and head commits.", file=sys.stderr)
+        return 1
+    problems = author_problems(commits)
+    if opened_by_bot(event):
+        print("changelog check skipped: a bot opened this pull request and cannot add a fragment")
+    else:
+        problems += changelog_problems(changes, commits)
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:

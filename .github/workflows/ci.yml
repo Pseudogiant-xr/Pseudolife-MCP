@@ -237,8 +237,9 @@ jobs:
     # Runs only when `scope` skips the Python lanes: the guards that scan
     # every tracked file and pin the release docs, so an ordinary or
     # Rust-only PR is still checked for maintainer identifiers, stray control bytes, CHANGELOG and
-    # release pins, and uncommitted evidence claims. Measured 2026-10-09 on
-    # Windows: these files run in about 65 s with no PostgreSQL service
+    # release pins, and uncommitted evidence claims; every ordinary pull request also
+    # gets the changelog-fragment and noreply-address checks (last step).
+    # Measured 2026-10-09 on Windows: these files run in about 65 s with no PostgreSQL service
     # or model download.
     needs: scope
     if: needs.scope.outputs.python == 'false'
@@ -294,16 +295,6 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: rust/ci/requirements-tests.txt
-
-      - name: Pull request checks (changelog fragment, noreply addresses)
-        # Every ordinary pull request, docs-only ones and forks included
-        # (rust/ci/pr_hygiene.py says what each check accepts); an
-        # integration batch's members were checked on their own pull requests.
-        # Standard library only, so it runs before the test tooling installs.
-        if: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'integrate/') }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python -m rust.ci.pr_hygiene
 
       # The test tooling only (rust/ci/requirements-tests.txt).
       - name: Install the test tooling
@@ -373,6 +364,17 @@ jobs:
           tests/test_installer_native_client.py tests/test_installer_native_client_ps.py tests/test_installer_client_only_native.py
           tests/test_installer_client_only_ps_native.py tests/test_installer_native_ask_order.py tests/test_installer_extractor_modes_native.py
           tests/test_installer_client_update_schedule.py tests/test_installer_unattended_native.py tests/test_register_claude_desktop.py
+
+      - name: Pull request checks (changelog fragment, noreply addresses)
+        # Every pull request, docs-only ones and forks included; the script
+        # skips an integrate/* batch of this repository, whose members were
+        # checked on their own pull requests (rust/ci/pr_hygiene.py says what
+        # each check accepts). Last and !cancelled(), so a red guard above
+        # does not hide these results: every failure shows in one run.
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m rust.ci.pr_hygiene
 
   test:
     needs: scope
