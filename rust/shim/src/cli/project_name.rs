@@ -25,7 +25,9 @@ pub(super) fn project_name(dir: &Path, home: Option<&Path>) -> Option<String> {
     };
     let ok = !name.is_empty()
         && name.chars().count() <= MAX_CHARS
-        && !name.chars().any(|c| c.is_control() || c == '/' || c == '\\');
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\');
     ok.then_some(name)
 }
 
@@ -43,7 +45,10 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// The repository's common git directory: the nearest `.git` above `dir`,
 /// a folder or a linked worktree's `gitdir:` file, followed by `commondir`.
 fn common_dir(dir: &Path) -> Option<PathBuf> {
-    let dot_git = dir.ancestors().map(|d| d.join(".git")).find(|p| p.exists())?;
+    let dot_git = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|p| p.exists())?;
     let git_dir = if dot_git.is_dir() {
         dot_git
     } else {
@@ -194,7 +199,10 @@ mod tests {
         let home = tmp.path().join("home");
         let docs = home.join("Downloads");
         fs::create_dir_all(&docs).unwrap();
-        assert_eq!(project_name(&docs, Some(&home)).as_deref(), Some("Downloads"));
+        assert_eq!(
+            project_name(&docs, Some(&home)).as_deref(),
+            Some("Downloads")
+        );
         assert_eq!(project_name(&home, Some(&home)), None);
         let root = docs.ancestors().last().unwrap();
         assert_eq!(project_name(root, Some(&home)), None);
@@ -204,7 +212,10 @@ mod tests {
     fn a_name_that_is_not_name_shaped_is_not_sent() {
         let tmp = Scratch::new();
         let root = tmp.path().join("plain");
-        repo(&root, Some(&format!("https://example.com/{}", "x".repeat(101))));
+        repo(
+            &root,
+            Some(&format!("https://example.com/{}", "x".repeat(101))),
+        );
         assert_eq!(project_name(&root, None), None);
         repo(&root, Some("https://example.com/owner/bad\u{7}name"));
         assert_eq!(project_name(&root, None), None);

@@ -963,7 +963,13 @@ mod tests {
         crate::stores::cortex::unit_f32(&v)
     }
 
-    fn lesson(task: &str, polarity: &str, outcome: &str, at: f64, unit: Option<Vec<f32>>) -> LessonRecord {
+    fn lesson(
+        task: &str,
+        polarity: &str,
+        outcome: &str,
+        at: f64,
+        unit: Option<Vec<f32>>,
+    ) -> LessonRecord {
         LessonRecord {
             entity: task.into(),
             attribute: "approach".into(),
@@ -1000,12 +1006,18 @@ mod tests {
 
     /// Master's pick: case-folded task order, avoid-class first, capped.
     fn alphabetical_pick(records: &[LessonRecord], max: usize) -> Vec<String> {
-        let mut rows: Vec<&LessonRecord> = records.iter().filter(|r| r.status == "current").collect();
+        let mut rows: Vec<&LessonRecord> =
+            records.iter().filter(|r| r.status == "current").collect();
         rows.sort_by_key(|r| r.entity.to_lowercase());
-        let avoid = |r: &&LessonRecord| r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str());
+        let avoid =
+            |r: &&LessonRecord| r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str());
         let (mut first, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(avoid);
         first.extend(rest);
-        first.into_iter().take(max).map(|r| r.entity.clone()).collect()
+        first
+            .into_iter()
+            .take(max)
+            .map(|r| r.entity.clone())
+            .collect()
     }
 
     /// Issue #1515's regression: more than 120 current lessons across two
@@ -1041,8 +1053,14 @@ mod tests {
         let records = two_projects();
         assert!(records.len() > 120);
         let (qa, qb) = (toward(0, 0, 0.0), toward(1, 1, 0.0));
-        let fit_a = SessionFit { query: &qa, floor: 0.5 };
-        let fit_b = SessionFit { query: &qb, floor: 0.5 };
+        let fit_a = SessionFit {
+            query: &qa,
+            floor: 0.5,
+        };
+        let fit_b = SessionFit {
+            query: &qb,
+            floor: 0.5,
+        };
         let a = tasks(&records, &choose_lessons(&records, Some(&fit_a), 3));
         let b = tasks(&records, &choose_lessons(&records, Some(&fit_b), 3));
         assert_eq!(a.len(), 3, "{a:?}");
@@ -1055,7 +1073,11 @@ mod tests {
         assert_ne!(b, alphabetical);
         // The best fits win: tilt 0 lessons (i % 7 == 0) fit exactly.
         let best: Vec<usize> = choose_lessons(&records, Some(&fit_a), 3);
-        assert!(best.iter().all(|&i| records[i].unit.as_deref().unwrap()[0] > 0.999), "{a:?}");
+        assert!(
+            best.iter()
+                .all(|&i| records[i].unit.as_deref().unwrap()[0] > 0.999),
+            "{a:?}"
+        );
     }
 
     #[test]
@@ -1066,22 +1088,34 @@ mod tests {
             lesson("newest", "+", "success", 30.0, Some(unit.clone())),
             lesson("middle", "+", "success", 20.0, Some(unit.clone())),
         ];
-        let fit = SessionFit { query: &unit, floor: 0.5 };
-        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 2)), ["newest", "middle"]);
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 2)),
+            ["newest", "middle"]
+        );
     }
 
     #[test]
     fn nothing_fitting_shows_nothing_rather_than_backfilling() {
         let records = two_projects();
         let unrelated = toward(8, 8, 0.0);
-        let fit = SessionFit { query: &unrelated, floor: 0.5 };
+        let fit = SessionFit {
+            query: &unrelated,
+            floor: 0.5,
+        };
         assert!(choose_lessons(&records, Some(&fit), 3).is_empty());
     }
 
     #[test]
     fn an_empty_bank_shows_nothing_with_or_without_a_project() {
         let q = toward(0, 0, 0.0);
-        let fit = SessionFit { query: &q, floor: 0.5 };
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
         assert!(choose_lessons(&[], Some(&fit), 3).is_empty());
         assert!(choose_lessons(&[], None, 3).is_empty());
     }
@@ -1090,11 +1124,23 @@ mod tests {
     fn fewer_lessons_than_the_cap_show_only_those_that_fit() {
         let records = vec![
             lesson("fits", "+", "success", 10.0, Some(toward(0, 3, 0.2))),
-            lesson("other project", "+", "success", 20.0, Some(toward(1, 3, 0.2))),
+            lesson(
+                "other project",
+                "+",
+                "success",
+                20.0,
+                Some(toward(1, 3, 0.2)),
+            ),
         ];
         let q = toward(0, 0, 0.0);
-        let fit = SessionFit { query: &q, floor: 0.5 };
-        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 3)), ["fits"]);
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["fits"]
+        );
         // No known project: both, newest first.
         assert_eq!(
             tasks(&records, &choose_lessons(&records, None, 3)),
@@ -1124,7 +1170,10 @@ mod tests {
             lesson("avoid tied", "-", "success", 10.0, Some(unit.clone())),
             lesson("avoid oldest", "-", "success", 5.0, Some(unit.clone())),
         ];
-        let fit = SessionFit { query: &unit, floor: 0.5 };
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
         // Chosen by fit then recency, with "avoid tied" winning its tie; the
         // avoid-class rows of the chosen three are listed first.
         assert_eq!(
@@ -1141,8 +1190,14 @@ mod tests {
             lesson("short vector", "+", "success", 40.0, Some(vec![1.0, 0.0])),
             lesson("fits", "+", "success", 10.0, Some(q.clone())),
         ];
-        let fit = SessionFit { query: &q, floor: 0.5 };
-        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 3)), ["fits"]);
+        let fit = SessionFit {
+            query: &q,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            ["fits"]
+        );
     }
 
     #[test]
@@ -1155,9 +1210,18 @@ mod tests {
             lesson("b", "+", "success", 20.0, Some(unit.clone())),
             lesson("a", "+", "success", 10.0, Some(unit.clone())),
         ];
-        let fit = SessionFit { query: &unit, floor: 0.5 };
-        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), 9)), ["b", "a"]);
-        assert_eq!(tasks(&records, &choose_lessons(&records, Some(&fit), -1)), ["b"]);
+        let fit = SessionFit {
+            query: &unit,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), 9)),
+            ["b", "a"]
+        );
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), -1)),
+            ["b"]
+        );
         assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
     }
 
