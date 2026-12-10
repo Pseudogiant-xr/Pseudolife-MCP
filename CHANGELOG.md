@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.29.0] - 2026-12-10 — The board knows when a session runs in T3 Code and tells a sender its mail waits, and a running dream shows who started it and how far it has got in the status and the Console
+## [0.29.0] - 2026-12-10 — The board knows when a session runs in T3 Code and says when a send cannot wake it, and a running dream shows who started it and how far it has got in the status and the Console
 
 ### Fixed (2026-12-10 — a dream run refused because one is already running answers at once and leaves the running dream's extractor record alone) [#2242]
 
@@ -29,7 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as running and never refuses another, and `last_run` stays as it was.
 
 ### Added (2026-12-10 — The board knows when a session runs in T3 Code) [#2230]
-- A session run by T3 Code is released two minutes after its turn ends, so mail sent to it could only wait, with nothing telling the sender or the session. The shim now tells the daemon which T3 thread and environment it runs in when it attaches (schema v60: `coordination_agents.host_kind`, `host_thread_id`, `host_env`, `host_generation`, `host_refused`), and a send to such a session while it is not attached answers `no_path` with reason `host_unattended`. A sender under the recipient's own principal also gets the thread and environment ids and a fixed line it may send with T3 Code's `t3_thread_send`; any other sender sees neither.
+- A session run by T3 Code is released two minutes after its turn ends, so mail sent to it could only wait, with nothing telling the sender or the session. The shim now tells the daemon which T3 thread and environment it runs in when it attaches (schema v60: `coordination_agents.host_kind`, `host_thread_id`, `host_env`, `host_generation`, `host_refused`), and a send that would wake such a session while it is not attached (one that clears its park, an urgent send, a lease grant, or the maintainer's or conductor's) answers `no_path` with reason `host_unattended` instead of reporting a ring; any other send keeps its queued receipt. A sender under the recipient's own principal also gets the thread and environment ids and a fixed line it may send with T3 Code's `t3_thread_send`; any other sender sees neither.
 - A park from a T3 Code session returns a `warning` saying when its mail waits for its next turn, and for a Claude session how a background `pseudolife-mcp wait-mail` keeps it reachable.
 - The daemon admits at most one attached session per T3 thread, and a session of another principal never takes a thread another row holds; a shim nested in another session's tool shell, a Codex session (T3 Code does not mark one yet), or a session that cannot be resumed records why in `host_refused`, visible only to its own principal, and keeps today's receipts. `memory_agents` list shows other principals only `host_kind`.
 - Needs both the daemon and the client update: an older shim attaches without a host, and its sessions keep today's receipts.
