@@ -177,7 +177,7 @@ def test_ci_runs_the_selections_in_the_linux_cli_store_shard():
     assert "matrix.suite == 'cli-store'" in condition and "runner.os == 'Linux'" in condition
     for step_id in ("shard_setup", "cli_postgres", "storage_test"):
         assert f"steps.{step_id}.outcome == 'success'" in condition
-    assert "python -m pytest -q -p no:cacheprovider -ra rust/daemon/harness/board/test_boundary_ci.py" in step
+    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/board/test_boundary_ci.py -ra" in step
     assert "working-directory:" not in step, "harness_selection reads parity commands from the root"
     assert "PL_BOARD_BOUNDARY_TEST_BIN: rust/target/storage-test/pseudolife-daemon-storage-test" in step
 

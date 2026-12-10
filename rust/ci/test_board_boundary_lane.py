@@ -80,8 +80,9 @@ def test_the_step_reads_the_executable_the_fixtures_job_uploads():
     assert "working-directory" not in step
     assert posixpath.normpath(step["env"][TEST_BIN_ENV]) == EXECUTABLE
     assert f"chmod +x $env:{TEST_BIN_ENV}" in step["run"]
-    assert re.search(rf"python -m pytest -q -p no:cacheprovider -ra {re.escape(WRAPPER)}\s*$",
-                     step["run"], re.M)
+    assert re.search(rf"^python -m pytest -q -p no:cacheprovider {re.escape(WRAPPER)} -ra "
+                     r"--durations=30 --junitxml \(Join-Path \$env:RUNNER_TEMP "
+                     r"'junit/board-database-regressions\.xml'\)$", step["run"], re.M)
     assert (ROOT / WRAPPER).is_file()
     # The wrapper reads the variable the step sets and runs board.boundary's CI set.
     source = (ROOT / WRAPPER).read_text(encoding="utf-8")

@@ -1526,7 +1526,7 @@ jobs:
           python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           chmod +x $env:PL_BOARD_BOUNDARY_TEST_BIN
-          python -m pytest -q -p no:cacheprovider -ra rust/daemon/harness/board/test_boundary_ci.py
+          python -m pytest -q -p no:cacheprovider rust/daemon/harness/board/test_boundary_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/board-database-regressions.xml')
           exit $LASTEXITCODE
       # The second half of the updater transaction tests by test function,
       # with the same candidate and serial run as in cli (the shared fixture
