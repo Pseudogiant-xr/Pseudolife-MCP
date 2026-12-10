@@ -55,17 +55,21 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         let internal = |e: anyhow::Error| ToolError::Internal(e);
 
         // service.cortex_lookup
-        let record = crate::txn::with_client(db, |db| {
+        let served = crate::txn::with_client(db, |db| {
             lookup(store, db, &entity, &attribute, &knobs, relative_age, now())
         })
         .await
         .map_err(internal)?;
-        // service.cortex_contenders: the full record dicts, no alias handling.
-        let contenders: Vec<Value> = store
-            .contenders_for(&entity, &attribute)
+        // service.cortex_contenders: the full record dicts, from the same
+        // snapshot, at the served slot and the requested one (#2267).
+        let served_slot = served
+            .as_ref()
+            .map(|s| (s.entity.as_str(), s.attribute.as_str()));
+        let contenders: Vec<Value> = answer_contenders(store, served_slot, (&entity, &attribute))
             .into_iter()
             .map(|r| Value::Object(record_to_dict(r, &knobs.stale_policy, now())))
             .collect();
+        let record = served.map(|s| s.record);
         let is_empty_set = record.as_ref().is_some_and(|r| {
             r.get("kind").and_then(Value::as_str) == Some("set")
                 && r.get("members")
@@ -96,6 +100,13 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         if !record.is_null() && !is_empty_set {
             let mut probe = record.clone();
             probe["contested"] = json!(contested);
+            // The resolve hint names the slot that holds the first
+            // contender: the served record's own when it is disputed, else
+            // the requested spelling's park.
+            if let Some(first) = out["contenders"].as_array().and_then(|c| c.first()) {
+                probe["entity"] = first["entity"].clone();
+                probe["attribute"] = first["attribute"].clone();
+            }
             if let Some(cw) = correct_with(&probe) {
                 record["correct_with"] = json!(cw);
                 out.insert("correction_note".into(), json!(CORRECTION_NOTE));
@@ -124,6 +135,36 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         out.insert("record".into(), record);
         Ok(Value::Object(out))
     })
+}
+
+/// What `cortex_lookup` served, and the slot it came from: a scalar's
+/// stored `(entity, attribute)`, or the name a set slot was found under.
+/// The answer's secondary reads (contenders, and through them `contested`,
+/// `correct_with` and the candidates gate) use this slot, never the
+/// requested spelling, which may be another of the entity's names.
+struct Served {
+    record: Map<String, Value>,
+    entity: String,
+    attribute: String,
+}
+
+/// The contenders a `memory_fact_get` answer reports: the served slot's,
+/// then, when the requested spelling names another slot, that slot's own (a
+/// currentless park under the typed name, such as a dream quarantine). With
+/// nothing served, the requested slot's alone, as before #2267.
+fn answer_contenders<'s>(
+    store: &'s CortexStore,
+    served: Option<(&str, &str)>,
+    requested: (&str, &str),
+) -> Vec<&'s CortexRecord> {
+    let mut out = Vec::new();
+    if let Some((e, a)) = served {
+        out.extend(store.contenders_for(e, a));
+    }
+    if served.is_none_or(|(e, a)| slot_key(e, a) != slot_key(requested.0, requested.1)) {
+        out.extend(store.contenders_for(requested.0, requested.1));
+    }
+    out
 }
 
 /// `_alias_retry_names` (`service.py:4157`): after `entity`, the node's
@@ -193,7 +234,7 @@ async fn lookup(
     knobs: &CortexKnobs,
     relative_age: bool,
     now: f64,
-) -> anyhow::Result<Option<Map<String, Value>>> {
+) -> anyhow::Result<Option<Served>> {
     let mut rec: Option<&CortexRecord> = store.lookup(entity, attribute);
     let mut names = vec![entity.to_string()];
     if rec.is_none() && !crate::mutants::active("mcp-fact-get-no-alias-retry") {
@@ -237,7 +278,11 @@ async fn lookup(
             if !members.is_empty() {
                 annotate_set(db, &mut out, &key, &members, knobs).await?;
             }
-            return Ok(Some(out));
+            return Ok(Some(Served {
+                record: out,
+                entity: name.clone(),
+                attribute: attribute.to_string(),
+            }));
         }
         return Ok(None);
     };
@@ -249,7 +294,11 @@ async fn lookup(
     );
     annotate_evidence_supersession(db, std::slice::from_mut(&mut d), knobs).await?;
     track(db, std::slice::from_ref(&key), knobs, now).await;
-    Ok(Some(d))
+    Ok(Some(Served {
+        record: d,
+        entity: r.entity.clone(),
+        attribute: r.attribute.clone(),
+    }))
 }
 
 /// `_annotate_set_slot_evidence` (`service.py:4346`): the slot-wide warning,
@@ -446,6 +495,64 @@ mod tests {
                                                 "effective_confidence": 0.7}));
         assert!(evergreen.get("effective_confidence").is_none());
         assert_eq!(lean_fact_record(Value::Null), Value::Null);
+    }
+
+    fn contested(entity: &str, attribute: &str, value: &str) -> CortexRecord {
+        let mut r = crate::stores::cortex::tests::rec(entity, attribute, value);
+        r.status = "contested".into();
+        r
+    }
+
+    fn values(rs: Vec<&CortexRecord>) -> Vec<(String, String)> {
+        rs.into_iter()
+            .map(|r| (r.entity.clone(), r.value.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn contenders_come_from_the_served_slot_then_the_requested_one() {
+        use crate::stores::cortex::tests::{rec, store};
+        let s = store(vec![
+            rec("Atlas", "region", "eu"),
+            contested("Atlas", "region", "us"),
+            // A currentless park under an alias's own spelling.
+            contested("atlas-prod", "region", "ap"),
+            rec("Lone", "tier", "gold"),
+        ]);
+        let pair = |e: &str, v: &str| (e.to_string(), v.to_string());
+        // Served through the alias: the served slot's first, then the park
+        // under the typed name.
+        assert_eq!(
+            values(answer_contenders(
+                &s,
+                Some(("Atlas", "region")),
+                ("atlas-prod", "region")
+            )),
+            [pair("Atlas", "us"), pair("atlas-prod", "ap")]
+        );
+        // A direct hit in another case and separator: one slot, read once.
+        assert_eq!(
+            values(answer_contenders(
+                &s,
+                Some(("Atlas", "region")),
+                ("ATLAS", "Region")
+            )),
+            [pair("Atlas", "us")]
+        );
+        // Nothing served: the requested spelling's slot, as before.
+        assert_eq!(
+            values(answer_contenders(&s, None, ("atlas prod", "region"))),
+            [pair("atlas-prod", "ap")]
+        );
+        // A settled served slot and no park under the typed name: none.
+        assert_eq!(
+            values(answer_contenders(
+                &s,
+                Some(("Lone", "tier")),
+                ("lone-alias", "tier")
+            )),
+            Vec::<(String, String)>::new()
+        );
     }
 
     #[test]
