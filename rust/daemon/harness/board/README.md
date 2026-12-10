@@ -171,13 +171,15 @@ A new database-backed board test gives its `#[ignore]` reason the words
 `board.boundary`, joins a selection, and the selection joins `CI` or
 `NOT_IN_CI` with its reason: `board/test_boundary.py`, which the Rust job
 runs on every pull request, reads the daemon source and fails until each
-such test is covered.
+such test is covered, whether it is found by its reason or by its file's use
+of the board fixture DSN (`fixture_dsn`, `PL_W2F_BOARD_DSN`).
 
 CI runs `test_norm.py`, `test_run.py` and `test_boundary.py` on Linux and
 Windows; the existing daemon checks compile the board unconditionally and
-build the `mutants` feature. Since #2251 the hosted Linux `cli-store` parity
-shard runs `board.boundary --ci --ci-fixture` on every integration batch
-(and on the master pushes and nightlies that run that shard), on the daemon
+build the `mutants` feature. Since #2251 the Linux `cli-store` parity shard
+runs `board.boundary --ci --ci-fixture`: hosted on every integration batch
+and the master pushes that run that shard, and on the self-hosted Linux
+runner in nightlies (`parity-selfhosted` reuses the parity steps), on the daemon
 storage test executable the Fixtures job builds (`mutants` feature, which
 changes nothing these tests run while `PSEUDOLIFE_DAEMON_MUTANT` is unset;
 `board.boundary` never passes it on). The live corpus and its controls ran on

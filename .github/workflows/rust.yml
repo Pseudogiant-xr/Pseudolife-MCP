@@ -361,8 +361,9 @@ jobs:
         # Linux engine and skip elsewhere. The real-base route cases need the
         # disposable-bank login and skip without it: 8 cases in 13s with it
         # and torch, Windows desktop, 2026-11-10, before the frozen package's
-        # search and storage cases left with torch. test_boundary.py (36
-        # cases, 0.5 s on a Windows desktop, 2026-12-10) reads the daemon
+        # search and storage cases left with torch. test_boundary.py (40
+        # cases, 3.4 s on a Windows desktop, 2026-12-10, 2 s of it one
+        # timeout case's child) reads the daemon
         # source, so an #[ignore] board database test no CI selection runs
         # fails the pull request that adds it.
         timeout-minutes: 3
@@ -1253,6 +1254,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Prepare disposable PostgreSQL for CLI lease row
         # Every cli shard's daemon harnesses take their banks from it.
+        id: cli_postgres
         if: startsWith(matrix.suite, 'cli')
         timeout-minutes: 10
         shell: pwsh
@@ -1505,10 +1507,12 @@ jobs:
       # shard's other steps did, once its setup succeeded. Linux only: the tests'
       # SQL and guards do not differ by OS, and a Windows leg would put
       # socket-bound tests on windows-latest, which first needs 20 clean
-      # hosted runs (CLAUDE.md). The Linux cli-store shard always runs
-      # hosted (only cli-startup moves to the self-hosted pool).
+      # hosted runs (CLAUDE.md). Batches run the Linux cli-store shard
+      # hosted (only cli-startup moves to the self-hosted pool); nightlies
+      # also run these steps on the self-hosted Linux runner
+      # (parity-selfhosted).
       - name: Board database regressions
-        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.storage_test.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' && steps.storage_test.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: rust/daemon/harness
         shell: pwsh

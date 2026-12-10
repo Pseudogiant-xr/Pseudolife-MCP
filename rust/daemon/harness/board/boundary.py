@@ -44,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +55,10 @@ PACKAGE = "pseudolife-daemon"
 DEV_BOX_HOST_PORT = "127.0.0.1:5434"
 # A mutants build honours this; a selection must run the code as shipped.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
+# One selection's tests take 0.03 to 5 s on a Linux dev box (20 runs of the
+# CI set, 10 December 2026); a hung test is killed well inside the CI step's
+# 10 minutes, so the selections after it still run and report.
+SELECTION_TIMEOUT_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -94,9 +99,10 @@ SELECTIONS: dict[str, Selection] = {
         "attach's host, the redacted list, receipts by sender and the park result"),
 }
 
-# What the hosted Linux cli-store parity shard runs on every integration
-# batch (rust.yml "Board database regressions"). A new selection joins CI by
-# its name here.
+# What the Linux cli-store parity shard runs (rust.yml "Board database
+# regressions"): hosted on every integration batch and on master pushes that
+# run that shard, and on the self-hosted Linux runner in nightlies that reuse
+# the parity steps. A new selection joins CI by its name here.
 CI: tuple[str, ...] = (
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity",
@@ -137,12 +143,12 @@ def build() -> Path:
          "-p", PACKAGE, "--bin", PACKAGE, "--no-run", "--message-format=json", "-j", "4"],
         stdout=subprocess.PIPE, text=True, encoding="utf-8", check=False)
     if result.returncode:
-        test_artifact_messages(result.stdout)
+        print_compiler_messages(result.stdout)
         raise SystemExit(f"cargo test --no-run failed (exit {result.returncode})")
     return test_artifact(result.stdout)
 
 
-def test_artifact_messages(output: str) -> None:
+def print_compiler_messages(output: str) -> None:
     """Print the compiler's rendered messages from a failed JSON build."""
     for line in output.splitlines():
         try:
@@ -181,42 +187,84 @@ def verdict(returncode: int, output: str, expected: list[str]) -> str | None:
     return None
 
 
-def redact(text: str, dsn: str) -> str:
-    """The test output with the bank's DSN and password masked."""
+def redact(text: str, dsn: str, password: str | None = None) -> str:
+    """The test output with the bank's DSN and password masked (the login
+    file's password unless one is given)."""
     from urllib.parse import quote
-    text = text.replace(dsn, "<redacted dsn>")
-    password = pg._login()[1]
+    if dsn:
+        text = text.replace(dsn, "<redacted dsn>")
+    if password is None:
+        password = pg._login()[1]
     if password:
         text = text.replace(password, "***").replace(quote(password, safe=""), "***")
     return re.sub(r"(postgres(?:ql)?://)[^\s/@]+@", r"\1***@", text, flags=re.I)
 
 
 def run(binary: Path, name: str, port: str) -> str | None:
-    """Run one selection on a fresh bank; its failure, or None."""
+    """Run one selection on a fresh bank; its failure, or None. Setup errors
+    are this selection's failure, so the selections after it still run."""
     selection = SELECTIONS[name]
-    expected = listed(binary, selection)
+    try:
+        expected = listed(binary, selection)
+    except (OSError, SystemExit) as error:
+        return f"listing its tests failed: {error}"
     print(f"board.boundary {name}: {len(expected)} test(s): {', '.join(expected) or '-'}", flush=True)
     if not expected:
         return verdict(0, "", expected)
     bank = pg.name("pl_cf_w2f_init_boundary")
+    created = False
     try:
         dsn = pg.create(bank)
+        created = True
         env = {key: value for key, value in os.environ.items() if key != MUTANT_ENV}
         env.update(PL_W2F_BOARD_DSN=dsn, PL_W2F_BOARD_PORT=port)
         with tempfile.TemporaryDirectory(prefix="pl-w2f-boundary-") as scratch:
             if selection.service:
                 env.update(_fixture_service(Path(scratch)))
-            result = subprocess.run(
+            returncode, output = stream(
                 [str(binary), *filter_args(selection), "--ignored", "--nocapture",
-                 "--test-threads", "1"],
-                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                encoding="utf-8", errors="replace", check=False)
-        # CI logs are public: no connection string or password reaches them.
-        sys.stdout.write(redact(result.stdout, dsn))
-        sys.stdout.flush()
-        return verdict(result.returncode, result.stdout, expected)
+                 "--test-threads", "1"], env, dsn)
+        if returncode is None:
+            return f"timed out after {SELECTION_TIMEOUT_SECONDS} s and was stopped"
+        return verdict(returncode, output, expected)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - this selection's setup only
+        return f"setup failed ({type(error).__name__}): {redact(str(error), '')}"
     finally:
-        pg.drop(bank)
+        if created:
+            try:
+                pg.drop(bank)
+            except Exception as error:  # noqa: BLE001
+                print(f"board.boundary {name}: dropping its bank failed ({type(error).__name__})",
+                      flush=True)
+
+
+def stream(command: list[str], env: dict[str, str], dsn: str) -> tuple[int | None, str]:
+    """Run the test executable, printing its output redacted as it comes.
+
+    Returns its exit code, or None when it outran SELECTION_TIMEOUT_SECONDS
+    and was stopped (the process this call started, by its handle), and the
+    output it printed."""
+    password = pg._login()[1]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace")
+    lines: list[str] = []
+
+    def pump() -> None:
+        for line in process.stdout:
+            lines.append(line)
+            # CI logs are public: no connection string or password reaches them.
+            sys.stdout.write(redact(line, dsn, password))
+            sys.stdout.flush()
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    try:
+        returncode = process.wait(timeout=SELECTION_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        returncode = None
+    reader.join(timeout=10)
+    return returncode, "".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
