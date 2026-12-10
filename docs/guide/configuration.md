@@ -3817,6 +3817,20 @@ The LongMemEval measurements cited in this section came from the Python engine.
   beside `lesson_signals`/`lessons_written` in the dream-run row).
   Opposite-polarity matches and explicit `lesson_write` callers are never
   gated. `0` disables.
+- **Session-start lessons fit the session's project**
+  (`memory.lessons.briefing_min_score = 0.5`). The session-start hooks and
+  `pseudolife-mcp briefing` send the session's project by name: the origin
+  remote's repository name, else the main checkout's folder name, else the
+  folder's own name, and nothing from the home folder or a drive root.
+  The briefing embeds that name and shows only lessons whose similarity to
+  it reaches this floor, best fit first, then the most recently confirmed.
+  Without a name, or when the embedding fails or takes over a second, it
+  shows the most recently confirmed lessons. The default was measured on
+  11 December 2026 with the default embedder on a bank of several thousand
+  lessons: a project's own lessons scored 0.53–0.64 against its repository
+  name, and other projects' lessons scored below the floor. A different
+  embedding model needs its own floor. Lower the floor to show more loosely
+  related lessons; `-1` keeps every lesson that has a vector, best fit first.
 - **Lesson-synthesis batch cap** (`memory.lessons.synthesis_max_signals =
   200`) — most outcome signals one dream sweep drains. The batch commits
   its lessons, graph edges and acknowledgements in one transaction under

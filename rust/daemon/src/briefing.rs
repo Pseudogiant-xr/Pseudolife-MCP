@@ -725,9 +725,6 @@ fn head_items(
 /// `FIT_EMBED_BUDGET`. None on a timeout or an error, so the briefing ranks
 /// as if no project were known; the name itself is never logged.
 async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
-    if crate::mutants::active("briefing-ignores-project") {
-        return None;
-    }
     let embedder = ready.embedder.clone();
     let text = project.to_string();
     let job = tokio::task::spawn_blocking(move || embedder.embed_query(&text));
@@ -1223,6 +1220,27 @@ mod tests {
             ["b"]
         );
         assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
+    }
+
+    #[test]
+    fn a_project_is_a_name_never_a_path_or_blank() {
+        assert_eq!(project_name(Some("  Widget-Tool ")).as_deref(), Some("Widget-Tool"));
+        assert_eq!(project_name(Some("Notes & café")).as_deref(), Some("Notes & café"));
+        let longest = "x".repeat(100);
+        assert_eq!(project_name(Some(&longest)), Some(longest.clone()));
+        for refused in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("/home/someone/project"),
+            Some("C:\\Users\\someone"),
+            Some("owner/repo"),
+            Some("bad\u{7}name"),
+            Some("two\nlines"),
+        ] {
+            assert_eq!(project_name(refused), None, "{refused:?}");
+        }
+        assert_eq!(project_name(Some(&"x".repeat(101))), None);
     }
 
     #[test]
