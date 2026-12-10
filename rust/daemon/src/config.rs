@@ -107,19 +107,18 @@ pub struct MemoryConfig {
     pub lessons_signal_retry_days: i64,
     /// `memory.lessons.synthesis_dedup_min_similarity` (0.88; 0 disables).
     pub lessons_synthesis_dedup_min_similarity: f64,
-    /// `memory.lessons.briefing_min_score` (0.5): the cosine between the
+    /// `memory.lessons.briefing_min_score` (0.45): the cosine between the
     /// session's project name and a lesson that the session-start briefing
-    /// needs before it shows the lesson (issue #1515). Measured on 11
-    /// December 2026 against the maintainer's bank (several thousand current
-    /// lessons) with the default embedder, through `memory_lesson_search`:
-    /// a project's own lessons scored 0.53-0.64 against its repository name,
-    /// another project's top lesson stayed below 0.53, and a folder name with
-    /// one related lesson gave it 0.51 against 0.38-0.40 for the rest. Tied
-    /// to that embedder: another model's scores need their own floor. A
-    /// default to revisit with real-bank data: in a synthetic end-to-end run
-    /// on 11 December 2026 (3,980 lessons) a multi-word project name reached
-    /// only 0.488 against clearly related lessons, and showing none was
-    /// preferred to showing another project's.
+    /// needs before it shows the lesson (issue #1515). Set midway between
+    /// two measurements of 11 December 2026 with the default embedder,
+    /// through `memory_lesson_search`: the highest score any other
+    /// project's lesson reached against a name was about 0.41 (the
+    /// maintainer's bank, several thousand lessons: 0.408 against "t3code",
+    /// 0.402 against "Downloads"; 0.29 in a synthetic 3,980-lesson bank),
+    /// and the lowest best score of a project's own related lessons was
+    /// 0.488 (a multi-word synthetic name; real projects' own lessons
+    /// scored 0.53-0.64). Tied to that embedder: another model's scores
+    /// need their own floor. A default to revisit with more real-bank data.
     pub lessons_briefing_min_score: f64,
     /// `memory.lessons.synthesis_max_signals` (200; 0 drains everything).
     pub lessons_synthesis_max_signals: i64,
@@ -947,7 +946,7 @@ impl Default for MemoryConfig {
             lessons_signal_retention_days: 3650,
             lessons_signal_retry_days: 30,
             lessons_synthesis_dedup_min_similarity: 0.88,
-            lessons_briefing_min_score: 0.5,
+            lessons_briefing_min_score: 0.45,
             lessons_synthesis_max_signals: 200,
             lessons_rule_mode: false,
             graph_insight: GraphInsightConfig::default(),
@@ -2267,7 +2266,7 @@ fn load_str(text: &str) -> Result<Config, ConfigError> {
             memory.lessons_synthesis_dedup_min_similarity =
                 want_float(l, "synthesis_dedup_min_similarity", "memory.lessons", 0.88)?;
             memory.lessons_briefing_min_score =
-                want_float(l, "briefing_min_score", "memory.lessons", 0.5)?;
+                want_float(l, "briefing_min_score", "memory.lessons", 0.45)?;
             // `cfg.synthesis_max_signals or None` (service_dream.py:806): a
             // null drains everything, as 0 does.
             memory.lessons_synthesis_max_signals =

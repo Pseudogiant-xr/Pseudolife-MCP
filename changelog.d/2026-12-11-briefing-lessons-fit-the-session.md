@@ -17,7 +17,7 @@
   other work at that deadline, the embedding is skipped instead of queued.
   Then it shows only lessons whose
   similarity to it reaches the new `memory.lessons.briefing_min_score`
-  (default `0.5`), best fit first, then most recently confirmed. A lesson
+  (default `0.45`), best fit first, then most recently confirmed. A lesson
   below the floor is left out rather than shown, so a session may see fewer
   than three lessons, or none.
 - Without a project name (an older client, or a folder with no project), or

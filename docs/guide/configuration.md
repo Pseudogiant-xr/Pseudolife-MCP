@@ -3818,7 +3818,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
   Opposite-polarity matches and explicit `lesson_write` callers are never
   gated. `0` disables.
 - **Session-start lessons fit the session's project**
-  (`memory.lessons.briefing_min_score = 0.5`). The session-start hooks and
+  (`memory.lessons.briefing_min_score = 0.45`). The session-start hooks and
   `pseudolife-mcp briefing` send the session's project by name: the origin
   remote's repository name, else the main checkout's folder name, else the
   folder's own name, and nothing from the home folder or a drive root (nor
@@ -3827,12 +3827,13 @@ The LongMemEval measurements cited in this section came from the Python engine.
   first, then the most recently confirmed; when none reaches it, the block
   is empty rather than filled with unrelated lessons. Without a name, or
   when the embedding fails or takes over a second, it shows the most
-  recently confirmed lessons. The default was measured on 11 December 2026
-  with the default embedder on a bank of several thousand lessons: a
-  project's own lessons scored 0.53–0.64 against its repository name and
-  another project's best lesson scored below 0.53, so a loosely related
-  lesson from another project can still pass. A lesson that never names its
-  project can score below the floor in that project's sessions. A different
+  recently confirmed lessons. The default sits midway between two
+  measurements of 11 December 2026 with the default embedder: other
+  projects' lessons reached at most about 0.41 against a project or folder
+  name, and a project's own related lessons scored at least 0.488 (real
+  projects' own lessons scored 0.53–0.64 against their repository names).
+  A lesson that never names its project can score below the floor in that
+  project's sessions. A different
   embedding model needs its own floor. Lower the floor to show more loosely
   related lessons; `-1` keeps every lesson that has a vector, best fit first.
 - **Lesson-synthesis batch cap** (`memory.lessons.synthesis_max_signals =
