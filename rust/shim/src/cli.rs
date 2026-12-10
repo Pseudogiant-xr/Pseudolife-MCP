@@ -25,6 +25,7 @@ mod move_cli;
 mod ownership;
 mod pairing;
 pub(crate) mod program_lookup;
+mod project_name;
 mod pyjson;
 mod restore_cli;
 pub mod retired;

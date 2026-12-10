@@ -369,6 +369,54 @@ fi
 if [ -n "$PLUGIN_HOOKS_DIGEST" ]; then
     QS="${QS:-?}${QS:+&}plugin_hooks_digest=${PLUGIN_HOOKS_DIGEST}"
 fi
+# The session's project, by name only, so the daemon can show the lessons
+# that fit it (issue #1515): the origin remote's repository name, else the
+# main checkout's folder name (a worktree gives its main checkout's), else
+# this folder's name. Never a path, and nothing for the home folder or a
+# filesystem root. Same rule as lifecycle.ps1 and the native client's
+# `briefing` (rust/shim/src/cli/project_name.rs).
+project_name() {
+    local dir="$PWD" url common name
+    url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null) || url=""
+    url=${url%/}
+    url=${url%.git}
+    if [ -n "$url" ]; then
+        name=${url##*/}
+        name=${name##*\\}
+        name=${name##*:}
+    elif common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+         [ -n "$common" ]; then
+        common=${common%/}
+        case "${common##*/}" in
+            .git) common=${common%/*}; name=${common##*/} ;;
+            *) name=${common##*/}; name=${name%.git} ;;
+        esac
+    else
+        case "$dir" in
+            /|/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]|"${HOME:-/}") return 0 ;;
+        esac
+        name=${dir##*/}
+    fi
+    case "$name" in *[[:cntrl:]]*) return 0 ;; esac
+    [ -n "$name" ] && [ "${#name}" -le 100 ] || return 0
+    printf '%s' "$name"
+}
+# Percent-encodes every byte but the unreserved ones.
+url_encode() {
+    local LC_ALL=C s="$1" out="" c i
+    for ((i = 0; i < ${#s}; i++)); do
+        c=${s:i:1}
+        case "$c" in
+            [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-]) out+=$c ;;
+            *) out+=$(printf '%%%02X' "'$c") ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+PROJECT=$(project_name 2>/dev/null) || PROJECT=""
+if [ -n "$PROJECT" ]; then
+    QS="${QS:-?}${QS:+&}project=$(url_encode "$PROJECT")"
+fi
 # The shim launcher (pseudolife_memory/runtimes.py), when PATH does not find
 # it: the installers do not put its directory on PATH, so the served update
 # notices name it by its path instead of a bare `pseudolife-mcp`. The daemon

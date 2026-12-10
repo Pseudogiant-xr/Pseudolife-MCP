@@ -24,6 +24,9 @@ pub struct BriefingOptions {
     /// coordination and it is enabled. The transport computes it (the board
     /// owns awareness), so the briefing never reaches into the board.
     pub coordination: Option<Value>,
+    /// The session's project name (`project_name`), which ranks the
+    /// lessons by fit; None ranks them by recency.
+    pub project: Option<String>,
     pub include_dream_stall: bool,
     pub include_review_queue: bool,
 }
@@ -35,6 +38,7 @@ pub const HOOK_OPTIONS: BriefingOptions = BriefingOptions {
     max_lessons: 3,
     max_world: 3,
     coordination: None,
+    project: None,
     include_dream_stall: false,
     include_review_queue: false,
 };
@@ -80,27 +84,6 @@ fn py_head_len(len: usize, n: i64) -> usize {
 
 const AVOID_OUTCOMES: [&str; 2] = ["failure", "correction"];
 
-fn is_avoid(e: &Map<String, Value>) -> bool {
-    e.get("polarity").and_then(Value::as_str) == Some("-")
-        || e.get("outcome")
-            .and_then(Value::as_str)
-            .is_some_and(|o| AVOID_OUTCOMES.contains(&o))
-}
-
-/// `select_lessons`: avoid-first, then the rest in input order, capped.
-pub fn select_lessons(entries: Vec<Map<String, Value>>, max: i64) -> Vec<Map<String, Value>> {
-    if crate::mutants::active("briefing-no-avoid-first") {
-        let mut entries = entries;
-        entries.truncate(py_head_len(entries.len(), max));
-        return entries;
-    }
-    let (mut avoid, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_avoid);
-    avoid.extend(rest);
-    let keep = py_head_len(avoid.len(), max);
-    avoid.truncate(keep);
-    avoid
-}
-
 /// How the session's project ranks lessons: the project name's query
 /// embedding and the score a lesson must reach to count as fitting.
 pub struct SessionFit<'a> {
@@ -108,30 +91,100 @@ pub struct SessionFit<'a> {
     pub floor: f64,
 }
 
-/// The lessons the briefing shows, as indexes into `records` (RED stand-in:
-/// master's alphabetical cut).
-pub fn choose_lessons(
-    records: &[LessonRecord],
-    _fit: Option<&SessionFit<'_>>,
-    max: i64,
-) -> Vec<usize> {
-    let mut idx: Vec<usize> = (0..records.len())
-        .filter(|&i| records[i].status == "current")
-        .collect();
-    let key = |s: &str| crate::storage::graph::py_lower(s);
-    idx.sort_by_cached_key(|&i| (key(&records[i].entity), key(&records[i].attribute)));
-    idx.truncate(LESSON_POOL);
-    let avoid = |i: &usize| {
-        records[*i].polarity == "-" || AVOID_OUTCOMES.contains(&records[*i].outcome.as_str())
-    };
-    let (mut first, rest): (Vec<usize>, Vec<usize>) = idx.into_iter().partition(avoid);
-    first.extend(rest);
-    first.truncate(py_head_len(first.len(), max));
-    first
+fn record_is_avoid(r: &LessonRecord) -> bool {
+    r.polarity == "-" || AVOID_OUTCOMES.contains(&r.outcome.as_str())
 }
 
-/// The most lessons the briefing ranks into its pool before the cap.
+/// The lessons the briefing shows, as indexes into `records`, chosen from
+/// every current lesson (issue #1515: never the alphabetically first rows).
+///
+/// - With the session's project (`fit`): only lessons whose cosine to the
+///   project name's query embedding reaches `fit.floor` are candidates, best
+///   fit first. A lesson below the floor is left out, never backfilled, so
+///   fewer than `max` (or none) may come back. A lesson with no vector, or
+///   one of another length, never fits.
+/// - Without one: the whole current set, most recently confirmed first, then
+///   the most confident.
+///
+/// Ties then go to the more recently confirmed lesson, then to the
+/// avoid-class one, then by case-folded task and aspect, so the choice is
+/// deterministic. The ranked pool is cut to 120 (the old pool size) and then
+/// to `max` with Python slice semantics (a negative cap drops from the end),
+/// and the chosen lessons are listed avoid-class first, as before.
+pub fn choose_lessons(
+    records: &[LessonRecord],
+    fit: Option<&SessionFit<'_>>,
+    max: i64,
+) -> Vec<usize> {
+    let query = fit.map(|f| crate::stores::cortex::unit_f32(f.query));
+    let mut scored: Vec<(usize, f64)> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == "current")
+        .filter_map(|(i, r)| match (&query, fit) {
+            (Some(q), Some(f)) => {
+                let unit = r.unit.as_deref().filter(|u| u.len() == q.len())?;
+                let score = f64::from(crate::stores::cortex::dot_f32(unit, q));
+                (score >= f.floor).then_some((i, score))
+            }
+            _ => Some((i, r.confidence)),
+        })
+        .collect();
+    let key = |s: &str| crate::storage::graph::py_lower(s);
+    let confirmed = |r: &LessonRecord| r.last_confirmed.max(r.asserted_at);
+    scored.sort_by(|&(a, sa), &(b, sb)| {
+        let (ra, rb) = (&records[a], &records[b]);
+        let by_fit = if fit.is_some() {
+            sb.total_cmp(&sa)
+        } else {
+            Ordering::Equal
+        };
+        by_fit
+            .then_with(|| confirmed(rb).total_cmp(&confirmed(ra)))
+            // Without a project the score is the confidence: newest first,
+            // then the most confident.
+            .then_with(|| sb.total_cmp(&sa))
+            .then_with(|| record_is_avoid(rb).cmp(&record_is_avoid(ra)))
+            .then_with(|| {
+                (key(&ra.entity), key(&ra.attribute)).cmp(&(key(&rb.entity), key(&rb.attribute)))
+            })
+    });
+    scored.truncate(LESSON_POOL);
+    let keep = py_head_len(scored.len(), max);
+    scored.truncate(keep);
+    if crate::mutants::active("briefing-no-avoid-first") {
+        return scored.into_iter().map(|(i, _)| i).collect();
+    }
+    let (mut avoid, rest): (Vec<usize>, Vec<usize>) = scored
+        .into_iter()
+        .map(|(i, _)| i)
+        .partition(|&i| record_is_avoid(&records[i]));
+    avoid.extend(rest);
+    avoid
+}
+
+/// The most lessons the briefing ranks into its pool before the cap (the
+/// pool `lessons_dump(limit=120)` cut before ranking; now cut after it).
 const LESSON_POOL: usize = 120;
+
+/// How long the briefing waits for the project name's query embedding
+/// before it ranks as if no project were known. A chosen bound, not a
+/// measured one: well under the hooks' 5-second request timeout, and far
+/// above one short query's forward pass on CPU.
+pub const FIT_EMBED_BUDGET: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+/// The session's project as a name the briefing may use: trimmed, at most
+/// 100 characters, with no path separator or control character. Anything
+/// else (a path, an empty value) means no known project, never a refusal.
+pub fn project_name(raw: Option<&str>) -> Option<String> {
+    let name = py_strip(raw?);
+    let ok = !name.is_empty()
+        && name.chars().count() <= 100
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control());
+    ok.then(|| name.to_string())
+}
 
 fn fmt_surprise(s: &Map<String, Value>) -> Result<String, String> {
     let src = one_line(&text_or(s, "src", "?")?);
@@ -667,20 +720,61 @@ fn head_items(
         .collect()
 }
 
-/// `lessons_dump(limit=120)`: current lessons sorted by task and aspect
-/// (case-folded), cut, then annotated for staleness.
-async fn lessons_dump(ready: &Ready, limit: usize) -> Result<Vec<Map<String, Value>>, String> {
+/// The project name's query embedding, as `memory_lesson_search` embeds a
+/// query (the embedder's own cache serves a repeated name), within
+/// `FIT_EMBED_BUDGET`. None on a timeout or an error, so the briefing ranks
+/// as if no project were known; the name itself is never logged.
+async fn fit_query(ready: &Ready, project: &str) -> Option<Vec<f32>> {
+    if crate::mutants::active("briefing-ignores-project") {
+        return None;
+    }
+    let embedder = ready.embedder.clone();
+    let text = project.to_string();
+    let job = tokio::task::spawn_blocking(move || embedder.embed_query(&text));
+    match tokio::time::timeout(FIT_EMBED_BUDGET, job).await {
+        Ok(Ok(Ok(v))) => Some(v),
+        Ok(Ok(Err(e))) => {
+            eprintln!("briefing: project embedding failed, ranking lessons by recency: {e:#}");
+            None
+        }
+        Ok(Err(e)) => {
+            eprintln!("briefing: project embedding failed, ranking lessons by recency: {e}");
+            None
+        }
+        Err(_) => {
+            eprintln!(
+                "briefing: project embedding took over {} ms, ranking lessons by recency",
+                FIT_EMBED_BUDGET.as_millis()
+            );
+            None
+        }
+    }
+}
+
+/// The briefing's lessons: the project's query embedding first (outside
+/// every lock), then under the write lock the refreshed lesson snapshot,
+/// `choose_lessons`, and the staleness annotation of the chosen rows only.
+async fn briefing_lessons(
+    ready: &Ready,
+    config: &Config,
+    project: Option<&str>,
+    max: i64,
+) -> Result<Vec<Map<String, Value>>, String> {
+    let query = match project {
+        Some(p) => fit_query(ready, p).await,
+        None => None,
+    };
+    let _ws = ready.write.lock().await;
     crate::forget_tools::ensure_lessons_refreshed(ready).await?;
     let lessons = ready.lessons.snapshot();
-    let mut rows: Vec<Map<String, Value>> = lessons
-        .current_records()
-        .map(crate::lesson_tools::record_to_dict)
+    let fit = query.as_deref().map(|q| SessionFit {
+        query: q,
+        floor: config.memory.lessons_briefing_min_score,
+    });
+    let mut rows: Vec<Map<String, Value>> = choose_lessons(&lessons.records, fit.as_ref(), max)
+        .into_iter()
+        .map(|i| crate::lesson_tools::record_to_dict(&lessons.records[i]))
         .collect();
-    let key = |d: &Map<String, Value>, k: &str| {
-        crate::storage::graph::py_lower(d.get(k).and_then(Value::as_str).unwrap_or(""))
-    };
-    rows.sort_by_cached_key(|d| (key(d, "task"), key(d, "aspect")));
-    rows.truncate(limit);
     let cortex = ready.cortex.snapshot();
     crate::lesson_tools::annotate_staleness(ready.storage.client(), &cortex, &mut rows)
         .await
@@ -789,11 +883,8 @@ pub async fn session_briefing(
         surprises = head_items(&d, "surprises", opts.max_unsure)?;
         questions = head_items(&d, "questions", opts.max_unsure)?;
     }
-    let lessons = {
-        let _ws = ready.write.lock().await;
-        lessons_dump(ready, 120).await?
-    };
-    let lessons = select_lessons(lessons, opts.max_lessons);
+    let lessons =
+        briefing_lessons(ready, config, opts.project.as_deref(), opts.max_lessons).await?;
     let world = fresh_world(ready, config, opts.max_world);
     let band_order: Vec<String> = config
         .memory
@@ -859,21 +950,6 @@ mod tests {
 
     fn obj(v: Value) -> Map<String, Value> {
         v.as_object().cloned().expect("object")
-    }
-
-    #[test]
-    fn lessons_put_avoid_first_and_cap() {
-        let rows = vec![
-            obj(json!({"polarity": "+", "outcome": "success", "lesson": "a"})),
-            obj(json!({"polarity": "+", "outcome": "correction", "lesson": "b"})),
-            obj(json!({"polarity": "-", "outcome": "success", "lesson": "c"})),
-            obj(json!({"polarity": "+", "outcome": "success", "lesson": "d"})),
-        ];
-        let got: Vec<String> = select_lessons(rows, 3)
-            .iter()
-            .map(|r| r["lesson"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(got, ["b", "c", "a"]);
     }
 
     const DIM: usize = 9;

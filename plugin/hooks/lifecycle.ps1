@@ -114,6 +114,43 @@ function Get-ShimLauncherOffPath {
     } catch { return '' }
 }
 
+# The session's project, by name only, so the daemon can show the lessons
+# that fit it (issue #1515): the origin remote's repository name, else the
+# main checkout's folder name (a worktree gives its main checkout's), else
+# this folder's name. Never a path, and '' for the home folder or a
+# filesystem root. Same rule as session-start.sh and the native client's
+# `briefing` (rust/shim/src/cli/project_name.rs).
+function Get-SessionProjectName {
+    try {
+        $dir = (Get-Location -PSProvider FileSystem).ProviderPath
+        $name = ''
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $url = if ($git) { [string](& $git.Source -C $dir config --get remote.origin.url 2>$null) } else { '' }
+        $url = $url.Trim().TrimEnd('/')
+        if ($url.EndsWith('.git')) { $url = $url.Substring(0, $url.Length - 4) }
+        if ($url) {
+            $name = ($url -split '[/\\:]')[-1]
+        } else {
+            $common = if ($git) { [string](& $git.Source -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null) } else { '' }
+            $common = $common.Trim().TrimEnd('/', '\')
+            if ($common -and $LASTEXITCODE -eq 0) {
+                $leaf = Split-Path -Leaf $common
+                if ($leaf -eq '.git') { $name = Split-Path -Leaf (Split-Path -Parent $common) }
+                else { $name = $leaf -replace '\.git$', '' }
+            } else {
+                $full = [IO.Path]::GetFullPath($dir).TrimEnd('/', '\')
+                $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($dir)).TrimEnd('/', '\')
+                $homeDir = [IO.Path]::GetFullPath($HOME).TrimEnd('/', '\')
+                $comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+                if (-not $full -or [string]::Equals($full, $root, $comparison) -or [string]::Equals($full, $homeDir, $comparison)) { return '' }
+                $name = Split-Path -Leaf $full
+            }
+        }
+        if (-not $name -or $name.Length -gt 100 -or $name -match '[\x00-\x1f\x7f]') { return '' }
+        return $name
+    } catch { return '' }
+}
+
 function Get-DigestKey([string]$SessionId) {
     $bytes = [Text.Encoding]::UTF8.GetBytes($SessionId)
     $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
@@ -594,6 +631,8 @@ try {
         # the served update notices then name it by its path.
         $launcher = Get-ShimLauncherOffPath
         if ($launcher) { $pairs += 'launcher=' + [Uri]::EscapeDataString($launcher) }
+        $project = Get-SessionProjectName
+        if ($project) { $pairs += 'project=' + [Uri]::EscapeDataString($project) }
         $query = if ($pairs.Count) { '?' + ($pairs -join '&') } else { '' }
         # Match session-start.sh's maintenance-stall retry: at most 5+1+5
         # seconds of request/delay budget, within the 15-second hook budget.

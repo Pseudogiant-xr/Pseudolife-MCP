@@ -191,6 +191,7 @@ pub(crate) async fn route(
                     plugin_version: get("plugin_version"),
                     plugin_hooks_digest: get("plugin_hooks_digest"),
                     launcher: get("launcher"),
+                    project: get("project").filter(|_| authorized),
                     token_rejected,
                 },
             )
