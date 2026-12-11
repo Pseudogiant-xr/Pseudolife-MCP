@@ -667,7 +667,7 @@ pub(super) fn reapprove_around_pin(
         Err(error) => {
             let refused = reapproval::refused(
                 format!("no private folder to work in ({error})"),
-                "rerun pseudolife-mcp update",
+                reapproval::RERUN,
             );
             return (pin_only(home, version, settled, pin).0, Some(refused));
         }
@@ -677,7 +677,7 @@ pub(super) fn reapprove_around_pin(
     let unstarted = |error: &dyn std::fmt::Display| {
         reapproval::refused(
             format!("Codex could not be started ({error})"),
-            "rerun pseudolife-mcp update",
+            reapproval::RERUN,
         )
     };
     let before = super::super::seams::block_on(async {

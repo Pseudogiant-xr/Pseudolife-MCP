@@ -1521,9 +1521,18 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
             o.handoff = handoff;
             o.argv = argv;
             if let Some(answer) = o.codex_hook_trust {
-                let line =
-                    record_codex_hook_trust(&crate::runtime::registrations::codex_home(), answer);
-                let _ = output(&format!("{line}\n"), true);
+                match record_codex_hook_trust(&crate::runtime::registrations::codex_home(), answer)
+                {
+                    Ok(line) => {
+                        let _ = output(&format!("{line}\n"), true);
+                    }
+                    // Going on would act on the earlier answer, a yes the
+                    // user may just have revoked.
+                    Err(line) => {
+                        let _ = output(&format!("{line}\n"), true);
+                        return 2;
+                    }
+                }
             }
             Update::new(o).run()
         }
@@ -1535,17 +1544,18 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
 }
 
 /// Records `--codex-hook-trust` under the Codex home `home` before the
-/// update runs, so this run's Codex step already acts on it; the line says
-/// what was recorded, or why not and the fix. It never stops the update.
+/// update runs, so this run's Codex step already acts on it. `Ok` is the
+/// line saying what was recorded; `Err` the refusal, since an update that
+/// went on would act on the earlier answer.
 pub(super) fn record_codex_hook_trust(
     home: &Path,
     answer: crate::setup::codex_hook_consent::Consent,
-) -> String {
+) -> std::result::Result<String, String> {
     use crate::setup::codex_hook_consent::{self as consent, Consent};
     match consent::write(home, answer) {
-        Ok(_) if answer == Consent::Yes => "Recorded --codex-hook-trust yes: this and later release updates approve PseudoLife's Codex hooks again for each release they install (--codex-hook-trust no turns that off).".into(),
-        Ok(_) => "Recorded --codex-hook-trust no: release updates no longer approve PseudoLife's Codex hooks again; Codex asks you after each plugin change.".into(),
-        Err(error) => format!("--codex-hook-trust was not recorded ({error}); the update goes on without it; fix that and rerun with the flag."),
+        Ok(_) if answer == Consent::Yes => Ok("Recorded --codex-hook-trust yes: this and later release updates approve PseudoLife's Codex hooks again for each release they install (--codex-hook-trust no turns that off).".into()),
+        Ok(_) => Ok("Recorded --codex-hook-trust no: release updates no longer approve PseudoLife's Codex hooks again; Codex asks you after each plugin change.".into()),
+        Err(error) => Err(format!("--codex-hook-trust was not recorded ({error}). Nothing was changed; fix that, then rerun the update with the flag.")),
     }
 }
 

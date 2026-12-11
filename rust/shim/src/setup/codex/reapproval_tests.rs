@@ -447,7 +447,7 @@ fn nothing_but_the_handlers_approved_before_is_approved() {
         report["detail"]
             .as_str()
             .unwrap()
-            .contains("1 handler(s) changed in this release"),
+            .contains("1 handler(s) are new or changed in this release"),
         "{report}"
     );
     let written: Vec<String> = codex
@@ -509,25 +509,38 @@ fn an_approval_stale_before_the_update_is_not_carried() {
 }
 
 /// T4: the approval follows only a pin that left the marketplace on this
-/// release's tag; a pin that left it alone (a branch, a fork, a hand-set
-/// ref), failed, or names another tag refuses.
+/// release's tag. A pin that failed or names another tag refuses and keeps
+/// the retry entry; one that left the marketplace as the user set it (a
+/// branch, a fork, a hand-set ref) or found none approves nothing, quietly,
+/// and drops the entry, since no rerun would follow a release either.
 #[test]
 fn only_a_marketplace_on_this_releases_tag_is_followed() {
-    for pin in [
-        json!({"state": "left", "detail": "it follows main, which you chose"}),
-        json!({"state": "failed", "detail": "the previous ref was put back"}),
-        json!({"state": "pinned", "ref": "v0.29.9"}),
-        json!({"state": "absent"}),
+    for (pin, state, keeps_retry) in [
+        (
+            json!({"state": "failed", "detail": "the previous ref was put back"}),
+            REFUSED,
+            true,
+        ),
+        (json!({"state": "pinned", "ref": "v0.29.9"}), REFUSED, true),
+        (
+            json!({"state": "left", "detail": "it follows main, which you chose"}),
+            NOT_PINNED,
+            false,
+        ),
+        (json!({"state": "absent"}), NOT_PINNED, false),
     ] {
         let world = World::new();
         let mut codex = approved_host(&world);
         let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
         install(&world, RELEASE);
         let report = finish_with(&world, &mut codex, prepared, &pin);
-        assert_eq!(report["state"], REFUSED, "{pin}: {report}");
+        assert_eq!(report["state"], state, "{pin}: {report}");
         assert!(codex.writes().is_empty(), "{pin}");
-        // The retry entry stays for a rerun of this release.
-        assert!(consent::pending_path(&world.home).is_file(), "{pin}");
+        assert_eq!(
+            consent::pending_path(&world.home).is_file(),
+            keeps_retry,
+            "{pin}"
+        );
     }
     // Near-miss: "current" at the tag passes.
     let world = World::new();
@@ -737,7 +750,8 @@ fn a_rerun_for_the_same_release_finishes_and_another_releases_entry_is_ignored()
 }
 
 /// Best effort: a release that cannot be fetched refuses with its cause and
-/// the fix, writes no retry entry and leaves no clone behind.
+/// the fix and leaves no clone behind, but keeps the retry entry, so that a
+/// rerun can finish once the pin has moved the copy anyway.
 #[test]
 fn a_fetch_that_fails_refuses_and_cleans_up() {
     let world = World::new();
@@ -751,9 +765,17 @@ fn a_fetch_that_fails_refuses_and_cleans_up() {
     assert_eq!(report["state"], REFUSED, "{report}");
     let detail = report["detail"].as_str().unwrap();
     assert!(detail.contains("git timed out after 120 s"), "{detail}");
-    assert!(detail.contains("rerun pseudolife-mcp update"), "{detail}");
+    assert!(
+        detail.contains("rerun pseudolife-mcp update --clients-only"),
+        "{detail}"
+    );
     assert!(!world.scratch.join("release").exists());
-    assert!(!consent::pending_path(&world.home).exists());
+    assert!(consent::pending_path(&world.home).is_file());
+    // The pin moves the copy anyway; once git works the rerun finishes.
+    install(&world, RELEASE);
+    let rerun = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    let report = finish_with(&world, &mut codex, rerun, &pinned());
+    assert_eq!(report["state"], REAPPROVED, "{report}");
 }
 
 /// T7: a rerun whose marketplace already follows the release and whose
@@ -802,4 +824,168 @@ fn a_settled_rerun_with_current_approvals_fetches_nothing() {
         finish_with(&world, &mut codex, rerun, &current)["state"],
         REAPPROVED
     );
+}
+
+/// The release clone always fetches this repository's canonical URL, for
+/// every spelling of it Codex may record (`owner/repo` is no URL git can
+/// clone; a relative path would even clone a local folder).
+#[test]
+fn the_release_clone_fetches_the_canonical_url_for_every_spelling() {
+    for spelling in [
+        "Pseudogiant-xr/Pseudolife-MCP",
+        "https://github.com/Pseudogiant-xr/Pseudolife-MCP",
+        "https://github.com/pseudogiant-xr/pseudolife-mcp.git/",
+    ] {
+        assert!(marketplace::is_ours(spelling), "{spelling}");
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        codex.user["marketplaces"]["pseudolife-mcp"]["source"] = json!(spelling);
+        let seen = std::sync::Mutex::new(String::new());
+        let fetch = |source: &str, tag: &str, dest: &Path| -> Result<(), String> {
+            *seen.lock().unwrap() = source.to_owned();
+            fetch_ok(source, tag, dest)
+        };
+        ready(prepare_with(&world, &mut codex, Some(UA), &fetch));
+        assert_eq!(*seen.lock().unwrap(), SOURCE, "{spelling}");
+    }
+}
+
+/// Every handler switched off: nothing to carry and nothing to nag about.
+#[test]
+fn a_host_with_every_handler_switched_off_is_left_quietly() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    for event in ["session_start", "user_prompt_submit"] {
+        codex.user["hooks"]["state"][key(event)] = json!({"enabled": false});
+    }
+    let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    assert_eq!(report["state"], DISABLED, "{report}");
+    assert!(codex.writes().is_empty());
+}
+
+/// A handler approved before that this release no longer has under that
+/// key is not "already covered": the line says it waits.
+#[test]
+fn a_handler_the_release_no_longer_lists_is_not_reported_as_covered() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    // The release renumbered both groups: neither key is listed any more.
+    for hook in &mut codex.hooks {
+        let renamed = hook["key"].as_str().unwrap().replace(":0:0", ":1:0");
+        hook["key"] = json!(renamed);
+    }
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], NOTHING_APPROVED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("2 handler(s) are new or changed"),
+        "{report}"
+    );
+    assert!(codex.writes().is_empty());
+}
+
+/// T1: a no recorded while the update worked wins over the yes it started
+/// with; nothing is written.
+#[test]
+fn a_no_recorded_during_the_update_stops_the_write() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    consent::write(&world.home, Consent::No).unwrap();
+    let before = codex.user.clone();
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], OFF, "{report}");
+    assert!(codex.writes().is_empty());
+    assert_eq!(codex.user, before);
+}
+
+/// T3: an approval the user changed while the update worked (in /hooks,
+/// say) is theirs: nothing is written over it.
+#[test]
+fn an_approval_changed_during_the_update_is_left_to_the_user() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    codex.user["hooks"]["state"][key("session_start")]["trusted_hash"] = json!(declaration('z'));
+    let before = codex.user.clone();
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("changed while the update worked"),
+        "{report}"
+    );
+    assert_eq!(codex.user, before);
+}
+
+/// Codex that stops answering after the write: the line says the approval
+/// was written and where the earlier config.toml is, not that nothing was.
+struct NoConfirm<'a> {
+    codex: &'a mut FakeCodex,
+}
+
+impl Rpc for NoConfirm<'_> {
+    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
+        if method == "hooks/list" && !self.codex.writes().is_empty() {
+            return Err(SetupError::rejected("fixture: Codex went away"));
+        }
+        self.codex.call(method, params)
+    }
+}
+
+#[test]
+fn a_write_codex_does_not_confirm_says_it_was_written() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut silent = NoConfirm { codex: &mut codex };
+    let report = finish_with(&world, &mut silent, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("the update wrote the approval of 2"),
+        "{detail}"
+    );
+    assert!(detail.contains("the earlier config.toml is at"), "{detail}");
+    assert_eq!(codex.writes().len(), 1);
+}
+
+/// A settled rerun with a retry entry still owed finishes it, even after
+/// the user approved one handler by hand meanwhile; the entry is not
+/// dropped because one approval is current.
+#[test]
+fn a_settled_rerun_finishes_what_a_retry_entry_still_owes() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let first = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    drop(first);
+    // The user approves session_start in /hooks for the new copy.
+    let now = bundle_hash(&world.installed()).unwrap();
+    codex.user["hooks"]["state"][key("session_start")] =
+        json!({"trusted_hash": declaration('a'), "trusted_content_hash": now});
+    let rerun = ready(futures::executor::block_on(prepare(
+        &mut codex,
+        &world.home,
+        &world.cwd,
+        RELEASE,
+        Some(UA),
+        &world.scratch,
+        &fetch_ok,
+        true,
+    )));
+    let current = json!({"state": "current", "ref": "v0.30.0"});
+    let report = finish_with(&world, &mut codex, rerun, &current);
+    assert_eq!(report["state"], REAPPROVED, "{report}");
+    assert_eq!(report["count"], 1, "{report}");
+    assert_eq!(trust_of(&mut codex, &key("user_prompt_submit")), "trusted");
 }

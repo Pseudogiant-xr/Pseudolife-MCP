@@ -536,7 +536,8 @@ fn consent_never_reads_input_off_a_terminal_and_eof_is_not_approval() {
 }
 
 /// The answer recorded for later updates is the one the user gave: the
-/// flag, a typed y or n, the menu's 1 (or Enter, its default), 2 or 3.
+/// flag, a typed y or n (or Enter, the y/N prompt's stated default), the
+/// menu's 1 (or Enter, its default), 2 or 3.
 /// Not being asked (no terminal, unattended, end of input) or typing
 /// anything else records nothing, so it never counts as a yes or a no.
 #[test]
@@ -554,7 +555,7 @@ fn only_an_answer_the_user_gave_is_recorded() {
         non_interactive,
         ..base.clone()
     };
-    let cases: [(Options, bool, &[u8], Option<Consent>); 13] = [
+    let cases: [(Options, bool, &[u8], Option<Consent>); 15] = [
         (with("yes", "auto", true), false, b"", Some(Consent::Yes)),
         (with("no", "auto", true), false, b"", Some(Consent::No)),
         (with("ask", "auto", true), true, b"1\n", None),
@@ -577,7 +578,9 @@ fn only_an_answer_the_user_gave_is_recorded() {
             b"n\n",
             Some(Consent::No),
         ),
-        (with("ask", "append", false), true, b"\n", None),
+        (with("ask", "append", false), true, b"\n", Some(Consent::No)),
+        (with("ask", "append", false), true, b"", None),
+        (with("ask", "append", false), true, b"later\n", None),
     ];
     for (mut options, terminal, input, expected) in cases {
         let label = format!(

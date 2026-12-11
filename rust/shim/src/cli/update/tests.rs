@@ -1293,7 +1293,7 @@ fn codex_hook_trust_is_a_release_mode_answer() {
         );
     }
     let temp = Temp::new();
-    let line = record_codex_hook_trust(&temp.0, Consent::Yes);
+    let line = record_codex_hook_trust(&temp.0, Consent::Yes).unwrap();
     assert!(
         line.starts_with("Recorded --codex-hook-trust yes"),
         "{line}"
@@ -1302,12 +1302,17 @@ fn codex_hook_trust_is_a_release_mode_answer() {
         consent::read(&temp.0),
         Recorded::Answer(Consent::Yes)
     ));
-    let line = record_codex_hook_trust(&temp.0, Consent::No);
+    let line = record_codex_hook_trust(&temp.0, Consent::No).unwrap();
     assert!(line.starts_with("Recorded --codex-hook-trust no"), "{line}");
     assert!(matches!(
         consent::read(&temp.0),
         Recorded::Answer(Consent::No)
     ));
+    // A home where the record cannot be written refuses, naming the fix.
+    let file = temp.0.join("not-a-folder");
+    std::fs::write(&file, b"x").unwrap();
+    let error = record_codex_hook_trust(&file, Consent::No).unwrap_err();
+    assert!(error.contains("Nothing was changed"), "{error}");
 }
 #[test]
 fn native_update_engine_is_opt_in() {

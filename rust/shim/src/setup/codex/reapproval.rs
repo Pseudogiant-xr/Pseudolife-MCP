@@ -62,6 +62,12 @@ pub const NO_CONSENT: &str = "no-consent";
 pub const OFF: &str = "off";
 /// No handler was approved for the copy installed before this update.
 pub const NOTHING_APPROVED: &str = "nothing-approved";
+/// Every handler of ours is switched off: nothing to carry, nothing to say.
+pub const DISABLED: &str = "disabled";
+/// The pin left the marketplace as the user set it (or found none), so
+/// there is no release copy to approve: nothing to say beyond the pin's
+/// own line.
+pub const NOT_PINNED: &str = "not-pinned";
 
 /// Content binding arrived in Codex 0.164.0; before it there is nothing to
 /// re-approve and the record shapes differ.
@@ -78,6 +84,16 @@ pub fn installed_root(home: &Path) -> PathBuf {
         .join(marketplace::MARKETPLACE)
         .join("pseudolife-memory/local")
 }
+
+/// The fix for a refusal a later run can clear. `--clients-only`, because
+/// on a host whose daemon already runs the release a plain update has
+/// nothing to do and never reaches the Codex step.
+pub const RERUN: &str = "rerun pseudolife-mcp update --clients-only";
+
+/// This repository, as the release clone fetches it: [`ours`] has proved
+/// the marketplace names it, in whichever spelling Codex recorded, and a
+/// spelling such as `owner/repo` is not a URL git can clone.
+pub const SOURCE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
 
 /// The fix named when the approval needs the user once.
 pub const APPROVE_ONCE: &str = "approve the PseudoLife handlers once in Codex (/hooks in the CLI, Settings > Hooks in the app), or rerun the installer with --codex-hook-trust yes (install.ps1: -CodexHookTrust yes)";
@@ -280,7 +296,7 @@ pub async fn prepare(
         Err(error) => {
             return Before::Done(refused(
                 format!("Codex's configuration could not be read ({error})"),
-                "rerun pseudolife-mcp update",
+                RERUN,
             ));
         }
     };
@@ -317,32 +333,43 @@ pub async fn prepare(
             })
             .collect()
     };
-    let mut keys = approved_for(&old_bundle);
-    if settled && !keys.is_empty() {
-        consent::clear_pending(home);
-        return Before::Done(report(
-            CURRENT,
-            format!("PseudoLife's Codex hook approvals already cover release {tag}"),
-        ));
-    }
-    let mut recorded_bundle = old_bundle;
-    // A run for this release that moved the copy but could not finish left
-    // the handlers it had found approved; they still count if their stored
-    // approval is unchanged since.
-    if keys.is_empty()
-        && let Some(pending) = consent::take_pending(home, release)
-    {
-        let still: BTreeSet<(String, String)> =
-            approved_for(&pending.old_bundle).into_iter().collect();
-        keys = pending
-            .keys
-            .into_iter()
-            .filter(|pair| still.contains(pair))
-            .collect();
-        recorded_bundle = pending.old_bundle;
-    }
+    // A run for this release that could not finish left the handlers it
+    // found approved for the copy before it; they still count while their
+    // stored approval is unchanged since. Approvals for the copy installed
+    // now are then either already current for the release or for a copy
+    // that came between (stale before, so not carried).
+    let pending = consent::take_pending(home, release);
+    let (keys, recorded_bundle) = match pending {
+        Some(pending) => {
+            let still: BTreeSet<(String, String)> =
+                approved_for(&pending.old_bundle).into_iter().collect();
+            let keys: Vec<_> = pending
+                .keys
+                .into_iter()
+                .filter(|pair| still.contains(pair))
+                .collect();
+            (keys, pending.old_bundle)
+        }
+        None => {
+            let keys = approved_for(&old_bundle);
+            if settled && !keys.is_empty() {
+                return Before::Done(report(
+                    CURRENT,
+                    format!("PseudoLife's Codex hook approvals already cover release {tag}"),
+                ));
+            }
+            (keys, old_bundle)
+        }
+    };
     if keys.is_empty() {
         consent::clear_pending(home);
+        let ours = entries.len();
+        if ours > 0 && entries.values().all(|entry| *entry == Entry::Disabled) {
+            return Before::Done(report(
+                DISABLED,
+                "every PseudoLife Codex hook handler is switched off, so none was approved again",
+            ));
+        }
         return Before::Done(report(
             NOTHING_APPROVED,
             format!(
@@ -350,22 +377,8 @@ pub async fn prepare(
             ),
         ));
     }
-    let clone = Scratch::new(scratch.join("release"));
-    if let Err(cause) = fetch(&source, &tag, clone.path()) {
-        return Before::Done(refused(
-            format!(
-                "release {tag} could not be fetched to check Codex's copy against it ({cause})"
-            ),
-            "rerun pseudolife-mcp update once the repository can be reached",
-        ));
-    }
-    let release_plugin = clone.path().join("plugin");
-    if !release_plugin.is_dir() {
-        return Before::Done(refused(
-            format!("the clone of release {tag} has no plugin folder"),
-            APPROVE_ONCE,
-        ));
-    }
+    // Written before the fetch: should the fetch fail and the pin still move
+    // the copy, a rerun of this release can finish the approval from it.
     if let Err(cause) = consent::write_pending(
         home,
         &Pending {
@@ -374,7 +387,23 @@ pub async fn prepare(
             keys: keys.clone(),
         },
     ) {
-        return Before::Done(refused(cause, "fix that, then rerun pseudolife-mcp update"));
+        return Before::Done(refused(cause, &format!("fix that, then {RERUN}")));
+    }
+    let clone = Scratch::new(scratch.join("release"));
+    if let Err(cause) = fetch(&source, &tag, clone.path()) {
+        return Before::Done(refused(
+            format!(
+                "release {tag} could not be fetched to check Codex's copy against it ({cause})"
+            ),
+            &format!("{RERUN} once the repository can be reached"),
+        ));
+    }
+    let release_plugin = clone.path().join("plugin");
+    if !release_plugin.is_dir() {
+        return Before::Done(refused(
+            format!("the clone of release {tag} has no plugin folder"),
+            APPROVE_ONCE,
+        ));
     }
     Before::Ready(Prepared {
         release: release.to_owned(),
@@ -399,7 +428,7 @@ fn ours(user: &Value) -> Result<String, String> {
         return Err("Codex's PseudoLife marketplace is a local folder, not a release".into());
     }
     match table.get("source").and_then(Value::as_str) {
-        Some(source) if marketplace::is_ours(source) => Ok(source.to_owned()),
+        Some(source) if marketplace::is_ours(source) => Ok(SOURCE.to_owned()),
         _ => Err("Codex's PseudoLife marketplace names another source than this repository".into()),
     }
 }
@@ -496,6 +525,18 @@ pub async fn finish(
     pinned: &Value,
 ) -> Value {
     let tag = &prepared.tag;
+    if matches!(
+        pinned["state"].as_str(),
+        Some(marketplace::LEFT | marketplace::ABSENT)
+    ) {
+        // A marketplace the user set (or none): nothing of ours to approve,
+        // now or on a rerun; the pin's own line says why.
+        consent::clear_pending(home);
+        return report(
+            NOT_PINNED,
+            "the marketplace was not pinned to the release, so no hook was approved again",
+        );
+    }
     let at_release = matches!(
         pinned["state"].as_str(),
         Some(marketplace::PINNED | marketplace::CURRENT)
@@ -505,7 +546,7 @@ pub async fn finish(
             format!(
                 "Codex's PseudoLife marketplace does not follow release {tag} after this update"
             ),
-            "rerun pseudolife-mcp update",
+            RERUN,
         );
     }
     let hooks = match client.rpc("hooks/list", json!({"cwds": [cwd]})).await {
@@ -516,7 +557,7 @@ pub async fn finish(
         Err(error) => {
             return refused(
                 format!("Codex's hook list could not be read ({error})"),
-                "rerun pseudolife-mcp update",
+                RERUN,
             );
         }
     };
@@ -558,16 +599,22 @@ pub async fn finish(
     }
     let mut edits = Vec::new();
     let mut again = Vec::new();
-    let mut changed = 0;
+    // Handlers approved before that this update does not approve again and
+    // Codex does not already trust: they wait for the user.
+    let mut waiting = 0;
     for (key, declaration) in &prepared.keys {
-        let Some(hook) = hooks.get(key) else { continue };
+        let Some(hook) = hooks.get(key) else {
+            // Not in this release under that key (renamed or removed).
+            waiting += 1;
+            continue;
+        };
         if !hook.enabled {
             continue;
         }
         if hook.declaration != *declaration {
             // The release changed this handler's command: that is new
             // content the user has not approved, so it waits for them.
-            changed += 1;
+            waiting += 1;
             continue;
         }
         match hook.trust.as_str() {
@@ -583,21 +630,29 @@ pub async fn finish(
                 ));
                 again.push(key.clone());
             }
-            _ => {}
+            _ => waiting += 1,
         }
     }
-    let changed_note = if changed > 0 {
+    let waiting_note = if waiting > 0 {
         format!(
-            "; {changed} handler(s) changed in this release and wait for your approval in Codex (/hooks in the CLI, Settings > Hooks in the app)"
+            "; {waiting} handler(s) are new or changed in this release and wait for your approval in Codex (/hooks in the CLI, Settings > Hooks in the app)"
         )
     } else {
         String::new()
     };
     if edits.is_empty() {
         consent::clear_pending(home);
+        if waiting > 0 {
+            return report(
+                NOTHING_APPROVED,
+                format!(
+                    "the update approved no PseudoLife Codex hook again for release {tag}{waiting_note}"
+                ),
+            );
+        }
         return report(
             CURRENT,
-            format!("PseudoLife's Codex hook approvals already cover release {tag}{changed_note}"),
+            format!("PseudoLife's Codex hook approvals already cover release {tag}"),
         );
     }
     let fresh = match client
@@ -608,7 +663,7 @@ pub async fn finish(
         Err(error) => {
             return refused(
                 format!("Codex's configuration could not be read ({error})"),
-                "rerun pseudolife-mcp update",
+                RERUN,
             );
         }
     };
@@ -625,8 +680,14 @@ pub async fn finish(
     }) {
         return refused(
             "Codex's hook approvals changed while the update worked",
-            "rerun pseudolife-mcp update",
+            RERUN,
         );
+    }
+    // The user's answer, read again right before the write: a no recorded
+    // while this update worked wins.
+    if let Some(done) = gate(home) {
+        consent::clear_pending(home);
+        return done;
     }
     let written = match WritePlan::new(&fresh, home, edits) {
         Ok(plan) => plan.apply(client, cwd).await,
@@ -637,7 +698,7 @@ pub async fn finish(
         Err(error) => {
             return refused(
                 format!("Codex's configuration was not changed ({error})"),
-                "rerun pseudolife-mcp update",
+                RERUN,
             );
         }
     };
@@ -651,16 +712,22 @@ pub async fn finish(
         Err(_) => false,
     };
     if !confirmed {
-        return refused(
-            "Codex does not report the handlers approved after the write",
-            APPROVE_ONCE,
+        let backup = backup
+            .map(|path| format!(" (the earlier config.toml is at {})", path.display()))
+            .unwrap_or_default();
+        return report(
+            REFUSED,
+            format!(
+                "the update wrote the approval of {} PseudoLife Codex hook handler(s) for release {tag}{backup}, but Codex does not report them approved; check them in Codex (/hooks in the CLI, Settings > Hooks in the app)",
+                again.len()
+            ),
         );
     }
     consent::clear_pending(home);
     let mut done = report(
         REAPPROVED,
         format!(
-            "re-approved {} PseudoLife Codex hook handler(s) for release {tag}{changed_note}",
+            "re-approved {} PseudoLife Codex hook handler(s) for release {tag}{waiting_note}",
             again.len()
         ),
     );

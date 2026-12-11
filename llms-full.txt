@@ -13303,7 +13303,9 @@ approves only when every check passes:
   configuration changes;
 - the write goes through Codex's configuration API (`config/batchWrite`
   with a version check), after a private backup of `config.toml`; if the
-  file changed meanwhile nothing is written and a rerun finishes the job.
+  file changed meanwhile nothing is written, and `pseudolife-mcp update
+  --clients-only` finishes the job (a plain update on a host whose daemon
+  already runs the release has nothing to do).
 
 Otherwise it approves nothing, says why with the one fix, and the update
 reports `needs-approval` with the steps (open `/hooks` and approve the

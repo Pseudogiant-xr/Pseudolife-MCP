@@ -260,9 +260,10 @@ fn consent(
 }
 
 /// [`consent`], with the answer to record for later updates: yes or no
-/// when the user gave one (`--trust yes|no`, a typed y or n, a menu choice
-/// of 1 or Enter, 2 or 3), `None` when they were not asked or gave no
-/// answer (no terminal, end of input, anything else typed).
+/// when the user gave one (`--trust yes|no`, a typed y, or n or Enter at
+/// the y/N prompt, whose stated default is N; a menu choice of 1 or Enter,
+/// its default, 2 or 3), `None` when they were not asked or gave no answer
+/// (no terminal, end of input, anything else typed).
 fn consent_answer(
     options: &mut Options,
     terminal: bool,
@@ -287,10 +288,14 @@ fn consent_answer(
     if options.instructions != "auto" {
         let _ = write!(prompt, "{HOOKS_PROMPT}");
         let _ = prompt.flush();
-        let _ = input.read_line(&mut answer);
+        if input.read_line(&mut answer).unwrap_or(0) == 0 {
+            // End of input is no answer at all.
+            return (false, options.instructions == "append", None);
+        }
+        // Enter takes the stated default, N, which is an answer too.
         let (approved, recorded) = match answer.trim().to_lowercase().as_str() {
             "y" | "yes" => (true, Some(Consent::Yes)),
-            "n" | "no" => (false, Some(Consent::No)),
+            "" | "n" | "no" => (false, Some(Consent::No)),
             _ => (false, None),
         };
         return (approved, options.instructions == "append", recorded);
