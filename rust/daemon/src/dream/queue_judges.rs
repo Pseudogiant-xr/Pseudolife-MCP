@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{self, ExtractFailure, py_str, truthy as py_truthy};
+use super::extractor::{self, py_str, truthy as py_truthy};
 use super::judge::{
     JUDGE_ALIASES, JudgeEx, STOPPED, bump, check_stop, encodable, err_text, fixed2,
     judge_extractor, judge_second_extractor, model_name, or_stop, real, reject_locked,
@@ -170,6 +170,11 @@ async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, 
         return Ok(Vec::new());
     }
     let user: Vec<String> = rows.iter().map(format_junk_proposal).collect();
+    let known: HashSet<usize> = rows
+        .iter()
+        .filter_map(|r| r.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -177,21 +182,13 @@ async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, 
             &user.join("\n\n"),
             rows.len(),
             "judge_junk",
+            |raw| parse_junk_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = rows
-        .iter()
-        .filter_map(|r| r.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_junk_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows)`: a row the model skipped is a
@@ -864,6 +861,11 @@ async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>,
         return Ok(Vec::new());
     }
     let user: Vec<String> = rows.iter().map(format_link_proposal).collect();
+    let known: HashSet<usize> = rows
+        .iter()
+        .filter_map(|r| r.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -871,21 +873,13 @@ async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>,
             &user.join("\n\n"),
             rows.len(),
             "judge_links",
+            |raw| parse_link_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = rows
-        .iter()
-        .filter_map(|r| r.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_link_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows, relation=None)`.

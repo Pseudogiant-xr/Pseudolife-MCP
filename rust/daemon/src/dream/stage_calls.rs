@@ -298,6 +298,12 @@ pub fn parse_outcome_claims(
     let Some(items) = raw.as_array() else {
         return Ok(None);
     };
+    Ok(Some(outcome_rows(items, cap)))
+}
+
+/// The claims `_parse_outcome_claims` keeps from an `outcomes` list: a
+/// stripped `task` and an outcome in the enum, at most `cap`.
+fn outcome_rows(items: &[Value], cap: i64) -> Vec<OutcomeClaim> {
     let mut out = Vec::new();
     for c in items {
         let Some(c) = c.as_object() else { continue };
@@ -316,7 +322,7 @@ pub fn parse_outcome_claims(
             break;
         }
     }
-    Ok(Some(out))
+    out
 }
 
 /// The phrases of the digest prompt itself (`_DIGEST_PROMPT_ECHO`).
@@ -446,6 +452,29 @@ pub fn lesson_claims(raw: &[Value], rule: bool) -> Result<Vec<LessonClaim>, Clai
     Ok(out)
 }
 
+/// A lesson call's reply content (`_lessons_completion`, then
+/// `_lesson_claims`): the content cut from the first `{` to the last `}`
+/// and parsed, its `lessons` list (empty for any other shape) read as
+/// lesson claims. A decode failure is `extract_lessons failed: <cause>`.
+pub(crate) fn lessons_reply(content: &str, rule: bool) -> Result<Vec<LessonClaim>, ExtractFailure> {
+    let cut = match (content.find('{'), content.rfind('}')) {
+        (Some(s), Some(e)) if e > s => &content[s..=e],
+        _ => content,
+    };
+    let parsed = loads(cut).map_err(|r| {
+        r.reading(super::extractor::ReadPart::Content)
+            .label("extract_lessons", false)
+    })?;
+    let raw = match parsed.get("lessons") {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+    };
+    lesson_claims(raw, rule).map_err(|e| match e {
+        ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
+        ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // split_session_context
 // ---------------------------------------------------------------------------
@@ -512,21 +541,19 @@ impl Compat {
         Ok(parse_outcome_claims(&content, cap)?)
     }
 
-    /// `_lessons_completion(system, user)`: the reply's `lessons` list, or
-    /// an empty one for any other shape.
+    /// `_lessons_completion(system, user)` then `_lesson_claims`: the
+    /// reply's content read by [`lessons_reply`].
     async fn lessons_completion(
         &self,
         system: &str,
         user: &str,
-    ) -> Result<Vec<Value>, ExtractFailure> {
-        let parsed = self
-            .completion(self.body(system, user))
+        rule: bool,
+    ) -> Result<Vec<LessonClaim>, ExtractFailure> {
+        let content = self
+            .content(self.body(system, user))
             .await
             .map_err(|e| e.label("extract_lessons", false))?;
-        Ok(match parsed.as_object().and_then(|m| m.get("lessons")) {
-            Some(Value::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        })
+        lessons_reply(&content, rule)
     }
 
     /// The clustering request body (`extract_lessons`).
@@ -543,24 +570,18 @@ impl Compat {
         if signals.is_empty() {
             return Ok(Vec::new());
         }
-        let raw = self
-            .lessons_completion(prompts::LESSON_SYSTEM_PROMPT, &format_signals(signals))
-            .await?;
-        lesson_claims(&raw, false).map_err(|e| match e {
-            ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
-            ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
-        })
+        self.lessons_completion(
+            prompts::LESSON_SYSTEM_PROMPT,
+            &format_signals(signals),
+            false,
+        )
+        .await
     }
 
     /// One rule call under the rule prompt.
     async fn rule_call(&self, user: &str) -> Result<Vec<LessonClaim>, ExtractFailure> {
-        let raw = self
-            .lessons_completion(prompts::RULE_LESSON_SYSTEM_PROMPT, user)
-            .await?;
-        lesson_claims(&raw, true).map_err(|e| match e {
-            ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
-            ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
-        })
+        self.lessons_completion(prompts::RULE_LESSON_SYSTEM_PROMPT, user, true)
+            .await
     }
 
     /// `extract_rules(signals)`: one call per signal, a retry naming the

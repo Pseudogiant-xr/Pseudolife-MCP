@@ -1727,19 +1727,9 @@ impl Compat {
         Some(self.body(&relations_prompt(relations), &texts.join("\n\n")))
     }
 
-    /// POST the body, then `data["choices"][0]["message"]["content"] or ""`,
-    /// cut from the first `{` to the last `}`, then `json.loads`. Every step
-    /// sits inside the method's `try`.
-    pub(super) async fn completion(&self, body: String) -> Result<Value, Raised> {
-        let content = self.content(body).await?;
-        let content = match (content.find('{'), content.rfind('}')) {
-            (Some(s), Some(e)) if e > s => &content[s..=e],
-            _ => content.as_str(),
-        };
-        loads(content).map_err(|r| r.reading(ReadPart::Content))
-    }
-
-    /// The reply's message content, as `completion` reads it.
+    /// POST the body, then `data["choices"][0]["message"]["content"] or ""`:
+    /// the reply's message content, which each pass then reads itself. Every
+    /// step sits inside the method's `try`.
     pub(super) async fn content(&self, body: String) -> Result<String, Raised> {
         let data = self
             .post_json(body)
@@ -1831,46 +1821,32 @@ impl Compat {
         pyjson::dumps(&Value::Object(m))
     }
 
-    /// `_judge_request`: one JSON-object judge call, returning the raw
-    /// `verdicts` list, and the served model the reply named when the reply
-    /// decoded (`Some(None)`: it named none), which Python stores on the
-    /// extractor before reading the content. A failure is the labelled
-    /// `ExtractorError`.
-    pub async fn judge_request(
+    /// `_judge_request`: one JSON-object judge call, its `verdicts` read by
+    /// the judge's own row parser `parse` ([`judge_reply`]), and the served
+    /// model the reply named when the reply decoded (`Some(None)`: it named
+    /// none), which Python stores on the extractor before reading the
+    /// content. A failure is the labelled `ExtractorError`'s message, or the
+    /// parser's own error.
+    pub async fn judge_request<T>(
         &self,
         system: &str,
         user: &str,
         n_rows: usize,
         label: &str,
-    ) -> (Option<Option<String>>, Result<Vec<Value>, ExtractFailure>) {
+        parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
+    ) -> (Option<Option<String>>, Result<Vec<T>, String>) {
         let body = self.judge_body(system, user, n_rows);
         let data = match self.post_json(body).await {
             Ok(d) => d,
-            Err(e) => return (None, Err(e.label(label, false).into())),
+            Err(e) => return (None, Err(e.label(label, false).message)),
         };
         let served = match &data {
             Value::Object(m) => m.get("model").filter(|v| truthy(v)).map(py_str),
             _ => None,
         };
-        let parsed = content_of(&data).and_then(|content| {
-            let content = match (content.find('{'), content.rfind('}')) {
-                (Some(s), Some(e)) if e > s => content[s..=e].to_string(),
-                _ => content,
-            };
-            loads(&content)
-        });
-        let result = match parsed {
-            Err(e) => Err(e.label(label, false).into()),
-            Ok(parsed) => {
-                let raw = match &parsed {
-                    Value::Object(m) => m.get("verdicts").cloned().unwrap_or(json!([])),
-                    _ => json!([]),
-                };
-                Ok(match raw {
-                    Value::Array(items) => items,
-                    _ => Vec::new(),
-                })
-            }
+        let result = match content_of(&data) {
+            Err(e) => Err(e.label(label, false).message),
+            Ok(content) => judge_reply(&content, label, parse),
         };
         (Some(served), result)
     }
@@ -1923,6 +1899,26 @@ impl Compat {
             .await
             .map_err(|e| e.label("extract_relations", false))?;
         relations_reply(&content)
+    }
+}
+
+/// A judge reply's content as `judge_request` reads it: the content cut
+/// from the first `{` to the last `}` and parsed, its `verdicts` list
+/// (empty for any other shape) read by the judge's own row parser `parse`.
+/// A decode failure is `<label> failed: <cause>`.
+pub(super) fn judge_reply<T>(
+    content: &str,
+    label: &str,
+    parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
+) -> Result<Vec<T>, String> {
+    let cut = match (content.find('{'), content.rfind('}')) {
+        (Some(s), Some(e)) if e > s => &content[s..=e],
+        _ => content,
+    };
+    let parsed = loads(cut).map_err(|e| e.label(label, false).message)?;
+    match parsed.get("verdicts") {
+        Some(Value::Array(items)) => parse(items),
+        _ => parse(&[]),
     }
 }
 
@@ -1979,8 +1975,8 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 
 /// The reply of an extraction pass whose list sits under `keys[0]` (the
 /// claims pass also reads `events`): the content cut from the first `{` to
-/// the last `}` and parsed, exactly as [`Compat::completion`] reads it,
-/// unless that is not an object carrying one of `keys`. Then two more
+/// the last `}` and parsed, exactly as every pass read it before this
+/// reader, unless that is not an object carrying one of `keys`. Then two more
 /// readings are tried, each taken only when `yields` says the pass's own
 /// item parsing gets at least one item from it without failing:
 ///
