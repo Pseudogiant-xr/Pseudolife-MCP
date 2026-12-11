@@ -704,13 +704,18 @@ class Nightly(Recorded):
         self.runs_listed, self.jobs_listed = list(runs), list(jobs)
         self.results, self.registered = results or {}, registered
 
-    def pages(self, path, key):
-        if f"/workflows/{watch.WORKFLOW}/" in path:
+    def json(self, path, *, method="GET", fields=None):
+        if method == "GET" and f"/workflows/{watch.WORKFLOW}/" in path:
             self.calls.append(path)
             if not self.registered:
                 raise ci_headroom.GitHubError("gh api failed: Not Found (HTTP 404)")
             assert "event=schedule" in path and "branch=master" in path and "status=completed" in path
-            return copy.deepcopy(self.runs_listed)
+            return {"total_count": len(self.runs_listed), "workflow_runs": copy.deepcopy(self.runs_listed)}
+        return super().json(path, method=method, fields=fields)
+
+    def pages(self, path, key):
+        # The runs are read from one page (json above), never paginated.
+        assert f"/workflows/{watch.WORKFLOW}/" not in path, path
         if "/jobs?" in path:
             self.calls.append(path)
             return copy.deepcopy(self.jobs_listed)

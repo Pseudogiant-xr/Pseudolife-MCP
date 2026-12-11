@@ -129,8 +129,11 @@ def read_legs(github, repository: str, now: datetime, error: type[Exception]) ->
     ci_headroom runs as __main__)."""
     GitHubError = error
     try:
-        runs = github.pages(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
-                            "?event=schedule&branch=master&status=completed&per_page=20", "workflow_runs")
+        # One page, newest first: the newest run is all this needs, and a
+        # paginated listing would walk every scheduled run ever made.
+        listed = github.json(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
+                             "?event=schedule&branch=master&status=completed&per_page=20")
+        runs = list((listed or {}).get("workflow_runs") or [])
     except GitHubError as error:
         if "(HTTP 404)" not in str(error):
             raise

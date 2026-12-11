@@ -63,6 +63,7 @@ import tarfile
 import threading
 import time
 import tomllib
+import uuid
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -306,6 +307,11 @@ def health_body(version: str, digest: str) -> dict:
     return {"status": "ok", "version": version, "auth": False, "hooks_digest": digest}
 
 
+def unexpected(requests: list, expected: set) -> list:
+    """The (method, path) pairs a stub was sent that it does not expect."""
+    return sorted({request for request in requests if request not in expected})
+
+
 class Stub:
     """A loopback HTTP server on an ephemeral port that records every request."""
 
@@ -339,7 +345,7 @@ class Stub:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def unexpected(self) -> list:
-        return sorted({request for request in self.requests if request not in self.expected})
+        return unexpected(self.requests, self.expected)
 
     def close(self) -> None:
         self.server.shutdown()
@@ -471,7 +477,11 @@ class Scenario:
 
     def __post_init__(self):
         self.logs = self.work / "logs"
-        self.scratch = self.work / "scratch"
+        # A name only this run has: every hook's command line holds it (the
+        # installed plugin copy lives under it), which is how a hook that
+        # outlives its turn is found and stopped (sweep_leftovers).
+        self.scratch = self.work / f"scratch-{uuid.uuid4().hex[:12]}"
+        self.swept: list[str] = []
         self.home = self.scratch / "home"
         self.codex_home = self.scratch / "codex-home"
         self.cwd = self.scratch / "cwd"
@@ -519,6 +529,7 @@ class Scenario:
     def close(self, failed: bool = False) -> None:
         for stub in self.stubs:
             stub.close()
+        self.swept = sweep_leftovers(str(self.scratch))
         config = self.codex_home / "config.toml"
         if config.is_file() and self.logs.is_dir():
             # Codex's approval state, for whoever reads a failure.
@@ -750,6 +761,53 @@ def path_without_codex(path: str) -> str:
     return os.pathsep.join(keep)
 
 
+def leftovers(marker: str) -> list[tuple[int, str]]:
+    """(pid, command line) of every process whose command line holds this
+    run's marker, other than this one."""
+    found = []
+    if os.name == "nt":
+        # The marker travels in the environment, so the query's own command
+        # line does not hold it.
+        query = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and "
+                 "$_.CommandLine.Contains($env:REAL_CODEX_HOOKS_MARKER) } | "
+                 "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+        done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
+                              env=dict(os.environ, REAL_CODEX_HOOKS_MARKER=marker), timeout=60)
+        for line in done.stdout.decode("utf-8", "replace").splitlines():
+            pid, _, command = line.partition("\t")
+            if pid.strip().isdigit():
+                found.append((int(pid), command.strip()))
+    else:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if marker in command:
+                found.append((int(entry.name), command.strip()))
+    return [(pid, command) for pid, command in found if pid != os.getpid()]
+
+
+def sweep_leftovers(marker: str) -> list[str]:
+    """Stop every process this run left behind, found by its marker (N5)."""
+    swept = []
+    for pid, command in leftovers(marker):
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        else:
+            import signal
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                continue
+        swept.append(f"{pid} {short(command, 160)}")
+    for line in swept:
+        print(f"stopped a process this run left behind: {line}", flush=True)
+    return swept
+
+
 def stop_tree(process: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
@@ -760,8 +818,7 @@ def stop_tree(process: subprocess.Popen) -> None:
 def sweep_group(process: subprocess.Popen) -> None:
     """Stop what is left of the process group this run started (its own
     session, so nothing else is in it). Windows has no group kill once the
-    parent has exited; a hook outliving its turn there shows as a timeout
-    of the next step instead."""
+    parent has exited; sweep_leftovers finds those by the run's marker."""
     if os.name != "nt":
         import signal
         try:
@@ -800,6 +857,8 @@ def run(options) -> int:
         code = error.exit_code
     finally:
         scenario.close(failed=code != PASSED)
+    if scenario.swept:
+        result["swept"] = scenario.swept
     print(result["message"], flush=True)
     if options.result:
         Path(options.result).parent.mkdir(parents=True, exist_ok=True)

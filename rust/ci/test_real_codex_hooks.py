@@ -310,29 +310,32 @@ def test_the_digest_reads_crlf_as_lf(tmp_path):
     assert driver.hooks_digest(lf) == expected
 
 
-def test_a_stub_listens_on_loopback_and_records_an_unexpected_request():
-    stub = driver.Stub("daemon", driver.HEALTH_EXPECTED, lambda method, path: (404, None))
-    try:
-        assert stub.url.startswith("http://127.0.0.1:")
-        for method, path in (("GET", "/health?x=1"), ("POST", "/mcp"), ("DELETE", "/bank")):
-            request = urllib.request.Request(stub.url + path, method=method, data=b"{}" if method != "GET" else None)
-            with pytest.raises(urllib.error.HTTPError):
-                urllib.request.urlopen(request, timeout=10)
-        assert stub.unexpected() == [("DELETE", "/bank")]
-    finally:
-        stub.close()
+# No test here opens a socket: rust.yml's eval shard runs rust/ci on
+# windows-latest, and the stubs' sockets are exercised by every nightly run.
+
+def test_only_the_requests_a_stub_expects_pass():
+    requests = [("GET", "/health"), ("POST", "/mcp"), ("DELETE", "/bank"), ("GET", "/health"), ("PUT", "/x")]
+    assert driver.unexpected(requests, driver.HEALTH_EXPECTED) == [("DELETE", "/bank"), ("PUT", "/x")]
+    assert driver.unexpected([("POST", "/v1/responses")], driver.MODEL_EXPECTED) == []
+    assert driver.unexpected([("GET", "/v1/models")], driver.MODEL_EXPECTED) == [("GET", "/v1/models")]
+
+
+class FakeStub:
+    def __init__(self, name, expected, requests):
+        self.name, self.expected, self.requests = name, expected, requests
+
+    def unexpected(self):
+        return driver.unexpected(self.requests, self.expected)
 
 
 def test_an_unexpected_request_fails_the_step(tmp_path):
     scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
-    stub = driver.Stub("model", driver.MODEL_EXPECTED, lambda method, path: (400, {"error": {}}))
-    scenario.stubs = [stub]
-    try:
-        stub.requests.append(("GET", "/v1/models"))
-        with pytest.raises(driver.Failed, match="step 5: expected only .* at the model stub; got GET /v1/models"):
-            scenario.audit("step 5")
-    finally:
-        stub.close()
+    scenario.stubs = [FakeStub("daemon", driver.HEALTH_EXPECTED, [("GET", "/health")]),
+                      FakeStub("model", driver.MODEL_EXPECTED, [("POST", "/v1/responses"), ("GET", "/v1/models")])]
+    with pytest.raises(driver.Failed, match="step 5: expected only .* at the model stub; got GET /v1/models"):
+        scenario.audit("step 5")
+    scenario.stubs[1].requests.pop()
+    scenario.audit("step 5")
 
 
 # --- Isolation ---------------------------------------------------------------------
@@ -363,12 +366,6 @@ def test_doctors_file_form_cannot_find_a_codex_on_path(tmp_path):
     (with_codex / ("codex.exe" if driver.os.name == "nt" else "codex")).write_text("", encoding="utf-8")
     joined = driver.os.pathsep.join([str(with_codex), str(without)])
     assert driver.path_without_codex(joined) == str(without)
-
-
-def test_a_closed_port_refuses():
-    port = driver.closed_port()
-    with pytest.raises(OSError):
-        driver.socket.create_connection(("127.0.0.1", port), timeout=5).close()
 
 
 # --- The workflow ------------------------------------------------------------------
