@@ -535,8 +535,8 @@ native_bounded() {  # $1 = both|out|windows, then the command; status 124 on tim
                 # The direct bridge child is still in this Bash job. Stop its
                 # Windows process tree if it got as far as launching the client.
                 native_bound_winpid="$(cat "/proc/$native_bound_pid/winpid" 2>/dev/null)" || native_bound_winpid=""
-                if [ -n "$native_bound_winpid" ]; then
-                    taskkill.exe //PID "$native_bound_winpid" //T //F >/dev/null 2>&1 || true
+                if [ -n "$native_bound_winpid" ] && native_taskkill="$(native_windows_program taskkill.exe)"; then
+                    "$native_taskkill" //PID "$native_bound_winpid" //T //F >/dev/null 2>&1 || true
                 fi
             fi
             kill "$native_bound_pid" 2>/dev/null || true
@@ -553,12 +553,32 @@ native_bounded() {  # $1 = both|out|windows, then the command; status 124 on tim
     rm -f "$native_bound_out"
     return "$native_bound_status"
 }
+native_windows_root() {  # the Windows folder, as Windows names it
+    printf '%s\n' "${SYSTEMROOT:-${SystemRoot:-C:\Windows}}"
+}
+native_windows_program() {  # $1 = a program's path under System32: echoes it as found on PATH, else there
+    # Git Bash can run with a PATH that lacks the Windows folders (a cut-down
+    # environment or a service), so a bare name is not enough to find them.
+    local native_program_path
+    native_program_path="$(command -v "${1##*/}" 2>/dev/null)" && { printf '%s\n' "$native_program_path"; return 0; }
+    native_program_path="$(cygpath -u "$(native_windows_root)" 2>/dev/null)/System32/$1" || return 1
+    [ -f "$native_program_path" ] || return 1
+    printf '%s\n' "$native_program_path"
+}
+NATIVE_WINDOWS_POWERSHELL=WindowsPowerShell/v1.0/powershell.exe
+native_windows_powershell() {  # runs Windows PowerShell with "$@"; 127 when it is not found
+    local native_ps
+    native_ps="$(native_windows_program "$NATIVE_WINDOWS_POWERSHELL")" || return 127
+    # Started from PowerShell 7, Git Bash passes on a PSModulePath that names
+    # PowerShell 7's modules first. Windows PowerShell 5.1 then loads those:
+    # its Expand-Archive fails and still exits 0. Unset, it uses its own.
+    ( unset PSModulePath; "$native_ps" -NoProfile -NonInteractive "$@" )
+}
 native_windows_version() {
     # Bash reduces a process status to eight bits. Have Windows PowerShell
     # report the full signed exit code on its first output line.
     local probe_ps probe_exe
-    probe_ps="$(command -v powershell.exe)" ||
-        probe_ps="$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:\Windows}}")/System32/WindowsPowerShell/v1.0/powershell.exe"
+    probe_ps="$(native_windows_program "$NATIVE_WINDOWS_POWERSHELL")" || return 1
     probe_exe="$(cygpath -w "$1")" || return 1
     # Keep the requested timeout for the client, with two seconds for the
     # bridge to start or clean up. The outer timeout still stops a hung bridge.
@@ -718,16 +738,33 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
         chmod 700 "$native_stage_dir" || native_refuse "no private staging directory could be made" "Free space in ${TMPDIR:-/tmp} and rerun."
     # The staged copy is only for this run; the verified download is kept.
     trap native_exit EXIT
+    # Git for Windows stopped shipping unzip in 2.56.1(2); Windows PowerShell
+    # unpacks the archive there instead.
+    native_unpacker=""
+    native_unpack_status=0
     case "$native_name" in
         *.zip)
             if command -v unzip >/dev/null 2>&1; then
-                unzip -q -o "$NATIVE_ARCHIVE" "$native_binary" -d "$native_stage_dir"
+                native_unpacker=unzip
+                unzip -q -o "$NATIVE_ARCHIVE" "$native_binary" -d "$native_stage_dir" || native_unpack_status=$?
+            elif native_windows_program "$NATIVE_WINDOWS_POWERSHELL" >/dev/null; then
+                native_unpacker="Windows PowerShell's Expand-Archive"
+                # Its own Archive module by path: no other module of that name
+                # takes over, and no search of every installed module first.
+                native_windows_powershell -Command "\$ErrorActionPreference = 'Stop'; Import-Module (Join-Path \$PSHOME 'Modules\\Microsoft.PowerShell.Archive'); Expand-Archive -LiteralPath '$(cygpath -w "$NATIVE_ARCHIVE")' -DestinationPath '$(cygpath -w "$native_stage_dir")' -Force" ||
+                    native_unpack_status=$?
             else
-                powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$(cygpath -w "$NATIVE_ARCHIVE")' -DestinationPath '$(cygpath -w "$native_stage_dir")' -Force"
+                native_refuse "no program here unpacks $native_name: unzip is not on PATH, and Windows PowerShell is neither on PATH nor at $(native_windows_root)\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "Rerun with unzip on PATH, or with SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell."
             fi ;;
-        *) tar -xzf "$NATIVE_ARCHIVE" -C "$native_stage_dir" "$native_binary" ;;
-    esac || native_refuse "$native_name could not be unpacked" "Rerun; the verified archive is kept in $native_dir."
+        *)
+            native_unpacker=tar
+            tar -xzf "$NATIVE_ARCHIVE" -C "$native_stage_dir" "$native_binary" || native_unpack_status=$? ;;
+    esac
+    [ "$native_unpack_status" = 0 ] ||
+        native_refuse "$native_name could not be unpacked into a staging folder in ${TMPDIR:-/tmp} ($native_unpacker exited $native_unpack_status; its message is above)" "Free space there and check that nothing (an antivirus) blocks writing to it, then rerun."
     NATIVE_STAGED="$native_stage_dir/$native_binary"
+    [ -f "$NATIVE_STAGED" ] ||
+        native_refuse "$native_name unpacked without $native_binary ($native_unpacker reported success but left no such file)" "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
     chmod 755 "$NATIVE_STAGED" 2>/dev/null || true
     native_says=""
     native_says_status=""
@@ -886,7 +923,7 @@ native_user_path() {  # Git Bash on Windows: the launcher's directory first on t
     # A test's or a custom layout never touches PATH.
     [ -z "${PSEUDOLIFE_SHIM_LAUNCHER:-}" ] || return 0
     native_path_dir="$(cygpath -w "$(dirname "$SHIM_PATH")" 2>/dev/null)" || return 0
-    native_path_state="$(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$repo/ops/add-user-path.ps1")" -Dir "$native_path_dir" 2>/dev/null | tr -d '\r')" || native_path_state=failed
+    native_path_state="$(native_windows_powershell -ExecutionPolicy Bypass -File "$(cygpath -w "$repo/ops/add-user-path.ps1")" -Dir "$native_path_dir" 2>/dev/null | tr -d '\r')" || native_path_state=failed
     case "$native_path_state" in
         current) ;;
         changed) echo "  shim: $native_path_dir is now first on your user PATH; new terminals run pseudolife-mcp from there" ;;

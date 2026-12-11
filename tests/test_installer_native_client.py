@@ -351,6 +351,194 @@ echo STAGED
     }
 
 
+# -- Unpacking the Windows archive (issue #2305) -------------------------------
+# Git for Windows stopped shipping unzip in 2.56.1(2), so Git Bash unpacks the
+# release's .zip with Windows PowerShell. Each test below forces its branch
+# itself, whatever this host's /usr/bin holds: NO_UNZIP hides an unzip and a
+# PowerShell on PATH from the installer's `command -v`, and SYSTEMROOT points
+# at a fake Windows folder whose PowerShell is the stand-in below.
+WINDOWS_ZIP = f"pseudolife-mcp-{VERSION}-x86_64-pc-windows-msvc.zip"
+NO_UNZIP = r'''
+command() {  # this host's unzip and any PowerShell on PATH are not there
+    case "$1 ${2:-}" in "-v unzip"|"-v powershell.exe") return 1 ;; esac
+    builtin command "$@"
+}
+'''
+WINDOWS_HOST = r'''
+native_target() { echo x86_64-pc-windows-msvc; }
+cygpath() { printf '%s\n' "$2"; }
+'''
+# Windows PowerShell under the fake SYSTEMROOT. It records each call. For
+# Expand-Archive it hands out the unpacked stub client, failing as the real
+# one does when Git Bash passes on PowerShell 7's PSModulePath (exit 0,
+# nothing written); for anything else (the version bridge) it fails, so the
+# installer probes the client directly.
+POWERSHELL_STANDIN = r'''#!/bin/sh
+printf '%s\n' "$*" >>"$POWERSHELL_CALLS"
+case "$*" in
+    *add-user-path.ps1*) echo changed; exit 0 ;;
+    *Expand-Archive*) ;;
+    *) exit 1 ;;
+esac
+[ -z "${PSModulePath+set}" ] || exit 0
+case "${STUB_EXPAND:-}" in
+    fail) echo "Expand-Archive : Access to the path is denied." >&2; exit 1 ;;
+    empty) exit 0 ;;
+esac
+destination="$(printf '%s\n' "$*" | sed -n "s/.*-DestinationPath '\([^']*\)'.*/\1/p")"
+cp "$STUB_UNPACKED" "$destination/pseudolife-mcp.exe"
+'''
+
+
+def _windows_release(tmp_path: Path) -> dict[str, str]:
+    """The release's Windows archive holding the stub client, a fake Windows
+    folder whose PowerShell is the stand-in, and the environment naming both."""
+    assets = tmp_path / "release"
+    assets.mkdir()
+    archive = assets / WINDOWS_ZIP
+    with zipfile.ZipFile(archive, "w") as stream:
+        stream.writestr("pseudolife-mcp.exe", STUB)
+    (assets / "SHA256SUMS").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {WINDOWS_ZIP}\n",
+                                       encoding="utf-8")
+    unpacked = tmp_path / "unpacked-client"
+    unpacked.write_text(STUB, encoding="utf-8", newline="\n")
+    unpacked.chmod(0o755)
+    windows = tmp_path / "windows"
+    powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    powershell.parent.mkdir(parents=True)
+    powershell.write_text(POWERSHELL_STANDIN, encoding="utf-8", newline="\n")
+    powershell.chmod(0o755)
+    return {"SYSTEMROOT": _p(windows), "STUB_UNPACKED": _p(unpacked),
+            "POWERSHELL_CALLS": _p(tmp_path / "powershell-calls"),
+            # What Git Bash passes on when PowerShell 7 started it.
+            "PSModulePath": r"C:\Program Files\PowerShell\7\Modules"}
+
+
+def _powershell_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "powershell-calls"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _downloads(tmp_path: Path) -> str:
+    return _p(tmp_path / "home" / ".pseudolife-mcp" / "downloads" / VERSION)
+
+
+def test_without_unzip_windows_powershell_under_systemroot_unpacks_and_installs(tmp_path):
+    # Forced: no unzip, no PowerShell on PATH, the stand-in under SYSTEMROOT.
+    env = _windows_release(tmp_path)
+    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"',
+                  release=False, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OK=1" in result.stdout
+    assert f"Native client {VERSION} installed at" in result.stdout
+    unpacks = [call for call in _powershell_calls(tmp_path) if "Expand-Archive" in call]
+    assert len(unpacks) == 1, _powershell_calls(tmp_path)
+    # Windows PowerShell's own Archive module, by path.
+    assert "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive')" in unpacks[0]
+    assert "$ErrorActionPreference = 'Stop'" in unpacks[0]
+
+
+def test_without_unzip_or_windows_powershell_the_refusal_names_the_cause_and_the_fix(tmp_path):
+    # Forced: no unzip, no PowerShell on PATH, an empty Windows folder.
+    env = _windows_release(tmp_path)
+    empty = tmp_path / "empty-windows"
+    empty.mkdir()
+    env["SYSTEMROOT"] = _p(empty)
+    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + "native_stage\necho STAGED", release=False, env=env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
+    assert result.stderr.strip() == (
+        f"The native pseudolife-mcp client cannot be installed: no program here unpacks {WINDOWS_ZIP}: unzip is "
+        f"not on PATH, and Windows PowerShell is neither on PATH nor at "
+        f"{_p(empty)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Rerun with unzip on PATH, or with "
+        f"SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell. Nothing else was changed: "
+        f"the download in {_downloads(tmp_path)} is kept for a rerun (delete it to free the space)."
+    )
+    assert _powershell_calls(tmp_path) == []
+
+
+def test_with_unzip_on_path_unzip_unpacks_and_powershell_does_not(tmp_path):
+    # Forced: an unzip (a function, which `command -v` finds first).
+    env = _windows_release(tmp_path)
+    body = WINDOWS_HOST + r'''
+unzip() {
+    [ "$1 $2 $4 $5" = '-q -o pseudolife-mcp.exe -d' ] || return 1
+    cp "$STUB_UNPACKED" "$6/$4"
+    echo UNZIPPED
+}
+native_stage; ensure_shim; echo "OK=$SHIM_OK"
+'''
+    result = _run(tmp_path, body, release=False, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "UNZIPPED" in result.stdout and "OK=1" in result.stdout
+    assert not [call for call in _powershell_calls(tmp_path) if "Expand-Archive" in call]
+
+
+@pytest.mark.parametrize("behaviour, cause, fix", [
+    ("fail", f"{WINDOWS_ZIP} could not be unpacked into a staging folder in {{tmp}} (Windows PowerShell's "
+             "Expand-Archive exited 1; its message is above)",
+     "Free space there and check that nothing (an antivirus) blocks writing to it, then rerun."),
+    ("empty", f"{WINDOWS_ZIP} unpacked without pseudolife-mcp.exe (Windows PowerShell's Expand-Archive reported "
+              "success but left no such file)",
+     "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."),
+])
+def test_an_unpack_that_fails_or_leaves_no_client_names_the_unpacker(tmp_path, behaviour, cause, fix):
+    env = _windows_release(tmp_path)
+    env["STUB_EXPAND"] = behaviour
+    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + "native_stage\necho STAGED", release=False, env=env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "STAGED" not in result.stdout
+    assert result.stderr.strip().splitlines()[-1] == (
+        f"The native pseudolife-mcp client cannot be installed: {cause.format(tmp=_p(tmp_path / 'tmp'))}. {fix} "
+        f"Nothing else was changed: the download in {_downloads(tmp_path)} is kept for a rerun "
+        "(delete it to free the space)."
+    )
+
+
+def test_git_bash_puts_the_launcher_on_the_user_path_with_windows_powershell_under_systemroot(tmp_path):
+    # Forced: no PowerShell on PATH, the stand-in under SYSTEMROOT (which
+    # never touches the registry; the body stops unless it is the one found).
+    env = _windows_release(tmp_path)
+    shim = tmp_path / "home" / "Local" / "pseudolife-mcp" / "bin" / "pseudolife-mcp.exe"
+    body = WINDOWS_HOST + NO_UNZIP + f'''
+uname() {{ echo MINGW64_NT-10.0-26100; }}
+[ "$(native_windows_program "$NATIVE_WINDOWS_POWERSHELL")" = "$SYSTEMROOT/System32/$NATIVE_WINDOWS_POWERSHELL" ] || exit 3
+unset PSEUDOLIFE_SHIM_LAUNCHER
+SHIM_PATH='{_p(shim)}'
+native_user_path
+'''
+    result = _run(tmp_path, body, release=False, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "is now first on your user PATH" in result.stdout, result.stdout + result.stderr
+    calls = _powershell_calls(tmp_path)
+    assert len(calls) == 1 and "add-user-path.ps1" in calls[0], calls
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs the real Windows PowerShell")
+def test_windows_powershell_unpacks_with_its_own_archive_module_whatever_psmodulepath_names(tmp_path):
+    # Forced: no unzip and no PowerShell on PATH, so the real Windows
+    # PowerShell under the real SYSTEMROOT unpacks, with PSModulePath naming
+    # first a module that would take Expand-Archive over and write nothing,
+    # as PowerShell 7's own Archive module does under Windows PowerShell 5.1.
+    assets = tmp_path / "release"
+    assets.mkdir()
+    archive = assets / WINDOWS_ZIP
+    with zipfile.ZipFile(archive, "w") as stream:
+        stream.writestr("pseudolife-mcp.exe", STUB)
+    (assets / "SHA256SUMS").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {WINDOWS_ZIP}\n",
+                                       encoding="utf-8")
+    decoy = tmp_path / "modules" / "Microsoft.PowerShell.Archive"
+    decoy.mkdir(parents=True)
+    (decoy / "Microsoft.PowerShell.Archive.psm1").write_text(
+        "function Expand-Archive { param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force) }\n"
+        "Export-ModuleMember -Function Expand-Archive\n", encoding="utf-8")
+    body = 'native_target() { echo x86_64-pc-windows-msvc; }\n' + NO_UNZIP + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"'
+    result = _run(tmp_path, body, release=False, env={"PSModulePath": str(tmp_path / "modules")})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OK=1" in result.stdout
+    assert f"Native client {VERSION} installed at" in result.stdout
+
+
 @pytest.mark.parametrize("case, expected", [
     ("mismatch", "does not match the release's SHA256SUMS"),
     ("duplicate", "lists " + ASSET + " 2 times, not once"),
