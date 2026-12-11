@@ -3,6 +3,7 @@
 mod credentials;
 pub mod marketplace;
 mod outcome;
+pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
@@ -11,7 +12,7 @@ pub(crate) use credentials::{
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
 use outcome::{WriteDisposition, WriteFailure};
-pub use rpc::{Client, Rpc, resolve_codex};
+pub use rpc::{Client, Rpc, codex_version, resolve_codex};
 
 use super::files::{self, PrivateEdit};
 use crate::credentials::CredentialProvider;
@@ -715,6 +716,32 @@ impl WritePlan {
         self.apply_locked(client, cwd).await
     }
 
+    /// [`WritePlan::apply`], saying on failure whether the user's file is
+    /// known to be as it was: nothing was written, Codex refused the write,
+    /// or the write was rolled back. Otherwise (a lost or timed-out answer,
+    /// a rollback that could not be confirmed) Codex may have saved it.
+    pub async fn apply_reporting(
+        self,
+        client: &mut impl Rpc,
+        cwd: &Path,
+    ) -> Result<AppliedWrite, (SetupError, WriteLeft)> {
+        let _lock = files::TransactionLock::acquire(&self.user.path)
+            .map_err(|error| (error, WriteLeft::Unchanged))?;
+        self.apply_locked_detailed(client, cwd)
+            .await
+            .map_err(|failure| {
+                let left = match failure.disposition {
+                    WriteDisposition::Untouched | WriteDisposition::Restored => {
+                        WriteLeft::Unchanged
+                    }
+                    WriteDisposition::Pending => WriteLeft::Unknown {
+                        backup: failure.write.backup.clone(),
+                    },
+                };
+                (failure.reason, left)
+            })
+    }
+
     async fn apply_locked(
         self,
         client: &mut impl Rpc,
@@ -815,6 +842,15 @@ impl WritePlan {
             })),
         }
     }
+}
+
+/// What a failed [`WritePlan::apply_reporting`] left in the user's file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteLeft {
+    /// As it was before the write.
+    Unchanged,
+    /// Codex may have saved the write; `backup` is the earlier file.
+    Unknown { backup: Option<PathBuf> },
 }
 
 pub struct AppliedWrite {

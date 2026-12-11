@@ -384,11 +384,51 @@ use. It adds no marketplace on a new host; once the plugin is installed
 through Codex's plugin manager, the next update or installer run pins it.
 
 **Approvals after a move.** Moving the copy to a new release changes it, so
-on Codex 0.164.0 and later the update reports `needs-approval` with the
-steps (open `/hooks` and approve the PseudoLife handlers). Codex before
-0.164.0 keeps its approvals while the hook definitions in
-`plugin/hooks/hooks.json` are unchanged and asks only when one changed. The
-update moves the copy even when the release changes a definition, then
+on Codex 0.164.0 and later Codex refuses the PseudoLife hooks until they
+are approved again. If you said yes to Codex hook trust (the installer's
+prompt, `--codex-hook-trust yes` / `-CodexHookTrust yes`, or `pseudolife-mcp
+update --codex-hook-trust yes`), the release update approves them again for
+the release it installed and says so in one line. A yes means trusting the
+hook scripts of each later release of this repository the update installs;
+`--codex-hook-trust no` (installer or update) turns it off. The update
+approves only when every check passes:
+
+- your yes is recorded, as exactly the record the installer or update
+  writes (`pseudolife/hook-trust.json` under the Codex home); approvals
+  already in Codex's files are not a yes;
+- it is a release update, and the pin left the marketplace on this
+  release's tag (never checkout mode, a branch, a fork or a local folder);
+- its hook records are in exactly a shape this release knows (Codex
+  0.164.0 or later; before it an update leaves approvals valid, so there is
+  nothing to do);
+- the copy Codex installed is this release: the update clones the release
+  tag itself, with the same git Codex uses, and the copy must equal that
+  clone's `plugin/` folder file for file, with the hash the update computes
+  equal to the one Codex reports (the only extras allowed are the skills
+  Codex generates from the plugin's own commands);
+- only handlers you had approved for the copy installed just before the
+  update are approved again, and only while still enabled and with the same
+  definition; a new handler, one you switched off, and one whose definition
+  the release changed wait for you in `/hooks`, and nothing else in Codex's
+  configuration changes;
+- the write goes through Codex's configuration API (`config/batchWrite`
+  with a version check), after a private backup of `config.toml`; if the
+  file changed meanwhile nothing is written, and `pseudolife-mcp update
+  --clients-only --tag <release>` finishes the job (a plain update on a host
+  whose daemon already runs the release has nothing to do).
+
+With nothing to approve (every handler switched off, a marketplace you set
+yourself, a Codex before 0.164.0) it says nothing. Otherwise it approves
+nothing, says why with the one fix, and the update
+reports `needs-approval` with the steps (open `/hooks` and approve the
+PseudoLife handlers). An approval already out of date before the update
+(the copy had changed since you approved it) is not carried: approve once
+in `/hooks`, or rerun the installer with `--codex-hook-trust yes`, and later
+updates carry it from then on. Without a recorded answer, the approval
+steps also name both ways to say yes. A failure here never fails the
+update. Codex before 0.164.0 keeps its approvals while the hook definitions
+in `plugin/hooks/hooks.json` are unchanged and asks only when one changed.
+The update moves the copy even when the release changes a definition, then
 prints the approval steps.
 
 **A marketplace left alone.** For a marketplace the update did not pin (a
