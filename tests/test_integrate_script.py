@@ -1764,7 +1764,7 @@ def test_a_controller_without_the_release_version_reader_is_refused(monkeypatch,
 
 
 def _fold_cut(world, number: int, version: str, *, fold: tuple[str, ...] = (),
-              add: dict[str, str] | None = None) -> str:
+              add: dict[str, str] | None = None, reason: bool = True) -> str:
     """A version cut on master's tip: pyproject bumped, `fold` fragments
     deleted as ops/assemble_changelog.py would, `add` files written."""
     seed = world.gh.seed
@@ -1777,7 +1777,8 @@ def _fold_cut(world, number: int, version: str, *, fold: tuple[str, ...] = (),
         (seed / name).parent.mkdir(parents=True, exist_ok=True)
         (seed / name).write_text(text, encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
-    _git(seed, "commit", "-q", "-m", f"cut {version}", "-m", "Changelog: none - a test fixture")
+    _git(seed, "commit", "-q", "-m", f"cut {version}",
+         *(("-m", "Changelog: none - a test fixture") if reason else ()))
     _git(seed, "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
     return _git(seed, "rev-parse", "HEAD")
 
@@ -11696,7 +11697,8 @@ def test_a_failing_member_named_by_expect_builds_nothing(world, capsys):
 
 @pytest.mark.parametrize("case", ["http-error", "short-listing", "no-fork-field", "no-author-field",
                                   "bot-not-bool", "not-json", "item-not-an-object",
-                                  "commit-not-an-object"])
+                                  "commit-not-an-object", "no-author-email", "no-message",
+                                  "no-base-repo"])
 def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case):
     # T3: unknown is a refusal with its cause, never a pass, and nothing is
     # left half-built.
@@ -11726,6 +11728,19 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
     if case == "commit-not-an-object":
         world.gh._compare = lambda args: json.dumps(
             {**json.loads(real(args)), "commits": [{"sha": "e" * 40, "commit": "text"}]})
+    if case in ("no-author-email", "no-message"):
+        def stripped(args):
+            body = json.loads(real(args))
+            for item in body["commits"]:
+                if case == "no-author-email":
+                    del item["commit"]["author"]["email"]
+                else:
+                    del item["commit"]["message"]
+            return json.dumps(body)
+        world.gh._compare = stripped
+    if case == "no-base-repo":
+        del pull["base"]["repo"]["full_name"]
+        world.gh.pr(11)["pull"] = pull
 
     err = _refused_and_nothing_built(world, capsys)
 
@@ -11734,10 +11749,113 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
              "no-fork-field": "has no readable `head.repo`",
              "no-author-field": "has no readable `user.type`",
              "bot-not-bool": "has no readable `user.type`",
-             "not-json": "JSONDecodeError", "item-not-an-object": "AttributeError",
-             "commit-not-an-object": "not shaped as the compare API lists one"}[case]
+             "not-json": "JSONDecodeError", "item-not-an-object": "has no readable `sha`",
+             "commit-not-an-object": "has no readable `commit.author.email`",
+             "no-author-email": "has no readable `commit.author.email`",
+             "no-message": "has no readable `commit.message`",
+             "no-base-repo": "has no readable `base.repo.full_name`"}[case]
     assert cause in err, err
     assert "Retry build" in err
+    # The member whose check could not run is named, with the way to build
+    # the others meanwhile (every comparison fails here, so #10 is first).
+    named = 11 if case in ("no-fork-field", "no-author-field", "bot-not-bool", "no-base-repo") else 10
+    assert f"on #{named} at" in err
+    assert f"remove `{LABEL}` from #{named} to build the others without it" in err
+
+
+@pytest.mark.parametrize("case", ["merge-tree", "diff-unreadable", "diff-timeout"])
+def test_a_merge_or_diff_the_checks_cannot_read_refuses_the_build(world, capsys, monkeypatch, case):
+    # T3: the merge tree and its diff against the base are read with git; a
+    # failure to read either is unknown, never a pass.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+    if case == "merge-tree":
+        real = integrate.git
+
+        def git(*args, check=True):
+            if args[0] == "merge-tree" and sys._getframe(1).f_code.co_name == "_hygiene_verdict":
+                return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: no merge base")
+            return real(*args, check=check)
+        monkeypatch.setattr(integrate, "git", git)
+    else:
+        hygiene = integrate._hygiene()
+
+        def net_changes(cwd, old, new):
+            if case == "diff-timeout":
+                raise subprocess.TimeoutExpired(["git", "diff"], 45)
+            raise ValueError("malformed git diff --name-status output")
+        monkeypatch.setattr(hygiene, "net_changes", net_changes)
+
+    err = _refused_and_nothing_built(world, capsys)
+
+    assert "could not run the pull request checks on #10" in err
+    cause = {"merge-tree": "`git merge-tree` of the base", "diff-unreadable": "malformed git diff",
+             "diff-timeout": "timed out after 45 seconds"}[case]
+    assert cause in err, err
+    if case == "merge-tree":
+        assert "fatal: no merge base" in err
+    else:
+        assert "could not be read" in err and "git diff --name-status" in err
+    assert f"remove `{LABEL}` from #10 to build the others without it" in err
+
+
+def test_a_checker_that_cannot_be_loaded_refuses_the_build(world, capsys, monkeypatch):
+    # T3: no checker is no check; the build refuses before it merges anything.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+    real = integrate.importlib.import_module
+
+    def import_module(name, *args):
+        if name == "rust.ci.pr_hygiene":
+            raise SyntaxError("invalid syntax (pr_hygiene.py, line 1)")
+        return real(name, *args)
+    monkeypatch.setattr(integrate.importlib, "import_module", import_module)
+    integrate._hygiene.cache_clear()
+    try:
+        err = _refused_and_nothing_built(world, capsys, merged_nothing=True)
+    finally:
+        integrate._hygiene.cache_clear()
+
+    assert "cannot load rust/ci/pr_hygiene.py (SyntaxError: invalid syntax" in err
+    assert "update the controller checkout" in err
+
+
+def test_a_deleted_fork_head_repository_is_a_fork(world, capsys):
+    # GitHub reports a pull request whose fork was deleted with
+    # `head.repo: null`; the guards step's from_fork calls that a fork, so its
+    # own addresses are a warning in `build` too, not unknown.
+    sha = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                      author=PRIVATE)
+    world.gh.add(10, sha)
+    pull = world.gh.rest_pull(10)
+    pull["head"]["repo"] = None
+    world.gh.pr(10)["pull"] = pull
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [10]
+    assert "warning #10: Warning, not a failure, because this pull request comes from a fork" in out
+
+
+def test_a_real_release_cut_passes_the_checks_through_the_cut_search(world, capsys):
+    # T5: a version cut that folds the fragments into CHANGELOG.md and deletes
+    # them, with no reason line, is `release_cut` and passes; the cut search
+    # then batches it alone.
+    world.advance_master({"pyproject.toml": _cut("0.19.0"), "CHANGELOG.md": "# Changelog\n",
+                          FRAGMENT_A: "### Added (a)\n"})
+    cut = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,), reason=False,
+                    add={"CHANGELOG.md": "# Changelog\n\n## 0.19.1\n\n### Added (a)\n"})
+    world.gh.add(10, cut, labeled_at="2026-10-19T09:00:00Z")
+    world.gh.add(11, world.pr(11, {"b.txt": "b\n"}), labeled_at="2026-10-19T09:30:00Z")
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "Changelog: none" not in _git(world.gh.seed, "log", "-1", "--format=%B", cut)
+    assert _passed_line(10, cut) in out
+    assert "#10 is a release cut; it is batched alone" in out
+    assert _built_members() == [10]
 
 
 @pytest.mark.parametrize("case", ["docs-only", "test-only", "fragment", "reason-line", "bot"])
@@ -11846,7 +11964,9 @@ def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
 
 def test_no_merge_site_admits_a_member_the_checks_did_not_pass(world, monkeypatch):
     # Every site that adds a member to the batch goes through _admit, which
-    # refuses a head with no passing verdict in this build.
+    # refuses a head with no passing verdict in this build. The text check
+    # below covers `_merge_members` only, the one function that merges a
+    # member today; a merge added elsewhere would not be seen by it.
     world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1",
                           base_sha=_git(world.work, "rev-parse", "origin/master"))
@@ -11985,9 +12105,12 @@ def test_a_release_cut_failing_the_checks_does_not_hold_back_the_rest(world, cap
 
 
 @pytest.mark.parametrize("child_first", [False, True])
-def test_a_child_carrying_a_parent_that_fails_the_checks_is_left_out(world, capsys, child_first):
-    # Codex review of 47301f1fa: a passing child would land a left-out
-    # parent's change, whatever order they were labelled in.
+def test_a_child_carrying_a_parent_that_fails_only_the_changelog_check_joins_and_says_so(
+        world, capsys, child_first):
+    # Conductor ruling (c) on #2317: `build` gives each member the guards
+    # step's own verdict. A child whose own diff has a fragment passes on its
+    # pull request, so it joins; the parent's line says its commits land with
+    # the child rather than claim they stay out.
     parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")        # no reason line
     child = _hygiene_pr(world, 11, {"c.txt": "c\n", "changelog.d/2026-12-11-c.md": "### Added\n\n- c\n"},
                         message="feat: c", base="pr-10")
@@ -12001,42 +12124,82 @@ def test_a_child_carrying_a_parent_that_fails_the_checks_is_left_out(world, caps
     assert _build() == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
-    assert _built_members() == [12]
-    assert "left out #10: fails the pull request checks" in out
-    assert ("left out #11: its head carries #10, which fails the pull request checks, so #10's "
-            "change would land through it") in out
-    assert not _git(world.work, "branch", "--contains", parent, "--list", "integrate/*")
+    assert _built_members() == [11, 12]
+    line = next(text for text in out.splitlines() if text.startswith("  left out #10: ")
+                and "Its commits land with" in text)
+    assert "adds no changelog.d/ fragment" in line
+    assert "Its commits land with #11, whose head carries them and whose own pull request checks passed" in line
+    assert "#10's commits land with #11" in out
+    assert _passed_line(11, child) in out
 
 
-def test_a_check_that_cannot_run_on_a_member_the_cut_defers_does_not_stop_the_cut(world, capsys):
-    # Codex review of 3c7245fb6: judging every member before the cut search
-    # let an unrelated member's unreadable comparison refuse a build that
-    # would have batched the cut alone, deferring that member anyway.
-    world.advance_master({"pyproject.toml": _cut("0.19.0")})
-    seed = world.gh.seed
-    _git(seed, "fetch", "-q", "origin")
-    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
-    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
-    _git(seed, "add", "-A")
-    _git(seed, "commit", "-q", "-m", "cut 0.19.1\n\nChangelog: none - a test fixture")
-    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
-    cut = _git(seed, "rev-parse", "HEAD")
-    other = world.pr(11, {"b.txt": "b\n"})
-    world.gh.add(10, cut, labeled_at="2026-10-19T09:00:00Z")
-    world.gh.add(11, other, labeled_at="2026-10-19T09:30:00Z")
-    world.gh.compare_error_heads[other] = "HTTP 502"
+def test_an_ordinary_child_carrying_a_parents_private_address_fails_by_its_own_check(world, capsys):
+    # What ruling (c) rests on: a child's commits are the comparison of the
+    # base with its head, so a parent's private address fails the child too.
+    parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                         author=PRIVATE)
+    child = _hygiene_pr(world, 11, {"c.txt": "c\n"}, message="feat: c\n\nChangelog: none - fixture",
+                        base="pr-10")
+    world.gh.add(10, parent)
+    world.gh.add(11, child)
+    world.gh.add(12, world.pr(12, {"d.txt": "d\n"}))
+    world.gh.add(13, world.pr(13, {"e.txt": "e\n"}))
 
     assert _build() == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
-    assert "#10 is a release cut; it is batched alone" in out
-    assert _built_members() == [10]
+    assert _built_members() == [12, 13]
+    line = next(text for text in out.splitlines() if text.startswith("  left out #11: "))
+    assert f"commit {parent[:12]} (author and committer)" in line, line
+    assert f"commit {child[:12]}" not in line, line
+    assert "land with" not in out
 
 
-def test_the_once_ready_report_names_a_failing_parent_its_head_carries(world, capsys):
-    # Both reviews of 3c7245fb6: a waiting child carrying a parent that fails
-    # the checks was reported as "nothing else refuses it", though once ready
-    # it is left out for that parent.
+def test_a_fork_child_carrying_a_parents_private_address_only_warns(world, capsys):
+    # A gap ruling (c) leaves, shared with the guards step (`evaluate` turns a
+    # fork's address problems into warnings, whoever made the commits): a fork
+    # child carrying a same-repository parent's private address joins with a
+    # warning. Pinned so a change to it is seen; listed under the PR's
+    # accepted gaps.
+    parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                         author=PRIVATE)
+    child = _hygiene_pr(world, 11, {"c.txt": "c\n"}, message="feat: c\n\nChangelog: none - fixture",
+                        base="pr-10")
+    world.gh.add(10, parent)
+    world.gh.add(11, child, fork=True)
+    world.gh.add(12, world.pr(12, {"d.txt": "d\n"}))
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11, 12]
+    assert ("warning #11: Warning, not a failure, because this pull request comes from a fork: "
+            f"Commit {parent[:12]}") in out
+    assert "#10's commits land with #11" in out
+
+
+def test_a_bot_child_carrying_a_human_parents_change_skips_its_changelog_check(world, capsys):
+    # The other gap ruling (c) leaves, shared with the guards step (`evaluate`
+    # skips the changelog check for a bot's pull request, whoever made the
+    # change): a bot child carrying a parent's unfragmented change joins.
+    parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")        # no reason line
+    child = _hygiene_pr(world, 11, {"requirements.txt": "x==2\n"}, message="build(deps): bump x",
+                        base="pr-10")
+    world.gh.add(10, parent)
+    world.gh.add(11, child, bot=True)
+    world.gh.add(12, world.pr(12, {"d.txt": "d\n"}))
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11, 12]
+    assert "changelog check skipped, a bot opened it" in out
+    assert "#10's commits land with #11" in out
+
+
+def test_the_once_ready_report_does_not_refuse_a_child_for_its_parent(world, capsys):
+    # Ruling (c): a waiting child is judged by its own checks, in the report
+    # as in the merge, and its parent's failure is not its refusal.
     parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")        # no reason line
     child = _hygiene_pr(world, 11, {"c.txt": "c\n", "changelog.d/2026-12-11-c.md": "### Added\n\n- c\n"},
                         message="feat: c", base="pr-10")
@@ -12049,7 +12212,7 @@ def test_the_once_ready_report_names_a_failing_parent_its_head_carries(world, ca
 
     out = capsys.readouterr().out
     assert _built_members() == [12, 13]
-    assert "#11, once ready: its head carries #10, which fails the pull request checks" in out
+    assert "#11, once ready: nothing else refuses it" in out
 
 
 def test_the_once_ready_report_does_not_say_the_build_failed(world, capsys):

@@ -487,17 +487,19 @@ another still succeeds and gates the wrong set.
   that fails is left out keeping its label, with no comment, and one line
   naming the offending commits or the missing fragment and reason line, and
   the fix; under `--expect` that stops the build as any left-out member
-  does. Every ready member of the batch is checked before anything merges,
-  so a member whose head carries one that fails (a stacked child) is left
-  out too; a release cut, and the ready members its head carries, are
+  does. Each member gets its own verdict, as on its own pull request: a
+  stacked child whose own checks pass joins even when a parent it carries
+  failed, because the child's commits and diff include the parent's, and
+  the parent's line then says `Its commits land with #C`. A release cut is
   checked when the cut search reaches it, so a cut that fails is not chosen
   to be batched alone and a check that cannot run on a member the cut
   defers does not stop it. The `#N, once ready:` report names a failing
-  check, or a failing member its head carries, for a member that waits.
-  A check that cannot be evaluated (GitHub's comparison refused or
-  listed short, an unreadable field of the pull request's record, an
-  unreadable diff) refuses the
-  whole build and removes its branch. Stacked builds, `--from-stacked` and
+  check for a member that waits. A check that cannot be evaluated (GitHub's
+  comparison refused or listed short, a listed commit missing an address or
+  message, an unreadable field of the pull request's record, an unreadable
+  merge or diff) refuses the whole build and removes its branch, naming
+  the member and that removing `ready-to-batch` from it lets the others
+  build. Stacked builds, `--from-stacked` and
   `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`
   from the controller checkout before it checks out any member. Not
   checked: commits already on the base, and the batch's own merge commits

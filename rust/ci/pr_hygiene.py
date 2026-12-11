@@ -218,10 +218,28 @@ def opened_by_bot(event: Mapping) -> bool:
     return ((event.get("pull_request") or {}).get("user") or {}).get("type") == "Bot"
 
 
+COMMIT_FIELDS = (("commit", "author", "email"), ("commit", "committer", "email"), ("commit", "message"))
+
+
+def unreadable(item: object) -> str | None:
+    """Why a listed commit cannot be checked: a field the checks read that is
+    absent or not text is unknown, never an empty address or message (which
+    would fail the commit with a false cause), or None."""
+    if not isinstance(item, Mapping) or not isinstance(item.get("sha"), str) or not item["sha"]:
+        return f"a listed commit has no readable `sha` ({item!r:.80})"
+    for path in COMMIT_FIELDS:
+        value: object = item
+        for key in path:
+            value = value.get(key) if isinstance(value, Mapping) else None
+        if not isinstance(value, str):
+            return f"commit {item['sha'][:12]} has no readable `{'.'.join(path)}`"
+    return None
+
+
 def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapping]:
     """Every commit `head` adds to `base`, read page by page; a listing that
-    stops short of the stated total, or repeats a commit, fails rather than
-    checking part."""
+    stops short of the stated total, or repeats a commit, or lists a commit
+    missing a field the checks read, fails rather than checking part."""
     commits: dict[str, Mapping] = {}
     total = None
     page = 1
@@ -234,7 +252,9 @@ def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapp
         if not isinstance(listed, list) or not listed:
             break
         for item in listed:
-            commits[str(item.get("sha"))] = item
+            if problem := unreadable(item):
+                raise ApiError(f"{problem} in {base[:12]}...{head[:12]}")
+            commits[item["sha"]] = item
         page += 1
     if len(commits) != total:
         raise ApiError(f"listed {len(commits)} distinct of {total} commits in {base[:12]}...{head[:12]}")
@@ -289,7 +309,8 @@ def main(env: Mapping[str, str] = os.environ, get: Get | None = None, cwd: Path 
         commits = pull_request_commits(get, env["GITHUB_REPOSITORY"], base, head)
     except (ApiError, OSError, ValueError) as error:
         print(f"Could not read this pull request's commits ({error}). Fix: rerun the job if GitHub "
-              "had an outage or a timeout; an HTTP 4xx or a short listing repeats on a rerun and needs "
+              "had an outage or a timeout; an HTTP 4xx, a short listing or a commit missing a field "
+              "repeats on a rerun and needs "
               "the maintainer to look at the comparison of the base and head commits.", file=sys.stderr)
         return 1
     bot = opened_by_bot(event)

@@ -270,6 +270,55 @@ def test_a_short_or_repeating_listing_fails_closed():
         hygiene.pull_request_commits(get, "o/r", "b" * 40, "c" * 40)
 
 
+def _without(item: dict, path: tuple[str, ...], value=...) -> dict:
+    import copy
+    item = copy.deepcopy(item)
+    *parents, last = path
+    target = item
+    for key in parents:
+        target = target[key]
+    if value is ...:
+        del target[last]
+    else:
+        target[last] = value
+    return item
+
+
+@pytest.mark.parametrize("path, value, named", [
+    (("sha",), ..., "`sha`"),
+    (("commit", "author", "email"), ..., "`commit.author.email`"),
+    (("commit", "committer", "email"), ..., "`commit.committer.email`"),
+    (("commit", "message"), ..., "`commit.message`"),
+    (("commit", "author", "email"), None, "`commit.author.email`"),
+    (("commit", "message"), 7, "`commit.message`"),
+    (("commit", "committer"), "text", "`commit.committer.email`"),
+], ids=["no-sha", "no-author-email", "no-committer-email", "no-message", "null-email",
+        "message-not-text", "committer-not-an-object"])
+def test_a_commit_missing_a_field_the_checks_read_is_unreadable_not_a_failure(path, value, named):
+    # T3: an absent address or message read as "" would leave the pull request
+    # out for a false cause ("not a GitHub noreply address", "adds no
+    # fragment"); it is an unreadable listing, for the guards step and build.
+    get, _ = compare({1: [_without(commit(), path, value)]}, 1)
+    with pytest.raises(hygiene.ApiError, match=named.replace(".", r"\.")):
+        hygiene.pull_request_commits(get, "o/r", "b" * 40, "c" * 40)
+
+
+def test_an_empty_address_or_message_is_read_not_refused():
+    # The near miss: present but empty is a value the checks judge.
+    get, _ = compare({1: [commit(author="", message="")]}, 1)
+    (item,) = hygiene.pull_request_commits(get, "o/r", "b" * 40, "c" * 40)
+    assert hygiene.author_problems([item])
+
+
+def test_main_refuses_a_commit_missing_a_field(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(hygiene, "git", lambda *args, cwd: {"HEAD^1": "b" * 40, "HEAD^2": "c" * 40}[args[1]])
+    monkeypatch.setattr(hygiene, "net_changes", lambda cwd: [("A", "ops/tool.py")])
+    get, _ = compare({1: [_without(commit(), ("commit", "message"))]}, 1)
+    assert hygiene.main(main_env(tmp_path, pr_event()), get=get, cwd=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert "has no readable `commit.message`" in err and "a commit missing a field" in err
+
+
 # --- main() on a real merge checkout ----------------------------------------
 
 def run(repo: Path, *args: str) -> str:
