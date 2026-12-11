@@ -167,7 +167,7 @@ pub struct Assessment {
 pub fn events(keys: &[String]) -> Vec<String> {
     let mut events: Vec<String> = keys
         .iter()
-        .filter_map(|key| key.rsplitn(4, ':').nth(2))
+        .filter_map(|key| key.rsplit(':').nth(2))
         .map(|snake| {
             snake
                 .split('_')
