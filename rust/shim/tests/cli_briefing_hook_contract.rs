@@ -36,6 +36,18 @@ fn scripted_hook(
     replies: &[(u16, &str)],
     token: Option<&str>,
 ) -> (std::process::Output, Vec<String>) {
+    scripted_hook_in(arguments, replies, token, None)
+}
+
+/// `scripted_hook` run from `folder` under the fixture home, or from a
+/// filesystem root when `folder` is None: a root names no project (issue
+/// #1515), so the request stays the same wherever the checkout lives.
+fn scripted_hook_in(
+    arguments: &[&str],
+    replies: &[(u16, &str)],
+    token: Option<&str>,
+    folder: Option<&str>,
+) -> (std::process::Output, Vec<String>) {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -97,9 +109,18 @@ fn scripted_hook(
         }
         requests
     });
+    let cwd = match folder {
+        Some(name) => {
+            let dir = home.join(name);
+            fs::create_dir(&dir).unwrap();
+            dir
+        }
+        None => std::path::PathBuf::from(std::path::MAIN_SEPARATOR_STR),
+    };
     let mut command = parser_command();
     command
         .args(arguments)
+        .current_dir(&cwd)
         .env("HOME", &home)
         .env("USERPROFILE", &home)
         .env("LOCALAPPDATA", &home)
@@ -151,6 +172,28 @@ fn public_non_json_health_is_quiet_without_payload_request() {
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("GET /health HTTP/1.1\r\n"));
+}
+
+/// The plain briefing names the session's project by its folder when the
+/// folder is in no repository (issue #1515); the hook goldens cover the
+/// `--hook-json` target.
+#[test]
+fn public_briefing_sends_the_folders_project_name() {
+    let (output, requests) = scripted_hook_in(
+        &["briefing"],
+        &[(200, "{}"), (200, "{\"markdown\":\"ok\"}")],
+        Some("synthetic-hook"),
+        Some("Widget Tool"),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].starts_with(
+            "GET /api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=Widget%20Tool HTTP/1.1\r\n"
+        ),
+        "{}",
+        requests[1]
+    );
 }
 
 #[test]

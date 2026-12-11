@@ -114,6 +114,75 @@ function Get-ShimLauncherOffPath {
     } catch { return '' }
 }
 
+# The session's project, by name only, so the daemon can show the lessons
+# that fit it (issue #1515): in a repository, the origin remote's repository
+# name when the origin is a remote URL (a scheme URL other than file://, or
+# scp-form host:path), else the main checkout's folder name (a worktree
+# gives its main checkout's); outside one, this folder's name. Never a path,
+# and '' from the home folder or a filesystem root, or for a repository
+# rooted at either (dotfiles at home). Same rule as session-start.sh and the
+# native client's `briefing` (rust/shim/src/cli/project_name.rs).
+function Test-UnnamedDir([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('/', '\')
+    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)).TrimEnd('/', '\')
+    $homeDir = [IO.Path]::GetFullPath($HOME).TrimEnd('/', '\')
+    $comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    return (-not $full -or [string]::Equals($full, $root, $comparison) -or [string]::Equals($full, $homeDir, $comparison))
+}
+
+# The path part of a remote URL: after the authority of a scheme:// URL (any
+# scheme but file), or after the colon of host:path (a colon before any
+# slash, a host of two or more characters so a drive letter is not one, no
+# backslash). '' for a local path, whose folder may be the user's.
+function Get-RemoteUrlPath([string]$Url) {
+    $i = $Url.IndexOf('://')
+    if ($i -ge 0) {
+        $scheme = $Url.Substring(0, $i)
+        if ($scheme -cnotmatch '\A[A-Za-z][A-Za-z0-9+.-]*\z' -or $scheme -ieq 'file') { return '' }
+        $rest = $Url.Substring($i + 3)
+        $j = $rest.IndexOf('/')
+        if ($j -lt 0) { return '' }
+        return $rest.Substring($j + 1)
+    }
+    $k = $Url.IndexOf(':')
+    if ($k -le 1) { return '' }
+    $hostPart = $Url.Substring(0, $k)
+    if ($hostPart.Contains('/') -or $Url.Contains('\')) { return '' }
+    return $Url.Substring($k + 1)
+}
+function Get-SessionProjectName {
+    try {
+        $dir = (Get-Location -PSProvider FileSystem).ProviderPath
+        if (Test-UnnamedDir $dir) { return '' }
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        # --git-common-dir prints a path relative to $dir, or an absolute one.
+        $common = ''
+        if ($git) {
+            $common = "$(& $git.Source -C $dir rev-parse --git-common-dir 2>$null)"
+            if ($LASTEXITCODE -ne 0) { $common = '' }
+        }
+        $common = $common.Trim()
+        $checkout = ''
+        if ($common) { $checkout = [IO.Path]::GetFullPath([IO.Path]::Combine($dir, $common)).TrimEnd('/', '\') }
+        if ($checkout -and (Test-Path -LiteralPath $checkout -PathType Container)) {
+            if ((Split-Path -Leaf $checkout) -ceq '.git') { $checkout = Split-Path -Parent $checkout }
+            # A repository rooted at home or a root names nothing, whatever
+            # its origin says.
+            if (-not $checkout -or (Test-UnnamedDir $checkout)) { return '' }
+            $url = "$(& $git.Source -C $dir config --get remote.origin.url 2>$null)"
+            $path = (Get-RemoteUrlPath $url.Trim()).TrimEnd('/')
+            if ($path.EndsWith('.git', [StringComparison]::Ordinal)) { $path = $path.Substring(0, $path.Length - 4) }
+            $name = ($path -split '[/\\]')[-1]
+            if (-not $name) { $name = (Split-Path -Leaf $checkout) -creplace '\.git$', '' }
+        } else {
+            $name = Split-Path -Leaf $dir.TrimEnd('/', '\')
+        }
+        # Counted in characters (Unicode scalar values), as the other clients count.
+        if (-not $name -or @($name.EnumerateRunes()).Count -gt 100 -or $name -match '[\x00-\x1f\x7f/\\]') { return '' }
+        return $name
+    } catch { return '' }
+}
+
 function Get-DigestKey([string]$SessionId) {
     $bytes = [Text.Encoding]::UTF8.GetBytes($SessionId)
     $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
@@ -594,6 +663,8 @@ try {
         # the served update notices then name it by its path.
         $launcher = Get-ShimLauncherOffPath
         if ($launcher) { $pairs += 'launcher=' + [Uri]::EscapeDataString($launcher) }
+        $project = Get-SessionProjectName
+        if ($project) { $pairs += 'project=' + [Uri]::EscapeDataString($project) }
         $query = if ($pairs.Count) { '?' + ($pairs -join '&') } else { '' }
         # Match session-start.sh's maintenance-stall retry: at most 5+1+5
         # seconds of request/delay budget, within the 15-second hook budget.

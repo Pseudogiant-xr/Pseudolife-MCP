@@ -667,10 +667,10 @@ GRAPH_DIGEST_SQL = (
 )
 
 START_SQL = [
-    # Sorted by case-folded task: apple workflow, Benchmarks, Code Review,
-    # Deploy Pipeline (avoid, and stale: its fact is newer), Release (a
-    # correction); avoid-first keeps Deploy Pipeline, Release, apple
-    # workflow (a case-sensitive sort would keep Benchmarks instead).
+    # apple workflow, Benchmarks, Code Review, Deploy Pipeline (avoid, and
+    # stale: its fact is newer), Release (a correction). Since issue #1515
+    # the briefing ranks them by recency when no project is sent, not by
+    # case-folded task.
     _lesson_sql("apple workflow", "approach", "Batch the small edits.", "+", "success",
                 "current", 1700000050),
     _lesson_sql("Deploy Pipeline", "pitfall", "Avoid deploying on a stale cache.", "-",

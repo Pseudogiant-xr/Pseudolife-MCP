@@ -61,7 +61,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -103,7 +103,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=5&max_lessons=2&max_world=0",
+     "target": "/api/briefing?max_unsure=5&max_lessons=2&max_world=0&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -145,7 +145,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -187,7 +187,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "connection": "close",
@@ -414,7 +414,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -516,7 +516,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -558,7 +558,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -600,7 +600,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -642,7 +642,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -684,7 +684,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -726,7 +726,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -768,7 +768,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -810,7 +810,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -852,7 +852,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1119,7 +1119,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1161,7 +1161,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1203,7 +1203,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1263,7 +1263,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start",
+     "target": "/api/hook/session-start?project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1305,7 +1305,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3",
+     "target": "/api/briefing?max_unsure=3&max_lessons=3&max_world=3&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",
@@ -1364,7 +1364,7 @@
     },
     {
      "method": "GET",
-     "target": "/api/hook/session-start?launcher={HOME}%2F.local%2Fshare%2Fpseudolife-mcp%2Fbin%2Fpseudolife-mcp",
+     "target": "/api/hook/session-start?launcher={HOME}%2F.local%2Fshare%2Fpseudolife-mcp%2Fbin%2Fpseudolife-mcp&project=cwd",
      "headers": {
       "accept-encoding": "identity",
       "authorization": "Bearer w1b-fixture-token",

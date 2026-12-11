@@ -1885,6 +1885,145 @@ mod tests {
         );
     }
 
+    /// Issue #1515 end to end: the project the session-start hook sends
+    /// reaches the briefing and picks that project's lessons, over newer
+    /// ones from another project; without it the newest lessons show. Each
+    /// project's lessons carry the fixture embedder's own vector for its
+    /// name, and the floor sits midway between the two names' similarity
+    /// and an exact fit, so only the named project's lessons fit it.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn the_hook_route_chooses_the_sent_projects_lessons() {
+        let dsn = identity_test_dsn();
+        let model =
+            PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+        let mut config = Config::default();
+        config.embedding.model_name = "pseudolife-test/briefing-fit-fixture".into();
+        // The default query prefix is unknown words to the fixture, which
+        // would swamp the names' own tokens and embed them alike.
+        config.embedding.query_prefix = String::new();
+        let embedder = Arc::new(Embedder::load_config(&config.embedding, Some(&model), 1).unwrap());
+        // Names of fixture-vocabulary words with opposite token parities, so
+        // the fixture embeds them in different directions.
+        let (alpha, beta) = ("memory cache", "cursor query");
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let alpha_vec: Arc<[f32]> = embedder.embed_query_before(alpha, later).unwrap().into();
+        let beta_vec: Arc<[f32]> = embedder.embed_query_before(beta, later).unwrap().into();
+        let similarity: f64 = alpha_vec
+            .iter()
+            .zip(beta_vec.iter())
+            .map(|(a, b)| f64::from(*a) * f64::from(*b))
+            .sum();
+        assert!(
+            similarity < 0.9,
+            "the fixture names embed alike: {similarity}"
+        );
+        config.memory.lessons_briefing_min_score = (1.0 + similarity) / 2.0;
+        let service = Arc::new(Service::new(
+            config,
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            model.parent().unwrap().to_owned(),
+            dsn.clone(),
+            false,
+        ));
+        service.inner.lock().await.embedder = Some(embedder);
+        let principals = Arc::new(crate::auth::PrincipalStore::new());
+        let board = Arc::new(crate::board::Board::new(
+            service.config.coordination.clone(),
+            dsn.clone(),
+            service.clone(),
+            principals.clone(),
+        ));
+        service.install(&board);
+        let app = Arc::new(crate::http::App::new(
+            service.clone(),
+            crate::auth::EnvTokens {
+                single: Some("fixture-token".into()),
+                map: vec![],
+            },
+            principals,
+            None,
+            board,
+        ));
+        let ready = service.ensure_init().await.unwrap();
+        // Two older alpha lessons, three newer beta ones: recency alone
+        // shows only beta's.
+        let now = crate::episodes::now();
+        let lessons = [
+            ("alpha-one", "alpha lesson one", &alpha_vec, now - 1000.0),
+            ("alpha-two", "alpha lesson two", &alpha_vec, now - 900.0),
+            ("beta-one", "beta lesson one", &beta_vec, now - 500.0),
+            ("beta-two", "beta lesson two", &beta_vec, now - 400.0),
+            ("beta-three", "beta lesson three", &beta_vec, now - 300.0),
+        ];
+        ready.lessons.write(|store| {
+            for (task, value, vector, at) in &lessons {
+                let write = crate::stores::lessons::LessonWrite {
+                    about: None,
+                    outcome: "success",
+                    polarity: "+",
+                    confidence: 0.6,
+                    origin: Some("agent"),
+                    provenance: &[],
+                    support: &[],
+                    now: *at,
+                    hlc: Some((*at as i64 * 1000, 0)),
+                    valid_time: None,
+                    writer_id: None,
+                    session_id: None,
+                };
+                store.write_fact(task, "approach", value, Some(Arc::clone(vector)), &write);
+            }
+        });
+        let shown = |body: &str| -> Vec<&'static str> {
+            lessons
+                .iter()
+                .map(|(_, value, _, _)| *value)
+                .filter(|value| body.contains(&format!("- prefer: {value}")))
+                .collect()
+        };
+        let hook = |query: &'static str| {
+            let app = app.clone();
+            async move {
+                let response = crate::http::handle(
+                    axum::extract::State(app),
+                    crate::http::tests::authed_request(
+                        "GET",
+                        &format!("/api/hook/session-start{query}"),
+                        None,
+                    ),
+                )
+                .await;
+                assert_eq!(response.status().as_u16(), 200);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+        let body = hook("?project=memory%20cache").await;
+        assert_eq!(
+            shown(&body),
+            ["alpha lesson one", "alpha lesson two"],
+            "{body}"
+        );
+        let body = hook("?project=cursor%20query").await;
+        assert_eq!(
+            shown(&body),
+            ["beta lesson one", "beta lesson two", "beta lesson three"],
+            "{body}"
+        );
+        // No project, or one that is a path: the newest lessons, by recency.
+        for query in ["", "?project=", "?project=%2Fhome%2Fmemory%20cache"] {
+            let body = hook(query).await;
+            assert_eq!(
+                shown(&body),
+                ["beta lesson one", "beta lesson two", "beta lesson three"],
+                "{query}: {body}"
+            );
+        }
+    }
+
     fn identity_test_dsn() -> String {
         let dsn =
             std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable identity fixture DSN");
