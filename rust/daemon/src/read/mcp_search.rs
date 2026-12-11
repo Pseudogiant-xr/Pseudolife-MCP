@@ -303,11 +303,16 @@ fn number(v: Option<&Value>) -> Option<f64> {
 }
 
 /// `_cortex_correct_with`: the resolve path for a contested fact, else the
-/// re-assert call for a stale or aged one.
+/// re-assert call for a stale or aged one. At a slot that holds a set
+/// (`kind: "set"`), where `memory_fact_resolve` refuses an accept, the
+/// resolve path is the add of the parked value or its discard (#2270).
 pub(crate) fn correct_with(f: &Value) -> Option<String> {
     let repr = |k: &str| crate::labels::py_repr(f.get(k).and_then(Value::as_str).unwrap_or(""));
     if truthy(f.get("contested")) {
         let slot = format!("entity={}, attribute={}", repr("entity"), repr("attribute"));
+        if f.get("kind").and_then(Value::as_str) == Some("set") {
+            return Some(set_resolve_path(&slot, f.get("contender_value")));
+        }
         return Some(format!(
             "memory_fact_get({slot}) to read the contenders; once the human decides, \
              memory_fact_resolve({slot}, accept=<the human's decision>) (core tier)"
@@ -336,6 +341,23 @@ pub(crate) fn correct_with(f: &Value) -> Option<String> {
         repr("entity"),
         repr("attribute")
     ))
+}
+
+/// The resolve path at a contested set slot (`slot` as `entity=...,
+/// attribute=...`): the parked value joins as a member, which settles it,
+/// or `accept=False` discards it. An add that only confirms a
+/// near-identical member settles nothing, so the hint says the discard
+/// follows it.
+fn set_resolve_path(slot: &str, value: Option<&Value>) -> String {
+    let member = value
+        .and_then(Value::as_str)
+        .map_or_else(|| "<the contender's value>".into(), crate::labels::py_repr);
+    format!(
+        "memory_fact_get({slot}) to read the contenders; the slot holds a set, so once the \
+         human decides, memory_set_add({slot}, member={member}) adds the parked value, or \
+         memory_fact_resolve({slot}, accept=False) (core tier) discards it, as after an add \
+         that answers member_confirmed (a near-identical member already holds the value)"
+    )
 }
 
 fn now() -> f64 {
@@ -557,5 +579,44 @@ mod tests {
         assert_eq!(out["correction_note"], json!(CORRECTION_NOTE));
         assert_eq!(out["low_confidence"], json!(false));
         assert_eq!(out["cortex"][0]["contender_origin"], json!(""));
+    }
+
+    /// At a contested set slot the resolve path is the add of the parked
+    /// value or its discard, never an accept the slot refuses (#2270); a
+    /// scalar keeps the accept, byte for byte.
+    #[test]
+    fn a_contested_set_slot_gets_the_calls_that_work_there() {
+        let set = json!({"kind": "set", "entity": "Atlas Cluster", "attribute": "operators",
+                         "contested": true, "contender_value": "bob"});
+        let cw = correct_with(&set).unwrap();
+        let slot = "entity='Atlas Cluster', attribute='operators'";
+        assert_eq!(
+            cw,
+            format!(
+                "memory_fact_get({slot}) to read the contenders; the slot holds a set, so once \
+                 the human decides, memory_set_add({slot}, member='bob') adds the parked value, \
+                 or memory_fact_resolve({slot}, accept=False) (core tier) discards it, as after \
+                 an add that answers member_confirmed (a near-identical member already holds the \
+                 value)"
+            )
+        );
+        let unknown = json!({"kind": "set", "entity": "a", "attribute": "b", "contested": true});
+        assert!(
+            correct_with(&unknown)
+                .unwrap()
+                .contains("member=<the contender's value>")
+        );
+        let scalar = json!({"kind": "scalar", "entity": "Atlas Cluster",
+                            "attribute": "operators", "contested": true,
+                            "contender_value": "bob"});
+        assert_eq!(
+            correct_with(&scalar).unwrap(),
+            format!(
+                "memory_fact_get({slot}) to read the contenders; once the human decides, \
+                 memory_fact_resolve({slot}, accept=<the human's decision>) (core tier)"
+            )
+        );
+        let settled = json!({"kind": "set", "entity": "a", "attribute": "b", "contested": false});
+        assert_eq!(correct_with(&settled), None);
     }
 }
