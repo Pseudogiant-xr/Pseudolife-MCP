@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{ExtractFailure, py_str, truthy as py_truthy};
+use super::extractor::{JudgeEffect, py_str, truthy as py_truthy};
 use super::judge::{JudgeEx, STOPPED, check_stop, err_text, judge_extractor, model_name, or_stop};
 use super::prompts::SLOT_JUDGE_SYSTEM_PROMPT;
 use super::queue_judges::{text_field, verdict_head};
@@ -435,11 +435,20 @@ pub(crate) fn parse_slot_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_slot_pairs verdict can do ([`JudgeEffect`]): a
+/// duplicate folds one fact into the other, superseding it.
+pub(crate) const SLOT_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 async fn judge_slot_pairs(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, String> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let user: Vec<String> = rows.iter().map(format_slot_pair).collect();
+    let known: HashSet<usize> = rows
+        .iter()
+        .filter_map(|r| r.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -447,21 +456,14 @@ async fn judge_slot_pairs(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, St
             &user.join("\n\n"),
             rows.len(),
             "judge_slot_pairs",
+            SLOT_EFFECT,
+            |raw| parse_slot_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = rows
-        .iter()
-        .filter_map(|r| r.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_slot_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows, keep=None, fold=None)`.

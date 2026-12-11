@@ -760,6 +760,126 @@ async fn an_approved_plugin_setup_trusts_every_listed_hook_and_verifies() {
     }
 }
 
+/// Codex 0.164.0 and later lists a plugin hook's hash as
+/// `<declaration>/<bundle>` and runs it only while both are approved
+/// (issue #1875): consent writes both, at exactly the hashes Codex reported.
+#[tokio::test]
+async fn an_approved_plugin_setup_on_a_content_bound_codex_writes_both_hashes() {
+    let world = World::new();
+    let plugin = world.plugin();
+    let keys: Vec<String> = plugin
+        .iter()
+        .map(|h| h["key"].as_str().unwrap().to_owned())
+        .collect();
+    {
+        let mut codex = world.codex();
+        codex.hooks = plugin;
+        codex.content_bound = true;
+    }
+    let report = world.run("auto", "yes", "auto").await;
+    assert_eq!(report.status, "ready", "{:?}", report.recovery);
+    let bundle = crate::setup::codex_hook_trust::bundle_hash(&world.home.join("plugin")).unwrap();
+    let writes = world
+        .codex()
+        .writes()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut written: Vec<(String, Value)> = writes[0]["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["keyPath"].as_str().unwrap().to_owned(),
+                e["value"].clone(),
+            )
+        })
+        .collect();
+    let mut expected: Vec<(String, Value)> = keys
+        .iter()
+        .flat_map(|k| {
+            [
+                (
+                    crate::setup::codex::dotted(&["hooks", "state", k, "trusted_hash"]),
+                    json!(format!("sha256:{}", "a".repeat(64))),
+                ),
+                (
+                    crate::setup::codex::dotted(&["hooks", "state", k, "trusted_content_hash"]),
+                    json!(bundle),
+                ),
+            ]
+        })
+        .collect();
+    written.sort_by(|a, b| a.0.cmp(&b.0));
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(written, expected);
+}
+
+/// What the approval refuses: a bundle hash that is not the bundle on disk,
+/// a content hash on a hook that is not a plugin's, and any hash form it
+/// does not recognise. Each writes nothing.
+#[tokio::test]
+async fn a_plugin_approval_refuses_what_it_cannot_confirm() {
+    let declaration = format!("sha256:{}", "a".repeat(64));
+    let other = format!("sha256:{}", "b".repeat(64));
+    type Change = Box<dyn Fn(&mut Value)>;
+    let cases: [(&str, Change); 5] = [
+        (
+            "another bundle",
+            Box::new(move |h: &mut Value| {
+                h["currentHash"] = json!(format!("{declaration}/{other}"));
+            }),
+        ),
+        (
+            "a user hook with a bundle hash",
+            Box::new(|h: &mut Value| {
+                let hash = format!("sha256:{}/sha256:{}", "a".repeat(64), "b".repeat(64));
+                h["currentHash"] = json!(hash);
+                h["source"] = json!("user");
+            }),
+        ),
+        (
+            "three parts",
+            Box::new(|h: &mut Value| {
+                h["currentHash"] =
+                    json!(format!("sha256:{0}/sha256:{0}/sha256:{0}", "a".repeat(64)));
+            }),
+        ),
+        (
+            "another algorithm",
+            Box::new(|h: &mut Value| {
+                h["currentHash"] = json!(format!("sha512:{}", "a".repeat(128)));
+            }),
+        ),
+        (
+            "upper-case hex",
+            Box::new(|h: &mut Value| {
+                h["currentHash"] = json!(format!("sha256:{}", "A".repeat(64)));
+            }),
+        ),
+    ];
+    for (name, change) in cases {
+        let world = World::new();
+        let mut plugin = world.plugin();
+        for hook in plugin.iter_mut() {
+            change(hook);
+        }
+        world.codex().hooks = plugin;
+        let report = world.run("auto", "yes", "auto").await;
+        assert_ne!(report.status, "ready", "{name}");
+        assert!(
+            world.codex().writes().iter().all(|w| w["edits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| !e["keyPath"].as_str().unwrap().contains("hooks.state"))),
+            "{name}: nothing approved"
+        );
+        assert!(world.unchanged(), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_disabled_optional_handler_does_not_block_setup() {
     for disabled in [

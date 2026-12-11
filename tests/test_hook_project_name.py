@@ -188,3 +188,150 @@ def test_a_repository_at_home_sends_nothing_whatever_its_origin(tmp_path, daemon
     nested = _checkout(Path(env["HOME"]) / "code" / "dotfiles-copy", origin)
     want = "dotfiles" if "://" in origin else "dotfiles-copy"
     assert _sent_query(daemon, run, nested, env).get("project") == [want]
+
+
+def _link_dir(link, target, kind):
+    """A directory link at ``link`` to ``target``: a junction (Windows only)
+    or a symbolic link (skipped where the OS refuses to make one)."""
+    if kind == "junction":
+        if os.name != "nt":
+            pytest.skip("junctions are Windows-only")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True,
+                       capture_output=True, timeout=60)
+    else:
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as e:
+            pytest.skip(f"this account cannot make a symbolic link: {e}")
+
+
+def _linked_home(tmp_path, server, kind, home_is_link):
+    """A home folder named like a user, and a link to it; ``HOME`` names the
+    link or the real folder, and the other spelling is returned for the
+    session to start in."""
+    real = tmp_path / "someone"
+    real.mkdir()
+    link = tmp_path / "home-link"
+    _link_dir(link, real, kind)
+    env = _env(tmp_path, server)
+    home, other = (link, real) if home_is_link else (real, link)
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    return env, other
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+@pytest.mark.parametrize("home_is_link", [True, False], ids=["home-is-link", "home-is-real"])
+def test_home_reached_through_a_link_sends_no_project(tmp_path, daemon, run, kind,
+                                                      home_is_link):
+    # The home folder's name is usually the user's: a session started at
+    # home by its other spelling (the link's target, or the link) names
+    # nothing, as at home itself.
+    env, start = _linked_home(tmp_path, daemon[0], kind, home_is_link)
+    query = _sent_query(daemon, run, start, env)
+    assert "project" not in query, query
+    # The near miss: a folder below home, by either spelling, names itself.
+    (tmp_path / "someone" / "Downloads").mkdir()
+    daemon[1].clear()
+    assert _sent_query(daemon, run, start / "Downloads", env).get("project") == ["Downloads"]
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+@pytest.mark.parametrize("home_is_link", [True, False], ids=["home-is-link", "home-is-real"])
+def test_a_repository_at_home_reached_through_a_link_sends_nothing(tmp_path, daemon, run,
+                                                                   kind, home_is_link):
+    env, start = _linked_home(tmp_path, daemon[0], kind, home_is_link)
+    _checkout(tmp_path / "someone", "https://example.com/someone/dotfiles.git")
+    (tmp_path / "someone" / ".config").mkdir()
+    query = _sent_query(daemon, run, start / ".config", env)
+    assert "project" not in query, query
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+def test_a_link_above_home_is_followed_too(tmp_path, daemon, run, kind):
+    # Home's parent is the link (a profile folder moved to another drive and
+    # linked back): home named through it is the same folder as home named
+    # by its real path.
+    real_parent = tmp_path / "real-users"
+    (real_parent / "someone").mkdir(parents=True)
+    _link_dir(tmp_path / "users-link", real_parent, kind)
+    env = _env(tmp_path, daemon[0])
+    home = tmp_path / "users-link" / "someone"
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    query = _sent_query(daemon, run, real_parent / "someone", env)
+    assert "project" not in query, query
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+def test_a_folder_above_that_cannot_be_listed_still_names_the_project(tmp_path, daemon, run):
+    # A sandbox or a locked-down parent can let the account enter a folder
+    # it cannot list: the workspace below still names itself.
+    locked = tmp_path / "locked"
+    workspace = locked / "Widget-Tool"
+    workspace.mkdir(parents=True)
+    env = _env(tmp_path, daemon[0])
+    if os.name == "nt":
+        user = os.environ.get("USERNAME", "")
+        if not user:
+            pytest.skip("no USERNAME to deny listing to")
+        deny = ["icacls", str(locked), "/deny", f"{user}:(RD)"]
+        undo = ["icacls", str(locked), "/remove:d", user]
+        subprocess.run(deny, check=True, capture_output=True, timeout=60)
+    else:
+        os.chmod(locked, 0o311)
+    try:
+        if os.name == "nt":
+            with pytest.raises(PermissionError):
+                os.listdir(locked)
+        query = _sent_query(daemon, run, workspace, env)
+    finally:
+        if os.name == "nt":
+            subprocess.run(undo, check=True, capture_output=True, timeout=60)
+        else:
+            os.chmod(locked, 0o755)
+    assert query.get("project") == ["Widget-Tool"], query
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+def test_a_relative_symbolic_link_to_home_is_followed(tmp_path, daemon, run):
+    # The link's target is relative to the folder holding the link.
+    (tmp_path / "people" / "someone").mkdir(parents=True)
+    (tmp_path / "links").mkdir()
+    try:
+        os.symlink(os.path.join("..", "people", "someone"), tmp_path / "links" / "home",
+                   target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"this account cannot make a symbolic link: {e}")
+    env = _env(tmp_path, daemon[0])
+    home = tmp_path / "links" / "home"
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    query = _sent_query(daemon, run, tmp_path / "people" / "someone", env)
+    assert "project" not in query, query
+
+
+def _short_name(path):
+    """The 8.3 short form of ``path``, or None where the volume makes none."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf))
+    out = buf.value if 0 < n < len(buf) else ""
+    return out if out and out.lower() != str(path).lower() else None
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("home_is_short", [True, False], ids=["home-is-short", "home-is-long"])
+def test_home_spelled_in_8dot3_form_sends_no_project(tmp_path, daemon, run, home_is_short):
+    real = tmp_path / "SomeoneLongName"
+    real.mkdir()
+    short = _short_name(real)
+    if not short:
+        pytest.skip("this volume makes no 8.3 short names")
+    env = _env(tmp_path, daemon[0])
+    home, start = (short, real) if home_is_short else (real, short)
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    query = _sent_query(daemon, run, start, env)
+    assert "project" not in query, query
