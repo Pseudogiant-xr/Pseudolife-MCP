@@ -606,32 +606,23 @@ async fn health_details(
             Some(digest) => {
                 let checked =
                     super::update::clients::check_codex_hooks(None, digest.as_str(), false);
-                let state = checked["state"].as_str().unwrap_or("unknown");
-                // The file check's own detail names the next step.
-                let described = match checked["detail"]
-                    .as_str()
-                    .filter(|detail| !detail.is_empty())
-                {
-                    Some(detail) => format!("{state}: {detail}"),
-                    None => state.to_owned(),
-                };
                 // Codex's own answer (hooks/list) decides approval whenever
-                // Codex can be asked; the file verdict, which judges content
-                // approvals by a port of Codex's fingerprint, stands only
-                // when it cannot.
-                let fallback = match state {
-                    "current" | "needs-approval" if checked["cause"] != "plugin-contents" => {
-                        Some(state.to_owned())
-                    }
-                    "needs-approval" | "unknown" => Some(described.clone()),
-                    _ => None,
-                };
-                match fallback {
+                // Codex can be asked; see codex_hooks_doctor_fallback.
+                match super::update::clients::codex_hooks_doctor_fallback(&checked) {
                     Some(fallback) => {
                         let trust = super::update::clients::runtime_hook_status().await;
                         super::update::clients::runtime_hook_line(trust, &fallback)
                     }
-                    None => described,
+                    None => {
+                        let state = checked["state"].as_str().unwrap_or("unknown");
+                        match checked["detail"]
+                            .as_str()
+                            .filter(|detail| !detail.is_empty())
+                        {
+                            Some(detail) => format!("{state}: {detail}"),
+                            None => state.to_owned(),
+                        }
+                    }
                 }
             }
         },

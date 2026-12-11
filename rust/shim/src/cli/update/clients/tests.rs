@@ -213,6 +213,11 @@ fn codex_never_calls_an_approval_for_an_earlier_plugin_copy_current() {
     assert_eq!(report["state"], "needs-approval", "{report}");
     assert_eq!(report["cause"], "plugin-contents");
     let text = codex_reapproval_text(Some(&report));
+    assert_eq!(report["stale_events"], json!(["SessionEnd"]));
+    assert!(
+        text.contains("SessionEnd hooks") && text.contains("disabled if you switched"),
+        "{text}"
+    );
     assert!(
         text.contains("earlier copy") && text.contains("new Codex session"),
         "{text}"
@@ -254,6 +259,12 @@ fn the_codex_session_notice_speaks_only_on_a_recognised_stale_approval() {
     assert_eq!(stale_hook_approval_notice(&home), None, "current approval");
     fs::write(root.join("release.json"), "{}").unwrap();
     let notice = stale_hook_approval_notice(&home).expect("stale approval");
+    // Only the stale handlers' events are named; no consequence of a
+    // SessionStart handler that is not among them is claimed.
+    assert!(
+        notice.contains("SessionEnd hooks") && !notice.contains("briefing"),
+        "{notice}"
+    );
     assert!(
         notice.contains("/hooks") && notice.contains("new session"),
         "{notice}"
@@ -276,6 +287,41 @@ fn the_codex_session_notice_speaks_only_on_a_recognised_stale_approval() {
     assert_eq!(stale_hook_approval_notice(&home), None, "no approval keys");
     fs::write(home.join("config.toml"), "not toml [").unwrap();
     assert_eq!(stale_hook_approval_notice(&home), None, "unreadable config");
+}
+/// Doctor asks Codex about every approval verdict, the content ones
+/// included, and prints the file verdict only when Codex cannot answer; an
+/// `unknown` that is not about approval keeps its own next step.
+#[test]
+fn doctor_asks_codex_about_content_approvals_and_keeps_other_details() {
+    let stale = json!({"state":"needs-approval","cause":"plugin-contents","detail":"approved for an earlier copy"});
+    let fallback = codex_hooks_doctor_fallback(&stale).unwrap();
+    assert_eq!(fallback, "needs-approval: approved for an earlier copy");
+    // Codex says the hooks run: that wins over the port.
+    assert_eq!(runtime_hook_line("current", &fallback), "current");
+    // Codex cannot be asked: the file verdict, with its steps.
+    assert_eq!(runtime_hook_line("unknown", &fallback), fallback);
+    let unreadable =
+        json!({"state":"unknown","cause":"approval-unreadable","detail":"could not be checked"});
+    assert_eq!(
+        codex_hooks_doctor_fallback(&unreadable).as_deref(),
+        Some("unknown: could not be checked")
+    );
+    assert_eq!(
+        codex_hooks_doctor_fallback(&json!({"state":"current"})).as_deref(),
+        Some("current")
+    );
+    assert_eq!(
+        codex_hooks_doctor_fallback(&json!({"state":"needs-approval","detail":"x"})).as_deref(),
+        Some("needs-approval")
+    );
+    // Script currency never compared, or a missing copy: not asked.
+    for other in ["unknown", "behind", "stale", "plugin-managed"] {
+        assert_eq!(
+            codex_hooks_doctor_fallback(&json!({"state":other,"detail":"d"})),
+            None,
+            "{other}"
+        );
+    }
 }
 #[test]
 fn codex_ignores_the_claude_only_stop_failure_handler_codex_never_loads() {

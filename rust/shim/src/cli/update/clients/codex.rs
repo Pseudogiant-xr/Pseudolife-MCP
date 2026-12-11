@@ -304,7 +304,7 @@ fn approval(
     let root = cached_plugin_root(home);
     Some(crate::setup::codex_hook_trust::assess(
         config,
-        &home.join("config.toml"),
+        &crate::setup::codex_hook_trust::trust_config_file(home),
         PLUGIN,
         root.as_deref(),
         &keys,
@@ -322,9 +322,10 @@ fn approval(
 ///
 /// Cost at shim start: it reads `config.toml` and hashes the installed
 /// plugin copy once, every file except Python caches. Measured 11 December
-/// 2026 on a Windows host's installed 0.29.x plugin: 16 files, 217 KB;
-/// the same fingerprint in Python took 2-4 ms warm (an upper bound for
-/// this code), and only a Codex-started shim pays it.
+/// 2026: a Windows host's installed 0.29.x plugin is 16 files, 217 KB, and
+/// this code hashed the checkout's plugin (15 files, 213 KB) in 15-22 ms
+/// over six runs of an unoptimised test build on the Windows dev VM's
+/// spinning disk; only a Codex-started shim pays it.
 pub(crate) fn stale_hook_approval_notice(home: &Path) -> Option<String> {
     let text = fs::read_to_string(home.join("config.toml")).ok()?;
     let config: toml::Value = toml::from_str(&text).ok()?;
@@ -347,18 +348,31 @@ pub(crate) fn stale_hook_approval_notice(home: &Path) -> Option<String> {
         .and_then(|v| manifest(&v))?;
     let assessment = crate::setup::codex_hook_trust::assess(
         &config,
-        &home.join("config.toml"),
+        &crate::setup::codex_hook_trust::trust_config_file(home),
         PLUGIN,
         Some(&root),
         &handler_keys(&definition)?,
     );
     (!assessment.stale.is_empty() && !assessment.unknown).then(|| {
-        "Pseudolife-MCP: Codex approved the PseudoLife hooks for an earlier copy of the plugin and is not running them, so this session has no briefing or episode handle and board mail will not wake it. Ask the user to approve the PseudoLife handlers in /hooks (Codex CLI) or Settings > Hooks (Codex app) and start a new session.".to_owned()
+        let events = crate::setup::codex_hook_trust::events(&assessment.stale);
+        let consequence = if events.iter().any(|e| e == "SessionStart") {
+            ", so this session has no briefing or episode handle"
+        } else {
+            ""
+        };
+        format!(
+            "Pseudolife-MCP: Codex is not running the PseudoLife {} hooks, which were approved for an earlier copy of the plugin{consequence}. Ask the user to approve the PseudoLife handlers in /hooks (Codex CLI) or Settings > Hooks (Codex app) and start a new session.",
+            events.join(", ")
+        )
     })
 }
 
-/// The verdict for handlers approved for another copy of the plugin.
-pub(super) const STALE_APPROVAL: &str = "Codex approved the PseudoLife hooks for an earlier copy of the plugin and refuses to run them until they are approved again: open /hooks in the Codex CLI or Settings > Hooks in the Codex app, approve the PseudoLife handlers, then start a new session";
+/// The verdict for handlers approved for another copy of the plugin,
+/// naming their hook events.
+fn stale_approval(events: &[String]) -> Value {
+    json!({"state":"needs-approval","source":"plugin","changed_files":[],"cause":"plugin-contents","stale_events":events,
+        "detail":format!("Codex approved the PseudoLife {} hooks for an earlier copy of the plugin and refuses to run them until they are approved again: open /hooks in the Codex CLI or Settings > Hooks in the Codex app, approve the PseudoLife handlers, then start a new session", events.join(", "))})
+}
 
 fn runtime_status(result: &Value, expected: &[String]) -> &'static str {
     let Some(entries) = result["data"].as_array() else {
@@ -405,6 +419,29 @@ fn runtime_status(result: &Value, expected: &[String]) -> &'static str {
         "current"
     } else {
         "unknown"
+    }
+}
+
+/// What doctor prints for Codex's hooks when Codex itself cannot be asked,
+/// or `None` when the file verdict stands without asking (its detail names
+/// the next step). Codex's `hooks/list` decides approval whenever it can be
+/// asked: the file verdict judges content approvals by a port of Codex's
+/// fingerprint, so a stale (`plugin-contents`) or unreadable
+/// (`approval-unreadable`) approval is checked with Codex, and its own
+/// detail is printed only when Codex cannot answer. Other states, an
+/// `unknown` without that cause included, are not approval verdicts.
+pub fn codex_hooks_doctor_fallback(checked: &Value) -> Option<String> {
+    let state = checked["state"].as_str().unwrap_or("unknown");
+    let described = match checked["detail"].as_str().filter(|d| !d.is_empty()) {
+        Some(detail) => format!("{state}: {detail}"),
+        None => state.to_owned(),
+    };
+    match (state, checked["cause"].as_str()) {
+        ("current" | "needs-approval", None) => Some(state.to_owned()),
+        ("needs-approval", Some("plugin-contents")) | ("unknown", Some("approval-unreadable")) => {
+            Some(described)
+        }
+        _ => None,
     }
 }
 
@@ -524,13 +561,13 @@ pub(super) fn check_with(
                 );
             };
             let approval = approval(&definition, &config, home);
-            if approval
+            if let Some(a) = approval
                 .as_ref()
-                .is_some_and(|a| !a.stale.is_empty() && !a.unknown)
+                .filter(|a| !a.stale.is_empty() && !a.unknown)
             {
-                return Ok(
-                    json!({"state":"needs-approval","source":"plugin","changed_files":[],"cause":"plugin-contents","detail":STALE_APPROVAL}),
-                );
+                return Ok(stale_approval(&crate::setup::codex_hook_trust::events(
+                    &a.stale,
+                )));
             }
             if approval.as_ref().is_some_and(|a| a.unapproved > 0) {
                 return Ok(
@@ -539,7 +576,7 @@ pub(super) fn check_with(
             }
             if approval.as_ref().is_some_and(|a| a.unknown) {
                 return Ok(
-                    json!({"state":"unknown","source":"plugin","changed_files":[],"detail":"Codex's approval of the PseudoLife hooks could not be checked against the installed plugin copy; open /hooks in a Codex session to review it"}),
+                    json!({"state":"unknown","source":"plugin","changed_files":[],"cause":"approval-unreadable","detail":"Codex's approval of the PseudoLife hooks could not be checked against the installed plugin copy; open /hooks in a Codex session to review it"}),
                 );
             }
             return Ok(result(
@@ -925,7 +962,20 @@ pub fn codex_reapproval_text(report: Option<&Value>) -> String {
         return "Codex: its manual hook commands need approval to move to a stable launcher.\n  1. Rerun native client setup for Codex and review the requested hook changes.\n  2. In Codex run /hooks and approve the PseudoLife handlers.\n  3. Verify: pseudolife-mcp doctor reports the manual hook bundle present.".into();
     }
     if report["cause"] == "plugin-contents" {
-        return "Codex: it approved the PseudoLife hooks for an earlier copy of the plugin and refuses to run them (no session briefing, episode handle or board wake) until they are approved again.\n  1. In the Codex CLI run /hooks, or open Settings > Hooks in the Codex app, and approve the PseudoLife handlers.\n  2. Start a new Codex session.\n  3. Verify: pseudolife-mcp doctor reports codex_hooks = current.".into();
+        let events = report["stale_events"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|events| !events.is_empty())
+            .map(|events| format!("{events} "))
+            .unwrap_or_default();
+        return format!(
+            "Codex: it approved the PseudoLife {events}hooks for an earlier copy of the plugin and refuses to run them until they are approved again.\n  1. In the Codex CLI run /hooks, or open Settings > Hooks in the Codex app, and approve the PseudoLife handlers.\n  2. Start a new Codex session.\n  3. Verify: pseudolife-mcp doctor reports codex_hooks = current, or disabled if you switched a handler off on purpose."
+        );
     }
     let changed = report["changed_files"]
         .as_array()

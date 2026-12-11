@@ -22,7 +22,10 @@ use std::{
     time::Duration,
 };
 
-pub use codex::{check_codex_hooks, codex_reapproval_text, runtime_hook_line, runtime_hook_status};
+pub use codex::{
+    check_codex_hooks, codex_hooks_doctor_fallback, codex_reapproval_text, runtime_hook_line,
+    runtime_hook_status,
+};
 #[allow(
     unused_imports,
     reason = "the native installer (W3's installer pull request) calls it"

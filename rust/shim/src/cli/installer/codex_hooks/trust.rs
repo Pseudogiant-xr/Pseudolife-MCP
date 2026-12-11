@@ -42,14 +42,29 @@ fn approval_edits(hook: &Hook) -> Result<Vec<Edit>, Fail> {
         // Codex binds only plugin hooks to their bundle. The bundle hash is
         // written only when the bundle on disk hashes to exactly what Codex
         // reported, so the approval covers the files this installer vetted.
-        let root = (hook.source == "plugin")
-            .then(|| plugin_root(hook))
-            .flatten()
-            .ok_or_else(|| Fail::new(UNSUPPORTED_HASH))?;
-        if bundle_hash(root).ok().as_deref() != Some(content) {
+        if hook.source != "plugin" {
             return Err(Fail::new(
-                "The PseudoLife plugin's files changed while setup was approving its hooks, or Codex reported a plugin copy setup cannot confirm; rerun the installer, or review the hooks in Codex /hooks.",
+                "Codex reported a plugin content hash for a hook that is not a plugin's; approve the hooks in Codex /hooks.",
             ));
+        }
+        let root = plugin_root(hook).ok_or_else(|| {
+            Fail::new(
+                "Codex listed the PseudoLife plugin hooks from a file other than <plugin>/hooks/hooks.json, so setup cannot confirm the plugin copy; approve the hooks in Codex /hooks.",
+            )
+        })?;
+        match bundle_hash(root) {
+            Ok(hash) if hash == content => {}
+            Ok(_) => {
+                return Err(Fail::new(
+                    "The PseudoLife plugin copy does not hash to what Codex reported: its files changed while setup ran, or this Codex fingerprints plugins differently from the one setup knows; rerun the installer, and if it refuses again approve the hooks in Codex /hooks.",
+                ));
+            }
+            Err(error) => {
+                return Err(Fail::detail(format!(
+                    "Setup could not read the PseudoLife plugin copy at {} to confirm Codex's hash ({error}); approve the hooks in Codex /hooks.",
+                    root.display()
+                )));
+            }
         }
         edits.push(Edit::new(
             &["hooks", "state", &hook.key, "trusted_content_hash"],

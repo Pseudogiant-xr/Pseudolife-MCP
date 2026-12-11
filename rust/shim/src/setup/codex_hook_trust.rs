@@ -88,6 +88,24 @@ pub fn bundle_hash(root: &Path) -> io::Result<String> {
     Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
+/// The user `config.toml` path as Codex names it, which keys the legacy
+/// baseline: Codex canonicalizes `CODEX_HOME` when it is set (on Windows a
+/// `\\?\` path) and uses the home directory's `.codex` as it is otherwise
+/// (codex-rs `utils/home-dir`, Codex 0.175.0).
+pub fn trust_config_file(home: &Path) -> PathBuf {
+    trust_config_file_with(home, std::env::var_os("CODEX_HOME").as_deref())
+}
+
+fn trust_config_file_with(home: &Path, codex_home: Option<&std::ffi::OsStr>) -> PathBuf {
+    if let Some(set) = codex_home.filter(|value| !value.is_empty())
+        && let (Ok(set), Ok(canonical)) = (Path::new(set).canonicalize(), home.canonicalize())
+        && set == canonical
+    {
+        return canonical.join("config.toml");
+    }
+    home.join("config.toml")
+}
+
 /// Where Codex keeps the bundle baseline for a pre-0.164 approval of
 /// `plugin_id`'s hooks, given the user `config.toml` it read.
 pub fn legacy_baseline(config_file: &Path, plugin_id: &str) -> Option<PathBuf> {
@@ -141,6 +159,31 @@ pub struct Assessment {
     /// Something was not recognised (a hash form, an unreadable baseline,
     /// a bundle that could not be fingerprinted): no verdict on content.
     pub unknown: bool,
+}
+
+/// The hook events of handler keys (`<plugin>:<source>:<event>:<group>:<handler>`,
+/// the event in Codex's snake case), as `hooks.json` names them, sorted and
+/// without repeats: `session_start` reads `SessionStart`.
+pub fn events(keys: &[String]) -> Vec<String> {
+    let mut events: Vec<String> = keys
+        .iter()
+        .filter_map(|key| key.rsplitn(4, ':').nth(2))
+        .map(|snake| {
+            snake
+                .split('_')
+                .map(|word| {
+                    let mut chars = word.chars();
+                    chars
+                        .next()
+                        .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                        .unwrap_or_default()
+                })
+                .collect()
+        })
+        .collect();
+    events.sort();
+    events.dedup();
+    events
 }
 
 /// Judges `keys` (the plugin's handler keys) against `hooks.state` in the
@@ -289,14 +332,87 @@ mod tests {
     }
 
     #[test]
+    fn the_bundle_walk_is_depth_first_in_byte_order() {
+        // Upper case sorts first, and a directory's files come straight
+        // after it: `hooks/hooks.json` before `hooks-extra` and `hooks.txt`,
+        // where a sort on whole paths would put it last. Expected values
+        // from an independent Python port of the same walk.
+        let temp = Temp::new("order");
+        std::fs::create_dir_all(temp.0.join("hooks")).unwrap();
+        std::fs::create_dir_all(temp.0.join("hooks-extra")).unwrap();
+        for (name, body) in [
+            ("README.md", "readme"),
+            ("a.md", "a"),
+            ("hooks/hooks.json", "{}"),
+            ("hooks.txt", "txt"),
+            ("hooks-extra/x", "x"),
+        ] {
+            std::fs::write(temp.0.join(name), body).unwrap();
+        }
+        let expected = if cfg!(windows) {
+            "sha256:9f389bd74499f77ad74723990d1c0924ee97d3a1b4a71bb62abbd182354753af"
+        } else {
+            "sha256:fe545eb75c38364f08630698a83af8470568abbeb42a69ac3fe76b7595b7498b"
+        };
+        assert_eq!(bundle_hash(&temp.0).unwrap(), expected);
+    }
+
+    #[test]
+    fn stale_handler_keys_name_their_events() {
+        let key = |event: &str, g: u8| {
+            format!("pseudolife-memory@pseudolife-mcp:hooks/hooks.json:{event}:{g}:0")
+        };
+        assert_eq!(
+            events(&[
+                key("session_start", 0),
+                key("user_prompt_submit", 0),
+                key("session_start", 1)
+            ]),
+            ["SessionStart", "UserPromptSubmit"]
+        );
+        assert!(events(&["no-colons".into()]).is_empty());
+    }
+
+    #[test]
+    fn the_config_path_is_codexs_own_spelling() {
+        let temp = Temp::new("home");
+        // No CODEX_HOME, or one naming another folder: the path as given.
+        assert_eq!(
+            trust_config_file_with(&temp.0, None),
+            temp.0.join("config.toml")
+        );
+        let other = Temp::new("other");
+        assert_eq!(
+            trust_config_file_with(&temp.0, Some(other.0.as_os_str())),
+            temp.0.join("config.toml")
+        );
+        // CODEX_HOME naming this home: Codex's canonical spelling.
+        let canonical = temp.0.canonicalize().unwrap().join("config.toml");
+        assert_eq!(
+            trust_config_file_with(&temp.0, Some(temp.0.as_os_str())),
+            canonical
+        );
+    }
+
+    #[test]
     fn the_legacy_baseline_is_where_codex_pins_it() {
-        // Codex's identity: length-prefixed config path bytes, then plugin id.
+        // Codex's identity: length-prefixed config path bytes, then plugin
+        // id. The same formula named the baseline file real Codex wrote on
+        // one Windows host (11 December 2026).
         let path = legacy_baseline(Path::new("/home/u/.codex/config.toml"), PLUGIN).unwrap();
         assert_eq!(
             path,
             Path::new("/home/u/.codex/.hook-trust")
                 .join("d418fe878727b746eed7e555867b3d37123b12b688f2c320cf09c0eb513da9bd")
         );
+        if cfg!(windows) {
+            let path =
+                legacy_baseline(Path::new(r"C:\Users\<user>\.codex\config.toml"), PLUGIN).unwrap();
+            assert_eq!(
+                path.file_name().unwrap(),
+                "1453c79c66702fbb2df291c9624cb33d8aa8024a7d3e0228618ae020af5c300e"
+            );
+        }
     }
 
     #[test]
