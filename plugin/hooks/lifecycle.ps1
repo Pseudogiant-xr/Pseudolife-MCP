@@ -122,10 +122,67 @@ function Get-ShimLauncherOffPath {
 # and '' from the home folder or a filesystem root, or for a repository
 # rooted at either (dotfiles at home). Same rule as session-start.sh and the
 # native client's `briefing` (rust/shim/src/cli/project_name.rs).
+# The folder a path names, with every junction and symbolic link along it
+# followed, as bash's `pwd -P` and the native client's canonicalize resolve
+# it, so home compares by the folder it is and not by its spelling: a home
+# reached through a link would otherwise send the home folder's name, which
+# is usually the user's. On Windows each component also takes its name on
+# disk (its case, and the long form of an 8.3 short name). A component that
+# does not exist is kept as written; a link loop gives the path unresolved.
+function Resolve-PhysicalDir([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $cur = [IO.Path]::GetPathRoot($full)
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $push = {
+        param([string]$Rest)
+        $parts = @($Rest -split '[/\\]' | Where-Object { $_ })
+        for ($i = $parts.Count - 1; $i -ge 0; $i--) { $pending.Push($parts[$i]) }
+    }
+    & $push $full.Substring($cur.Length)
+    $windows = $env:OS -eq 'Windows_NT'
+    $hops = 0
+    while ($pending.Count) {
+        $part = $pending.Pop()
+        if ($part -eq '.') { continue }
+        if ($part -eq '..') {
+            $parent = [IO.Path]::GetDirectoryName($cur)
+            if ($parent) { $cur = $parent }
+            continue
+        }
+        $next = [IO.Path]::Combine($cur, $part)
+        $item = Get-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
+        if (-not $item) { $cur = $next; continue }
+        $target = if ($item.LinkType -in 'Junction', 'SymbolicLink') { "$(@($item.Target)[0])" } else { '' }
+        # A volume mount point names a volume, not a folder path: keep it.
+        if ($target -match '\A(\\\?\?\\|\\\\\?\\)?Volume\{') { $target = '' }
+        if ($target) {
+            if (++$hops -gt 40) { return $full }
+            # A device-path target (\??\C:\..., \\?\UNC\server\...) as a
+            # plain path.
+            if ($target.StartsWith('\??\UNC\') -or $target.StartsWith('\\?\UNC\')) {
+                $target = '\\' + $target.Substring(8)
+            } elseif ($target.StartsWith('\??\') -or $target.StartsWith('\\?\')) {
+                $target = $target.Substring(4)
+            }
+            if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine($cur, $target) }
+            $target = [IO.Path]::GetFullPath($target)
+            $cur = [IO.Path]::GetPathRoot($target)
+            & $push $target.Substring($cur.Length)
+            continue
+        }
+        if ($windows) {
+            $onDisk = @([IO.Directory]::GetFileSystemEntries($cur, $part))
+            if ($onDisk.Count -eq 1) { $next = $onDisk[0] }
+        }
+        $cur = $next
+    }
+    return $cur
+}
 function Test-UnnamedDir([string]$Path) {
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('/', '\')
-    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)).TrimEnd('/', '\')
-    $homeDir = [IO.Path]::GetFullPath($HOME).TrimEnd('/', '\')
+    $physical = Resolve-PhysicalDir $Path
+    $full = $physical.TrimEnd('/', '\')
+    $root = [IO.Path]::GetPathRoot($physical).TrimEnd('/', '\')
+    $homeDir = (Resolve-PhysicalDir $HOME).TrimEnd('/', '\')
     $comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     return (-not $full -or [string]::Equals($full, $root, $comparison) -or [string]::Equals($full, $homeDir, $comparison))
 }

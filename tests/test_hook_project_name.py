@@ -188,3 +188,77 @@ def test_a_repository_at_home_sends_nothing_whatever_its_origin(tmp_path, daemon
     nested = _checkout(Path(env["HOME"]) / "code" / "dotfiles-copy", origin)
     want = "dotfiles" if "://" in origin else "dotfiles-copy"
     assert _sent_query(daemon, run, nested, env).get("project") == [want]
+
+
+def _link_dir(link, target, kind):
+    """A directory link at ``link`` to ``target``: a junction (Windows only)
+    or a symbolic link (skipped where the OS refuses to make one)."""
+    if kind == "junction":
+        if os.name != "nt":
+            pytest.skip("junctions are Windows-only")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True,
+                       capture_output=True, timeout=60)
+    else:
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as e:
+            pytest.skip(f"this account cannot make a symbolic link: {e}")
+
+
+def _linked_home(tmp_path, server, kind, home_is_link):
+    """A home folder named like a user, and a link to it; ``HOME`` names the
+    link or the real folder, and the other spelling is returned for the
+    session to start in."""
+    real = tmp_path / "someone"
+    real.mkdir()
+    link = tmp_path / "home-link"
+    _link_dir(link, real, kind)
+    env = _env(tmp_path, server)
+    home, other = (link, real) if home_is_link else (real, link)
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    return env, other
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+@pytest.mark.parametrize("home_is_link", [True, False], ids=["home-is-link", "home-is-real"])
+def test_home_reached_through_a_link_sends_no_project(tmp_path, daemon, run, kind,
+                                                      home_is_link):
+    # The home folder's name is usually the user's: a session started at
+    # home by its other spelling (the link's target, or the link) names
+    # nothing, as at home itself.
+    env, start = _linked_home(tmp_path, daemon[0], kind, home_is_link)
+    query = _sent_query(daemon, run, start, env)
+    assert "project" not in query, query
+    # The near miss: a folder below home, by either spelling, names itself.
+    (tmp_path / "someone" / "Downloads").mkdir()
+    daemon[1].clear()
+    assert _sent_query(daemon, run, start / "Downloads", env).get("project") == ["Downloads"]
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+@pytest.mark.parametrize("home_is_link", [True, False], ids=["home-is-link", "home-is-real"])
+def test_a_repository_at_home_reached_through_a_link_sends_nothing(tmp_path, daemon, run,
+                                                                   kind, home_is_link):
+    env, start = _linked_home(tmp_path, daemon[0], kind, home_is_link)
+    _checkout(tmp_path / "someone", "https://example.com/someone/dotfiles.git")
+    (tmp_path / "someone" / ".config").mkdir()
+    query = _sent_query(daemon, run, start / ".config", env)
+    assert "project" not in query, query
+
+
+@pytest.mark.parametrize("run", HOOK_RUNNERS)
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+def test_a_link_above_home_is_followed_too(tmp_path, daemon, run, kind):
+    # Home's parent is the link (a profile folder moved to another drive and
+    # linked back): home named through it is the same folder as home named
+    # by its real path.
+    real_parent = tmp_path / "real-users"
+    (real_parent / "someone").mkdir(parents=True)
+    _link_dir(tmp_path / "users-link", real_parent, kind)
+    env = _env(tmp_path, daemon[0])
+    home = tmp_path / "users-link" / "someone"
+    env.update({"HOME": str(home), "USERPROFILE": str(home)})
+    query = _sent_query(daemon, run, real_parent / "someone", env)
+    assert "project" not in query, query
