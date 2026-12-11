@@ -2024,6 +2024,221 @@ mod tests {
         }
     }
 
+    /// Issue #2269 end to end: a lesson whose `episode:` provenance reaches
+    /// a session the hook recorded with a project is shown in that
+    /// project's later sessions even though its text fits neither project
+    /// name, and never in the other project's. Near misses: a lesson with no
+    /// provenance, a lesson from a session that recorded no project, and an
+    /// older client that sends no project (nothing is recorded for it, and
+    /// its briefing ranks by recency as before).
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn lessons_follow_the_project_their_session_recorded() {
+        let dsn = identity_test_dsn();
+        let model =
+            PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+        let mut config = Config::default();
+        config.embedding.model_name = "pseudolife-test/briefing-fit-fixture".into();
+        // The default query prefix is unknown words to the fixture, which
+        // would swamp the names' own tokens and embed them alike.
+        config.embedding.query_prefix = String::new();
+        let embedder = Arc::new(Embedder::load_config(&config.embedding, Some(&model), 1).unwrap());
+        let (alpha, beta) = ("memory cache", "cursor query");
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let alpha_vec = embedder.embed_query_before(alpha, later).unwrap();
+        let beta_vec = embedder.embed_query_before(beta, later).unwrap();
+        let dot = |a: &[f32], b: &[f32]| -> f64 {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                .sum()
+        };
+        let similarity = dot(&alpha_vec, &beta_vec);
+        assert!(
+            similarity < 0.9,
+            "the fixture names embed alike: {similarity}"
+        );
+        config.memory.lessons_briefing_min_score = (1.0 + similarity) / 2.0;
+        let floor = config.memory.lessons_briefing_min_score;
+        // Every lesson's vector is orthogonal to both names (Gram-Schmidt
+        // from a basis vector), so no lesson reaches the floor by its text.
+        let unit = |v: Vec<f64>| -> Vec<f64> {
+            let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.into_iter().map(|x| x / n).collect()
+        };
+        let a: Vec<f64> = unit(alpha_vec.iter().map(|x| f64::from(*x)).collect());
+        let b0: Vec<f64> = beta_vec.iter().map(|x| f64::from(*x)).collect();
+        let ab: f64 = a.iter().zip(&b0).map(|(x, y)| x * y).sum();
+        let b = unit(b0.iter().zip(&a).map(|(y, x)| y - ab * x).collect());
+        let unrelated: Arc<[f32]> = (0..a.len())
+            .find_map(|k| {
+                let mut e = vec![0.0f64; a.len()];
+                e[k] = 1.0;
+                let (ea, eb) = (a[k], b[k]);
+                let v: Vec<f64> = e
+                    .iter()
+                    .zip(a.iter().zip(&b))
+                    .map(|(e, (x, y))| e - ea * x - eb * y)
+                    .collect();
+                let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                (n > 0.5).then(|| v.into_iter().map(|x| (x / n) as f32).collect())
+            })
+            .expect("a basis vector off both names");
+        for name in [&alpha_vec, &beta_vec] {
+            let score = dot(name, &unrelated);
+            assert!(score.abs() < 1e-3 && score < floor, "{score}");
+        }
+        let service = Arc::new(Service::new(
+            config,
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            model.parent().unwrap().to_owned(),
+            dsn.clone(),
+            false,
+        ));
+        service.inner.lock().await.embedder = Some(embedder);
+        let principals = Arc::new(crate::auth::PrincipalStore::new());
+        let board = Arc::new(crate::board::Board::new(
+            service.config.coordination.clone(),
+            dsn.clone(),
+            service.clone(),
+            principals.clone(),
+        ));
+        service.install(&board);
+        let app = Arc::new(crate::http::App::new(
+            service.clone(),
+            crate::auth::EnvTokens {
+                single: Some("fixture-token".into()),
+                map: vec![],
+            },
+            principals,
+            None,
+            board,
+        ));
+        let ready = service.ensure_init().await.unwrap();
+        let hook = |query: String| {
+            let app = app.clone();
+            async move {
+                let response = crate::http::handle(
+                    axum::extract::State(app),
+                    crate::http::tests::authed_request(
+                        "GET",
+                        &format!("/api/hook/session-start{query}"),
+                        None,
+                    ),
+                )
+                .await;
+                assert_eq!(response.status().as_u16(), 200);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+        // The sessions the lessons were learned in: one per project, and
+        // one whose client sent no project.
+        hook("?session_id=learn-alpha&source=startup&project=memory%20cache".into()).await;
+        hook("?session_id=learn-beta&source=startup&project=cursor%20query".into()).await;
+        hook("?session_id=learn-none&source=startup".into()).await;
+        let root = |key: &'static str| {
+            let ready = ready.clone();
+            async move {
+                let roots = crate::session_register::registered_roots(&ready, key).await;
+                format!("episode:{}", roots.first().expect("a registered root"))
+            }
+        };
+        let (alpha_root, beta_root, none_root) = (
+            root("learn-alpha").await,
+            root("learn-beta").await,
+            root("learn-none").await,
+        );
+        // Oldest first: alpha's, then beta's, then the near misses, newest,
+        // so a recency order shows the near misses first.
+        let now = crate::episodes::now();
+        let lessons: [(&str, &str, Vec<String>, f64); 6] = [
+            ("alpha-one", "alpha lesson one", vec![alpha_root.clone()], now - 1000.0),
+            ("alpha-two", "alpha lesson two", vec![alpha_root], now - 900.0),
+            ("beta-one", "beta lesson one", vec![beta_root.clone()], now - 800.0),
+            ("beta-two", "beta lesson two", vec![beta_root], now - 700.0),
+            ("unattributed", "no provenance lesson", vec![], now - 200.0),
+            ("no-project", "no project session lesson", vec![none_root], now - 100.0),
+        ];
+        ready.lessons.write(|store| {
+            for (task, value, provenance, at) in &lessons {
+                let write = crate::stores::lessons::LessonWrite {
+                    about: None,
+                    outcome: "success",
+                    polarity: "+",
+                    confidence: 0.6,
+                    origin: Some("agent"),
+                    provenance,
+                    support: &[],
+                    now: *at,
+                    hlc: Some((*at as i64 * 1000, 0)),
+                    valid_time: None,
+                    writer_id: None,
+                    session_id: None,
+                };
+                store.write_fact(
+                    task,
+                    "approach",
+                    value,
+                    Some(Arc::clone(&unrelated)),
+                    &write,
+                );
+            }
+        });
+        let shown = |body: &str| -> Vec<&'static str> {
+            lessons
+                .iter()
+                .map(|(_, value, _, _)| *value)
+                .filter(|value| body.contains(&format!("- prefer: {value}")))
+                .collect()
+        };
+        // A later session of each project sees its own lessons, whatever
+        // their text, and not the other project's or the near misses. The
+        // name's case does not split a project.
+        let body = hook("?session_id=later-alpha&source=startup&project=Memory%20Cache".into()).await;
+        assert_eq!(
+            shown(&body),
+            ["alpha lesson one", "alpha lesson two"],
+            "{body}"
+        );
+        let body = hook("?session_id=later-beta&source=startup&project=cursor%20query".into()).await;
+        assert_eq!(
+            shown(&body),
+            ["beta lesson one", "beta lesson two"],
+            "{body}"
+        );
+        // An older client sends no project: the newest lessons, as before.
+        let body = hook("?session_id=older-client&source=startup".into()).await;
+        assert_eq!(
+            shown(&body),
+            ["beta lesson two", "no provenance lesson", "no project session lesson"],
+            "{body}"
+        );
+        // What was recorded: the case-folded name for a session that sent
+        // one, nothing for one that did not.
+        let mut side = crate::board::db::Conn::new(dsn.clone());
+        let side = side.client().await.unwrap();
+        for (key, want) in [
+            ("learn-alpha", Some("memory cache")),
+            ("learn-beta", Some("cursor query")),
+            ("later-alpha", Some("memory cache")),
+            ("learn-none", None),
+            ("older-client", None),
+        ] {
+            let got: Option<String> = side
+                .query_one(
+                    "SELECT project FROM client_sessions WHERE session_key = $1",
+                    &[&key],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(got.as_deref(), want, "{key}");
+        }
+    }
+
     fn identity_test_dsn() -> String {
         let dsn =
             std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable identity fixture DSN");
