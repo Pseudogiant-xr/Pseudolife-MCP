@@ -35,7 +35,8 @@
 - Old and new clients and daemons work in either pairing. An older daemon
   ignores the extra `project` parameter, and a newer daemon with an older
   client ranks by recency.
-- The plugin's `hooks.json` is unchanged, so Codex does not ask for hook
-  approval again.
+- The plugin's `hooks.json` is unchanged, so Codex before 0.164.0 does not
+  ask for hook approval again; Codex 0.164.0 and later ask once in `/hooks`
+  after any change to the plugin's files (#1875).
 - Install and update need no new step. The new hook scripts reach clients
   with the next client update, and the config key has a default.

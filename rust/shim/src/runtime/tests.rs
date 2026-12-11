@@ -790,3 +790,47 @@ fn the_shim_step_installs_for_an_extractor_autostart_and_only_asks_when_needed()
         (ShimTarget::NotRegistered, Some("timed out".into()))
     );
 }
+
+/// #2217: a stopped extractor autostart that runs a numbered runtime
+/// directly keeps that runtime through the prune, or it never starts again;
+/// an unanswered question about the autostarts removes nothing.
+#[test]
+fn a_runtime_an_extractor_autostart_runs_survives_the_prune() {
+    let f = Fixture::new();
+    let old = f.install("1.0.0");
+    let new = f.install("1.0.1");
+    let pins: BTreeSet<_> = [old.path.clone()].into();
+    let report = remove_unused(
+        &f.layout,
+        with_autostart_runtimes(Ok(evidence()), || Ok(pins.clone())),
+    );
+    assert!(old.path.is_dir(), "{report}");
+    assert_eq!(report["removed"], json!([]), "{report}");
+    let report = remove_unused(
+        &f.layout,
+        with_autostart_runtimes(Ok(evidence()), || {
+            Err("schtasks did not answer; no runtime was removed".into())
+        }),
+    );
+    assert_eq!(report["removed"], json!([]), "{report}");
+    assert!(
+        report["error"].as_str().unwrap().contains("schtasks"),
+        "{report}"
+    );
+    assert!(old.path.is_dir());
+    // Unknown process evidence is not overridden by an autostart answer.
+    let report = remove_unused(
+        &f.layout,
+        with_autostart_runtimes(Err("process table unreadable".into()), || {
+            panic!("asked after the evidence failed")
+        }),
+    );
+    assert_eq!(report["error"], "process table unreadable");
+    // No autostart pin: the old runtime goes, the current one stays.
+    let report = remove_unused(
+        &f.layout,
+        with_autostart_runtimes(Ok(evidence()), || Ok(BTreeSet::new())),
+    );
+    assert_eq!(report["removed"], json!([old.path]), "{report}");
+    assert!(new.path.is_dir());
+}

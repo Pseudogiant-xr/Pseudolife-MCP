@@ -58,6 +58,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::a_forget_while_a_claim_waits_for_the_lock_is_not_its_pre_image",
     "dream::run::preimage_tests::each_claim_writer_journals_the_slot_it_found",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #2270: a resolve hint names a call that works at its slot.
+    "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
 )
 
 

@@ -381,19 +381,11 @@
     "record": 2
    },
    {
-    "action": "confirmed",
-    "record": 1
-   },
-   {
-    "action": "inserted",
+    "action": "superseded",
     "record": 3
    },
    {
-    "action": "contested",
-    "record": 4
-   },
-   {
-    "action": "contested",
+    "action": "inserted",
     "record": 4
    },
    {
@@ -401,7 +393,11 @@
     "record": 5
    },
    {
-    "action": "superseded",
+    "action": "contested",
+    "record": 5
+   },
+   {
+    "action": "contested",
     "record": 6
    },
    {
@@ -409,11 +405,11 @@
     "record": 7
    },
    {
-    "action": "inserted",
+    "action": "superseded",
     "record": 8
    },
    {
-    "action": "contested",
+    "action": "inserted",
     "record": 9
    },
    {
@@ -421,16 +417,20 @@
     "record": 10
    },
    {
-    "action": "superseded",
+    "action": "contested",
     "record": 11
    },
    {
-    "action": "inserted",
+    "action": "superseded",
     "record": 12
    },
    {
-    "action": "superseded",
+    "action": "inserted",
     "record": 13
+   },
+   {
+    "action": "superseded",
+    "record": 14
    },
    {
     "action": "confirmed",
@@ -438,7 +438,7 @@
    },
    {
     "action": "inserted",
-    "record": 14
+    "record": 15
    }
   ],
   "records": [
@@ -481,28 +481,27 @@
     "attribute": "schedule",
     "value": "the deploy pipeline runs nightly on the bench box",
     "polarity": "+",
-    "status": "current",
+    "status": "superseded",
     "kind": "scalar",
-    "confidence": 0.934,
+    "confidence": 0.9,
     "asserted_at": 102.0,
-    "last_confirmed": 105.0,
+    "last_confirmed": 103.0,
     "supersedes_value": null,
-    "superseded_by_value": null,
-    "superseded_at": null,
-    "tx_time": 105.0,
+    "superseded_by_value": "the deploy pipeline runs hourly",
+    "superseded_at": 105.0,
+    "tx_time": 103.0,
     "valid_time": 102.0,
-    "hlc_phys": 105000,
+    "hlc_phys": 103000,
     "hlc_logical": 0,
     "writer_id": "writer-a",
     "session_id": null,
     "freshness_class": "volatile",
     "stance": null,
     "authority": null,
-    "distortion_tolerance": "constraint",
+    "distortion_tolerance": null,
     "support": [
      "action",
-     "agent",
-     "user"
+     "agent"
     ],
     "provenance": [],
     "slot_embedding": true,
@@ -536,6 +535,39 @@
     "distortion_tolerance": null,
     "support": [
      "action"
+    ],
+    "provenance": [],
+    "slot_embedding": true,
+    "embedding": [
+     1.0,
+     0.0
+    ]
+   },
+   {
+    "entity": "pipeline",
+    "attribute": "schedule",
+    "value": "the deploy pipeline runs hourly",
+    "polarity": "+",
+    "status": "current",
+    "kind": "scalar",
+    "confidence": 0.9,
+    "asserted_at": 105.0,
+    "last_confirmed": 105.0,
+    "supersedes_value": "the deploy pipeline runs nightly on the bench box",
+    "superseded_by_value": null,
+    "superseded_at": null,
+    "tx_time": 105.0,
+    "valid_time": 105.0,
+    "hlc_phys": 105000,
+    "hlc_logical": 0,
+    "writer_id": "writer-a",
+    "session_id": null,
+    "freshness_class": "evergreen",
+    "stance": null,
+    "authority": null,
+    "distortion_tolerance": "constraint",
+    "support": [
+     "user"
     ],
     "provenance": [],
     "slot_embedding": true,
@@ -949,14 +981,14 @@
      "db",
      "host"
     ],
-    7
+    8
    ],
    [
     [
      "db",
      "port"
     ],
-    11
+    12
    ],
    [
     [
@@ -970,21 +1002,21 @@
      "pipeline",
      "schedule"
     ],
-    1
+    3
    ],
    [
     [
      "printer",
      "toner"
     ],
-    14
+    15
    ],
    [
     [
      "svc",
      "state"
     ],
-    13
+    14
    ]
   ],
   "members": [],
@@ -1018,8 +1050,8 @@
     "attribute": "schedule",
     "old_value": "the deploy pipeline runs nightly on the bench box",
     "new_value": "the deploy pipeline runs hourly",
-    "decision": "confirm",
-    "reason": "compression_echo",
+    "decision": "supersede",
+    "reason": "newer_wins",
     "confidence_delta": 0.0,
     "timestamp": 105.0,
     "writer_id": "writer-a",
