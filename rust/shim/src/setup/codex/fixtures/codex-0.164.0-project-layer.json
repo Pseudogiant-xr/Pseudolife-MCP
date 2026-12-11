@@ -1,0 +1,31 @@
+{
+  "trusted": {
+    "config": {
+      "marketplaces": {
+        "pseudolife-mcp": {
+          "ref": "main"
+        }
+      }
+    },
+    "name": {
+      "dotCodexFolder": "<project>/.codex",
+      "type": "project"
+    },
+    "version": "sha256:6daa0c44a07952afd847eb2107de7a3927c898eaf914509585cc684e2c57d1ab"
+  },
+  "untrusted": {
+    "config": {
+      "marketplaces": {
+        "pseudolife-mcp": {
+          "ref": "main"
+        }
+      }
+    },
+    "disabledReason": "To load project-local config, hooks, and exec policies, add <project> as a trusted project in <codex-home>/config.toml.",
+    "name": {
+      "dotCodexFolder": "<project>/.codex",
+      "type": "project"
+    },
+    "version": "sha256:6daa0c44a07952afd847eb2107de7a3927c898eaf914509585cc684e2c57d1ab"
+  }
+}

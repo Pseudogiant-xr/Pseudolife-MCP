@@ -39,7 +39,11 @@
 //! old copy in place, and the clone was left half-written after close); with
 //! plugins off, three of three pinned and installed the release, unchanged
 //! 25 s after close. Codex's own start afterwards sees the pinned ref and its
-//! recorded revision agree and skips the clone.
+//! recorded revision agree and skips the clone. How the ref was written in
+//! those rounds is not recorded (#2308), and the decision as merged could not
+//! have written it: it left the marketplace on any Codex that fills in its
+//! defaults, as 0.175.0 does (issue #2322; checked on a Linux dev box,
+//! 12 December 2026). What the rounds measured is the refresh and its race.
 use super::{Rpc, SetupError, UserConfig, dotted, files, user_config};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -164,7 +168,7 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
             .find(|key| key.as_str() != "sparse_paths" && !KNOWN_KEYS.contains(&key.as_str()))
     }) {
         return Some(format!(
-            "it carries {key}, which this update does not recognise, so it is left as it is"
+            "it carries {key}, which the pin does not recognise, so it is left as it is"
         ));
     }
     match table.get("sparse_paths") {
@@ -198,12 +202,15 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
 }
 
 /// The configuration layer kinds the pin recognises: the ones a real Codex
-/// reported around the pin (`config/read` with `includeLayers`, Codex 0.164.0
-/// and 0.177.1 on Linux, 0.177.1 on Windows, 12 December 2026): the
-/// `sessionFlags` layer of the pin's own `-c` overrides ([`overrides`]), the
-/// user layer, the system layer, and a project's `.codex` folder. Codex's
-/// protocol defines more (managed, MDM, enterprise, packaged defaults); a
-/// layer of any kind not listed here leaves the marketplace as it is.
+/// reported to the pin's own app-server (`config/read` with `includeLayers`,
+/// Codex 0.164.0 and 0.177.1 on Linux, 0.177.1 on Windows, 12 December 2026):
+/// the `sessionFlags` layer of the pin's own `-c` overrides ([`overrides`]),
+/// the user layer, the system layer, and a project's `.codex` folder, which
+/// Codex reports, trusted or not, for each `.codex` between the pin's scratch
+/// folder and the root of a git repository holding it (the temporary folder
+/// inside a repository). Codex's protocol defines more (managed, MDM,
+/// enterprise, packaged defaults); a layer of any kind not listed here leaves
+/// the marketplace as it is.
 const LAYER_KINDS: [&str; 4] = ["sessionFlags", "user", "system", "project"];
 
 /// The marketplace keys the pin acts on that a user table may leave out.
@@ -224,7 +231,10 @@ fn unset(key: &str, value: Option<&Value>) -> bool {
 }
 
 /// Whether `layer` is the user layer [`user_config`] read: the user's own
-/// `config.toml` at `file`, outside any profile.
+/// `config.toml` at `file`, with no profile. Codex's protocol can name a
+/// profile on a user layer, but none reaches the pin's app-server (Codex
+/// 0.164.0 and 0.177.1 refuse `--profile` there and fail `config/read` on a
+/// `profile` key); one that did would not be taken for the user's own.
 fn is_users(layer: &Value, file: &Path) -> bool {
     layer["name"]["type"] == "user"
         && layer["name"]
@@ -245,7 +255,7 @@ fn layer_name(layer: &Value) -> String {
         Some("project") => format!("the project configuration in {}", text("dotCodexFolder")),
         Some("system") => format!("the system configuration ({})", text("file")),
         Some("user") => match name["profile"].as_str().filter(|p| !p.is_empty()) {
-            Some(profile) => format!("the Codex profile {profile}"),
+            Some(profile) => format!("the Codex profile {profile} ({})", text("file")),
             None => format!("another user configuration ({})", text("file")),
         },
         _ => "another configuration layer".into(),
@@ -267,7 +277,7 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
         let kind = layer["name"]["type"].as_str();
         if !kind.is_some_and(|kind| LAYER_KINDS.contains(&kind)) {
             return Some(format!(
-                "Codex reports a configuration layer of a kind this update does not recognise ({}), so it is left as it is",
+                "Codex reports a configuration layer of a kind the pin does not recognise ({}), so it is left as it is",
                 kind.unwrap_or("no kind")
             ));
         }
@@ -289,14 +299,10 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
                 } else {
                     ", which Codex does not load at the moment"
                 };
-                // A profile is part of config.toml, so it is not "outside" it.
-                let outside = if layer["name"]["type"] == "user" {
-                    ""
-                } else {
-                    ", outside your user configuration (config.toml)"
-                };
+                // Every layer but the user's own is outside its config.toml;
+                // a Codex profile has a file of its own (`<name>.config.toml`).
                 return Some(format!(
-                    "it is set in {}{loaded}{outside}, so it is left as it is",
+                    "it is set in {}{loaded}, outside your user configuration (config.toml), so it is left as it is",
                     layer_name(layer)
                 ));
             }

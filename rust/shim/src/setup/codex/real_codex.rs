@@ -20,6 +20,24 @@
 //!   `C:\ProgramData\OpenAI\Codex\config.toml` on Windows, same shape),
 //!   strongest first, each with a content-hash `version`.
 //! - Codex also reports `origins`, which the pin does not read.
+//!
+//! The `project-layer` fixtures are the `project` layer the same app-server
+//! reported when its folder (a stand-in for the pin's scratch folder under
+//! the temporary folder) sat below a git repository whose root holds
+//! `.codex/config.toml` setting the marketplace's `ref` (same box and day;
+//! identical on both versions, and in shape on Windows 0.177.1). The project
+//! folder is scrubbed to `<project>`. What the probes showed:
+//! - Codex reports every `.codex` folder from the app-server's folder up to
+//!   the root of the git repository holding it, untrusted ones too, each
+//!   with its `config`; an untrusted one carries a `disabledReason` and
+//!   changes nothing effective, a trusted one has no `disabledReason` and
+//!   wins its keys. With no git repository above the folder, an ancestor's
+//!   `.codex` is not reported, and the Codex home's own folder is never a
+//!   project layer, even when the home folder is a repository.
+//! - No profile reaches the pin's app-server: `codex app-server` refuses
+//!   `--profile` ("only applies to runtime commands"), and a `profile` key
+//!   in `config.toml` makes `config/read` fail ("legacy `profile` config is
+//!   no longer supported").
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -36,6 +54,18 @@ pub fn config_read(version: &str) -> Value {
         other => panic!("no capture of Codex {other}"),
     };
     serde_json::from_str(text).expect("fixture JSON")
+}
+
+/// The `project` layer Codex `version` reported for a `.codex/config.toml`
+/// setting `ref = "main"` for the marketplace: `trusted` or not.
+pub fn project_layer(version: &str, trusted: bool) -> Value {
+    let text = match version {
+        "0.164.0" => include_str!("fixtures/codex-0.164.0-project-layer.json"),
+        "0.177.1" => include_str!("fixtures/codex-0.177.1-project-layer.json"),
+        other => panic!("no capture of Codex {other}"),
+    };
+    let mut layers: Value = serde_json::from_str(text).expect("fixture JSON");
+    layers[if trusted { "trusted" } else { "untrusted" }].take()
 }
 
 /// The keys Codex `version` adds to a marketplace table the user layer
@@ -151,4 +181,21 @@ fn the_captures_show_codex_s_defaults() {
         Some(&json!(false))
     );
     assert_eq!(marketplace_defaults("0.164.0").get("auto_update"), None);
+}
+
+#[test]
+fn the_captures_show_how_codex_reports_a_project() {
+    for version in VERSIONS {
+        for trusted in [false, true] {
+            let layer = project_layer(version, trusted);
+            assert_eq!(layer["name"]["type"], "project", "{version}");
+            assert_eq!(layer["name"]["dotCodexFolder"], "<project>/.codex");
+            // An untrusted project still carries its values.
+            assert_eq!(
+                layer["config"]["marketplaces"]["pseudolife-mcp"]["ref"],
+                "main"
+            );
+            assert_eq!(layer.get("disabledReason").is_some(), !trusted);
+        }
+    }
 }

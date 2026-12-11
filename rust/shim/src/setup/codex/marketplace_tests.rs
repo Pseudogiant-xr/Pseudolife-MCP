@@ -135,12 +135,12 @@ fn layer(kind: &str, name: Value, config: Value) -> Value {
     json!({"name": layer_name, "version": "sha256:1", "config": config})
 }
 
+/// A trusted project layer as a real Codex reports one
+/// ([`real_codex::project_layer`]), with `config` as its values.
 fn project(config: Value) -> Value {
-    layer(
-        "project",
-        json!({"dotCodexFolder": "/src/app/.codex"}),
-        config,
-    )
+    let mut layer = real_codex::project_layer(real_codex::NEWEST, true);
+    layer["config"] = config;
+    layer
 }
 
 /// The marketplace part of a layer's configuration.
@@ -321,7 +321,7 @@ fn another_layer_setting_the_whole_table_leaves_it() {
     for user in [json!({}), table(URL, None)] {
         let reason = left_because(decide_on(&user, &[project(whole.clone())]));
         assert!(
-            reason.contains("set in the project configuration in /src/app/.codex"),
+            reason.contains("set in the project configuration in <project>/.codex"),
             "{reason}"
         );
         assert!(
@@ -368,7 +368,9 @@ fn another_layer_overriding_only_the_source_leaves_it() {
 }
 
 /// A `-c` override of any key of the marketplace is a command-line
-/// override, and the cause says so.
+/// override, and the cause says so. The pin passes none ([`overrides`]); a
+/// real Codex reports one in its `sessionFlags` layer (seen on 0.164.0 and
+/// 0.177.1), so this guards the code path, not a case the pin can meet.
 #[test]
 fn a_command_line_override_leaves_it() {
     let reason = left_because(decide_as(
@@ -384,24 +386,61 @@ fn a_command_line_override_leaves_it() {
     assert!(reason.contains("command-line override"), "{reason}");
 }
 
-/// A project layer Codex lists but does not load (an untrusted project)
-/// still leaves a marketplace it names, and the cause does not claim it is
-/// in effect.
+/// A project layer Codex lists but does not load (an untrusted project, as
+/// a real Codex reported one above the pin's folder) still leaves a
+/// marketplace it names, and the cause does not claim it is in effect.
 #[test]
 fn an_untrusted_project_naming_the_marketplace_leaves_it() {
-    let mut untrusted = project(sets(json!({"ref": "main"})));
-    untrusted["disabledReason"] =
-        json!("To load project-local config, add the project as trusted.");
-    let reason = left_because(decide_on(&table(URL, Some("v0.28.1")), &[untrusted]));
-    assert!(reason.contains("project configuration"), "{reason}");
-    assert!(reason.contains("does not load"), "{reason}");
+    for release in real_codex::VERSIONS {
+        let untrusted = real_codex::project_layer(release, false);
+        for user in [table(URL, None), table(URL, Some("v0.28.1"))] {
+            let reason = left_because(decide_as(
+                release,
+                &user,
+                std::slice::from_ref(&untrusted),
+                |_| {},
+                "v0.29.0",
+            ));
+            assert_eq!(
+                reason,
+                "it is set in the project configuration in <project>/.codex, which Codex \
+                 does not load at the moment, outside your user configuration (config.toml), \
+                 so it is left as it is",
+                "{release}"
+            );
+        }
+    }
+}
+
+/// A trusted project above the pin's folder, as a real Codex reported one,
+/// wins its keys; the marketplace is left and the cause names the project.
+#[test]
+fn a_trusted_project_naming_the_marketplace_leaves_it() {
+    for release in real_codex::VERSIONS {
+        let trusted = real_codex::project_layer(release, true);
+        let reason = left_because(decide_as(
+            release,
+            &table(URL, None),
+            std::slice::from_ref(&trusted),
+            |read| assert_eq!(read["config"]["marketplaces"][MARKETPLACE]["ref"], "main"),
+            "v0.29.0",
+        ));
+        assert_eq!(
+            reason,
+            "it is set in the project configuration in <project>/.codex, outside your user \
+             configuration (config.toml), so it is left as it is",
+            "{release}"
+        );
+    }
 }
 
 /// A Codex profile is another layer, not the user's own configuration.
 #[test]
 fn a_profile_naming_the_marketplace_leaves_it() {
-    // A profile lives in the user's own config.toml: the same file as the
-    // user layer, told apart only by its profile.
+    // Hand-made: no profile reaches the pin's app-server on a real Codex
+    // (0.164.0 and 0.177.1 refuse `--profile` there and fail `config/read`
+    // on a `profile` key), but the protocol lets a user layer name one. A
+    // profile is its own file beside config.toml (`<name>.config.toml`).
     let reason = left_because(decide_as(
         real_codex::NEWEST,
         &table(URL, None),
@@ -414,16 +453,19 @@ fn a_profile_naming_the_marketplace_leaves_it() {
                 .unwrap();
             let profile = layer(
                 "user",
-                json!({"file": layers[user]["name"]["file"], "profile": "work"}),
+                json!({"file": "<codex-home>/work.config.toml", "profile": "work"}),
                 sets(json!({"ref": "main"})),
             );
             layers.insert(user, profile);
         },
         "v0.29.0",
     ));
-    assert!(reason.contains("set in the Codex profile work"), "{reason}");
     assert!(
-        !reason.contains("outside your user configuration"),
+        reason.contains("set in the Codex profile work (<codex-home>/work.config.toml)"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("outside your user configuration"),
         "{reason}"
     );
 }
@@ -831,7 +873,7 @@ async fn a_marketplace_another_layer_overrides_is_never_written() {
     assert_eq!(result["state"], LEFT, "{result}");
     let detail = result["detail"].as_str().unwrap();
     assert!(
-        detail.contains("project configuration in /src/app/.codex"),
+        detail.contains("project configuration in <project>/.codex"),
         "{detail}"
     );
     assert_eq!(codex.writes(), 0);
