@@ -132,7 +132,12 @@ pub(crate) async fn alias(app: &crate::http::App, entity: &str, name: &str) -> V
 /// A member add from the assistant tier, through the service's own
 /// `set_add` (the MCP tool has no origin): joining a set another tier built
 /// parks it, currentless, at the slot it names.
-pub(crate) async fn assistant_join(app: &crate::http::App, entity: &str, attribute: &str, member: &str) {
+pub(crate) async fn assistant_join(
+    app: &crate::http::App,
+    entity: &str,
+    attribute: &str,
+    member: &str,
+) {
     let ready = app.service.ensure_init().await.unwrap();
     let mut args = crate::set_members::SetAddArgs::new(entity, attribute, member);
     args.origin = Some("assistant".into());

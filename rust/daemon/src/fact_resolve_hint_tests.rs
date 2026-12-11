@@ -199,16 +199,15 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
         json!({"entity": "Atlas Cluster", "attribute": "operators", "accept": true}),
     )
     .await;
-    let read = format!(
-        "memory_fact_get({})",
-        slot("Atlas Cluster", "operators")
-    );
+    let read = format!("memory_fact_get({})", slot("Atlas Cluster", "operators"));
     if again["reason"] != "no_contender"
         || !again["hint"]
             .as_str()
             .is_some_and(|h| h.contains(read.as_str()))
     {
-        fails.push(format!("stale accept: want no_contender naming {read}, got {again}"));
+        fails.push(format!(
+            "stale accept: want no_contender naming {read}, got {again}"
+        ));
     }
 
     // The other half of the set hint: discarding the parked join.
@@ -296,20 +295,19 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
     let calls = set_calls("nova-h", "owner", PARKED);
     let got = fact_get(&app, "nova-h", "owner").await;
     assert_eq!(
-        (got["record"]["entity"].as_str(), got["record"]["value"].as_str()),
+        (
+            got["record"]["entity"].as_str(),
+            got["record"]["value"].as_str()
+        ),
         (Some("Nova Host"), Some("infra")),
         "fixture: {got}"
     );
     check_set_hint("read nova-h owner", &got, &calls, &mut fails);
     check_refusal(&app, "nova-h", "owner", &calls, &mut fails).await;
     follow_add(
-        &app,
-        "nova-h",
-        "owner",
-        PARKED,
+        &app, "nova-h", "owner", PARKED,
         // The read serves the canonical's scalar, never this set.
-        None,
-        &mut fails,
+        None, &mut fails,
     )
     .await;
 
