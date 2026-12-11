@@ -190,12 +190,24 @@ fn only_the_table_codex_writes_for_this_repository_is_pinned() {
 
 /// A fake app-server: a versioned user configuration, Codex's upgrade
 /// writing the installed copy's release.json from the configured ref, and a
-/// record of the calls.
+/// record of the calls. `config/read` answers as the captured real Codex
+/// does ([`real_codex`]): defaults filled into the effective marketplace
+/// table, the `sessionFlags` and `system` layers beside the user's, and
+/// content-hash versions.
 struct FakeCodex {
     home: PathBuf,
     file: PathBuf,
     user: Value,
+    /// Changes someone else made elsewhere in config.toml, which change its
+    /// version without changing the user's table.
     version: u64,
+    /// The captured Codex release `config/read` answers as.
+    codex: &'static str,
+    /// Layers (strongest first) listed before the user's own.
+    extra_layers: Vec<Value>,
+    /// The effective marketplace table, when it differs from what the
+    /// layers make of it.
+    effective: Option<Value>,
     calls: Vec<String>,
     upgrade_error: bool,
     /// The release the upgrade installs instead of the ref's.
@@ -233,6 +245,9 @@ impl FakeCodex {
             file,
             user,
             version: 1,
+            codex: real_codex::NEWEST,
+            extra_layers: Vec::new(),
+            effective: None,
             calls: Vec::new(),
             upgrade_error: false,
             upgrade_installs: None,
@@ -250,6 +265,10 @@ impl FakeCodex {
     }
     fn reference(&self) -> Option<&str> {
         self.user["marketplaces"][MARKETPLACE]["ref"].as_str()
+    }
+    /// The user layer's version as Codex reports it: a hash of its content.
+    fn reported_version(&self) -> String {
+        real_codex::content_version(&format!("{}#{}", self.user, self.version))
     }
     /// Codex's files after a refresh at `reference` that installed `version`.
     fn install_at(&self, reference: Option<&str>, version: &str) {
@@ -285,11 +304,19 @@ impl Rpc for FakeCodex {
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
         self.calls.push(method.to_owned());
         match method {
-            "config/read" => Ok(json!({
-                "config": self.user,
-                "layers": [{"name": {"type": "user", "file": self.file, "profile": null},
-                            "version": format!("v{}", self.version), "config": self.user}],
-            })),
+            "config/read" => {
+                let mut read = real_codex::read_with(
+                    self.codex,
+                    self.file.to_str().unwrap(),
+                    &self.user,
+                    &self.reported_version(),
+                    &self.extra_layers,
+                );
+                if let Some(table) = &self.effective {
+                    read["config"]["marketplaces"][MARKETPLACE] = table.clone();
+                }
+                Ok(read)
+            }
             "config/batchWrite" => {
                 if self.conflict_on_write {
                     self.version += 1;
@@ -308,8 +335,7 @@ impl Rpc for FakeCodex {
                     self.version += 1;
                     return Err(SetupError("Codex did not answer within 60 s."));
                 }
-                if self.reject_writes
-                    || params["expectedVersion"] != json!(format!("v{}", self.version))
+                if self.reject_writes || params["expectedVersion"] != json!(self.reported_version())
                 {
                     return Err(SetupError::rejected(
                         "Configuration was modified since last read.",
@@ -327,11 +353,10 @@ impl Rpc for FakeCodex {
                         table.remove("ref");
                     }
                 }
-                self.version += 1;
                 if self.lose_replies.contains(&self.writes()) {
                     return Err(SetupError("Codex did not answer within 60 s."));
                 }
-                Ok(json!({"status": "ok", "version": format!("v{}", self.version)}))
+                Ok(json!({"status": "ok", "version": self.reported_version()}))
             }
             "marketplace/upgrade" => {
                 assert_eq!(params["marketplaceName"], json!(MARKETPLACE));
@@ -386,6 +411,30 @@ fn backups(home: &Path) -> usize {
                 .starts_with("config.toml.bak-pseudolife-")
         })
         .count()
+}
+
+/// Issue #2322: a real Codex fills defaults into the effective table that
+/// the user layer does not carry (`auto_update`, `last_updated`,
+/// `last_revision`, `ref`, `sparse_paths`), and the pin still moves the
+/// user's own table, on every captured Codex and from either kind of ref.
+#[tokio::test]
+async fn a_table_codex_fills_with_its_defaults_is_still_pinned() {
+    for release in real_codex::VERSIONS {
+        for reference in [None, Some("v0.28.1")] {
+            let scratch = Scratch::new();
+            let mut codex = FakeCodex::new(&scratch, table(URL, reference));
+            codex.codex = release;
+            let home = codex.home.clone();
+            let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+            assert_eq!(
+                result["state"], PINNED,
+                "Codex {release}, ref {reference:?}: {result}"
+            );
+            assert_eq!(codex.reference(), Some("v0.29.0"));
+            let again = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+            assert_eq!(again["state"], CURRENT, "Codex {release}: {again}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -728,6 +728,11 @@ pub(crate) fn fake_install(home: &Path, reference: Option<&str>, version: &str) 
     .unwrap();
 }
 
+/// A real Codex's `config/read`, for this pin's stand-in app-servers.
+#[cfg(test)]
+#[path = "real_codex.rs"]
+pub(crate) mod real_codex;
+
 #[cfg(test)]
 #[path = "marketplace_tests.rs"]
 mod tests;
