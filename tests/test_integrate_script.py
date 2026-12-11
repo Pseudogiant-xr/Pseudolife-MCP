@@ -3311,7 +3311,8 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
     # This git models only the merge; the CI budget's per-merge check has its own tests.
     monkeypatch.setattr(integrate, "_undo_merge_if_budget_unaccepted", lambda *args: False)
     # So do the pull request checks: a pass, recorded as _admit requires.
-    monkeypatch.setattr(integrate, "_hygiene_verdict", lambda plan, m: plan.hygiene.setdefault(m.sha, ""))
+    monkeypatch.setattr(integrate, "_hygiene_verdict",
+                        lambda plan, m: plan.hygiene.setdefault(m.sha, (m.number, ""))[1])
 
     def out(*args):
         return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
@@ -11656,7 +11657,8 @@ def test_a_failing_member_named_by_expect_builds_nothing(world, capsys):
 
 
 @pytest.mark.parametrize("case", ["http-error", "short-listing", "no-fork-field", "no-author-field",
-                                  "bot-not-bool", "not-json", "item-not-an-object"])
+                                  "bot-not-bool", "not-json", "item-not-an-object",
+                                  "commit-not-an-object"])
 def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case):
     # T3: unknown is a refusal with its cause, never a pass, and nothing is
     # left half-built.
@@ -11676,6 +11678,9 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
     if case == "item-not-an-object":
         world.gh._compare = lambda args: json.dumps(
             {**json.loads(real(args)), "commits": [["not", "an", "object"]]})
+    if case == "commit-not-an-object":
+        world.gh._compare = lambda args: json.dumps(
+            {**json.loads(real(args)), "commits": [{"sha": "e" * 40, "commit": "text"}]})
 
     err = _refused_and_nothing_built(world, capsys)
 
@@ -11684,7 +11689,8 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
              "no-fork-field": "no boolean `isCrossRepository`",
              "no-author-field": "no boolean `author.is_bot`",
              "bot-not-bool": "no boolean `author.is_bot` ('false')",
-             "not-json": "JSONDecodeError", "item-not-an-object": "AttributeError"}[case]
+             "not-json": "JSONDecodeError", "item-not-an-object": "AttributeError",
+             "commit-not-an-object": "not shaped as the compare API lists one"}[case]
     assert cause in err, err
     assert "Retry build" in err
 
@@ -11908,3 +11914,64 @@ def test_a_shadowed_checker_module_is_refused(monkeypatch, tmp_path):
             integrate._hygiene()
     finally:
         integrate._hygiene.cache_clear()
+
+
+def test_a_release_cut_failing_the_checks_does_not_hold_back_the_rest(world, capsys):
+    # Both reviewers of 47301f1fa: the cut search chose a cut the checks then
+    # left out, and every other member sat out behind it.
+    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
+    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "cut 0.19.1")           # no fragment, no reason line
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
+    cut = _git(seed, "rev-parse", "HEAD")
+    world.gh.add(10, cut, labeled_at="2026-10-19T09:00:00Z")
+    world.gh.add(11, world.pr(11, {"b.txt": "b\n"}), labeled_at="2026-10-19T09:30:00Z")
+    world.gh.add(12, world.pr(12, {"c.txt": "c\n"}), labeled_at="2026-10-19T09:40:00Z")
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11, 12]
+    assert "left out #10: fails the pull request checks" in out
+    assert "is a release cut" not in out
+
+
+@pytest.mark.parametrize("child_first", [False, True])
+def test_a_child_carrying_a_parent_that_fails_the_checks_is_left_out(world, capsys, child_first):
+    # Codex review of 47301f1fa: a passing child would land a left-out
+    # parent's change, whatever order they were labelled in.
+    parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")        # no reason line
+    child = _hygiene_pr(world, 11, {"c.txt": "c\n", "changelog.d/2026-12-11-c.md": "### Added\n\n- c\n"},
+                        message="feat: c", base="pr-10")
+    other = world.pr(12, {"d.txt": "d\n"})
+    times = ("2026-10-19T09:30:00Z", "2026-10-19T09:00:00Z") if child_first else (
+        "2026-10-19T09:00:00Z", "2026-10-19T09:30:00Z")
+    world.gh.add(10, parent, labeled_at=times[0])
+    world.gh.add(11, child, labeled_at=times[1])
+    world.gh.add(12, other, labeled_at="2026-10-19T10:00:00Z")
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [12]
+    assert "left out #10: fails the pull request checks" in out
+    assert ("left out #11: its head carries #10, which fails the pull request checks, so #10's "
+            "change would land through it") in out
+    assert not _git(world.work, "branch", "--contains", parent, "--list", "integrate/*")
+
+
+def test_the_once_ready_report_names_a_failing_check(world, capsys):
+    # Codex review of 47301f1fa: a member waiting on its CI was reported as
+    # "nothing else refuses it" while its head fails the checks.
+    world.gh.add(10, _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b"), isDraft=True)
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "#10, once ready: fails the pull request checks" in out
+    assert "adds no changelog.d/ fragment" in out.split("#10, once ready: ", 1)[1]

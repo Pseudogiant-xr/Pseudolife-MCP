@@ -486,7 +486,11 @@ another still succeeds and gates the wrong set.
   that fails is left out keeping its label, with no comment, and one line
   naming the offending commits or the missing fragment and reason line, and
   the fix; under `--expect` that stops the build as any left-out member
-  does. A check that cannot be evaluated (GitHub's comparison refused or
+  does. Every ready member is checked before anything merges, so a member
+  whose head carries one that fails (a stacked child) is left out too, a
+  release cut that fails is not chosen to be batched alone, and the
+  `#N, once ready:` report names a failing check for a member that waits.
+  A check that cannot be evaluated (GitHub's comparison refused or
   listed short, a listing field missing, an unreadable diff) refuses the
   whole build and removes its branch. Stacked builds, `--from-stacked` and
   `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`

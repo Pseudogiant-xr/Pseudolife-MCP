@@ -357,9 +357,10 @@ class Plan:
     stacked_parent: StackParent | None = None
     stacked_source: StackSource | None = None
     rust_check_recipe: str = ""
-    # Why each member head `build` judged fails the pull request checks
-    # ("" when it passed), so a merge round after a census drop does not ask
-    # GitHub again. A build-time record: never saved.
+    # Each member head `build` judged by the pull request checks: (its pull
+    # request number, why it fails them, or "" when it passed), so a merge
+    # round after a census drop does not ask GitHub again. A build-time
+    # record: never saved.
     hygiene: dict = field(default_factory=dict)
 
     @property
@@ -1494,6 +1495,10 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
         # would still merge there, beside the other members.
         if m.sha in refused or _carried(refused, m):
             continue
+        # Likewise a cut that fails the pull request checks, or carries one
+        # that does (_hygiene_prepass judged them all).
+        if plan.hygiene.get(m.sha, (None, ""))[1] or _hygiene_carried(plan, m):
+            continue
         base = _out("merge-base", plan.base_sha, m.sha)
         if not _changes_release_version(base, m.sha):
             continue
@@ -2556,6 +2561,11 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
         _budget_member_evidence(base_sha, m)
     except (ValueError, TypeError, KeyError, Refusal) as error:
         reasons.append(f"CI budget metadata refused: {error}")
+    try:
+        if failed := _hygiene_verdict(Plan(branch="", base_sha=base_sha), m, quiet=True):
+            reasons.append(failed)
+    except Refusal as error:
+        reasons.append(f"the pull request checks could not be run ({error})")
     merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base_sha, m.sha, check=False)
     lines = merged.stdout.splitlines()
     if merged.returncode == 1:
@@ -2627,13 +2637,13 @@ def _hygiene():
     return module
 
 
-def _hygiene_verdict(plan: Plan, m: Member) -> str:
+def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
     """The guards step's pull request checks on `m`'s pinned head, merged
     with the batch base as GitHub merges a pull request with its base: why
     it is left out, in one line, or "" when it passes. Anything that cannot
-    be read refuses."""
+    be read refuses. `quiet` (the once-ready report) prints nothing."""
     if m.sha in plan.hygiene:
-        return plan.hygiene[m.sha]
+        return plan.hygiene[m.sha][1]
     hygiene = _hygiene()
     why = f"could not run the pull request checks on #{m.number} at {m.sha[:12]}"
     fix = "; nothing was built. Retry build once GitHub answers"
@@ -2666,13 +2676,18 @@ def _hygiene_verdict(plan: Plan, m: Member) -> str:
 
     try:
         commits = hygiene.pull_request_commits(get, "{owner}/{repo}", plan.base_sha, m.sha)
-        problems, warnings = hygiene.evaluate(changes, commits, fork=m.fork, bot=m.bot)
+        # Each item as the checks read it; a field of the wrong type is an
+        # unreadable listing, not a pass.
+        for item in commits:
+            if not isinstance(item, Mapping) or not isinstance(item.get("commit"), Mapping) or not all(
+                    isinstance(item["commit"].get(role), Mapping) for role in ("author", "committer")):
+                raise ValueError(f"a listed commit is not shaped as the compare API lists one: {item!r:.120}")
     except (Refusal, hygiene.ApiError, OSError, ValueError, AttributeError, TypeError) as error:
-        # A listing item or field of the wrong type is unreadable, not a pass.
         raise Refusal(f"{why}: GitHub's comparison of the base {plan.base_sha[:12]} and the head "
                       f"could not be read in full ({type(error).__name__}: {error}){fix}; an HTTP 4xx "
                       "or a short listing that repeats needs the maintainer to look at that "
                       "comparison") from None
+    problems, warnings = hygiene.evaluate(changes, commits, fork=m.fork, bot=m.bot)
     reason = ""
     if problems:
         # The address problems (one per commit) said once, naming every
@@ -2683,7 +2698,9 @@ def _hygiene_verdict(plan: Plan, m: Member) -> str:
         reason = (f"fails the pull request checks on its head {m.sha[:12]} ({HYGIENE}, as ci.yml's "
                   "guards step runs them): " + " ".join(part for part in parts if part)
                   + " It keeps its label and joins a batch built after the fix is pushed.")
-    plan.hygiene[m.sha] = reason
+    plan.hygiene[m.sha] = (m.number, reason)
+    if quiet:
+        return reason
     for warning in warnings:
         print(f"  warning #{m.number}: {hygiene.FORK_WARNING}{warning}")
     if not problems:
@@ -2696,10 +2713,34 @@ def _hygiene_verdict(plan: Plan, m: Member) -> str:
     return reason
 
 
+def _hygiene_prepass(plan: Plan, members: list[Member]) -> None:
+    """Every ready member's verdict before anything merges, so the release
+    cut search and a child that carries a failing parent see it whichever
+    order they were labelled in."""
+    for m in members:
+        if not _not_ready(m) and _has_commit(m.sha):
+            _hygiene_verdict(plan, m)
+
+
+def _hygiene_carried(plan: Plan, m: Member) -> list[int]:
+    """The pull requests that fail the checks whose head `m`'s head carries
+    (not merely the base's history): their change would land through it."""
+    return sorted(number for sha, (number, reason) in plan.hygiene.items()
+                  if reason and sha != m.sha and _is_ancestor(sha, m.sha)
+                  and not _is_ancestor(sha, plan.base_sha))
+
+
+def _hygiene_carried_reason(carried: list[int]) -> str:
+    names = ", ".join(f"#{number}" for number in carried)
+    return (f"its head carries {names}, which fails the pull request checks, so {names}'s change "
+            f"would land through it; it joins once {names} passes them, lands, or leaves its branch")
+
+
 def _admit(plan: Plan, m: Member) -> None:
     """Every merge site admits a member through here: only a head whose pull
-    request checks passed in this build joins the batch."""
-    if plan.hygiene.get(m.sha) != "":
+    request checks passed in this build, carrying no head that failed them,
+    joins the batch."""
+    if plan.hygiene.get(m.sha, (None, None))[1] != "" or _hygiene_carried(plan, m):
         raise Refusal(f"#{m.number} reached the merge at {m.sha[:12]} without passing the pull "
                       "request checks; this is a bug in ops/integrate.py, and nothing was built")
     plan.merged.append(m)
@@ -2737,6 +2778,8 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             print(f"  left out #{m.number}: {reason}")
             continue
         reason = _hygiene_verdict(plan, m)
+        if not reason and (carried := _hygiene_carried(plan, m)):
+            reason = _hygiene_carried_reason(carried)
         if reason:
             plan.dropped.append(Dropped(m, reason, comment=False))
             print(f"  left out #{m.number}: {reason}")
@@ -3033,6 +3076,7 @@ def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
     freeze = _freeze_module(plan.base_sha, members)
     prepass = _freeze_prepass(plan, freeze, members)
     judged = (freeze, prepass)
+    _hygiene_prepass(plan, members)
     members = _release_cut_alone(plan, members, prepass.refused)
     cut_drops = list(plan.dropped)
     _merge_members(plan, members, freeze, prepass)
