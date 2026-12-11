@@ -126,6 +126,9 @@ pub struct Report {
     pub instructions_path: Option<PathBuf>,
     /// The standing-instructions file that was not written, and why.
     pub instructions_error: Option<(PathBuf, String)>,
+    /// What pinning Codex's PseudoLife marketplace to this release did
+    /// (`setup::codex::marketplace::pin`), when the plugin is configured.
+    pub marketplace: Option<Value>,
 }
 
 impl Report {
@@ -160,6 +163,7 @@ impl Report {
                 json!(self.mailbox_approval_notice),
             ),
             ("instructions_path", json!(self.instructions_path)),
+            ("marketplace", json!(self.marketplace)),
             (
                 "instructions_error",
                 self.instructions_error
@@ -491,11 +495,32 @@ async fn hook_setup<H: Host>(
                     report.credential.insert(key.clone(), value.clone());
                 }
             }
-            if credential["credential_file_configured"] == true {
-                inventory(&mut client, &cwd).await
+            let (config, hooks) = if credential["credential_file_configured"] == true {
+                inventory(&mut client, &cwd).await?
             } else {
-                Ok((config, hooks))
+                (config, hooks)
+            };
+            // Pin Codex's marketplace to this installer's release before the
+            // plugin's hooks are vetted against this checkout, so Codex's copy
+            // stops following master (#2290). A failure is reported, never
+            // fatal: the old ref is put back and vetting judges what is there.
+            if options.source != "manual"
+                && !config["config"]["plugins"][definitions::PLUGIN_ID].is_null()
+            {
+                let pinned = crate::setup::codex::marketplace::pin(
+                    &mut client,
+                    home,
+                    &cwd,
+                    env!("CARGO_PKG_VERSION"),
+                )
+                .await;
+                let moved = pinned["state"] == crate::setup::codex::marketplace::PINNED;
+                report.marketplace = Some(pinned);
+                if moved {
+                    return inventory(&mut client, &cwd).await;
+                }
             }
+            Ok((config, hooks))
         }
         .await;
         client.close().await;

@@ -155,6 +155,8 @@ struct FakeCodex {
     /// The release the upgrade installs instead of the ref's.
     upgrade_installs: Option<String>,
     reject_writes: bool,
+    /// The bound each `rpc_within` call asked for, by method.
+    bounds: Vec<(String, std::time::Duration)>,
 }
 
 impl FakeCodex {
@@ -171,6 +173,7 @@ impl FakeCodex {
             upgrade_error: false,
             upgrade_installs: None,
             reject_writes: false,
+            bounds: Vec::new(),
         }
     }
     fn reference(&self) -> Option<&str> {
@@ -200,6 +203,15 @@ impl FakeCodex {
 }
 
 impl Rpc for FakeCodex {
+    async fn rpc_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, SetupError> {
+        self.bounds.push((method.to_owned(), timeout));
+        self.rpc(method, params).await
+    }
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
         self.calls.push(method.to_owned());
         match method {
@@ -400,4 +412,23 @@ async fn no_marketplace_and_a_non_release_version_change_nothing() {
     );
     assert_eq!(codex.writes() + codex.upgrades(), 0);
     assert_eq!(codex.reference(), None);
+}
+
+/// A marketplace refresh clones the repository inside Codex, so it gets the
+/// long bound, not the client's 20 s: a timeout mid-refresh would put the old
+/// ref back while Codex still installs the new release.
+#[tokio::test]
+async fn the_refresh_is_allowed_the_long_bound() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    let home = codex.home.clone();
+    assert_eq!(
+        pin(&mut codex, &home, &home, "0.29.0").await["state"],
+        PINNED
+    );
+    assert_eq!(
+        codex.bounds,
+        vec![("marketplace/upgrade".to_owned(), REFRESH_TIMEOUT)]
+    );
+    assert!(REFRESH_TIMEOUT >= std::time::Duration::from_secs(300));
 }

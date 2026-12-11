@@ -3029,6 +3029,12 @@ foreach ($selectedClient in $clients) {
         $hookState["codex"] = $codexSetup.status
         Step "Codex hooks: $($codexSetup.status); standing instructions: $($codexSetup.instructions)."
         if ($codexSetup.recovery) { Write-Host "    $($codexSetup.recovery)" }
+        # The Codex marketplace pin's one line (#2290): only when it pinned,
+        # left a user's choice or failed; a pinned host's rerun adds nothing.
+        $marketplacePin = $codexSetup.marketplace
+        if ($marketplacePin -and ($marketplacePin.state -in "pinned", "left", "failed") -and $marketplacePin.detail) {
+            Write-Host "    $($marketplacePin.detail)"
+        }
         continue
     }
     if ($ClientOnly) {

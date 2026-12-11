@@ -234,9 +234,20 @@ fn codex_lines(kind: &str, report: Option<Value>) -> Option<Vec<String>> {
                     &["present", "appended", "skipped", "covered-by-hooks"],
                 );
             valid.then(|| {
-                ["status", "source", "instructions", "recovery"]
+                let mut lines = ["status", "source", "instructions", "recovery"]
                     .map(text)
-                    .to_vec()
+                    .to_vec();
+                // The marketplace pin's one line (#2290), a fifth line only
+                // when it pinned, left a user's choice or failed: a rerun on a
+                // pinned host ("current") or no marketplace prints exactly the
+                // four lines older installers read.
+                let pin = field("marketplace");
+                if matches!(pin["state"].as_str(), Some("pinned" | "left" | "failed"))
+                    && let Some(detail) = pin["detail"].as_str().filter(|d| !d.trim().is_empty())
+                {
+                    lines.push(detail.lines().collect::<Vec<_>>().join(" "));
+                }
+                lines
             })
         }
         "runtime-defaults" => (field("status") == "ready"
@@ -415,6 +426,32 @@ mod tests {
             None
         );
         assert_eq!(super::codex_lines("hooks", None), None);
+    }
+
+    /// The marketplace pin (#2290) adds one line only when it changed or
+    /// declined something; a pinned host's rerun prints the same four lines.
+    #[test]
+    fn the_marketplace_pin_adds_one_line_only_when_there_is_news() {
+        let hooks = |pin: serde_json::Value| {
+            super::codex_lines(
+                "hooks",
+                Some(json!({"status": "ready", "source": "plugin", "instructions": "covered-by-hooks", "marketplace": pin})),
+            )
+            .unwrap()
+        };
+        for state in ["pinned", "left", "failed"] {
+            let lines = hooks(json!({"state": state, "detail": "Codex's marketplace\nnote"}));
+            assert_eq!(lines.len(), 5, "{state}");
+            assert_eq!(lines[4], "Codex's marketplace note");
+        }
+        for pin in [
+            json!({"state": "current", "detail": "follows release v0.29.0"}),
+            json!({"state": "absent", "detail": "none"}),
+            json!({"state": "pinned", "detail": "  "}),
+            json!(null),
+        ] {
+            assert_eq!(hooks(pin.clone()).len(), 4, "{pin}");
+        }
     }
 
     #[test]

@@ -3003,6 +3003,7 @@ for selected_client in $CLIENTS; do
         HOOK_CODEX=unavailable
         INSTR_CODEX=skipped
         CODEX_HOOK_RECOVERY=""
+        CODEX_MARKETPLACE_NOTE=""
         CODEX_MAILBOX_AFTER_REGISTRATION=""
         {
             credential_exit=0
@@ -3077,6 +3078,9 @@ for selected_client in $CLIENTS; do
                         IFS= read -r CODEX_HOOK_SOURCE
                         IFS= read -r INSTR_CODEX
                         IFS= read -r CODEX_HOOK_RECOVERY || true
+                        # The marketplace pin's line (#2290), present only
+                        # when it pinned, left a user's choice or failed.
+                        IFS= read -r CODEX_MARKETPLACE_NOTE || true
                     } <<< "$setup_fields"
                     CODEX_SETUP_VALID=1
                     if grep -Eq '(^|[,{])[[:space:]]*"instructions_error"[[:space:]]*:[[:space:]]*\{' <<< "$setup_output"; then
@@ -3095,6 +3099,7 @@ for selected_client in $CLIENTS; do
         }
         step "Codex hooks: $HOOK_CODEX; standing instructions: $INSTR_CODEX."
         if [ -n "$CODEX_HOOK_RECOVERY" ]; then echo "    $CODEX_HOOK_RECOVERY"; fi
+        if [ -n "$CODEX_MARKETPLACE_NOTE" ]; then echo "    $CODEX_MARKETPLACE_NOTE"; fi
         continue
     fi
     if [ -n "${CLIENT_ONLY:-}" ]; then

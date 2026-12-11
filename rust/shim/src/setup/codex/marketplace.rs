@@ -31,6 +31,11 @@ pub const MARKETPLACE: &str = "pseudolife-mcp";
 /// version, so Codex installs it as `local`.
 const INSTALLED: &str = "plugins/cache/pseudolife-mcp/pseudolife-memory/local";
 const REPOSITORY: &str = "pseudogiant-xr/pseudolife-mcp";
+/// How long Codex may take to refresh the marketplace: it clones the whole
+/// repository (10.8 s to 14.4 s on the maintainer's Windows host, Codex
+/// 0.175.0, 11 December 2026), each git call bounded at 30 s by Codex
+/// itself. The same bound as the updater's CLI upgrade.
+const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The pin's outcome states.
 pub const PINNED: &str = "pinned";
@@ -156,9 +161,10 @@ fn installed_version(home: &Path) -> Option<String> {
 /// must then carry `version`.
 async fn refresh(client: &mut impl Rpc, home: &Path, version: &str) -> Result<bool, String> {
     let response = client
-        .rpc(
+        .rpc_within(
             "marketplace/upgrade",
             json!({"marketplaceName": MARKETPLACE}),
+            REFRESH_TIMEOUT,
         )
         .await
         .map_err(|error| format!("Codex could not refresh the marketplace ({error})"))?;

@@ -148,6 +148,16 @@ def _codex_fields(kind: str) -> int:
             assert r["instructions"] in ("present", "appended", "skipped", "covered-by-hooks")
             for key in ("status", "source", "instructions", "recovery"):
                 print(" ".join(str(r.get(key) or "").splitlines()))
+            # The marketplace pin's optional fifth line (#2290).
+            pin = r.get("marketplace")
+            pin = pin if isinstance(pin, dict) else {}
+            detail = pin.get("detail")
+            if (
+                pin.get("state") in ("pinned", "left", "failed")
+                and isinstance(detail, str)
+                and detail.strip()
+            ):
+                print(" ".join(detail.splitlines()))
         else:
             assert r["status"] == "ready"
             assert r["runtime_defaults"] in ("configured", "preserved")
