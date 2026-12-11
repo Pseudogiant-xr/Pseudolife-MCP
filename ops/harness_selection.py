@@ -152,7 +152,10 @@ def _default_directory(value, inherited):
     return defaults.get("run", {}).get("working-directory", inherited)
 
 
-def _numbered_lines(step):
+def _numbered_lines(step, *, installs=False):
+    """Each shell command of a step. With ``installs`` (the parity jobs, whose
+    pip installs fix a fixture's version) a line that names pip must parse,
+    because a skipped install would hide a pin."""
     if not isinstance(step, dict):
         raise SelectionError("a workflow step is not a mapping")
     run = step.get("run", "")
@@ -178,9 +181,9 @@ def _numbered_lines(step):
             except ValueError as error:
                 # Run bodies can be Python or another language. A shell
                 # lexer failure without a test token is a classified skip.
-                if _test_bearing(line):
+                if _test_bearing(line) or (installs and PIP_WORD.search(line)):
                     raise SelectionError(f"line {start}: cannot parse workflow command: {error}") from None
-    if pending and _test_bearing(pending):
+    if pending and (_test_bearing(pending) or (installs and PIP_WORD.search(pending))):
         raise SelectionError(f"line {start}: unfinished workflow command continuation")
 
 
@@ -329,7 +332,7 @@ def _audit_jobs(workflow):
                 directory = step.get("working-directory", _default_directory(
                     value, _default_directory(workflow, ".")))
                 _classify_windows_import_guard(job, step, directory)
-                for number, text, words in _numbered_lines(step):
+                for number, text, words in _numbered_lines(step, installs=job in PARITY_JOBS):
                     location = f"{where}, line {number}"
                     try:
                         if words[:1] and words[0].lower() in {"cd", "pushd", "set-location", "push-location"}:
@@ -502,6 +505,17 @@ def _unittest_from_wrapper(path, source, tree_paths):
 
 
 PIP_INSTALL = (["python", "-m", "pip", "install"], ["python3", "-m", "pip", "install"])
+# Any word that starts with pip (pip3, -mpip, pip.exe, uv pip, pipx,
+# pipenv). In a parity job only PIP_INSTALL may carry one, so an install the
+# reader cannot order is refused, not skipped. Installers that never say pip
+# (conda, a subprocess call inside a Python script) are outside what a
+# workflow reader can see.
+PIP_WORD = re.compile(r"(?<![A-Za-z0-9_])pip", re.I)
+# Text pip reads as a file, a URL or a VCS source rather than a project
+# name and version: whatever it holds would be installed.
+NOT_A_NAME = re.compile(r"[/:\\]|\.(?:whl|zip|tar\.gz|tar\.bz2|tgz)$", re.I)
+OPERATORS = ("===", "==", "!=", "<=", ">=", "~=", "<", ">", ";", "@")
+NESTING = 8
 # The options a parity install may carry. Any other option is refused, so one
 # that changes which version installs (a constraint file, an editable
 # install) or takes a value that would be misread as a requirement is never
@@ -554,13 +568,21 @@ def _install_arguments(arguments):
 
 def _requirement(text):
     """(normalised name, exact version or None) of one requirement. None is
-    anything but an unconditional ``==`` pin: a range, a wildcard, a marker,
-    a URL. Hash options choose no version and are dropped."""
+    anything but an unconditional ``==`` pin: a range, a wildcard, ``===``, a
+    marker, a direct reference. A requirement that is not a project name
+    followed by a version specifier, a marker or ``@`` (a wheel or archive
+    path, a URL, a VCS source) is refused, whatever it names, because pip
+    installs whatever it holds. Hash options choose no version and are
+    dropped."""
     text = re.sub(r"(?:^|\s)--hash[=\s]\S+", " ", text).strip()
     match = REQUIREMENT.fullmatch(text)
     if not match:
         raise SelectionError(f"unreadable requirement {text!r}")
-    exact = EXACT.fullmatch(match["spec"].strip())
+    spec = match["spec"].strip()
+    if NOT_A_NAME.search(text) or (spec and not spec.startswith(OPERATORS)):
+        raise SelectionError(f"requirement {text!r} is a file, URL or VCS source, not a project name "
+                             "and version; install the fixture's packages by name and version")
+    exact = EXACT.fullmatch(spec)
     return _normal(match["name"]), exact["version"] if exact else None
 
 
@@ -570,6 +592,8 @@ def _requirement_path(value, base):
     if base is None:
         raise SelectionError(f"requirement file {value} is installed after cd or Set-Location, "
                              "so its directory is unknown; install it from a root-directory step")
+    if not isinstance(base, str):
+        raise SelectionError(f"requirement file {value} is installed from a working-directory that is not text")
     if base in ("./", "${{ github.workspace }}"):
         base = "."
     if any(symbol in value + base for symbol in "$`{}\\") or value.startswith("/") or base.startswith("/"):
@@ -595,6 +619,8 @@ def _requirement_pins(path, read, available, needed, seen=()):
     assumed."""
     if path in seen:
         raise SelectionError(f"requirement file {path} includes itself")
+    if len(seen) >= NESTING:
+        raise SelectionError(f"requirement file {path} is nested more than {NESTING} files deep")
     if path not in available:
         raise SelectionError(f"parity-checks installs {path}, which the batch head lacks as a file; "
                              "its fixture pins are unknown")
@@ -703,18 +729,16 @@ def recipe(read, tree_paths):
     # environment or a second set of versions in the controller.
     needed = {name for command in commands for path in command.paths
               for name in classifications.get(_path(path), {}).get("requirements", [])}
-    # The pin is the version the job's last install of that package leaves,
-    # read in the order the job runs: every requirement file of every install
-    # counts, whether or not it is hashed. Each parity job must end on the
-    # same version.
+    # Every install of a needed package in any parity job must name the same
+    # version, inline or in any requirement file it reads (hashed or not,
+    # nested -r included): the installs sit in if:-gated steps, and a static
+    # reader cannot tell which of them runs before the fixture.
     names = {_normal(name): name for name in needed}
     available = set(tree_paths)
     pins = {name: set() for name in needed}
     for job in PARITY_JOBS:
-        effective = {}
         for where, words, directory in audited.get(job, []):
-            pip = words[:1] and re.fullmatch(r"pip[0-9.]*(?:\.exe)?", PurePosixPath(words[0]).name)
-            if (pip or any(words[index:index + 2] == ["-m", "pip"] for index in range(len(words)))) \
+            if any(PIP_WORD.search(word) for word in words) \
                     and words[:4] not in PIP_INSTALL:
                 raise SelectionError(f"{where}: unsupported pip call in a parity job; install with "
                                      "python -m pip install so its pins can be read")
@@ -736,14 +760,13 @@ def recipe(read, tree_paths):
                         _add_pin(installed, name, version, value)
             except SelectionError as error:
                 raise SelectionError(f"{where}: {error}") from None
-            effective.update(installed)
-        for name, version in effective.items():
-            pins[names[name]].add(version)
+            for name, version in installed.items():
+                pins[names[name]].add(version)
     for name, choices in pins.items():
         if len(choices) != 1:
             found = ", ".join(f"{name}=={version}" for version in sorted(choices)) or "none"
             raise SelectionError(f"fixture dependency {name} needs one exact workflow pin in parity-checks "
-                                 f"(found {len(choices)}: {found}); pin it once, inline or in a requirement "
-                                 "file a parity step installs, and end every parity job on that version")
+                                 f"(found {len(choices)}: {found}); every install of it in a parity job, "
+                                 "inline or in a requirement file, must name that one version")
     requirements = tuple(sorted(f"{name}=={next(iter(choices))}" for name, choices in pins.items()))
     return Recipe(tuple(commands), requirements)
