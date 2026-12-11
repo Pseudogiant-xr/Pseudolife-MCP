@@ -14,10 +14,18 @@ import sys
 import pytest
 import yaml
 
+from workflow_pins import parse_requirements, pinned_action, uses_action
+
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/rust.yml"
 SYSTEMS = ["ubuntu-latest", "windows-latest"]
+
+
+def requirement_pins(name):
+    """name -> version of rust/ci/requirements-<name>.txt's hashed pins."""
+    text = (ROOT / f"rust/ci/requirements-{name}.txt").read_text(encoding="utf-8")
+    return {requirement.key: requirement.version for requirement in parse_requirements(text).requirements}
 
 
 def test_config_knob_golden_write_opt_in_is_manual():
@@ -329,9 +337,9 @@ def check_w1c_shards(jobs):
                 assert not any(word in W1C_ROWS for word in words)
     for step in job["steps"]:
         # The toolchain only where cargo or rustc runs: the suites that cache.
-        if step.get("uses") == "dtolnay/rust-toolchain@stable":
+        if uses_action(step, "dtolnay/rust-toolchain"):
             assert step["if"] == "matrix.suite == 'eval' || matrix.suite == 'cli'" == CACHED_IF
-        if step.get("uses") == "Swatinem/rust-cache@v2":
+        if uses_action(step, "Swatinem/rust-cache"):
             assert "w1c-" not in step["if"] and CACHED_SUITES == {"eval", "cli"}
 
 
@@ -577,7 +585,7 @@ def check_executable_coverage(jobs):
             assert words.count("--rust-bin") == 1
             assert words[words.index("--rust-bin") + 1] == "$candidate"
     download = next(step for step in parity_steps
-                    if step.get("uses") == "actions/download-artifact@v4")
+                    if uses_action(step, "actions/download-artifact"))
     assert download["with"] == {"name": "rust-shim-${{ runner.os }}", "path": "rust/target/release"}
     assert parity_steps.index(download) < parity_steps.index(principal)
     assert not any(words[:2] == ["cargo", "build"] for words in invocations)
@@ -767,7 +775,7 @@ def test_shards_cover_both_systems_and_build_once():
         for step in job.get("steps") or []:
             for words in commands(str(step.get("run", ""))):
                 assert not builds_debug_mutants_daemon(words), step.get("name")
-    uploads = [step for step in rust_steps if step.get("uses") == "actions/upload-artifact@v4"]
+    uploads = [step for step in rust_steps if uses_action(step, "actions/upload-artifact")]
     assert len(uploads) == 1
     assert uploads[0]["name"] == "Retain ordinary PR parity precheck case IDs"
     assert uploads[0]["with"]["path"] == "${{ runner.temp }}/pr-precheck-public/**/*.json"
@@ -806,7 +814,7 @@ def test_shards_cover_both_systems_and_build_once():
     assert fetched["if"] == "matrix.suite == 'cli-startup' || (matrix.suite == 'cli-store' && runner.os == 'Linux')"
     assert fetched["with"]["path"] == "rust/target/storage-test"
     # Read-only: the Rust job's own key, never saved from here.
-    cache = next(step for step in fixtures["steps"] if step.get("uses") == "Swatinem/rust-cache@v2")
+    cache = next(step for step in fixtures["steps"] if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"] == {"prefix-key": WEEKLY_PREFIX, "workspaces": "rust", "shared-key": "rust",
                              "save-if": False}
 
@@ -885,7 +893,7 @@ def test_the_live_comparison_jobs_and_dispatch_modes_are_gone():
 
 def test_artifact_is_from_this_run_and_executable_on_linux():
     job = workflow()["jobs"]["parity-checks"]
-    download = next(s for s in job["steps"] if s.get("uses") == "actions/download-artifact@v4")
+    download = next(s for s in job["steps"] if uses_action(s, "actions/download-artifact"))
     assert download["with"] == {"name": "rust-shim-${{ runner.os }}", "path": "rust/target/release"}
     permission = next(s for s in job["steps"] if s.get("name") == "Restore executable permission")
     assert permission["if"] == "runner.os == 'Linux'"
@@ -902,10 +910,10 @@ def test_artifact_is_from_this_run_and_executable_on_linux():
                     ("--locked", "--release", "-p", "pseudolife-daemon", "--bins", "--features"))
     invocation = next(words for words in commands(build["run"]) if words[:2] == ["cargo", "build"])
     assert "mutants" in invocation[invocation.index("--features") + 1].split(",")
-    harness_upload = next(s for s in harness["steps"] if s.get("uses") == "actions/upload-artifact@v4")
+    harness_upload = next(s for s in harness["steps"] if uses_action(s, "actions/upload-artifact"))
     assert harness_upload["with"]["name"] == fetched["with"]["name"]
     assert {"rust/target/release/pseudolife-daemon", "rust/target/release/pseudolife-daemon.exe"} <= set(harness_upload["with"]["path"].splitlines())
-    upload = next(s for s in candidate["steps"] if s.get("uses") == "actions/upload-artifact@v4")
+    upload = next(s for s in candidate["steps"] if uses_action(s, "actions/upload-artifact"))
     # Both artifacts download into one directory: the default daemon ships
     # only as -static, so the mutants build is the one pseudolife-daemon.
     assert not {"rust/target/release/pseudolife-daemon", "rust/target/release/pseudolife-daemon.exe"} & set(upload["with"]["path"].splitlines())
@@ -944,7 +952,7 @@ def test_daemon_artifact_is_built_once_and_shared_with_graph():
         for suffix in ("", ".exe"):
             assert f"rust/target/release/{binary}{suffix}" in upload["with"]["path"].splitlines()
     steps = jobs["parity-checks"]["steps"]
-    download = next(s for s in steps if s.get("uses") == "actions/download-artifact@v4"
+    download = next(s for s in steps if uses_action(s, "actions/download-artifact")
                     and s.get("with", {}).get("name") == upload["with"]["name"])
     assert "if" not in download
     assert download["with"]["path"] == "rust/target/release"
@@ -1542,13 +1550,13 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
 # The image job's steps that build no image from this tree (the contract
 # tests may still start stock containers when Docker works): they run on
 # every event, ordinary pull requests included, because they run nowhere else.
-IMAGE_STATIC_STEPS = ("actions/checkout@v4", "actions/setup-python@v5",
+IMAGE_STATIC_STEPS = ("actions/checkout", "actions/setup-python",
                       "Select changed image inputs", "Check the opt-in container contract")
 IMAGE_GATE = "steps.image-inputs.outputs.needed == 'true'"
 
 
 def image_step_label(step):
-    return step.get("name") or step.get("uses")
+    return step.get("name") or pinned_action(step.get("uses")) or step.get("uses")
 
 
 def image_steps_outside_the_gate(steps):
@@ -1651,7 +1659,7 @@ def test_scope_gates_every_heavy_job_and_fails_safe():
                                 "migrate_flat": "${{ steps.parity.outputs.migrate_flat }}",
                                 # The Linux pool's exact-case batch ref (test_linux_pool_workflow.py).
                                 "integrate": "${{ steps.trusted.outputs.integrate }}"}
-    checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")
+    checkout = next(s for s in scope["steps"] if uses_action(s, "actions/checkout"))
     assert checkout["with"]["fetch-depth"] == 2
     gated = ("${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ci' || needs.scope.result == 'success') "
              "&& (github.event_name != 'workflow_dispatch' || %s) "
@@ -1933,7 +1941,7 @@ def test_dream_reuses_candidate_and_checks_cancel_control():
     build = next(s for s in jobs["candidate-harness"]["steps"] if s.get("name") == "Build embedding candidate")
     words = commands(build["run"])[0]
     assert "contract-harness" in words[words.index("--features") + 1].split(",")
-    upload = next(s for s in jobs["candidate-harness"]["steps"] if s.get("uses") == "actions/upload-artifact@v4")
+    upload = next(s for s in jobs["candidate-harness"]["steps"] if uses_action(s, "actions/upload-artifact"))
     assert {"rust/target/release/dream-contract", "rust/target/release/dream-contract.exe"} <= set(upload["with"]["path"].splitlines())
 
 
@@ -2151,7 +2159,8 @@ def test_cli_budgets_preserve_separate_startup_part_limits():
     assert first["timeout-minutes"] == second["timeout-minutes"] == 26
     assert first["if"] == second["if"] == "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
     setup = next(s for s in steps if s.get("id") == "startup_setup")
-    assert setup["run"] == 'python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"'
+    assert setup["run"] == "python -m pip install --require-hashes -r rust/ci/requirements-onnx-fixture.txt"
+    assert {"onnx": "1.22.0", "onnxruntime": "1.27.0"}.items() <= requirement_pins("onnx-fixture").items()
     assert all("pip install" not in step["run"] for step in (first, second))
     names = [step.get("name") for step in steps]
     assert names.index("Daemon schema startup parity") < names.index("Daemon resident startup parity")
@@ -2316,7 +2325,7 @@ def test_both_lanes_upload_under_distinct_names():
     assert jobs["parity-checks"]["env"]["PARITY_ARTIFACT_PREFIX"] == ""
     assert jobs["parity-selfhosted"]["env"]["PARITY_ARTIFACT_PREFIX"] == "self-hosted-"
     uploads = [step for step in jobs["parity-checks"]["steps"]
-               if step.get("uses") == "actions/upload-artifact@v4"]
+               if uses_action(step, "actions/upload-artifact")]
     assert uploads
     for step in uploads:
         assert step["with"]["name"].startswith(ARTIFACT_PREFIX), step.get("name")
@@ -2327,17 +2336,17 @@ def test_self_hosted_only_steps_leave_the_hosted_shard_unchanged():
     disk, gate = steps[0], steps[1]
     assert disk["name"] == DISK_STEP and disk["if"] == SELF_HOSTED
     assert gate["name"] == GATE_STEP and gate["if"] == SELF_HOSTED
-    assert steps[2]["uses"] == "actions/checkout@v4"
+    assert uses_action(steps[2], "actions/checkout")
     venv = next(step for step in steps if step.get("name") == VENV_STEP)
     assert venv["if"] == SELF_HOSTED
-    setup = next(step for step in steps if step.get("uses") == "actions/setup-python@v5")
+    setup = next(step for step in steps if uses_action(step, "actions/setup-python"))
     assert steps.index(setup) < steps.index(venv)
     install = next(step for step in steps if step.get("name") == "Install checkout and test dependencies")
     assert steps.index(venv) < steps.index(install)
     # Self-hosted runners save nothing to the repository cache, which the
     # hosted Rust caches need; hosted keeps both caches as before.
     assert setup["with"]["cache"] == "${{ runner.environment != 'self-hosted' && 'pip' || '' }}"
-    cache = next(step for step in steps if step.get("uses") == "Swatinem/rust-cache@v2")
+    cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"]["save-if"] == "${{ runner.environment != 'self-hosted' }}"
     added = [step for step in steps if SELF_HOSTED in step.get("if", "")]
     assert [step["name"] for step in added] == [DISK_STEP, GATE_STEP, VENV_STEP]
@@ -2471,14 +2480,14 @@ def pinned_channel():
 def cached_jobs():
     jobs = workflow()["jobs"]
     return {name: job for name, job in jobs.items()
-            if any(step.get("uses") == "Swatinem/rust-cache@v2" for step in job.get("steps", []))}
+            if any(uses_action(step, "Swatinem/rust-cache") for step in job.get("steps", []))}
 
 
 def test_every_rust_cache_is_saved_on_failure_and_keeps_the_lockfile_hash():
     jobs = cached_jobs()
     assert set(jobs) >= {"rust", "fixtures", "candidate", "candidate-harness", "parity-checks"}
     for name, job in jobs.items():
-        cache = next(step for step in job["steps"] if step.get("uses") == "Swatinem/rust-cache@v2")
+        cache = next(step for step in job["steps"] if uses_action(step, "Swatinem/rust-cache"))
         # The fixtures and frozen-probes jobs only read the Rust job's cache
         # and never save.
         if name in ("fixtures", "frozen-probes"):
@@ -2494,10 +2503,10 @@ def test_every_rust_cache_is_saved_on_failure_and_keeps_the_lockfile_hash():
 def test_every_rust_cache_hashes_only_the_pinned_toolchain():
     for name, job in cached_jobs().items():
         steps = job["steps"]
-        toolchain = next(step for step in steps if step.get("uses") == "dtolnay/rust-toolchain@stable")
+        toolchain = next(step for step in steps if uses_action(step, "dtolnay/rust-toolchain"))
         assert toolchain["with"]["toolchain"] == pinned_channel(), name
         keep = next(step for step in steps if step.get("name") == TOOLCHAIN_STEP)
-        cache = next(step for step in steps if step.get("uses") == "Swatinem/rust-cache@v2")
+        cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
         assert steps.index(toolchain) < steps.index(keep) < steps.index(cache), name
         # Never on a self-hosted runner: its toolchains belong to its owner.
         expected = "runner.environment != 'self-hosted'"
@@ -2533,7 +2542,7 @@ def steps_by_name(job):
 
 def test_parity_suites_cache_under_their_own_keys():
     cache = next(step for step in workflow()["jobs"]["parity-checks"]["steps"]
-                 if step.get("uses") == "Swatinem/rust-cache@v2")
+                 if uses_action(step, "Swatinem/rust-cache"))
     # Nine suites shared one key: the first to save fixed it, and on an
     # exact hit no later suite's compile was ever saved.
     assert cache["with"]["key"] == "${{ matrix.suite }}"
@@ -2613,7 +2622,7 @@ def test_parity_shards_record_their_runner():
     steps = workflow()["jobs"]["parity-checks"]["steps"]
     facts = steps[3]
     assert facts["name"] == FACTS_STEP and "if" not in facts and facts["shell"] == "pwsh"
-    assert steps[2]["uses"] == "actions/checkout@v4"
+    assert uses_action(steps[2], "actions/checkout")
 
 
 def test_parity_pytest_runs_name_failures_and_keep_reports():

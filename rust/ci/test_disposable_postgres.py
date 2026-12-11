@@ -843,9 +843,14 @@ def test_the_pins_keep_the_package_extras_they_replaced():
     """rust/ci/requirements-postgres.txt carries the pins the deleted
     package's dependencies brought (pg0-embedded's PostgreSQL 18 major and
     the psycopg floor), so nothing loosened them when it went."""
-    pins = [line.strip() for line in (ROOT / "rust/ci/requirements-postgres.txt").read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.startswith("#")]
-    assert pins == ["pg0-embedded>=0.15.2,<0.16", "psycopg[binary]>=3.3.8"]
+    from workflow_pins import parse_requirements
+
+    parsed = parse_requirements((ROOT / "rust/ci/requirements-postgres.txt").read_text(encoding="utf-8"))
+    assert not parsed.errors
+    pins = {requirement.key: requirement for requirement in parsed.requirements}
+    version = lambda key: tuple(int(part) for part in pins[key].version.split("."))
+    assert (0, 15, 2) <= version("pg0-embedded") < (0, 16)
+    assert pins["psycopg"].extras == "[binary]" and version("psycopg") >= (3, 3, 8)
 
 
 # ── the lease row's fixture ──────────────────────────────────────────────────

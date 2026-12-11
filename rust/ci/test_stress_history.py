@@ -6,6 +6,7 @@ import pytest
 
 import stress
 import stress_history as history
+from workflow_pins import uses_action
 
 SHA = "a" * 40
 
@@ -232,7 +233,7 @@ def test_workflow_always_checks_history_with_read_only_permissions():
     report = workflow["jobs"]["stress-report"]
     assert report["permissions"] == {"contents": "read", "actions": "read"}
     steps = report["steps"]
-    download = next(s for s in steps if s.get("uses") == "actions/download-artifact@v4")
+    download = next(s for s in steps if uses_action(s, "actions/download-artifact"))
     assert download["with"]["github-token"] == "${{ github.token }}"
     assert download["with"]["run-id"] == "${{ github.run_id }}"
     assert download["with"]["repository"] == "${{ github.repository }}"

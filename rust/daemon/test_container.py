@@ -270,7 +270,7 @@ class ContainerTests(unittest.TestCase):
         self.assertIn("\nvolumes:\n  models: {}", compose)
         job = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8").split(
             "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
-        self.assertIn("uses: actions/cache@v4", job)
+        self.assertRegex(job, r"uses: actions/cache@[0-9a-f]{40} # v4\n")
         self.assertIn("hashFiles('rust/daemon/src/model_provision.rs')", job)
         self.assertIn("device: ${W3J_MODELS_CACHE}", job)
         self.assertLess(job.index("run --rm --no-deps rust-daemon pseudolife-daemon provision models"),

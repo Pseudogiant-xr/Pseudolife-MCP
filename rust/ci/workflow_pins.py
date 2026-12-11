@@ -305,6 +305,20 @@ def workflow_parts(text: str):
     return uses, scripts
 
 
+def pinned_action(uses) -> str | None:
+    """The action a parsed `uses:` value runs when it is pinned to a full
+    commit sha (`owner/repo[/path]@<40 lowercase hex>`), else None: tests ask
+    which action a step runs through this, and the pin itself is this guard's."""
+    match = ACTION.fullmatch(uses.strip()) if isinstance(uses, str) else None
+    return match["action"] if match and SHA.fullmatch(match["ref"]) else None
+
+
+def uses_action(step, name: str) -> bool:
+    """Whether a parsed workflow step runs action `name` pinned by full sha;
+    the name alone, a tag or a short sha never matches."""
+    return isinstance(step, dict) and pinned_action(step.get("uses")) == name
+
+
 def check_uses(item: Uses, source_lines: list[str], file: str) -> list[Finding]:
     value, line = item.value.strip(), item.node.start_mark.line + 1
     if value.startswith("./"):

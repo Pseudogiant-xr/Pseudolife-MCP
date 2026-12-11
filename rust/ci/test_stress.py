@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 import stress
+from workflow_pins import parse_requirements, uses_action
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_ONLY = "(github.event_name != 'workflow_dispatch' || inputs.mode == 'ci')"
@@ -777,11 +778,11 @@ def test_a_stress_candidate_build_is_the_ordinary_build_on_the_loops_os_only(bui
     guard = "Check Windows release client DLL imports"
     steps = [dict(step) for step in job["steps"]]
     assert guard not in [step.get("name") for step in steps]
-    cache = next(step for step in steps if step.get("uses") == "Swatinem/rust-cache@v2")
+    cache = next(step for step in steps if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"].pop("save-if") is False
     assert steps == [step for step in base["steps"] if step.get("name") != guard]
     # The upload names the artifact stress.BUILD_ARTIFACTS gives as the fix.
-    upload = next(step for step in base["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+    upload = next(step for step in base["steps"] if uses_action(step, "actions/upload-artifact"))
     assert upload["with"]["name"] == stress.BUILD_ARTIFACTS[ordinary].replace("<OS>", "${{ runner.os }}")
     for binary in stress.BUILDS[ordinary]:
         assert f"rust/target/release/{binary}" in upload["with"]["path"].splitlines(), binary
@@ -805,13 +806,13 @@ def test_a_cargo_loop_builds_its_test_binaries_once_as_the_rust_job_does():
     for name in ("Keep only the pinned Rust toolchain", "Install pinned nextest in the runner temporary directory"):
         # Nextest must be the same version where the archive is built and run.
         assert step_named(build, name)["run"] == step_named(rust, name)["run"], name
-    cache = next(step for step in build["steps"] if step.get("uses") == "Swatinem/rust-cache@v2")
+    cache = next(step for step in build["steps"] if uses_action(step, "Swatinem/rust-cache"))
     assert cache["with"] == {"prefix-key": "v0-rust-${{ steps.cache_week.outputs.week }}", "workspaces": "rust",
                              "shared-key": "stress-tests", "cache-on-failure": True}
     archive = step_named(build, "Build the selected test binaries into a nextest archive")
     assert "rust/ci/stress.py archive --selection $env:STRESS_SELECTION" in archive["run"]
     assert "stress-tests.tar.zst" in archive["run"]
-    upload = next(step for step in build["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+    upload = next(step for step in build["steps"] if uses_action(step, "actions/upload-artifact"))
     # The archive and the checkout path it was built in, which every
     # iteration checks before running it.
     assert upload["with"] == {"name": "stress-tests-${{ runner.os }}",
@@ -836,7 +837,7 @@ def test_a_cargo_iteration_gets_the_rust_jobs_setup_and_not_the_parity_lanes():
     nextest = step_named(loop, "Install pinned nextest in the runner temporary directory")
     assert nextest["if"] == "env.STRESS_KIND == 'cargo'"
     assert nextest["run"] == step_named(rust, "Install pinned nextest in the runner temporary directory")["run"]
-    archive = next(step for step in loop["steps"] if step.get("uses") == "actions/download-artifact@v4"
+    archive = next(step for step in loop["steps"] if uses_action(step, "actions/download-artifact")
                    and step["with"]["name"].startswith("stress-tests-"))
     assert archive["if"] == "env.STRESS_KIND == 'cargo'"
     assert archive["with"] == {"name": "stress-tests-${{ runner.os }}", "path": "${{ runner.temp }}/stress-tests"}
@@ -1306,7 +1307,10 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
     for requirements in ("tests", "postgres", "harness"):
         assert f"-r rust/ci/requirements-{requirements}.txt" in install["run"]
     assert "-e " not in install["run"] and "torch" not in install["run"]
-    assert '"onnx==1.22.0"' in install["run"] and '"onnxruntime==1.27.0"' in install["run"]
+    assert "--require-hashes -r rust/ci/requirements-stress-fixtures.txt" in install["run"]
+    fixtures = parse_requirements((ROOT / "rust/ci/requirements-stress-fixtures.txt").read_text(encoding="utf-8"))
+    pins = {requirement.key: requirement.version for requirement in fixtures.requirements}
+    assert pins["onnx"] == "1.22.0" and pins["onnxruntime"] == "1.27.0"
     assert "python rust/cli_harness/lease_ci.py" in prepare["run"]
     names = [step.get("name") for step in loop["steps"]]
     assert names.index(install["name"]) < names.index(prepare["name"]) < names.index("Run the selection once")

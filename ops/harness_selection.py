@@ -21,11 +21,14 @@ NATIVE_PROGRAMS = frozenset({
     "rust/daemon/harness/gen_graph_unicode.py",
 })
 PARITY_JOBS = ("parity-checks", "parity-selfhosted")
+# Setup actions run no test. Each is pinned by a full commit sha
+# (rust/ci/workflow_pins.py guards the pin); only the action name decides.
 SETUP_ACTIONS = frozenset({
-    "actions/checkout@v4", "actions/setup-python@v5", "actions/cache@v4",
-    "actions/upload-artifact@v4", "actions/download-artifact@v4",
-    "dtolnay/rust-toolchain@stable", "Swatinem/rust-cache@v2",
+    "actions/checkout", "actions/setup-python", "actions/cache",
+    "actions/upload-artifact", "actions/download-artifact",
+    "dtolnay/rust-toolchain", "Swatinem/rust-cache",
 })
+PINNED_ACTION = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@[0-9a-f]{40}")
 # These are routing, generation, build, image-lane or manual-stress entry
 # points, not an open-ended exemption for Python in another job.
 # The CodeQL dep-info check reruns its job's own compile; it runs no test.
@@ -304,7 +307,8 @@ def _audit_jobs(workflow):
             if not isinstance(step, dict):
                 raise SelectionError(f"{where}, line 1: step is not a mapping")
             if "uses" in step:
-                if not isinstance(step["uses"], str) or step["uses"] not in SETUP_ACTIONS or "run" in step:
+                pinned = PINNED_ACTION.fullmatch(step["uses"]) if isinstance(step["uses"], str) else None
+                if not pinned or pinned["action"] not in SETUP_ACTIONS or "run" in step:
                     raise SelectionError(f"{where}, line 1: unclassified uses step {step['uses']!r}")
                 if not isinstance(step.get("with", {}), dict):
                     raise SelectionError(f"{where}, line 1: uses inputs are not a mapping")
@@ -487,6 +491,24 @@ def _unittest_from_wrapper(path, source, tree_paths):
     return commands
 
 
+def _requirement_pins(path, read):
+    """The ``name==version`` pins of a requirement file in the batch head,
+    hash lines and markers dropped. A missing or unreadable file is refused:
+    a fixture pin is never assumed."""
+    try:
+        text = read(path)
+    except (OSError, KeyError, SelectionError) as error:
+        raise SelectionError(f"parity-checks installs {path}, which the batch head lacks or cannot read "
+                             f"({error}); its fixture pins are unknown") from None
+    pins = []
+    for line in re.sub(r"\\\n", " ", text).splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", line).strip()
+        match = re.match(r"([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]*\])?==([A-Za-z0-9][A-Za-z0-9.+!-]*)", line)
+        if match:
+            pins.append(f"{match[1]}=={match[2]}")
+    return pins
+
+
 def recipe(read, tree_paths):
     """read(path) and tree_paths must refer to the same immutable commit."""
     try:
@@ -570,12 +592,20 @@ def recipe(read, tree_paths):
         for words in _lines(step):
             if words[:4] not in (["python", "-m", "pip", "install"], ["python3", "-m", "pip", "install"]):
                 continue
-            for word in words[4:]:
+            pinned = list(words[4:])
+            # A hash-pinned install names its pins in a requirement file of
+            # the same head (rust/ci/requirements-onnx-fixture.txt).
+            for index, word in enumerate(words[4:-1], 4):
+                if word in ("-r", "--requirement"):
+                    pinned.extend(_requirement_pins(words[index + 1], read))
+            for word in pinned:
                 match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]*)==([A-Za-z0-9][A-Za-z0-9.+!-]*)", word)
                 if match and match[1] in pins:
                     pins[match[1]].add(word)
     for name, choices in pins.items():
         if len(choices) != 1:
-            raise SelectionError(f"fixture dependency {name} needs one exact workflow pin in parity-checks")
+            raise SelectionError(f"fixture dependency {name} needs one exact workflow pin in parity-checks "
+                                 f"(found {len(choices)}: {', '.join(sorted(choices)) or 'none'}); pin it once, "
+                                 "inline or in a requirement file a parity step installs with -r")
     requirements = tuple(sorted(next(iter(choices)) for choices in pins.values()))
     return Recipe(tuple(commands), requirements)

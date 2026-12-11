@@ -457,6 +457,64 @@ def test_a_fixture_dependency_without_one_exact_workflow_pin_refuses(tree, comma
         recipe(tree)
 
 
+ONNX_FIXTURE = "rust/ci/requirements-onnx-fixture.txt"
+HASH = "--hash=sha256:" + "0" * 64
+
+
+def onnx_unit(tree):
+    value = json.loads(tree[selection.CLASSIFICATION])
+    value["files"]["rust/test_extra.py"]["requirements"] = ["onnx"]
+    tree[selection.CLASSIFICATION] = json.dumps(value)
+
+
+def test_unit_fixture_dependencies_read_the_pins_of_a_hashed_requirement_file(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = (f"# fixture pins\nonnx==1.22.0 \\\n    {HASH}\n"
+                          f'onnxruntime==1.27.0 ; python_version >= "3.10" \\\n    {HASH}\n')
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    result = recipe(tree)
+    assert result.requirements == ("onnx==1.22.0",)
+    tree[ONNX_FIXTURE] = tree[ONNX_FIXTURE].replace("onnx==1.22.0", "onnx==1.23.0")
+    assert recipe(tree).requirements == ("onnx==1.23.0",)
+
+
+def test_a_requirement_file_the_head_lacks_refuses_and_names_it(tree):
+    onnx_unit(tree)
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    with pytest.raises(selection.SelectionError, match="installs rust/ci/requirements-onnx-fixture.txt, which the batch head lacks"):
+        recipe(tree)
+
+
+def test_a_pin_both_inline_and_in_a_requirement_file_at_two_versions_refuses(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    workflow(tree, "parity-checks", 'python -m pip install "onnx==1.23.0"')
+    with pytest.raises(selection.SelectionError, match=r"found 2: onnx==1.22.0, onnx==1.23.0"):
+        recipe(tree)
+
+
+SHA = "11d5960a326750d5838078e36cf38b85af677262"
+
+
+@pytest.mark.parametrize("uses", [f"actions/checkout@{SHA}", f"Swatinem/rust-cache@{SHA}"])
+def test_a_setup_action_pinned_by_full_sha_is_classified(tree, uses):
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"]["parity-checks"]["steps"].insert(0, {"uses": uses})
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    assert recipe(tree).commands
+
+
+@pytest.mark.parametrize("uses", ["actions/checkout@v4", "actions/checkout@11d5960", f"actions/checkout@{SHA.upper()}",
+                                  f"actions/checkout-extra@{SHA}", f"someone/checkout@{SHA}", "actions/checkout"])
+def test_a_setup_action_by_tag_short_sha_or_another_name_stays_unclassified(tree, uses):
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"]["parity-checks"]["steps"].insert(0, {"uses": uses})
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    with pytest.raises(selection.SelectionError, match="unclassified uses step"):
+        recipe(tree)
+
+
 def test_missing_selected_file_refuses_before_remote_work(tree):
     tree.pop("rust/test_extra.py")
     with pytest.raises(selection.SelectionError, match="absent from the batch head"):
