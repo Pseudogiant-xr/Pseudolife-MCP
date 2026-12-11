@@ -443,6 +443,78 @@ function Get-PseudolifeConnection {
     }
 }
 
+# True only when no daemon listens at a loopback URL, as one connect per
+# address tells (issue #2330). Windows retries a refused SYN for about two
+# seconds before it reports the refusal, whatever the request timeout says:
+# on the second Windows dev VM (12 December 2026, PowerShell 7.6.6) one
+# request to a closed 127.0.0.1 port took 2.0-2.1 s, which left
+# UserPromptSubmit at 2.9-3.6 s of its 5 s budget and SessionEnd at
+# 2.9-3.5 s of its 3 s. The same connect with SYN retransmission off
+# (SIO_TCP_INITIAL_RTO, MaxSynRetransmissions =
+# TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS) is refused in 1 ms there, and an
+# open port accepts in 0-3 ms.
+# The host must be positively loopback: an IP literal, or a name the URI
+# parser itself classes loopback (localhost) whose every address is one. Any
+# other name is never resolved here. The request must go straight to that
+# host: when .NET's default proxy, which Invoke-WebRequest uses, does not
+# bypass the URL and names a proxy for it (HTTP_PROXY without a matching
+# NO_PROXY, the Windows proxy settings), the request goes to the proxy
+# instead, so a refusal here says nothing about it. That is asked in the
+# order .NET's handler asks it, and only once the host is known to be
+# loopback, so a remote name never reaches a proxy script. Each
+# address is connected and closed; no byte is sent and no credential is
+# involved. Every outcome but a refusal on every address (an accept, no
+# answer in time, another error, the option unsupported, anything thrown, a
+# proxied request, a platform other than Windows) returns false, and the
+# caller makes its request as before.
+function Test-LoopbackRefused([string]$RequestUri) {
+    if (-not $IsWindows) { return $false }
+    # How long the whole probe may take before the hook stops asking and
+    # makes its request instead; it only matters when neither an accept nor
+    # a refusal comes. On the same VM under 24 busy processes, a whole probe
+    # in a fresh PowerShell (socket, option, connect, answer) took 18-48 ms
+    # over 40 runs each against an open and a closed port, so this leaves
+    # five times the worst seen.
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $probeMilliseconds = 250
+    try {
+        $Url = [Uri]::new($RequestUri)
+        $literal = $null
+        if ([Net.IPAddress]::TryParse($Url.DnsSafeHost, [ref]$literal)) {
+            $addresses = @($literal)
+        } elseif ($Url.IsLoopback) {
+            $addresses = @([Net.Dns]::GetHostAddresses($Url.DnsSafeHost))
+        } else { return $false }
+        if (-not $addresses) { return $false }
+        foreach ($address in $addresses) {
+            if (-not [Net.IPAddress]::IsLoopback($address)) { return $false }
+        }
+        $proxy = [Net.Http.HttpClient]::DefaultProxy
+        if ($proxy -and -not $proxy.IsBypassed($Url) -and $null -ne $proxy.GetProxy($Url)) { return $false }
+        # SIO_TCP_INITIAL_RTO = _WSAIOW(IOC_VENDOR, 17); its input is
+        # TCP_INITIAL_RTO_PARAMETERS { USHORT Rtt = 0xFFFF (unspecified);
+        # UCHAR MaxSynRetransmissions = 0xFE (none); one pad byte }.
+        $sioTcpInitialRto = [int]0x98000011
+        $noSynRetransmissions = [byte[]](0xFF, 0xFF, 0xFE, 0x00)
+        foreach ($address in $addresses) {
+            $left = $probeMilliseconds - $deadline.ElapsedMilliseconds
+            if ($left -le 0) { return $false }
+            $socket = [Net.Sockets.Socket]::new($address.AddressFamily,
+                [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+            try {
+                [void]$socket.IOControl($sioTcpInitialRto, $noSynRetransmissions, $null)
+                $connect = $socket.ConnectAsync($address, $Url.Port)
+                try { if (-not $connect.Wait([int]$left)) { return $false } } catch {}
+                if (-not $connect.IsFaulted) { return $false }
+                $cause = $connect.Exception.GetBaseException()
+                if ($cause -isnot [Net.Sockets.SocketException] -or
+                    $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionRefused) { return $false }
+            } finally { $socket.Dispose() }
+        }
+        return $true
+    } catch { return $false }
+}
+
 $rawInput = [Console]::In.ReadToEnd()
 $sessionId = ''
 $startReason = ''
@@ -673,7 +745,16 @@ try {
         if ($since -cmatch '^[0-9.]{1,22}\z') { $query += '&since=' + $since }
         $agentId = Get-SessionAgent $sessionId
         if ($agentId) { $query += '&agent=' + $agentId }
-        $response = Invoke-WebRequest -Uri "$daemonUrl/api/hook/memory-changes$query" -Headers $headers -TimeoutSec 2 -MaximumRedirection 0
+        # The two hooks with the tightest budgets skip their request when no
+        # daemon listens at a loopback URL, and end as they would have after
+        # a refused request: silently. The probe is given the request's own
+        # URL, so a proxy decision (a PAC script may look at the path) is the
+        # request's. The session-start hooks, SubagentStop and Stop keep
+        # their request, which may still reach a daemon the shim is starting
+        # at that moment, inside budgets the refusal fits (#2333).
+        $promptUri = "$daemonUrl/api/hook/memory-changes$query"
+        if (Test-LoopbackRefused $promptUri) { exit 0 }
+        $response = Invoke-WebRequest -Uri $promptUri -Headers $headers -TimeoutSec 2 -MaximumRedirection 0
         $text = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
         $lines = $text -split "`n", 2
         $token = $lines[0].TrimEnd("`r")
@@ -753,7 +834,10 @@ try {
         # Codex caps SessionEnd at three seconds. No retry; idle reaping is
         # the backstop if this two-second request misses a busy daemon.
         $body = @{session_id = $sid} | ConvertTo-Json -Compress
-        Invoke-RestMethod -Uri "$daemonUrl/api/hook/session-end" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
+        # Skipped when no daemon listens at a loopback URL, as the prompt's.
+        $endUri = "$daemonUrl/api/hook/session-end"
+        if (Test-LoopbackRefused $endUri) { exit 0 }
+        Invoke-RestMethod -Uri $endUri -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
     }
 } catch {
     if ($Event -eq 'SessionStart') {

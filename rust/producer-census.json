@@ -262,7 +262,7 @@
     "ops/docker-compose.stack.yml": "78ad8d05e0e340fa635f7f0426684f4ec05545983695d96216b4370d99f58ef2",
     "ops/docker-compose.yml": "ec72b728c8161bd540906f4dfc33a81065e70e7068f88c37ae05a3020aaf2f55",
     "ops/gen_llms_txt.py": "2b9e37a9888c7c65f4c633f81161e35f7b0acf1b183852891c81528b40370223",
-    "ops/harness_selection.py": "eb396565851904715aface6cc04601c22ebb76b40ffcfe6436a992499f0be27e",
+    "ops/harness_selection.py": "d28cac371e1b6866b11343bc4826b700c2402d8fd2a740284c00d9182a1ab827",
     "ops/install-backup-task.ps1": "b05d2f4045e9cc7c6eb3cd9c50c4a2d68cac19894c213cd6442dea57023461b8",
     "ops/install-cache-retention.ps1": "346d6fcfdf06bc8a4e74c5f96c16ebe0eda0ee5afe2fc2fc620c44681f9be0ae",
     "ops/install-codex-shim-autostart.ps1": "f802f37d797d58521a668359d9d12aad7706007c2fe3bdb37225b87d57df75b0",
@@ -324,7 +324,7 @@
     "plugin/hooks/coordination-prompt.sh": "8421b66269e3700bbec629b65c9aa26e2d6e414df2a5d67c1c964ec4051183b3",
     "plugin/hooks/coordination-start.sh": "4f49abcbf27e6cb88e38599a817a3d07f13f5479539e6194137ba5dabfc4f0d0",
     "plugin/hooks/hooks.json": "2d8ef385d17f3e66cce61ba1bff3fb6b42a60ec32ae1d1a329ad970ff8264c40",
-    "plugin/hooks/lifecycle.ps1": "6990bc45ac13b374b4a0553ef5c7f96a73fda2bbccb13008ea0ec690b7161059",
+    "plugin/hooks/lifecycle.ps1": "39f2da63bd09b57d44e9eef74344708b665377405de76538025caac49e1c4028",
     "plugin/hooks/session-end.sh": "5eeb3937046668fc785e9c03773f3ac6d955322527c5e198f6ad8eecb55860b2",
     "plugin/hooks/session-start.sh": "92107db83a48684bdf029ecc06d3392bdc617e883205528a02589f31509b3a28",
     "plugin/hooks/stop-wake.sh": "35bd011ba95355c102eff7a64615d8186cb464d924aa1975bdfff60264363af6",
@@ -688,7 +688,7 @@
       "dynamic": "unresolved",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn.",
       "expected_sha256": "ae43493784145e5808512f2e3e4142d59a4d7902706f6758612ab0673430938e",
-      "actual_sha256": "6990bc45ac13b374b4a0553ef5c7f96a73fda2bbccb13008ea0ec690b7161059"
+      "actual_sha256": "39f2da63bd09b57d44e9eef74344708b665377405de76538025caac49e1c4028"
     },
     {
       "path": "plugin/hooks/session-end.sh",
@@ -27881,7 +27881,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:494",
+          "location": "plugin/hooks/lifecycle.ps1:566",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -27894,7 +27894,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:577",
+          "location": "plugin/hooks/lifecycle.ps1:649",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -27907,7 +27907,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:578",
+          "location": "plugin/hooks/lifecycle.ps1:650",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28995,7 +28995,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:494",
+          "location": "plugin/hooks/lifecycle.ps1:566",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38386,7 +38386,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:588",
+          "location": "plugin/hooks/lifecycle.ps1:660",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38399,7 +38399,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:589",
+          "location": "plugin/hooks/lifecycle.ps1:661",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48920,7 +48920,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:597",
+          "location": "plugin/hooks/lifecycle.ps1:669",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48933,7 +48933,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:598",
+          "location": "plugin/hooks/lifecycle.ps1:670",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -58718,7 +58718,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:656",
+          "location": "plugin/hooks/lifecycle.ps1:728",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -58835,18 +58835,6 @@
         },
         {
           "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:676",
-          "shape": {
-            "channel": "query",
-            "complete": false,
-            "expression": "Request helper, URL suffix or body requires resolution at this location.",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
           "evidence": "unverified",
           "location": "docs/specs/2026-11-02-coordination-roles-guards-onboarding.md:392",
           "method": null,
@@ -58911,7 +58899,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:716",
+          "location": "plugin/hooks/lifecycle.ps1:797",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59003,7 +58991,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:628",
+          "location": "plugin/hooks/lifecycle.ps1:700",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59164,7 +59152,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:742",
+          "location": "plugin/hooks/lifecycle.ps1:823",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -62664,18 +62652,6 @@
         },
         {
           "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "plugin/hooks/lifecycle.ps1:756",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "Request helper, URL suffix or body requires resolution at this location.",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
           "evidence": "unverified",
           "location": "docs/superpowers/plans/2026-07-18-session-identity-contract.md:457",
           "method": null,
@@ -63351,7 +63327,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/hooks/lifecycle.ps1:634",
+          "location": "plugin/hooks/lifecycle.ps1:706",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -70591,7 +70567,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "plugin/hooks/lifecycle.ps1:760",
+          "location": "plugin/hooks/lifecycle.ps1:844",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -91717,19 +91693,19 @@
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
+      "actual_sha256": "39f2da63bd09b57d44e9eef74344708b665377405de76538025caac49e1c4028",
+      "dynamic": "unresolved",
+      "expected_sha256": "ae43493784145e5808512f2e3e4142d59a4d7902706f6758612ab0673430938e",
+      "location": "plugin/hooks/lifecycle.ps1:1",
+      "path": "plugin/hooks/lifecycle.ps1",
+      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
+    },
+    {
       "actual_sha256": "5eeb3937046668fc785e9c03773f3ac6d955322527c5e198f6ad8eecb55860b2",
       "dynamic": "unresolved",
       "expected_sha256": "dd4b3363c862443c89e613887c551179f76b874a1f8098002730532c6da30463",
       "location": "plugin/hooks/session-end.sh:1",
       "path": "plugin/hooks/session-end.sh",
-      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
-    },
-    {
-      "actual_sha256": "6990bc45ac13b374b4a0553ef5c7f96a73fda2bbccb13008ea0ec690b7161059",
-      "dynamic": "unresolved",
-      "expected_sha256": "ae43493784145e5808512f2e3e4142d59a4d7902706f6758612ab0673430938e",
-      "location": "plugin/hooks/lifecycle.ps1:1",
-      "path": "plugin/hooks/lifecycle.ps1",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
@@ -114213,18 +114189,6 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:494",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_AGENT_COORDINATION"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:494",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_AGENT_WAKE_HOOK"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "plugin/hooks/lifecycle.ps1:52",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DIGEST_DIR"
@@ -114237,115 +114201,125 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:577",
+      "location": "plugin/hooks/lifecycle.ps1:566",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_COORDINATION"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:578",
+      "location": "plugin/hooks/lifecycle.ps1:566",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_AGENT_WAKE_HOOK"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/hooks/lifecycle.ps1:649",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_COORDINATION"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:588",
+      "location": "plugin/hooks/lifecycle.ps1:650",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_AGENT_COORDINATION"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/hooks/lifecycle.ps1:660",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:589",
+      "location": "plugin/hooks/lifecycle.ps1:661",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:597",
+      "location": "plugin/hooks/lifecycle.ps1:669",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:598",
+      "location": "plugin/hooks/lifecycle.ps1:670",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:628",
+      "location": "plugin/hooks/lifecycle.ps1:700",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/park-gate"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:628",
+      "location": "plugin/hooks/lifecycle.ps1:700",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:634",
+      "location": "plugin/hooks/lifecycle.ps1:706",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_agents"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:656",
+      "location": "plugin/hooks/lifecycle.ps1:728",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/coordination-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:656",
+      "location": "plugin/hooks/lifecycle.ps1:728",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:676",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "route:GET /api/hook/memory-changes"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:676",
+      "location": "plugin/hooks/lifecycle.ps1:755",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:716",
+      "location": "plugin/hooks/lifecycle.ps1:757",
+      "reason": "request target supplied dynamically or external"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/hooks/lifecycle.ps1:797",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/memory-policy"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:716",
+      "location": "plugin/hooks/lifecycle.ps1:797",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:742",
+      "location": "plugin/hooks/lifecycle.ps1:823",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/session-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:742",
+      "location": "plugin/hooks/lifecycle.ps1:823",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:756",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "route:POST /api/hook/session-end"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:756",
+      "location": "plugin/hooks/lifecycle.ps1:838",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "plugin/hooks/lifecycle.ps1:760",
+      "location": "plugin/hooks/lifecycle.ps1:840",
+      "reason": "request target supplied dynamically or external"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "plugin/hooks/lifecycle.ps1:844",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_search"
     },
