@@ -437,10 +437,12 @@ jobs:
           if ($IsWindows) {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
             Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
           } else {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
             tar -xzf $nextestArchive -C $nextestRoot
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -1956,10 +1958,12 @@ jobs:
           if ($IsWindows) {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
             Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
           } else {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
             tar -xzf $nextestArchive -C $nextestRoot
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -2226,10 +2230,12 @@ jobs:
           if ($IsWindows) {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
             Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
           } else {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
             Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
             tar -xzf $nextestArchive -C $nextestRoot
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
