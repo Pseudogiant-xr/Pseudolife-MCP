@@ -41,6 +41,12 @@ pub(super) fn digest(directory: &Path, names: &[&str]) -> Option<String> {
 /// CODEX_SKIPPED_HOOK_EVENTS; the shared consent cases pin both).
 pub(super) const CODEX_SKIPPED_HOOK_EVENTS: &[&str] = &["StopFailure"];
 
+/// How the user retries a marketplace pin that failed: the clients' update,
+/// because a plain release update stops at "nothing to do" once the daemon
+/// runs the release, which it does right after the run that failed, and so
+/// never reaches the Codex step again.
+const RERUN: &str = "rerun pseudolife-mcp update --clients-only";
+
 /// Whether valid JSON text holds a NaN or Infinity literal: outside strings
 /// those are the only tokens with an `N` or an `I`.
 fn has_constant_literal(bytes: &[u8]) -> bool {
@@ -582,13 +588,13 @@ pub(super) fn step_with(
         // branch included): the next step is the pin again.
         let detail = match report["state"].as_str() {
             Some("plugin-managed") => Some(
-                "Codex runs the plugin's hooks but its copy is missing, and its marketplace was not pinned to the release (the line above says why); rerun the update, and if the copy is still missing, reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp), then inspect /hooks",
+                "Codex runs the plugin's hooks but its copy is missing, and its marketplace was not pinned to the release (the line above says why); rerun the clients' update (pseudolife-mcp update --clients-only), and if the copy is still missing, reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp), then inspect /hooks",
             ),
             Some("behind") => Some(
-                "Codex's plugin scripts are behind, and its marketplace was not pinned to the release (the line above says why); rerun the update, which pins the marketplace and refreshes the copy",
+                "Codex's plugin scripts are behind, and its marketplace was not pinned to the release (the line above says why); rerun the clients' update (pseudolife-mcp update --clients-only), which pins the marketplace and refreshes the copy",
             ),
             Some("stale") => Some(
-                "Codex's hook definition changed or could not be verified, and its marketplace was not pinned to the release (the line above says why); rerun the update, which pins the marketplace and refreshes the copy, then review /hooks before approving",
+                "Codex's hook definition changed or could not be verified, and its marketplace was not pinned to the release (the line above says why); rerun the clients' update (pseudolife-mcp update --clients-only), which pins the marketplace and refreshes the copy, then review /hooks before approving",
             ),
             _ => None,
         };
@@ -614,7 +620,7 @@ pub(super) fn refresh_step(report: &Value) -> Option<&'static str> {
     match report["marketplace"]["state"].as_str() {
         Some(marketplace::PINNED | marketplace::CURRENT) => None,
         Some(marketplace::FAILED) => Some(
-            "Rerun the update (pseudolife-mcp update), which pins Codex's marketplace to the release and refreshes its copy; the marketplace line above says why this run's pin did not land.",
+            "Rerun the clients' update (pseudolife-mcp update --clients-only), which pins Codex's marketplace to the release and refreshes its copy; the marketplace line above says why this run's pin did not land.",
         ),
         _ => Some(
             "Update the plugin in Codex's plugin manager, or run codex plugin marketplace upgrade pseudolife-mcp.",
@@ -657,14 +663,12 @@ fn pin_in_codex(home: &Path, version: &str) -> Value {
             .await
         {
             Ok(mut client) => {
-                let pinned =
-                    marketplace::pin(&mut client, home, &scratch, version, "rerun the update")
-                        .await;
+                let pinned = marketplace::pin(&mut client, home, &scratch, version, RERUN).await;
                 client.close().await;
                 pinned
             }
             Err(error) => failed(format!(
-                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; rerun the update to retry"
+                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; {RERUN} to retry"
             )),
         }
     });

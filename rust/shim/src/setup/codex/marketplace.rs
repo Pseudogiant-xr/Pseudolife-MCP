@@ -566,7 +566,7 @@ async fn restore(
 /// `version` and refresh Codex's copy: `{"state", "detail", "ref"?}`.
 /// `state` is one of [`PINNED`], [`CURRENT`], [`LEFT`], [`ABSENT`],
 /// [`FAILED`]. A failure never leaves a half-done pin: the previous ref is
-/// put back. `retry` names the caller's rerun ("rerun the update"). Callers
+/// put back. `retry` names the caller's rerun ("rerun pseudolife-mcp update --clients-only"). Callers
 /// report the outcome and carry on.
 pub async fn pin(
     client: &mut impl Rpc,

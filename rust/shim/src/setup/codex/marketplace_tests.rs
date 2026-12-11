@@ -23,7 +23,7 @@ impl Drop for Scratch {
 }
 
 const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
-const RETRY: &str = "rerun the update";
+const RETRY: &str = "rerun pseudolife-mcp update --clients-only";
 
 #[test]
 fn every_spelling_codex_records_for_this_repository_is_ours() {
@@ -452,7 +452,7 @@ async fn a_failed_refresh_puts_the_default_branch_back() {
     assert_eq!(codex.reference(), None, "the absent ref is restored");
     let detail = result["detail"].as_str().unwrap();
     assert!(detail.contains("the previous ref was put back"), "{detail}");
-    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(detail.contains(RETRY), "{detail}");
     assert_eq!(backups(&home), 1);
     // The next update tries again over the same config.toml: the backup
     // already holding those bytes serves, so a pin that keeps failing does
@@ -656,7 +656,7 @@ async fn a_copy_codex_did_not_replace_is_reported_with_the_reinstall() {
         detail.contains("codex plugin add pseudolife-memory@pseudolife-mcp"),
         "{detail}"
     );
-    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(detail.contains(RETRY), "{detail}");
 }
 
 /// The restore puts back only what the pin made: a marketplace the user

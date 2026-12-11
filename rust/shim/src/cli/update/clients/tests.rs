@@ -1121,7 +1121,10 @@ fn a_failed_pin_never_falls_back_to_codexs_branch_upgrade() {
     assert_eq!(report["marketplace"]["state"], "failed");
     assert_eq!(report["state"], "behind", "{report}");
     let detail = report["detail"].as_str().unwrap();
-    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
     assert!(!detail.contains("marketplace upgrade"), "{detail}");
     assert!(
         ladder_ok(&json!({"codex": report})),
@@ -1148,17 +1151,26 @@ fn a_failed_pin_never_falls_back_to_codexs_branch_upgrade() {
     let report = step();
     assert_eq!(report["state"], "stale", "{report}");
     let detail = report["detail"].as_str().unwrap();
-    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
     assert!(!detail.contains("plugin manager"), "{detail}");
     let text = codex_reapproval_text(Some(&report));
-    assert!(text.contains("\n  1. Rerun the update"), "{text}");
+    assert!(
+        text.contains("\n  1. Rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{text}"
+    );
     assert!(!text.contains("marketplace upgrade"), "{text}");
     fs::remove_dir_all(home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"))
         .unwrap();
     let report = step();
     assert_eq!(report["state"], "plugin-managed", "{report}");
     let detail = report["detail"].as_str().unwrap();
-    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
     assert!(detail.contains("codex plugin add"), "{detail}");
     assert!(!detail.contains("plugin manager"), "{detail}");
 }
@@ -1190,7 +1202,10 @@ fn the_printed_steps_follow_the_pin_outcome() {
         assert!(!text.contains("plugin manager"), "{at_release}: {text}");
     }
     let text = steps(Some("failed"));
-    assert!(text.contains("\n  1. Rerun the update"), "{text}");
+    assert!(
+        text.contains("\n  1. Rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{text}"
+    );
     assert!(text.contains("\n  2. In Codex run /hooks"), "{text}");
     assert!(!text.contains("marketplace upgrade"), "{text}");
     for followed in [Some("left"), Some("absent"), None] {

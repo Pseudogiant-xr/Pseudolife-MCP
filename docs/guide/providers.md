@@ -367,7 +367,8 @@ pin, the update:
 
 When the ref already names the release but Codex did not replace a file it
 had open, the line says so: with Codex closed, reinstall the plugin
-(`codex plugin add pseudolife-memory@pseudolife-mcp`), then rerun.
+(`codex plugin add pseudolife-memory@pseudolife-mcp`), then rerun the
+installer or `pseudolife-mcp update --clients-only`.
 
 It pins only what is ours: this repository's marketplace as Codex writes
 it (`source_type = "git"`, any spelling of its GitHub URL, no sparse
