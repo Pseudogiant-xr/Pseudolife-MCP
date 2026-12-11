@@ -471,6 +471,29 @@ another still succeeds and gates the wrong set.
   master (a compatible one only in the budget file is normalized, so it is
   not shown). A conflict with another member
   shows only once it merges. The report never refuses the build.
+- **The pull request checks.** Before `build` merges a member it runs the
+  two checks of `ci.yml`'s `guards` step on the member's listed head merged
+  with the batch base, through the same function (`evaluate` in
+  `rust/ci/pr_hygiene.py`): a `changelog.d/` fragment or a `Changelog: none
+  - <reason>` commit line where the net diff needs one, and a GitHub
+  noreply author and committer address on every commit the head adds to the
+  base. The `guards` step skips a batch, and may never have passed on a
+  member's head (opened before the step existed, a diff that ran the full
+  lanes instead, a push after labelling), so `build` is where each member
+  is checked. A member that passes gets a line `checked #N <sha>: pull
+  request checks passed`; a fork's own addresses are printed as warnings, as
+  on its pull request, and a bot's pull request needs no fragment. A member
+  that fails is left out keeping its label, with no comment, and one line
+  naming the offending commits or the missing fragment and reason line, and
+  the fix; under `--expect` that stops the build as any left-out member
+  does. A check that cannot be evaluated (GitHub's comparison refused or
+  listed short, a listing field missing, an unreadable diff) refuses the
+  whole build and removes its branch. Stacked builds, `--from-stacked` and
+  `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`
+  from the controller checkout before it checks out any member. Not
+  checked: commits already on the base, and the batch's own merge commits
+  and generated census commit, which `build` makes under the local git
+  identity.
 - **`--expect <PR,PR...>`** names the members the batch must hold. A named
   pull request that sits out stops `build` before any merge; after the
   merges, a named one that was dropped, an unnamed one that merged, or an

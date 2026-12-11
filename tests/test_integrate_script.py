@@ -56,7 +56,9 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def _configure(repo: Path) -> None:
-    for key, value in (("user.name", "Test"), ("user.email", "test@example.com"),
+    # A GitHub noreply address, as `build`'s pull request checks require of
+    # every member commit.
+    for key, value in (("user.name", "Test"), ("user.email", "test@users.noreply.github.com"),
                        ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
         _git(repo, "config", key, value)
 
@@ -107,13 +109,19 @@ class FakeGh:
         self.analysed: set[str] = set()     # commits an analysis listing named
         self.missing_commits: set[str] = set()  # commits GitHub answers 404 for
         self.green_on_dismiss: int | None = None
+        # The compare API `build` lists a member's commits through: an HTTP
+        # error it answers with, or commits it leaves out of a listing.
+        self.compare_error: str | None = None
+        self.compare_short = 0
 
     def add(self, number: int, sha: str, *, title: str | None = None,
             labeled_at: str | None = None, **extra) -> None:
         pr = {"number": number, "title": title or f"change {number}",
               "headRefOid": sha, "url": f"https://github.example/pr/{number}",
               "isDraft": False, "reviewDecision": "APPROVED",
-              "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}
+              "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}],
+              "isCrossRepository": False,
+              "author": {"id": "U_1", "is_bot": False, "login": "someone", "name": ""}}
         pr.update(extra)
         self.ready.append(pr)
         if labeled_at:
@@ -210,6 +218,8 @@ class FakeGh:
             return "".join(f"{json.dumps(m)}\n" for m in self.annotations[job])
         if args[0] == "api" and any("/actions/" in a or "/contents/" in a for a in args):
             return self._actions(args)
+        if args[0] == "api" and "/compare/" in args[1]:
+            return self._compare(args)
         if args[0] == "api":
             number = int(next(a for a in args if "/issues/" in a).split("/")[-2])
             return self.labeled_at.get(number, "") + "\n"
@@ -239,6 +249,33 @@ class FakeGh:
         if args[:2] in (["pr", "comment"], ["pr", "edit"]):
             return ""
         raise AssertionError(f"unexpected gh call: {args}")
+
+    def _compare(self, args: list[str]) -> str:
+        """GitHub's compare API over the bare origin: the commits `head` adds
+        to `base`, oldest first, a page at a time."""
+        assert len(args) == 2, args
+        path, _, query = args[1].partition("?")
+        assert path.startswith("/repos/{owner}/{repo}/compare/"), path
+        base, head = path.split("/compare/", 1)[1].split("...")
+        params = dict(urllib.parse.parse_qsl(query))
+        page, per = int(params["page"]), int(params["per_page"])
+        if self.compare_error:
+            raise integrate.Refusal(f"`gh api` failed (1): {self.compare_error}")
+        raw = subprocess.run(["git", "log", "--reverse", "-z", "--format=%H%x1f%ae%x1f%ce%x1f%B",
+                              f"{base}..{head}"], cwd=self.origin, capture_output=True,
+                             check=True).stdout.decode("utf-8")
+        commits = []
+        for record in raw.split("\0"):
+            if not record.strip():
+                continue
+            sha, author, committer, message = record.lstrip("\n").split("\x1f", 3)
+            commits.append({"sha": sha, "commit": {"author": {"email": author},
+                                                   "committer": {"email": committer},
+                                                   "message": message}})
+        total = len(commits)
+        commits = commits[:max(0, total - self.compare_short)]
+        return json.dumps({"total_commits": total,
+                           "commits": commits[(page - 1) * per:page * per]})
 
     def _merge(self, number: int, head: str) -> str:
         if self.fail_merge == "before":
@@ -581,7 +618,9 @@ def _make_world(tmp_path, monkeypatch, *, guard=True, harness_guard=False):
             # LF, as repository blobs are (and as the census is written).
             (seed / name).write_text(text, encoding="utf-8", newline="\n")
         _git(seed, "add", "-A")
-        _git(seed, "commit", "-q", "-m", f"change {number}")
+        # A reason line, as a member with no changelog fragment needs one
+        # to pass `build`'s pull request checks.
+        _git(seed, "commit", "-q", "-m", f"change {number}", "-m", "Changelog: none - a test fixture")
         _git(seed, "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
         return _git(seed, "rev-parse", "HEAD")
 
@@ -1679,7 +1718,7 @@ def test_deleting_pyproject_with_the_package_is_no_cut(world, capsys):
     _git(seed, "fetch", "-q", "origin")
     _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
     _git(seed, "rm", "-q", "pyproject.toml")
-    _git(seed, "commit", "-q", "-m", "delete the package metadata")
+    _git(seed, "commit", "-q", "-m", "delete the package metadata", "-m", "Changelog: none - a test fixture")
     _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
     sha10 = _git(seed, "rev-parse", "HEAD")
     sha11 = world.pr(11, {"b.txt": "b\n"})
@@ -1723,7 +1762,7 @@ def _fold_cut(world, number: int, version: str, *, fold: tuple[str, ...] = (),
         (seed / name).parent.mkdir(parents=True, exist_ok=True)
         (seed / name).write_text(text, encoding="utf-8", newline="\n")
     _git(seed, "add", "-A")
-    _git(seed, "commit", "-q", "-m", f"cut {version}")
+    _git(seed, "commit", "-q", "-m", f"cut {version}", "-m", "Changelog: none - a test fixture")
     _git(seed, "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
     return _git(seed, "rev-parse", "HEAD")
 
@@ -2596,8 +2635,10 @@ def test_a_failure_the_checkout_defines_no_gate_for_reads_nothing(world, capsys)
     assert _build() == 0, capsys.readouterr()
 
     assert FAILING in capsys.readouterr().out
+    # The members that join are read for the pull request checks (compare);
+    # the failing gate reads nothing.
     assert not [args for args, _ in world.gh.calls if args[0] == "api"
-                and "/issues/" not in " ".join(args)]
+                and "/issues/" not in " ".join(args) and "/compare/" not in " ".join(args)]
 
 
 def test_a_gate_in_another_workflow_of_the_checkout_is_no_match(world, capsys):
@@ -3269,6 +3310,8 @@ def test_census_conflict_resolution_still_checks_the_tentative_harness_selection
     monkeypatch.setattr(integrate, "_undo_merge_if_frozen", lambda *args: False)
     # This git models only the merge; the CI budget's per-merge check has its own tests.
     monkeypatch.setattr(integrate, "_undo_merge_if_budget_unaccepted", lambda *args: False)
+    # So do the pull request checks: a pass, recorded as _admit requires.
+    monkeypatch.setattr(integrate, "_hygiene_verdict", lambda plan, m: plan.hygiene.setdefault(m.sha, ""))
 
     def out(*args):
         return current[0] if args == ("rev-parse", "HEAD") else integrate.CENSUS_JSON
@@ -6683,7 +6726,7 @@ def test_a_criss_cross_member_cannot_revert_a_frozen_file_unseen(world, capsys):
     _git(seed, "switch", "-q", "-c", "member", yq)
     _git(seed, "merge", "-q", "--no-ff", "--no-commit", "xp")
     _git(seed, "checkout", yq, "--", "pseudolife_memory/core.py")
-    _git(seed, "commit", "-qm", "member keeps v1")
+    _git(seed, "commit", "-q", "-m", "member keeps v1", "-m", "Changelog: none - a test fixture")
     _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
     sha = _git(seed, "rev-parse", "HEAD")
     world.gh.add(10, sha)
@@ -11519,3 +11562,349 @@ def test_merge_reads_the_gates_no_more_often_on_the_ordinary_path(world, capsys,
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
     assert calls == [{"defer_scanning": True}, {}]
+
+
+# ── The pull request checks on every member (maintainer ruling, 11 December 2026) ──
+# `build` runs rust/ci/pr_hygiene.py's checks (a changelog fragment or a
+# `Changelog: none - <reason>` line; GitHub noreply commit addresses) on each
+# member head before merging it, because a pull request can reach a batch
+# without the guards step having passed on its head.
+
+NOREPLY = "test@users.noreply.github.com"
+PRIVATE = "dev@example.com"
+
+
+def _hygiene_pr(world, number: int, files: dict[str, str], *, message: str = "a change",
+                author: str = NOREPLY, committer: str | None = None,
+                base: str = "origin/master") -> str:
+    """A member head of one commit with this message and these addresses."""
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", f"pr-{number}", base)
+    for name, text in files.items():
+        (seed / name).parent.mkdir(parents=True, exist_ok=True)
+        (seed / name).write_text(text, encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    env = {**os.environ, "GIT_AUTHOR_EMAIL": author, "GIT_COMMITTER_EMAIL": committer or author}
+    proc = subprocess.run(["git", "commit", "-q", "-m", message], cwd=seed, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    _git(seed, "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
+    return _git(seed, "rev-parse", "HEAD")
+
+
+def _built_members(branch: str = f"integrate/{DATE}-batch-1") -> list[int]:
+    return [m.number for m in integrate.Plan.load(branch).merged]
+
+
+def _passed_line(number: int, sha: str) -> str:
+    return f"checked #{number} {sha[:12]}: pull request checks passed"
+
+
+@pytest.mark.parametrize("role", ["author", "committer"])
+def test_a_member_with_a_private_commit_address_is_left_out_keeping_its_label(world, capsys, role):
+    # T1: an address that is not a GitHub noreply address never reaches a batch.
+    bad = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                      **({"author": PRIVATE, "committer": NOREPLY} if role == "author"
+                         else {"committer": PRIVATE}))
+    good = world.pr(11, {"c.txt": "c\n"})
+    world.gh.add(10, bad)
+    world.gh.add(11, good)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11]
+    line = next(text for text in out.splitlines() if text.startswith("  left out #10: "))
+    assert "fails the pull request checks" in line and bad[:12] in line and f"({role})" in line
+    assert "noreply" in line and "Fix: " in line and "--force-with-lease" in line
+    assert ("--reset-author" in line) == (role == "author")
+    assert "dev@example.com" not in out              # the address itself is never printed
+    assert _passed_line(11, good) in out
+    # Left out, not dropped: no comment, and the label stays.
+    assert world.gh.mutations() == []
+    assert [d.comment for d in integrate.Plan.load(f"integrate/{DATE}-batch-1").dropped] == [False]
+
+
+def test_a_member_needing_a_fragment_without_one_or_a_reason_is_left_out(world, capsys):
+    # T2: no changelog.d/ fragment and no `Changelog: none - <reason>` line.
+    bare = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")
+    blank = _hygiene_pr(world, 12, {"d.txt": "d\n"}, message="feat: d\n\nChangelog: none")
+    good = world.pr(11, {"c.txt": "c\n"})
+    for n, sha in ((10, bare), (11, good), (12, blank)):
+        world.gh.add(n, sha)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11]
+    lines = {n: next(text for text in out.splitlines() if text.startswith(f"  left out #{n}: "))
+             for n in (10, 12)}
+    assert "changes b.txt and adds no changelog.d/ fragment" in lines[10]
+    assert "Changelog: none - <reason>" in lines[10] and "Fix: " in lines[10]
+    assert "`Changelog: none` line with no reason" in lines[12]
+    assert world.gh.mutations() == []
+
+
+def test_a_failing_member_named_by_expect_builds_nothing(world, capsys):
+    world.gh.add(10, _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b"))
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+
+    err = _refused_and_nothing_built(world, capsys, "--expect", "10,11")
+
+    assert "#10 is left out: fails the pull request checks" in err
+
+
+@pytest.mark.parametrize("case", ["http-error", "short-listing", "no-fork-field", "no-author-field",
+                                  "bot-not-bool", "not-json", "item-not-an-object"])
+def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case):
+    # T3: unknown is a refusal with its cause, never a pass, and nothing is
+    # left half-built.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    sha11 = world.pr(11, {"c.txt": "c\n"})
+    extra = {"no-fork-field": {"isCrossRepository": None},
+             "no-author-field": {"author": None},
+             "bot-not-bool": {"author": {"login": "x", "is_bot": "false"}}}.get(case, {})
+    world.gh.add(11, sha11, **extra)
+    if case == "http-error":
+        world.gh.compare_error = "HTTP 502"
+    if case == "short-listing":
+        world.gh.compare_short = 1
+    real = world.gh._compare
+    if case == "not-json":
+        world.gh._compare = lambda args: "<html>busy</html>"
+    if case == "item-not-an-object":
+        world.gh._compare = lambda args: json.dumps(
+            {**json.loads(real(args)), "commits": [["not", "an", "object"]]})
+
+    err = _refused_and_nothing_built(world, capsys)
+
+    assert "could not run the pull request checks on #1" in err
+    cause = {"http-error": "HTTP 502", "short-listing": "listed 0 distinct of 1 commits",
+             "no-fork-field": "no boolean `isCrossRepository`",
+             "no-author-field": "no boolean `author.is_bot`",
+             "bot-not-bool": "no boolean `author.is_bot` ('false')",
+             "not-json": "JSONDecodeError", "item-not-an-object": "AttributeError"}[case]
+    assert cause in err, err
+    assert "Retry build" in err
+
+
+@pytest.mark.parametrize("case", ["docs-only", "test-only", "fragment", "reason-line", "bot"])
+def test_a_legitimate_member_passes_the_checks(world, capsys, case):
+    # T5: the near misses the checks must let through, each shown as checked.
+    files, message, extra = {
+        "docs-only": ({"docs/guide/x.md": "x\n"}, "docs: x", {}),
+        "test-only": ({"tests/test_x.py": "def test_x(): pass\n"}, "test: x", {}),
+        "fragment": ({"b.txt": "b\n", "changelog.d/2026-12-11-b.md": "### Fixed\n\n- b\n"}, "fix: b", {}),
+        "reason-line": ({"b.txt": "b\n"}, "chore: b\n\nChangelog: none: a maintainer tool", {}),
+        "bot": ({"requirements.txt": "x==2\n"}, "build(deps): bump x",
+                {"author": {"login": "app/dependabot", "is_bot": True}}),
+    }[case]
+    sha = _hygiene_pr(world, 10, files, message=message)
+    world.gh.add(10, sha, **extra)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [10]
+    assert _passed_line(10, sha) in out
+    assert ("changelog check skipped, a bot opened it" in out) == (case == "bot")
+
+
+def test_a_release_cut_passes_the_changelog_check(world, capsys):
+    # T5: a cut folds the fragments into CHANGELOG.md and deletes them.
+    world.advance_master({"CHANGELOG.md": "# Changelog\n", FRAGMENT_A: "### Added (a)\n"})
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
+    _git(seed, "rm", "-q", FRAGMENT_A)
+    (seed / "CHANGELOG.md").write_text("# Changelog\n\n## 1.0.0\n\n### Added (a)\n", encoding="utf-8")
+    (seed / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "release: fold the fragments")
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
+    sha = _git(seed, "rev-parse", "HEAD")
+    world.gh.add(10, sha)
+
+    assert _build() == 0, capsys.readouterr()
+
+    assert _passed_line(10, sha) in capsys.readouterr().out
+    assert _built_members() == [10]
+
+
+def test_a_fork_member_with_the_contributors_own_address_joins_with_a_warning(world, capsys):
+    # T5: CONTRIBUTING.md lets an outside contributor commit under their own
+    # address; the check warns, as the guards step does on a fork.
+    sha = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                      author=PRIVATE)
+    world.gh.add(10, sha, isCrossRepository=True)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [10]
+    assert f"warning #10: Warning, not a failure, because this pull request comes from a fork: Commit {sha[:12]}" in out
+    assert "1 address warning(s) above" in out and _passed_line(10, sha) in out
+
+
+def test_master_commits_merged_forward_into_a_member_are_not_counted(world, capsys):
+    # T5: only the commits the member adds to the base are checked, as the
+    # compare of its base and head lists them for the guards step.
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "master", "origin/master")
+    (seed / "m.txt").write_text("m\n", encoding="utf-8")
+    _git(seed, "add", "-A")
+    env = {**os.environ, "GIT_AUTHOR_EMAIL": PRIVATE, "GIT_COMMITTER_EMAIL": PRIVATE}
+    subprocess.run(["git", "commit", "-q", "-m", "an old master commit"], cwd=seed, env=env, check=True)
+    master_commit = _git(seed, "rev-parse", "HEAD")
+    member = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
+                         base="origin/master")
+    _git(seed, "merge", "-q", "--no-ff", "-m", "Merge master forward", master_commit)
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
+    _git(seed, "push", "-q", "origin", f"{master_commit}:refs/heads/master")
+    _git(world.work, "fetch", "-q", "origin")
+    _git(world.work, "reset", "-q", "--hard", "origin/master")
+    sha = _git(seed, "rev-parse", "HEAD")
+    assert sha != member
+    world.gh.add(10, sha)
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [10]
+    assert "checked #10 " in out and "2 commit(s): noreply addresses" in out
+
+
+def test_the_checks_run_once_per_member_across_merge_rounds(world, capsys):
+    # A census drop merges the rest again from the base; the verdicts carry.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+    plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1",
+                          base_sha=_git(world.work, "rev-parse", "origin/master"))
+    members = integrate.ready(LABEL, plan.base_sha)
+    _git(world.work, "switch", "-q", "--detach", plan.base_sha)
+    integrate._merge_members(plan, members)
+    integrate._remerge(plan, members, [], {10})
+    compares = [args for args, _ in world.gh.calls if args[0] == "api" and "/compare/" in args[1]]
+    assert len(compares) == 2 and [m.number for m in plan.merged] == [11]
+    assert capsys.readouterr().out.count("pull request checks passed") == 2
+    # A build-time record: the saved plan does not carry it.
+    plan.save()
+    assert "hygiene" not in json.loads(integrate.Plan.path(plan.branch).read_text(encoding="utf-8"))
+
+
+def test_no_merge_site_admits_a_member_the_checks_did_not_pass(world, monkeypatch):
+    # Every site that adds a member to the batch goes through _admit, which
+    # refuses a head with no passing verdict in this build.
+    world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
+    plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1",
+                          base_sha=_git(world.work, "rev-parse", "origin/master"))
+    members = integrate.ready(LABEL, plan.base_sha)
+    _git(world.work, "switch", "-q", "--detach", plan.base_sha)
+    monkeypatch.setattr(integrate, "_hygiene_verdict", lambda plan, m: "")   # records nothing
+    with pytest.raises(integrate.Refusal, match="without passing the pull request checks"):
+        integrate._merge_members(plan, members)
+    source = Path(integrate.__file__).read_text(encoding="utf-8")
+    body = source[source.index("def _merge_members("):source.index("def _undo_merge_if_harness_incomplete(")]
+    assert "plan.merged.append" not in body and body.count("_admit(plan, m)") == 4
+
+
+def test_build_judges_members_with_pr_hygiene_evaluate(world, capsys, monkeypatch):
+    # T4: one implementation. The verdict `build` acts on is
+    # rust/ci/pr_hygiene.py's `evaluate`, the guards step's own.
+    hygiene = integrate._hygiene()
+    assert Path(hygiene.__file__).resolve() == (ROOT / "rust" / "ci" / "pr_hygiene.py").resolve()
+    sha = world.pr(10, {"b.txt": "b\n"})
+    world.gh.add(10, sha)
+    seen = []
+
+    def evaluate(changes, commits, *, fork, bot):
+        seen.append((sorted(changes), [c["sha"] for c in commits], fork, bot))
+        return ["Changelog: a problem from evaluate"], []
+
+    monkeypatch.setattr(hygiene, "evaluate", evaluate)
+
+    assert _build() == 0, capsys.readouterr()
+
+    assert seen == [([("A", "b.txt")], [sha], False, False)]
+    assert "left out #10: fails the pull request checks" in capsys.readouterr().out
+
+
+def test_a_stacked_build_checks_its_members(world, stack_parent, monkeypatch, capsys):
+    parent, work = stack_parent
+    monkeypatch.chdir(work)
+    head11 = world.gh.pr(11)["headRefOid"]
+    world.gh.add(12, _hygiene_pr(world, 12, {"s.txt": "s\n"}, message="feat: s",
+                                 base=parent["headRefOid"]))
+
+    assert _build("--stacked") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _passed_line(11, head11) in out
+    assert "left out #12: fails the pull request checks" in out
+    plan = integrate.Plan.load(_git(work, "branch", "--show-current"))
+    assert [m.number for m in plan.merged] == [11]
+
+
+def test_a_build_after_a_drop_checks_its_members(world, capsys, monkeypatch):
+    _closed_red(world, capsys)
+    hygiene = integrate._hygiene()
+    real = hygiene.evaluate
+    calls = []
+
+    def evaluate(changes, commits, *, fork, bot):
+        calls.append(sorted(path for _, path in changes))
+        problems, warnings = real(changes, commits, fork=fork, bot=bot)
+        return (["Changelog: d.txt needs a fragment"] if ("A", "d.txt") in changes else problems), warnings
+
+    monkeypatch.setattr(hygiene, "evaluate", evaluate)
+
+    assert _build("--after-drop", "900") == 2
+    err = capsys.readouterr().err
+    assert calls == [["b.txt"], ["d.txt"]]
+    assert "#12 (fails the pull request checks" in err
+    assert _integrate_branches(world) == []
+
+
+def test_a_dry_run_reports_the_checks(world, capsys):
+    sha = world.pr(10, {"b.txt": "b\n"})
+    world.gh.add(10, sha)
+    assert _build("--dry-run") == 0, capsys.readouterr()
+    assert _passed_line(10, sha) in capsys.readouterr().out
+
+
+def test_the_checks_load_only_this_controllers_modules():
+    # HYGIENE_MODULES names every repository module pr_hygiene reaches, so a
+    # shadowing package is refused rather than run.
+    import ast as _ast
+    names = {name for name, _ in integrate.HYGIENE_MODULES}
+    queue, reached = ["rust.ci.pr_hygiene"], set()
+    while queue:
+        name = queue.pop()
+        reached.add(name)
+        tree = _ast.parse((ROOT / (name.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.ImportFrom) and node.level:
+                target = name.rsplit(".", 1)[0] + "." + node.module
+            elif isinstance(node, _ast.ImportFrom) and (node.module or "").split(".")[0] in ("rust", "ops"):
+                target = node.module
+            else:
+                continue
+            if target not in reached:
+                queue.append(target)
+    assert reached == names
+
+
+def test_a_shadowed_checker_module_is_refused(monkeypatch, tmp_path):
+    import types
+    fake = types.ModuleType("ops.ci_batch_passed")
+    fake.__file__ = str(tmp_path / "site-packages" / "ops" / "ci_batch_passed.py")
+    integrate._hygiene()
+    monkeypatch.setitem(sys.modules, "ops.ci_batch_passed", fake)
+    integrate._hygiene.cache_clear()
+    try:
+        with pytest.raises(integrate.Refusal, match="shadows the checkout"):
+            integrate._hygiene()
+    finally:
+        integrate._hygiene.cache_clear()

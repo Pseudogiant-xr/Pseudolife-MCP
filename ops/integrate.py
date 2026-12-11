@@ -28,8 +28,11 @@ A pull request joins by carrying the `ready-to-batch` label. `build` runs
 in a clean checkout whose HEAD is origin/master, merges each labelled head
 with `git merge --no-ff` in the order the label was applied (pull request
 number when unknown) onto a new local branch, and drops a member that
-conflicts, aborting that merge. It pushes nothing, so the local full suite
-runs on the batch head before any CI, with the Python tests under rust/ the
+conflicts, aborting that merge. Before it merges a member it runs the pull
+request checks of ci.yml's guards step (`rust/ci/pr_hygiene.py`: a changelog
+fragment or a stated reason for none, and noreply commit addresses) on that
+head, and leaves out a member that fails, keeping its label. It pushes
+nothing, so the local full suite runs on the batch head before any CI, with the Python tests under rust/ the
 suite does not collect (`RUST_HARNESS`). `open` then checks the suite passed
 on that exact head with the real native client built from it (the launcher
 builds it on an integrate/* branch; #1634), records both results, pushes the
@@ -289,6 +292,11 @@ class Member:
     snapshot_why: str = ""
     rust_jobs: str = ""
     labels: tuple[str, ...] = ()   # label names, for the Python freeze exception
+    # From the listing, for the pull request checks (_hygiene_verdict): a
+    # fork's address problems are warnings, a bot's pull request needs no
+    # fragment. None, or anything but a bool, is an unread field and refuses.
+    fork: bool | None = None
+    bot: bool | None = None
 
 
 @dataclass
@@ -349,6 +357,10 @@ class Plan:
     stacked_parent: StackParent | None = None
     stacked_source: StackSource | None = None
     rust_check_recipe: str = ""
+    # Why each member head `build` judged fails the pull request checks
+    # ("" when it passed), so a merge round after a census drop does not ask
+    # GitHub again. A build-time record: never saved.
+    hygiene: dict = field(default_factory=dict)
 
     @property
     def title(self) -> str:
@@ -387,6 +399,7 @@ class Plan:
             del data["after_drop"]
         if not data["census_conflicts"]:
             del data["census_conflicts"]
+        del data["hygiene"]
         for key in ("stacked_parent", "stacked_source", "rust_check_recipe"):
             if not data[key]:
                 del data[key]
@@ -1219,7 +1232,8 @@ def _labeled_at(number: int, label: str) -> str | None:
 
 def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None = None) -> list[Member]:
     """Open labelled pull requests on master, in label-applied order."""
-    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels"
+    fields = ("number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels,"
+              "isCrossRepository,author")
     rows = json.loads(gh("pr", "list", "--state", "open", "--label", label,
                          "--base", BASE, "--limit", "100", "--json", fields) or "[]")
     if exclude:
@@ -1232,7 +1246,10 @@ def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None =
                               checks=checks, draft=bool(r.get("isDraft")), checks_why=why,
                               report_only_red=_report_only_red(r.get("statusCheckRollup")),
                               labels=tuple(label.get("name", "") for label in r.get("labels") or []
-                                           if isinstance(label, dict))))
+                                           if isinstance(label, dict)),
+                              fork=r.get("isCrossRepository"),
+                              bot=(r.get("author") or {}).get("is_bot")
+                              if isinstance(r.get("author") or {}, dict) else None))
     base_sha = base_sha or _out("rev-parse", f"{REMOTE}/{BASE}")
     for m, row in zip(members, rows):
         jobs = {c.get("name"): c for c in _latest_checks(row.get("statusCheckRollup") or [])}
@@ -2569,6 +2586,125 @@ def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze,
                                                 "; and ".join(later)))
 
 
+# The pull request checks of ci.yml's guards step (rust/ci/pr_hygiene.py): a
+# changelog fragment or a `Changelog: none - <reason>` line, and GitHub
+# noreply commit addresses. A pull request can reach a batch without that
+# step having passed on its head (opened before the step existed, a diff
+# that ran the full lanes instead, a push after it was labelled), so `build`
+# runs the same `evaluate` on every member before merging it (maintainer
+# ruling, 11 December 2026) and leaves out, keeping its label, one that
+# fails. A check it cannot evaluate refuses the build.
+HYGIENE = "rust/ci/pr_hygiene.py"
+HYGIENE_MODULES = (("rust.ci.pr_hygiene", HYGIENE),
+                   ("rust.ci.parity_scope", CI_SCOPE_CODE),
+                   ("ops.ci_batch_passed", "ops/ci_batch_passed.py"))
+
+
+@functools.lru_cache(maxsize=1)
+def _hygiene():
+    """This controller's rust/ci/pr_hygiene.py, the one implementation of the
+    checks, never Python from a member head: `build` loads it before it
+    switches to the batch branch or merges anything."""
+    root = Path(__file__).resolve().parents[1]
+    added = str(root) not in sys.path
+    if added:
+        sys.path.insert(0, str(root))
+    try:
+        module = importlib.import_module(HYGIENE_MODULES[0][0])
+    except Exception as error:   # any failure to load is a refusal, never a pass
+        raise Refusal(f"this controller checkout cannot load {HYGIENE} ({type(error).__name__}: {error}), "
+                      "which runs the pull request checks on each member; update the controller "
+                      "checkout (git pull) and retry") from None
+    finally:
+        if added:
+            sys.path.remove(str(root))
+    for name, relative in HYGIENE_MODULES:
+        loaded = getattr(sys.modules.get(name), "__file__", None)
+        if not loaded or Path(loaded).resolve() != (root / relative).resolve():
+            raise Refusal(f"`{name}` loaded from {loaded or 'nowhere'}, not this controller's {relative}: "
+                          "an installed package named `rust` or `ops` shadows the checkout. Uninstall it "
+                          "or run build from a clean environment")
+    return module
+
+
+def _hygiene_verdict(plan: Plan, m: Member) -> str:
+    """The guards step's pull request checks on `m`'s pinned head, merged
+    with the batch base as GitHub merges a pull request with its base: why
+    it is left out, in one line, or "" when it passes. Anything that cannot
+    be read refuses."""
+    if m.sha in plan.hygiene:
+        return plan.hygiene[m.sha]
+    hygiene = _hygiene()
+    why = f"could not run the pull request checks on #{m.number} at {m.sha[:12]}"
+    fix = "; nothing was built. Retry build once GitHub answers"
+    for field_name, value, read in (("isCrossRepository", m.fork, "fork"),
+                                    ("author.is_bot", m.bot, "bot")):
+        if type(value) is not bool:
+            raise Refusal(f"{why}: GitHub's pull request listing gave no boolean `{field_name}` "
+                          f"({value!r}), so whether it is a {read} pull request is unknown{fix}; if it "
+                          f"repeats, read `gh pr view {m.number} --json isCrossRepository,author`")
+    # The merge tree, as CI's merge checkout is the head merged with its
+    # base: a conflicting merge still writes one (its conflicted files with
+    # markers), and a member merged after a census or budget conflict needs
+    # a verdict too.
+    merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages",
+                 plan.base_sha, m.sha, check=False)
+    tree = merged.stdout.splitlines()[0].strip() if merged.stdout.strip() else ""
+    if merged.returncode not in (0, 1) or not re.fullmatch(r"[0-9a-f]{40}", tree):
+        raise Refusal(f"{why}: `git merge-tree` of the base {plan.base_sha[:12]} and the head wrote "
+                      f"no tree ({merged.stderr.strip() or 'no output'}); needs git 2.38+, and both "
+                      "commits fetched")
+    try:
+        changes = hygiene.net_changes(Path(_out("rev-parse", "--show-toplevel")), plan.base_sha, tree)
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        raise Refusal(f"{why}: its changes against the base {plan.base_sha[:12]} could not be read "
+                      f"({error}); retry build, and if it repeats, run `git diff --name-status "
+                      f"{plan.base_sha[:12]} {tree[:12]}` here") from None
+
+    def get(path: str):
+        return json.loads(gh("api", path))
+
+    try:
+        commits = hygiene.pull_request_commits(get, "{owner}/{repo}", plan.base_sha, m.sha)
+        problems, warnings = hygiene.evaluate(changes, commits, fork=m.fork, bot=m.bot)
+    except (Refusal, hygiene.ApiError, OSError, ValueError, AttributeError, TypeError) as error:
+        # A listing item or field of the wrong type is unreadable, not a pass.
+        raise Refusal(f"{why}: GitHub's comparison of the base {plan.base_sha[:12]} and the head "
+                      f"could not be read in full ({type(error).__name__}: {error}){fix}; an HTTP 4xx "
+                      "or a short listing that repeats needs the maintainer to look at that "
+                      "comparison") from None
+    reason = ""
+    if problems:
+        # The address problems (one per commit) said once, naming every
+        # offending commit and one fix; the changelog problem as written.
+        per_commit = set(hygiene.author_problems(commits))
+        parts = ([hygiene.address_summary(commits) or ""] if per_commit & set(problems) else [])
+        parts += [problem for problem in problems if problem not in per_commit]
+        reason = (f"fails the pull request checks on its head {m.sha[:12]} ({HYGIENE}, as ci.yml's "
+                  "guards step runs them): " + " ".join(part for part in parts if part)
+                  + " It keeps its label and joins a batch built after the fix is pushed.")
+    plan.hygiene[m.sha] = reason
+    for warning in warnings:
+        print(f"  warning #{m.number}: {hygiene.FORK_WARNING}{warning}")
+    if not problems:
+        addresses = (f"{len(warnings)} address warning(s) above, which do not fail a fork pull request"
+                     if warnings else "noreply addresses")
+        fragment = ("changelog check skipped, a bot opened it" if m.bot else
+                    "changelog fragment present or not needed")
+        print(f"  checked #{m.number} {m.sha[:12]}: pull request checks passed "
+              f"({len(commits)} commit(s): {addresses}; {fragment})")
+    return reason
+
+
+def _admit(plan: Plan, m: Member) -> None:
+    """Every merge site admits a member through here: only a head whose pull
+    request checks passed in this build joins the batch."""
+    if plan.hygiene.get(m.sha) != "":
+        raise Refusal(f"#{m.number} reached the merge at {m.sha[:12]} without passing the pull "
+                      "request checks; this is a bug in ops/integrate.py, and nothing was built")
+    plan.merged.append(m)
+
+
 def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Prepass | None = None) -> None:
     freeze = freeze or _freeze_module(plan.base_sha, members)
     # Every pull request's own change is judged before anything merges
@@ -2600,6 +2736,11 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             plan.dropped.append(Dropped(m, reason, comment=False))
             print(f"  left out #{m.number}: {reason}")
             continue
+        reason = _hygiene_verdict(plan, m)
+        if reason:
+            plan.dropped.append(Dropped(m, reason, comment=False))
+            print(f"  left out #{m.number}: {reason}")
+            continue
         try:
             _budget_member_evidence(plan.base_sha, m)
         except (ValueError, TypeError, KeyError) as error:
@@ -2621,7 +2762,7 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
             if not _is_ancestor(m.sha, before):
                 raise Refusal(f"merging #{m.number} made no commit, yet its head "
                               f"{m.sha[:12]} is not in the batch")
-            plan.merged.append(m)
+            _admit(plan, m)
             plan.contained.append(m.number)
             print(f"  merged #{m.number} {m.sha[:12]} {m.title} (already contained)")
             continue
@@ -2632,7 +2773,7 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
                 continue
-            plan.merged.append(m)
+            _admit(plan, m)
             print(f"  merged #{m.number} {m.sha[:12]} {m.title}")
             continue
         conflicted = _out("diff", "--name-only", "--diff-filter=U").splitlines()
@@ -2643,7 +2784,7 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
                 continue
-            plan.merged.append(m)
+            _admit(plan, m)
             plan.census_conflicts.append(m.number)
             print(f"  merged #{m.number} {m.sha[:12]}; census conflict awaits regeneration")
             continue
@@ -2654,7 +2795,7 @@ def _merge_members(plan: Plan, members: list[Member], freeze=None, prepass: _Pre
                 continue
             if _undo_merge_if_budget_unaccepted(plan, m, before):
                 continue
-            plan.merged.append(m)
+            _admit(plan, m)
             print(f"  merged #{m.number} {m.sha[:12]} after normalizing derived CI budget metadata")
             continue
         if git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0:
@@ -2887,6 +3028,7 @@ def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
     except Refusal as error:
         print(f"warning: base {plan.base_sha[:12]} has unreadable harness coverage: {error}; "
               "members may repair it, but the completed head must read cleanly", file=sys.stderr)
+    _hygiene()   # loaded before the first merge, if build has not loaded it
     _fetch_listed(members)       # the first landing reads the guard the members carry
     freeze = _freeze_module(plan.base_sha, members)
     prepass = _freeze_prepass(plan, freeze, members)
@@ -4936,6 +5078,7 @@ def build(args: argparse.Namespace) -> int:
         _require_clean_stack(Path.cwd())
     restore, base_sha = _preflight(require_master=not args.stacked)
     master = base_sha
+    _hygiene()   # this checkout's checks, loaded before any member's code is checked out
     # First, so a closed batch that is in fact still open is named as such.
     closed = _after_drop_closed(args.after_drop, base_sha) if args.after_drop else None
     source = _load_stack_source(args.from_stacked) if args.from_stacked else None

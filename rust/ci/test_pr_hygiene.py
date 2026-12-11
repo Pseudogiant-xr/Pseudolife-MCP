@@ -396,6 +396,76 @@ def test_main_skips_a_batch_without_reading_anything(tmp_path, capsys):
     assert "integration batch" in capsys.readouterr().out
 
 
+# --- the one verdict the guards step and `ops/integrate.py build` act on ------
+# These inject git's and GitHub's answers: no test here starts a process.
+
+REASON = "feat: a tool\n\nChangelog: none - a test\n"
+
+
+def test_evaluate_fails_addresses_and_a_missing_fragment():
+    problems, warnings = hygiene.evaluate([("A", "ops/tool.py")], [commit(author="dev@example.com")],
+                                          fork=False, bot=False)
+    assert warnings == [] and len(problems) == 2
+    assert problems[0].startswith("Commit aaaaaaaaaaaa: ") and "adds no changelog.d/ fragment" in problems[1]
+
+
+def test_evaluate_only_warns_on_a_forks_addresses():
+    problems, warnings = hygiene.evaluate([("A", "ops/tool.py")],
+                                          [commit(author="dev@example.com", message=REASON)],
+                                          fork=True, bot=False)
+    assert problems == [] and len(warnings) == 1 and "not a GitHub noreply address" in warnings[0]
+
+
+def test_evaluate_skips_a_bots_changelog_but_not_its_addresses():
+    assert hygiene.evaluate([("M", "requirements.txt")], [commit()], fork=False, bot=True) == ([], [])
+    problems, _ = hygiene.evaluate([("M", "requirements.txt")], [commit(committer="dev@example.com")],
+                                   fork=False, bot=True)
+    assert len(problems) == 1 and "committer address" in problems[0]
+
+
+def test_address_summary_names_every_offending_commit_and_one_fix():
+    listed = [commit(author="dev@example.com", sha="1" * 40), commit(sha="2" * 40),
+              commit(committer="dev@example.com", sha="3" * 40)]
+    line = hygiene.address_summary(listed)
+    assert "\n" not in line and "111111111111 (author and committer)" in line and "333333333333 (committer)" in line
+    assert "222222222222" not in line and "dev@" not in line
+    assert "--reset-author" in line and "--force-with-lease" in line
+    assert hygiene.address_summary([commit()]) is None
+    only_committer = hygiene.address_summary([commit(committer="dev@example.com")])
+    assert "git rebase -r -f <base>" in only_committer and "--reset-author" not in only_committer
+
+
+def test_address_summary_and_author_problems_flag_the_same_commits():
+    listed = [commit(author=email, sha=str(i) * 40) for i, email in enumerate(
+        ("dev@example.com", "Pseudogiant-xr@users.noreply.github.com", "", "noreply@github.com"))]
+    flagged = {problem.split(":", 1)[0].removeprefix("Commit ") for problem in hygiene.author_problems(listed)}
+    assert flagged == {sha for sha, _ in hygiene.offenders(listed)} == {"0" * 12, "2" * 12}
+
+
+@pytest.mark.parametrize("verdict, code", [(([], []), 0), ((["Changelog: from evaluate"], []), 1)])
+def test_main_acts_on_evaluates_verdict(monkeypatch, tmp_path, capsys, verdict, code):
+    # T4: the step's verdict is `evaluate`'s, the function `build` calls.
+    monkeypatch.setattr(hygiene, "git", lambda *args, cwd: {"HEAD^1": "b" * 40, "HEAD^2": "c" * 40}[args[1]])
+    monkeypatch.setattr(hygiene, "net_changes", lambda cwd: [("A", "ops/tool.py")])
+    seen = []
+
+    def evaluate(changes, commits, *, fork, bot):
+        seen.append((changes, [c["sha"] for c in commits], fork, bot))
+        return verdict
+
+    monkeypatch.setattr(hygiene, "evaluate", evaluate)
+    get, _ = compare({1: [commit()]}, 1)
+    assert hygiene.main(main_env(tmp_path, pr_event()), get=get, cwd=tmp_path) == code
+    assert seen == [([("A", "ops/tool.py")], ["a" * 40], False, False)]
+    if code:
+        assert "from evaluate" in capsys.readouterr().err
+
+
+def test_the_batch_skip_names_build_as_the_check():
+    reason = hygiene.skip_reason(pr_event("integrate/2026-12-11-batch-1"))
+    assert "ops/integrate.py build" in reason and "own pull requests" not in reason
+
+
 # --- where CI runs it --------------------------------------------------------
 
 def test_guards_runs_it_last_on_every_pull_request():
