@@ -899,16 +899,19 @@ job up.
 
 ### Codex hook approvals across updates
 
-Codex keeps its approvals of manual hook copies across updates (it approves
-their definitions, not the scripts), and an update from a checkout refreshes
-those copies itself. Where Codex runs the plugin's hooks, the client step
-refreshes Codex's installed plugin copy through `codex plugin marketplace
-upgrade` while the approved hook definitions are unchanged
-([Codex specifics](docs/guide/providers.md#codex-specifics)). Codex 0.164.0
-and later also tie a plugin hook's approval to the whole plugin copy, so
-after any change to it they ask for one approval in `/hooks`; every update
-path, `pseudolife-mcp doctor` and the Codex session itself then say so, as
-they do for a changed `hooks.json`. See
+Codex keeps its approvals of manual hook copies across updates (they run
+through a launcher whose commands never change), and an update from a
+checkout refreshes those copies itself. Where Codex runs the plugin's hooks,
+Codex 0.164.0 and later tie a plugin hook's approval to the whole plugin
+copy, so they ask for one approval in `/hooks` after any change to it. The
+installer and every release update therefore pin Codex's PseudoLife
+marketplace to the release they installed, so that copy changes only at a
+release instead of with every merge, and they leave a branch or fork you
+chose alone
+([Codex specifics](docs/guide/providers.md#plugin-hooks-what-an-update-refreshes)).
+After a move every update path, `pseudolife-mcp doctor` and the Codex
+session itself say when an approval is due, as they do for a changed
+`hooks.json`. See
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
 ### Update from a checkout

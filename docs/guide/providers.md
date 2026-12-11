@@ -328,21 +328,65 @@ to 3 keeps the same trust identity; approve only if Codex asks.
 
 ### Plugin hooks: what an update refreshes
 
-When Codex runs the plugin's hooks instead, the same update refreshes them
-too, as long as its approved definitions remain equivalent. It runs Codex's
-own `codex plugin marketplace upgrade pseudolife-mcp`, which fetches the
-marketplace and replaces both its clone and the installed copy Codex runs
-hooks from (`~/.codex/plugins/cache/pseudolife-mcp/pseudolife-memory/local`).
-It then reads that copy back and reports `refreshed`.
+When Codex runs the plugin's hooks instead, it installs them from its
+PseudoLife marketplace (`[marketplaces.pseudolife-mcp]` in `config.toml`)
+into the copy it runs hooks from
+(`~/.codex/plugins/cache/pseudolife-mcp/pseudolife-memory/local`). Every
+Codex start refreshes each git marketplace it has configured, so a
+marketplace that names no `ref` follows the repository's default branch,
+and its copy changed with almost every merge. Codex 0.164.0 and later tie a
+plugin hook's approval to the whole copy, so each of those changes stopped
+the hooks until they were approved again.
 
-Measured on Codex 0.160.0, the upgrade leaves `config.toml` unchanged and
-every hook keeps its approval hash, so nothing needs approving, unless the
-release changes an approved hook definition in `plugin/hooks/hooks.json`.
-Codex 0.164.0 and later differ: an approval also covers the whole plugin
-copy, so the refreshed copy needs one approval in `/hooks`, and the update
-reports `needs-approval` with the steps instead of `refreshed`.
-0.17.0 does: the Stop hook's `timeout` went from 3600 to 1209600, so Codex
-users approve the plugin's hooks once more after that update.
+**Pinned to the release.** The installer, on a host where the plugin is
+already set up, and a release update (`pseudolife-mcp update`, the
+unattended run included) pin the marketplace to the release they installed:
+`ref = "vX.Y.Z"`. Codex's own refresh then finds the tag unchanged (one
+`git ls-remote` per start) and leaves the copy alone. The copy, and with it
+the approval, changes only when an update moves it to the next release. To
+pin, the update:
+
+- writes the ref through Codex's configuration API (`config/batchWrite`,
+  refused if `config.toml` changed meanwhile), after a private backup of
+  `config.toml`; it never edits the file itself;
+- runs Codex's refresh (`marketplace/upgrade`) in an app-server of its own,
+  started with plugins off before any other Codex process of the run,
+  because Codex's startup refresh would otherwise clone the default branch
+  into the same folders at the same time;
+- checks that the installed copy is the release (its `release.json`) and
+  otherwise puts the previous ref back; a failed pin never fails the update,
+  and one line says what happened;
+- starts no Codex at all when `config.toml` already names the release and
+  the copy is that release.
+
+It pins only what is ours: this repository's marketplace, in any spelling
+of its GitHub URL, with no `ref` or a release tag. A branch, a commit, a
+fork or a local folder you set is left alone, with one line saying so; to
+follow a branch, set `ref` to it and every update keeps it. A checkout-mode
+update never moves the ref. The installer adds no marketplace on a new
+host; once the plugin is installed through Codex's plugin manager, the next
+update or installer run pins it.
+
+**Approvals after a move.** Moving the copy to a new release changes it, so
+on Codex 0.164.0 and later the update reports `needs-approval` with the
+steps (open `/hooks` and approve the PseudoLife handlers). Codex before
+0.164.0 keeps its approvals while the hook definitions in
+`plugin/hooks/hooks.json` are unchanged and asks only when one changed. The
+update moves the copy even when the release changes a definition, then
+prints the approval steps.
+
+**A marketplace left alone.** For a marketplace the update did not pin (a
+branch you chose), it still refreshes the copy through `codex plugin
+marketplace upgrade pseudolife-mcp` when only the scripts are behind. It
+first reads that branch's `hooks.json` from a private, blob-less clone in a
+temporary directory (never Codex's own clone) and upgrades only when its
+normalized definitions match the installed ones, applying the same timeout
+normalization on read-back. A changed approved definition is never
+knowingly upgraded automatically: the step stays `behind` and says why when
+it finds no Codex CLI or git, the read or the upgrade fails, the branch
+changes an approved definition, or the branch has nothing newer. If the
+branch moves between inspection and Codex's fetch and a changed definition
+lands, the read-back reports `stale` with the approval steps.
 
 Codex keeps one installed copy and replaces it in place, as an update from
 its plugin manager does, so there is no older copy kept beside it. The CLI
@@ -361,33 +405,6 @@ A missing or relative configured `PSEUDOLIFE_CODEX_BIN` is a setup error;
 the update does not fall back to another binary. The git used for the
 branch check comes only from absolute PATH entries, excluding implicit
 working-directory lookup, and reads `hooks.json` as UTF-8.
-
-**Checking the branch first.** The marketplace serves its branch (master),
-which can carry a `hooks.json` change that the checkout or the release just
-deployed does not. So the update first reads that branch's `hooks.json`
-from a private, blob-less clone in a temporary directory (never Codex's own
-clone), and upgrades only when its normalized definitions match the
-installed ones. The updater applies the same timeout normalization when
-comparing the installed copy with the checkout and on read-back. It still
-refreshes raw clamp-only changes to remove the startup warning; every other
-field, JSON type and event's timeout stays compared. Malformed or
-unsupported definitions are not refreshed automatically.
-
-**When it does not upgrade.** The step stays `behind` and says why when:
-
-- it finds no Codex CLI or git;
-- the read or the upgrade fails;
-- the branch changes an approved definition;
-- the branch has nothing newer.
-
-Running `codex plugin marketplace upgrade pseudolife-mcp` yourself, or
-updating the plugin in Codex's plugin manager, does the same as the
-update's own upgrade. A changed approved definition is not knowingly
-upgraded automatically: the update prints the approval steps instead. If
-the branch moves between inspection and Codex's fetch and a changed
-definition lands, the read-back reports `stale` with the approval steps. A
-manual upgrade can also change `hooks.json` and need approval when the
-branch has not been inspected.
 
 ### Claude Code's hooks in the plugin
 
@@ -576,8 +593,9 @@ copy beside the one running sessions use
 ([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
 Codex before 0.164.0 keeps its hook approvals when only the scripts change;
 0.164.0 and later ask for one approval in `/hooks` after any change to the
-plugin copy. The update refreshes its plugin copy through `codex plugin
-marketplace upgrade` and says when an approval is needed. Editing a
+plugin copy. A release update pins Codex's PseudoLife marketplace to its
+release, so that copy changes only at a release, and says when an approval
+is needed ([what an update refreshes](#plugin-hooks-what-an-update-refreshes)). Editing a
 plugin cache directly does not survive plugin updates.
 
 Stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a client always
