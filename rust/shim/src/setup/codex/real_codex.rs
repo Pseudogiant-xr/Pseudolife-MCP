@@ -97,7 +97,13 @@ pub fn content_version(content: &str) -> String {
 /// inserted before it; disabled ones carry a `disabledReason` and add
 /// nothing to the effective configuration, as Codex reports an untrusted
 /// project.
-pub fn read_with(version: &str, file: &str, user: &Value, user_version: &str, extra: &[Value]) -> Value {
+pub fn read_with(
+    version: &str,
+    file: &str,
+    user: &Value,
+    user_version: &str,
+    extra: &[Value],
+) -> Value {
     let mut read = config_read(version);
     let layers = read["layers"].as_array_mut().unwrap();
     let at = layers
@@ -140,6 +146,9 @@ fn the_captures_show_codex_s_defaults() {
             .collect();
         assert_eq!(kinds, ["sessionFlags", "user", "system"], "{version}");
     }
-    assert_eq!(marketplace_defaults("0.177.1").get("auto_update"), Some(&json!(false)));
+    assert_eq!(
+        marketplace_defaults("0.177.1").get("auto_update"),
+        Some(&json!(false))
+    );
     assert_eq!(marketplace_defaults("0.164.0").get("auto_update"), None);
 }
