@@ -1282,12 +1282,13 @@ async fn a_real_codex_pins_its_marketplace_to_the_release() {
         }
         cli(&add);
         cli(&["plugin", "add", PLUGIN]);
+        let switches = overrides();
         let open = || {
             crate::setup::codex::Client::open_with_environment(
                 &codex,
                 &codex_home,
                 &cwd,
-                &overrides(),
+                &switches,
                 &environment,
             )
         };

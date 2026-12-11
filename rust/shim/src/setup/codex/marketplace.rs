@@ -301,6 +301,16 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
     None
 }
 
+/// The PseudoLife marketplace table in `config` (a configuration's values),
+/// or `Err` when its `marketplaces` is not a table.
+fn marketplace_table(config: &Value) -> Result<Option<&Value>, ()> {
+    match config.get("marketplaces") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(marketplaces)) => Ok(marketplaces.get(MARKETPLACE)),
+        Some(_) => Err(()),
+    }
+}
+
 /// The decision for `read` (Codex's `config/read` answer with its layers)
 /// and `user` (the user layer in it), pinning to `target`.
 ///
@@ -315,15 +325,10 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
 pub fn decide(read: &Value, user: &UserConfig, target: &str) -> Decision {
     let unreadable =
         |what: &str| Decision::Leave(format!("{what} could not be read, so it is left as it is"));
-    let table = |config: &Value| match config.get("marketplaces") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Object(marketplaces)) => Ok(marketplaces.get(MARKETPLACE)),
-        Some(_) => Err(()),
-    };
-    let Ok(effective) = table(&read["config"]) else {
+    let Ok(effective) = marketplace_table(&read["config"]) else {
         return unreadable("Codex's marketplaces");
     };
-    let Ok(own) = table(&user.config) else {
+    let Ok(own) = marketplace_table(&user.config) else {
         return unreadable("the marketplaces in your config.toml");
     };
     if effective.is_none() && own.is_none() {
