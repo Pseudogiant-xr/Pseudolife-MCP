@@ -1307,7 +1307,7 @@ def test_a_database_selection_gets_postgres_and_the_fixture_dependencies():
     for requirements in ("tests", "postgres", "harness"):
         assert f"-r rust/ci/requirements-{requirements}.txt" in install["run"]
     assert "-e " not in install["run"] and "torch" not in install["run"]
-    assert "--require-hashes -r rust/ci/requirements-stress-fixtures.txt" in install["run"]
+    assert "--require-hashes --only-binary=:all: -r rust/ci/requirements-stress-fixtures.txt" in install["run"]
     fixtures = parse_requirements((ROOT / "rust/ci/requirements-stress-fixtures.txt").read_text(encoding="utf-8"))
     pins = {requirement.key: requirement.version for requirement in fixtures.requirements}
     assert pins["onnx"] == "1.22.0" and pins["onnxruntime"] == "1.27.0"

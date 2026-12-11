@@ -53,7 +53,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the workflow reader
-        run: python -m pip install --no-compile --require-hashes -r rust/ci/requirements-headroom.txt
+        run: 'python -m pip install --no-compile --require-hashes --only-binary=:all: -r rust/ci/requirements-headroom.txt'
       - name: Check every bound against recent runs
         env:
           GH_TOKEN: ${{ github.token }}

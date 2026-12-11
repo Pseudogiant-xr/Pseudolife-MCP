@@ -66,6 +66,16 @@ HASHED = f"""\
 GAP = "pytest==9.2.0\nmcp==2.2.0  # the SDK\n"
 
 
+LOCAL_ACTION = {".github/actions/local/action.yml": """\
+    name: local
+    runs:
+      using: composite
+      steps:
+        - shell: bash
+          run: echo local
+    """}
+
+
 @pytest.mark.parametrize("uses", [
     "./.github/actions/local",
     f"actions/checkout@{SHA} # v4",
@@ -73,7 +83,24 @@ GAP = "pytest==9.2.0\nmcp==2.2.0  # the SDK\n"
     f'"actions/checkout@{SHA}" # v4',
 ])
 def test_a_pinned_or_local_action_passes(tmp_path, uses):
-    assert findings(make_root(tmp_path, f"- uses: {uses}\n")) == []
+    assert findings(make_root(tmp_path, f"- uses: {uses}\n", LOCAL_ACTION)) == []
+
+
+@pytest.mark.parametrize(("step", "why"), [
+    ("- uses: actions/checkout@main", "a branch or tag name"),
+    ("- shell: bash\n  run: pip install requests", "names a package on the command line"),
+    ("- uses: ./.github/actions/inner", "names no action.yml"),
+])
+def test_a_local_composite_action_is_read_like_a_workflow(tmp_path, step, why):
+    action = "name: local\nruns:\n  using: composite\n  steps:\n" + textwrap.indent(step, "    ") + "\n"
+    root = make_root(tmp_path, "- uses: ./.github/actions/local\n", {".github/actions/local/action.yml": action})
+    found = findings(root)
+    assert len(found) == 1 and why in found[0].reason and found[0].file == ".github/actions/local/action.yml", found
+
+
+def test_a_local_action_without_an_action_file_is_refused(tmp_path):
+    [finding] = findings(make_root(tmp_path, "- uses: ./.github/actions/missing\n"))
+    assert "names no action.yml" in finding.reason and finding.line == 6
 
 
 @pytest.mark.parametrize(("uses", "why"), [
@@ -114,22 +141,23 @@ def test_the_message_names_file_line_reason_and_fix(tmp_path):
 # --- pip ---------------------------------------------------------------------
 
 def test_a_hash_checked_install_of_a_hashed_file_passes(tmp_path):
-    root = make_root(tmp_path, "- run: python -m pip install --no-compile --require-hashes -r req/h.txt\n",
+    root = make_root(tmp_path, "- run: 'python -m pip install --no-compile --require-hashes --only-binary=:all: -r req/h.txt'\n",
                      {"req/h.txt": HASHED})
     assert findings(root) == []
 
 
 @pytest.mark.parametrize(("command", "why"), [
     ("python -m pip install -r req/h.txt", "without --require-hashes"),
+    ("python -m pip install --require-hashes -r req/h.txt", "without --only-binary=:all:"),
     ("python -m pip install --require-hashes -r req/unhashed.txt", "pins pyyaml without a hash"),
     ("python -m pip install --require-hashes -r req/range.txt", "does not pin one version"),
     ("python -m pip install --require-hashes -r req/missing.txt", "does not exist"),
-    ("python -m pip install --require-hashes -r req/h.txt -r rust/ci/requirements-tests.txt", "mixes hashed"),
+    ("python -m pip install --require-hashes --only-binary=:all: -r req/h.txt -r rust/ci/requirements-tests.txt", "mixes hashed"),
     ("python -m pip install --require-hashes -r rust/ci/requirements-tests.txt", "carry no hashes"),
     ("python -m pip install -r rust/ci/requirements-evals.txt", "does not pin one version"),
 ])
 def test_a_requirement_file_install_that_is_not_fully_pinned_is_refused(tmp_path, command, why):
-    root = make_root(tmp_path, f"- run: {command}\n", {
+    root = make_root(tmp_path, f"- run: |\n    {command}\n", {
         "req/h.txt": HASHED, "req/unhashed.txt": "pyyaml==6.0.4\n", "req/range.txt": "psycopg>=3.3\n",
         "rust/ci/requirements-tests.txt": GAP, "rust/ci/requirements-evals.txt": "numpy>=2\n"})
     found = reasons(root)
@@ -185,7 +213,7 @@ def test_a_pip_call_inside_a_multi_line_script_is_seen_at_its_line(tmp_path):
     'echo "pip install pyyaml"',
     "echo pip install pyyaml",
     "Write-Host 'run pip install pyyaml'",
-    'throw "run `pip install -r x` first"',
+    "throw 'run `pip install -r x` first'",
     "printf '%s\\n' 'python -m pip install x'",
     "python -m pip list",
     "pip --version",
@@ -203,6 +231,121 @@ def test_a_pip_call_inside_a_multi_line_script_is_seen_at_its_line(tmp_path):
 def test_near_misses_are_not_flagged(tmp_path, command):
     assert findings(make_root(tmp_path, f"- run: |\n    {command}\n")) == []
 
+
+
+def shell_step(command: str, shell: str | None = None, directory: str | None = None) -> str:
+    return ("- name: s\n" + (f"  shell: {shell}\n" if shell else "")
+            + (f"  working-directory: {directory}\n" if directory else "")
+            + "  run: |\n" + textwrap.indent(command, "    ") + "\n")
+
+
+GAP_FILES = {"rust/ci/requirements-tests.txt": GAP, "rust/ci/requirements-x.txt": HASHED}
+
+
+# Every way the reviews found to run pip, a download or an installer that a
+# reader splitting lines on whitespace missed; each must be refused.
+@pytest.mark.parametrize(("command", "shell"), [
+    ("py -3 -m pip install requests", None),
+    ("py -3.11 -m pip install requests", None),
+    ("python -um pip install requests", None),
+    ("python -Im pip install requests", None),
+    ("python -mpip install requests", None),
+    ("python -m pip.__main__ install requests", None),
+    ("pip --proxy http://proxy.example:8080 install requests", None),
+    ("pip --timeout 60 install requests", None),
+    ("pip --python /usr/bin/python3 install requests", None),
+    ('ARGS="install requests"\npip $ARGS', None),
+    ("pip ${{ matrix.opt }} install requests", None),
+    ("${{ matrix.pip }} install requests", None),
+    ("pip config set global.index-url https://index.example/simple", None),
+    ("echo `pip install requests`", None),
+    ('echo "$(pip install requests)"', None),
+    ("x=1#; pip install requests", None),
+    ("echo 'start\n'; pip install requests; echo '\nend'", None),
+    ("bash -c 'pip install requests'", None),
+    ('sh -ec "pip install requests"', None),
+    ("pwsh -Command 'pip install requests'", None),
+    ('eval "pip install requests"', None),
+    ("trap 'pip install requests' EXIT", None),
+    ("bash <<'EOF'\npip install requests\nEOF", None),
+    # a nested script built from a variable is refused even when it looks harmless
+    ('bash -c "$SCRIPT"', None),
+    ('eval "echo $VERSION"', None),
+    ("pwsh -Command $script", None),
+    ("bash <<EOF\necho $HOME\nEOF", None),
+    ("cmd /c pip install requests", "pwsh"),
+    ('Invoke-Expression "pip install requests"', "pwsh"),
+    ("$out = python -m pip install requests", "pwsh"),
+    ("timeout 600 pip install requests", None),
+    ("xargs pip install < list.txt", None),
+    ("nice -n 10 pip install requests", None),
+    ("sudo -u root pip install requests", None),
+    ("env -u FOO pip install requests", None),
+    ("export PIP_INDEX_URL=https://index.example/simple", None),
+    ("PIP_INDEX_URL=https://index.example/simple pip install -r rust/ci/requirements-tests.txt", None),
+    ("$env:PIP_INDEX_URL = 'https://index.example/simple'", "pwsh"),
+    ('echo "PIP_EXTRA_INDEX_URL=https://index.example/simple" >> "$GITHUB_ENV"', None),
+    ("cp ci-pip.conf ~/.config/pip/pip.conf", None),
+    ("uvx ruff check", None),
+    ("uv sync", None),
+    ("python -m pipx run black .", None),
+    ("(New-Object Net.WebClient).DownloadFile('https://example.com/x.exe', 'x.exe')", "pwsh"),
+    ("python -c \"import urllib.request as u; u.urlretrieve('https://example.com/x', 'x')\"", None),
+    ("npx evil-pkg", "/bin/bash -e {0}"),
+    ("cargo install tool", "/bin/bash -e {0}"),
+    ("p^ip install requests", "cmd"),
+    ("pip install -r /tmp/requirements-x.txt", None),
+    ("pip install -r rust/../../outside.txt", None),
+    ("cd rust\npip install -r ci/requirements-tests.txt", None),
+])
+def test_a_pip_call_download_or_installer_in_any_shell_form_is_refused(tmp_path, command, shell):
+    assert findings(make_root(tmp_path, shell_step(command, shell), GAP_FILES)), command
+
+
+# The legitimate forms a stricter reader must still pass.
+@pytest.mark.parametrize(("command", "shell", "directory"), [
+    ('python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt > "$RUNNER_TEMP/pip.log" 2>&1', None, None),
+    ("python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt 2>&1 | tee pip.log", None, None),
+    ("python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt *> pip.log", "pwsh", None),
+    ("python -m pip install --require-hashes --only-binary=:all: -rrust/ci/requirements-x.txt", None, None),
+    ("python -m pip install --require-hashes --only-binary=:all: --requirement=rust/ci/requirements-x.txt", None, None),
+    ("python -m pip install --require-hashes --only-binary=:all: --requirement rust/ci/requirements-x.txt", None, None),
+    ("pip install -r ../rust/ci/requirements-tests.txt", None, "rust"),
+    ("python -m pip install --require-hashes --only-binary :all: \\\n  -r rust/ci/requirements-x.txt", None, None),
+    ("& $python -m pip install --no-compile --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt\n"
+     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", "pwsh", None),
+    ("timeout 600 cargo test --locked", None, None),
+    ("sudo chown -R 10001:10001 \"$RUNNER_TEMP/x\"", None, None),
+    ("trap 'sudo chown -R \"$(id -u)\" \"$RUNNER_TEMP/x\"' EXIT", None, None),
+    ("bash -c 'echo \"$BASH_VERSION\"'", None, None),
+    ("cat > \"$RUNNER_TEMP/notes.yml\" <<'YAML'\nrun: pip install requests\nYAML\necho done", None, None),
+    ("echo '$(pip install requests)'", None, None),
+    ("Write-Host \"run `pip install` by hand\"", "pwsh", None),
+    ("$rows = @(${{ matrix.rows }})", "pwsh", None),
+    ("grep -q x <<<\"$files\"", None, None),
+    ("diff <(sort a) <(sort b)", None, None),
+])
+def test_the_legitimate_forms_a_stricter_reader_must_still_pass(tmp_path, command, shell, directory):
+    assert findings(make_root(tmp_path, shell_step(command, shell, directory), GAP_FILES)) == [], command
+
+
+@pytest.mark.parametrize("text", [f"pytest==9.2.0 --hash=sha256:{DIGEST}\n",
+                                  'pytest==9.2.0 ; python_version >= "3" -i https://index.example/simple\n'])
+def test_a_gap_file_with_a_hash_or_an_option_is_refused(tmp_path, text):
+    root = make_root(tmp_path, "- run: pip install -r rust/ci/requirements-tests.txt\n",
+                     {"rust/ci/requirements-tests.txt": text})
+    assert findings(root)
+
+
+@pytest.mark.parametrize(("where", "refused"), [
+    ("step", True), ("job", True), ("workflow", True), ("allowed", False)])
+def test_pip_configuration_in_env_is_refused(tmp_path, where, refused):
+    key = "PIP_DISABLE_PIP_VERSION_CHECK" if where == "allowed" else "PIP_INDEX_URL"
+    step = "      - run: echo hi\n" + (f"        env:\n          {key}: x\n" if where in ("step", "allowed") else "")
+    job_env = f"    env:\n      {key}: x\n" if where == "job" else ""
+    top = f"env:\n  {key}: x\n" if where == "workflow" else ""
+    jobs = top + "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + job_env + "    steps:\n" + step
+    assert bool(findings(make_root(tmp_path, "", jobs=jobs))) == refused
 
 # --- other installers and fetches --------------------------------------------
 
@@ -245,19 +388,25 @@ def nextest_root(tmp_path, check: str) -> Path:
 
 def test_a_listed_download_passes_only_with_its_digests_checked(tmp_path):
     windows, linux = pins.NEXTEST_SHA256
-    good = (f"if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '{windows}') {{ throw 'x' }}"
-            f"  # linux: {linux}")
+    good = (f"if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne '{windows}') {{ throw 'x' }}"
+            f"\n    Expand-Archive -LiteralPath $archive -DestinationPath $root  # linux: {linux}")
     assert findings(nextest_root(tmp_path, good), "rust.yml") == []
 
 
 @pytest.mark.parametrize("check", [
     "Expand-Archive $archive",
     f"# '{pins.NEXTEST_SHA256[0]}' {pins.NEXTEST_SHA256[1]} written but never checked",
-    f"if ((Get-FileHash $archive).Hash -ne '{pins.NEXTEST_SHA256[0]}') {{ throw 'x' }}",
+    # the digests only in a comment, or the check after the archive is used
+    f"Expand-Archive $archive\n    if ((Get-FileHash $archive).Hash -ne '{pins.NEXTEST_SHA256[0]}') {{ throw 'x' }}",
+    # a digest FETCHES does not list, or a mismatch that does not stop the step
+    f"if ((Get-FileHash $archive).Hash -ne '{'c' * 64}') {{ throw 'x' }}",
+    f"if ((Get-FileHash $archive).Hash -ne '{pins.NEXTEST_SHA256[0]}') {{ Write-Warning 'x' }}",
+    f"if ((Get-FileHash $archive).Hash -eq '{pins.NEXTEST_SHA256[0]}') {{ throw 'x' }}",
+    f"Get-FileHash $other\n    if ((Get-FileHash $other).Hash -ne '{pins.NEXTEST_SHA256[0]}') {{ throw 'x' }}",
 ])
 def test_a_listed_download_without_its_check_is_refused(tmp_path, check):
     [finding] = findings(nextest_root(tmp_path, check), "rust.yml")
-    assert "does not check it" in finding.reason
+    assert "does not check $archive against a sha256" in finding.reason
 
 
 def test_a_download_in_a_step_fetches_does_not_list_is_refused(tmp_path):
@@ -283,11 +432,11 @@ def test_an_unparseable_line_with_pip_is_refused(tmp_path):
 def versions_root(tmp_path, job: str, mcp: str, harness: str, *, order=("mcp", "harness"),
                   environment: str = "python") -> Path:
     commands = {
-        "mcp": f"{environment} -m pip install --require-hashes -r rust/ci/requirements-mcp.txt",
+        "mcp": f"{environment} -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-mcp.txt",
         "harness": f"{environment if order == ('mcp', 'harness') else 'python'} -m pip install "
                    "-r rust/ci/requirements-harness.txt",
     }
-    steps = "".join(f"      - run: {commands[name]}\n" for name in order)
+    steps = "".join(f"      - run: '{commands[name]}'\n" for name in order)
     jobs = f"jobs:\n  {job}:\n    runs-on: ubuntu-latest\n    steps:\n" + steps
     return make_root(tmp_path, "", jobs=jobs, name="rust.yml", files={
         "rust/ci/requirements-mcp.txt": f"cryptography=={mcp} --hash=sha256:{DIGEST}\n",
@@ -320,7 +469,7 @@ def test_a_hashed_install_after_an_unhashed_one_may_change_a_version(tmp_path):
 
 def test_a_separate_python_environment_is_kept_apart(tmp_path):
     jobs = ("jobs:\n  rust:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: python -m pip install --require-hashes -r rust/ci/requirements-mcp.txt\n"
+            "      - run: 'python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-mcp.txt'\n"
             "      - shell: pwsh\n        run: '& $python -m pip install -r rust/ci/requirements-harness.txt'\n")
     root = make_root(tmp_path, "", jobs=jobs, name="rust.yml", files={
         "rust/ci/requirements-mcp.txt": f"cryptography==51.0.1 --hash=sha256:{DIGEST}\n",
@@ -394,6 +543,17 @@ def test_write_moves_one_action_to_what_its_new_ref_resolves_to(tmp_path):
     assert f"actions/checkout@{OTHER_SHA} # v5" in text and "actions/cache@v4" in text
     assert f"github/codeql-action/init@{SHA} # v4" in text
     assert "ci.yml:6:" in out.getvalue()
+
+
+def test_write_refuses_a_flow_style_step_and_writes_nothing(tmp_path):
+    root = action_root(tmp_path)
+    flow = (root / ".github/workflows/ci.yml").read_bytes() + b"      - {uses: actions/cache@v4, with: {path: x}}\r\n"
+    (root / ".github/workflows/ci.yml").write_bytes(flow)
+    upstream = FakeUpstream({("actions/checkout", "v4"): OTHER_SHA, ("actions/cache", "v4"): OTHER_SHA,
+                             ("github/codeql-action", "v4"): OTHER_SHA})
+    with pytest.raises(RuntimeError, match="not alone on a block-style line"):
+        pins.write_actions(upstream, {}, True, root, io.StringIO())
+    assert (root / ".github/workflows/ci.yml").read_bytes() == flow
 
 
 def test_refresh_pins_every_action_and_dereferences_its_comment(tmp_path):

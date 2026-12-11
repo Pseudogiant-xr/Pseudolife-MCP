@@ -2159,7 +2159,8 @@ def test_cli_budgets_preserve_separate_startup_part_limits():
     assert first["timeout-minutes"] == second["timeout-minutes"] == 26
     assert first["if"] == second["if"] == "${{ !cancelled() && matrix.suite == 'cli-startup' && steps.startup_setup.outcome == 'success' }}"
     setup = next(s for s in steps if s.get("id") == "startup_setup")
-    assert setup["run"] == "python -m pip install --require-hashes -r rust/ci/requirements-onnx-fixture.txt"
+    assert setup["run"] == ("python -m pip install --require-hashes --only-binary=:all: "
+                            "-r rust/ci/requirements-onnx-fixture.txt")
     assert {"onnx": "1.22.0", "onnxruntime": "1.27.0"}.items() <= requirement_pins("onnx-fixture").items()
     assert all("pip install" not in step["run"] for step in (first, second))
     names = [step.get("name") for step in steps]

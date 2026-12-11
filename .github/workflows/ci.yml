@@ -553,7 +553,7 @@ jobs:
         # The hashed file first, in a pip command of its own: one hash puts
         # the whole command in hash-checking mode.
         run: |
-          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pip install -r rust/ci/requirements-tests.txt
 
@@ -824,7 +824,7 @@ jobs:
         # The hashed file first, in a pip command of its own: one hash puts
         # the whole command in hash-checking mode.
         run: |
-          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
           pip install -r rust/ci/requirements-tests.txt
 
       - name: Check the shell under test is macOS's bash 3.2
@@ -962,7 +962,7 @@ jobs:
         # The hashed file first, in a pip command of its own: one hash puts
         # the whole command in hash-checking mode.
         run: |
-          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pip install -r rust/ci/requirements-tests.txt
 
