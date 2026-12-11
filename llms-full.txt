@@ -2647,7 +2647,9 @@ verifies the value, re-asserting or correcting at the same slot. A
 contested fact's `correct_with` instead names `memory_fact_get` to read
 the contenders and `memory_fact_resolve` (core tier) to run once a human
 decides, with no `accept` value filled in: re-asserting `memory_fact_set`
-only contests the slot further. The
+only contests the slot further. At a slot that holds a set, where an
+accept is refused, it names `memory_set_add` of the parked value and
+`memory_fact_resolve(..., accept=False)` instead. The
 `stale: true` flag is the louder, later signal (twice the TTL);
 `correct_with` fires earlier so drift gets fixed at first contact.
 
