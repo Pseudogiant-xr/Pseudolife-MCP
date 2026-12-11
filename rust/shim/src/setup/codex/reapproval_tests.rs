@@ -7,6 +7,7 @@ use super::*;
 use crate::cli::fake_codex::FakeCodex;
 use crate::setup::codex::{SetupError, resolved_path};
 use crate::setup::codex_hook_consent::Consent;
+use sha2::{Digest, Sha256};
 
 const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
 const UA: &str = "pseudolife_hook_setup/0.175.0 (Windows 10.0.26300; x86_64) xterm";
@@ -577,22 +578,34 @@ fn a_foreign_or_local_marketplace_is_refused() {
 /// entry of ours exactly in a known shape.
 #[test]
 fn an_unrecognised_codex_or_record_shape_refuses() {
-    for (agent, ok) in [
-        (Some(UA), true),
-        (Some("pseudolife_hook_setup/0.164.0 (Linux)"), true),
-        (Some("pseudolife_hook_setup/1.2.3"), true),
-        (Some("pseudolife_hook_setup/0.163.9 (Linux)"), false),
-        (Some("pseudolife_hook_setup/0.175.0-alpha.1 (Linux)"), false),
-        (Some("pseudolife_hook_setup/0.175 (Linux)"), false),
-        (Some("other_client/0.175.0 (Linux)"), false),
-        (None, false),
+    // `None`: prepare goes ahead; otherwise the state it stops with. A Codex
+    // before content binding needs nothing, so it is quiet, not refused.
+    for (agent, stops) in [
+        (Some(UA), None),
+        (Some("pseudolife_hook_setup/0.164.0 (Linux)"), None),
+        (Some("pseudolife_hook_setup/1.2.3"), None),
+        (
+            Some("pseudolife_hook_setup/0.163.9 (Linux)"),
+            Some(PREDATES),
+        ),
+        (
+            Some("pseudolife_hook_setup/0.175.0-alpha.1 (Linux)"),
+            Some(REFUSED),
+        ),
+        (Some("pseudolife_hook_setup/0.175 (Linux)"), Some(REFUSED)),
+        (Some("other_client/0.175.0 (Linux)"), Some(REFUSED)),
+        (None, Some(REFUSED)),
     ] {
         let world = World::new();
         let mut codex = approved_host(&world);
         let before = prepare_with(&world, &mut codex, agent, &fetch_ok);
-        assert_eq!(matches!(before, Before::Ready(_)), ok, "{agent:?}");
-        if !ok {
-            assert_eq!(done(before)["state"], REFUSED, "{agent:?}");
+        match stops {
+            None => assert!(matches!(before, Before::Ready(_)), "{agent:?}"),
+            Some(state) => assert_eq!(done(before)["state"], state, "{agent:?}"),
+        }
+        assert!(codex.writes().is_empty(), "{agent:?}");
+        if stops == Some(PREDATES) {
+            assert!(!consent::pending_path(&world.home).exists());
         }
     }
     let bundle_of = |world: &World| bundle_hash(&world.installed()).unwrap();
@@ -766,7 +779,7 @@ fn a_fetch_that_fails_refuses_and_cleans_up() {
     let detail = report["detail"].as_str().unwrap();
     assert!(detail.contains("git timed out after 120 s"), "{detail}");
     assert!(
-        detail.contains("rerun pseudolife-mcp update --clients-only"),
+        detail.contains("rerun pseudolife-mcp update --clients-only --tag 0.30.0"),
         "{detail}"
     );
     assert!(!world.scratch.join("release").exists());
@@ -996,4 +1009,335 @@ fn a_settled_rerun_finishes_what_a_retry_entry_still_owes() {
     assert_eq!(report["state"], REAPPROVED, "{report}");
     assert_eq!(report["count"], 1, "{report}");
     assert_eq!(trust_of(&mut codex, &key("user_prompt_submit")), "trusted");
+}
+
+/// Fails one method with `error` (a correlated refusal is
+/// `SetupError::rejected`; a lost or timed-out answer is not), calling
+/// Codex first when `after` is set, as when Codex saved the write but its
+/// answer was lost.
+struct Failing<'a> {
+    codex: &'a mut FakeCodex,
+    method: &'static str,
+    error: SetupError,
+    after: bool,
+}
+
+impl Rpc for Failing<'_> {
+    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
+        if method != self.method {
+            return self.codex.call(method, params);
+        }
+        if self.after {
+            self.codex.call(method, params)?;
+        }
+        Err(self.error.clone())
+    }
+}
+
+/// T7: a refusal names a rerun only where a retry entry exists for it to
+/// finish from, and that rerun names the release this run installed; before
+/// the entry it names the approval the user can give.
+#[test]
+fn a_rerun_is_named_only_where_a_retry_entry_exists() {
+    let rerun_line = "rerun pseudolife-mcp update --clients-only --tag 0.30.0";
+    // Codex's configuration unreadable before the entry is written.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let mut failing = Failing {
+        codex: &mut codex,
+        method: "config/read",
+        error: SetupError("fixture: no answer"),
+        after: false,
+    };
+    let report = done(prepare_with(&world, &mut failing, Some(UA), &fetch_ok));
+    let detail = report["detail"].as_str().unwrap();
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(detail.contains(APPROVE_ONCE), "{detail}");
+    assert!(!detail.contains("rerun pseudolife-mcp"), "{detail}");
+    assert!(!consent::pending_path(&world.home).exists());
+
+    // The entry itself cannot be written.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    std::fs::create_dir_all(consent::pending_path(&world.home)).unwrap();
+    let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    let detail = report["detail"].as_str().unwrap();
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(detail.contains(APPROVE_ONCE), "{detail}");
+    assert!(!detail.contains("rerun pseudolife-mcp"), "{detail}");
+
+    // After the entry: the hook list unreadable, the pin not at the release.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut failing = Failing {
+        codex: &mut codex,
+        method: "hooks/list",
+        error: SetupError("fixture: no answer"),
+        after: false,
+    };
+    let report = finish_with(&world, &mut failing, prepared, &pinned());
+    let detail = report["detail"].as_str().unwrap();
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(detail.contains("hook list could not be read"), "{detail}");
+    assert!(detail.ends_with(rerun_line), "{detail}");
+    assert!(consent::pending_path(&world.home).is_file());
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    let failed = json!({"state": "failed", "detail": "fixture"});
+    let report = finish_with(&world, &mut codex, prepared, &failed);
+    assert!(
+        report["detail"].as_str().unwrap().ends_with(rerun_line),
+        "{report}"
+    );
+}
+
+/// T6/T7: a write Codex refused, or that was rolled back, leaves the file as
+/// it was and says so; one whose answer was lost says the outcome is
+/// unknown, where the earlier file is, and what to check, and keeps the
+/// retry entry, whose rerun then reports what happened.
+#[test]
+fn a_write_whose_outcome_is_unknown_is_not_reported_as_unchanged() {
+    // Codex refused the write.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    codex.reject_writes = true;
+    let before = codex.user.clone();
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Codex's configuration was not changed"),
+        "{report}"
+    );
+    assert_eq!(codex.user, before);
+
+    // The answer timed out and Codex had not saved the write.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut lost = Failing {
+        codex: &mut codex,
+        method: "config/batchWrite",
+        error: SetupError("fixture: the answer timed out"),
+        after: false,
+    };
+    let report = finish_with(&world, &mut lost, prepared, &pinned());
+    let detail = report["detail"].as_str().unwrap();
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        detail.contains("could not confirm whether Codex saved the approval of 2"),
+        "{detail}"
+    );
+    assert!(detail.contains("the earlier config.toml is at"), "{detail}");
+    assert!(!detail.contains("was not changed"), "{detail}");
+    assert!(consent::pending_path(&world.home).is_file());
+    // The rerun finds the approvals still owed and writes them.
+    let rerun = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    assert_eq!(
+        finish_with(&world, &mut codex, rerun, &pinned())["state"],
+        REAPPROVED
+    );
+
+    // The answer was lost after Codex saved the write.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut saved = Failing {
+        codex: &mut codex,
+        method: "config/batchWrite",
+        error: SetupError("fixture: the answer was lost"),
+        after: true,
+    };
+    let report = finish_with(&world, &mut saved, prepared, &pinned());
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("could not confirm whether Codex saved"),
+        "{detail}"
+    );
+    assert_eq!(trust_of(&mut codex, &key("session_start")), "trusted");
+    // The rerun reports the approvals as current, not "nothing approved",
+    // and drops the entry.
+    let settled = done(futures::executor::block_on(prepare(
+        &mut codex,
+        &world.home,
+        &world.cwd,
+        RELEASE,
+        Some(UA),
+        &world.scratch,
+        &fetch_ok,
+        true,
+    )));
+    assert_eq!(settled["state"], CURRENT, "{settled}");
+    assert!(!consent::pending_path(&world.home).exists());
+}
+
+/// T4: the pin's outcome is decided before a second Codex starts: a
+/// marketplace left as the user set it, or absent, has nothing to approve
+/// and drops the retry entry; a failed pin or another tag refuses and keeps
+/// it; a marketplace on this release's tag goes on.
+#[test]
+fn the_pin_outcome_decides_before_finish_starts() {
+    let world = World::new();
+    let prepared = Prepared::stand_in(RELEASE, &world.scratch);
+    for (pin, state, kept) in [
+        (
+            json!({"state": "left", "detail": "x"}),
+            Some(NOT_PINNED),
+            false,
+        ),
+        (
+            json!({"state": "absent", "detail": "x"}),
+            Some(NOT_PINNED),
+            false,
+        ),
+        (
+            json!({"state": "failed", "detail": "x"}),
+            Some(REFUSED),
+            true,
+        ),
+        (
+            json!({"state": "pinned", "ref": "v0.29.0"}),
+            Some(REFUSED),
+            true,
+        ),
+        (json!({"state": "current", "ref": "v0.30.0"}), None, true),
+        (pinned(), None, true),
+    ] {
+        consent::write_pending(
+            &world.home,
+            &Pending {
+                release: RELEASE.into(),
+                old_bundle: declaration('c'),
+                keys: vec![(key("session_start"), declaration('a'))],
+            },
+        )
+        .unwrap();
+        let report = check_pin(&world.home, &prepared, &pin);
+        assert_eq!(
+            report.as_ref().map(|r| r["state"].as_str().unwrap()),
+            state,
+            "{pin}"
+        );
+        assert_eq!(consent::pending_path(&world.home).is_file(), kept, "{pin}");
+    }
+}
+
+/// T5 without a version ceiling: a newer Codex that keeps the record shape
+/// but changes what a hash means is refused by the hash comparison, and one
+/// that adds a field to an approval entry by the exact shape.
+#[test]
+fn a_newer_codex_that_changes_the_meaning_of_its_records_is_refused() {
+    let newer = Some("pseudolife_hook_setup/9.0.0 (Linux)");
+    // The bundle hashed another way: Codex's hash and ours differ.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, newer, &fetch_ok));
+    install(&world, RELEASE);
+    let mut other_hash = Rewrite {
+        codex: &mut codex,
+        current: Box::new(|current| {
+            let (declaration, content) = current.split_once('/').unwrap();
+            let digest = format!("{:x}", Sha256::digest(content.as_bytes()));
+            format!("{declaration}/sha256:{digest}")
+        }),
+        race: false,
+    };
+    let report = finish_with(&world, &mut other_hash, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("its hash differs from the one Codex reports"),
+        "{report}"
+    );
+    assert!(codex.writes().is_empty());
+    // An approval entry with a field this release does not know.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    codex.user["hooks"]["state"][key("session_start")]["scope"] = json!("plugin");
+    let report = done(prepare_with(&world, &mut codex, newer, &fetch_ok));
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(codex.writes().is_empty());
+    // Near-miss: the same newer Codex with records as this release knows them.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, newer, &fetch_ok));
+    install(&world, RELEASE);
+    assert_eq!(
+        finish_with(&world, &mut codex, prepared, &pinned())["state"],
+        REAPPROVED
+    );
+}
+
+/// T2: hooks listed from more than one plugin copy are refused.
+#[test]
+fn hooks_listed_from_two_copies_are_refused() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let other = world.home.join("elsewhere/plugin");
+    std::fs::create_dir_all(other.join("hooks")).unwrap();
+    std::fs::copy(
+        world.installed().join("hooks/hooks.json"),
+        other.join("hooks/hooks.json"),
+    )
+    .unwrap();
+    codex.hooks[1]["sourcePath"] = json!(other.join("hooks/hooks.json"));
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("more than one copy"),
+        "{report}"
+    );
+    assert!(codex.writes().is_empty());
+}
+
+/// T8, a downgrade the user asked for (`update --tag <older>`; allowed by
+/// the maintainer's ruling of 12 December 2026): the older release's copy
+/// gets the handlers approved before it under the same checks, so only an
+/// unchanged command is approved and only for a copy equal to that tag's
+/// clone; a copy that is not the older release is still refused.
+#[test]
+fn a_downgrade_reapproves_under_the_same_checks() {
+    let older = "0.28.1";
+    let run = |world: &World, codex: &mut FakeCodex, installs: &str| -> Value {
+        let prepared = ready(futures::executor::block_on(prepare(
+            codex,
+            &world.home,
+            &world.cwd,
+            older,
+            Some(UA),
+            &world.scratch,
+            &fetch_ok,
+            false,
+        )));
+        install(world, installs);
+        let pin = json!({"state": "pinned", "ref": format!("v{older}")});
+        finish_with(world, codex, prepared, &pin)
+    };
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let report = run(&world, &mut codex, older);
+    assert_eq!(report["state"], REAPPROVED, "{report}");
+    assert_eq!(report["release"], older, "{report}");
+    assert_eq!(trust_of(&mut codex, &key("session_start")), "trusted");
+    // Near-miss refused: the copy Codex installed is not the older release.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let before = codex.user.clone();
+    let report = run(&world, &mut codex, RELEASE);
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert_eq!(codex.user, before);
 }

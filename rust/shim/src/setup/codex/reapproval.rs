@@ -23,29 +23,42 @@
 //!   has, is approved again. Nothing else in Codex's configuration changes.
 //! - T4: release mode only, and only when #2290's pin left the marketplace
 //!   following this release's tag.
-//! - T5: Codex 0.164.0 or later, and every hook state entry and listed hook
-//!   in exactly the shape this code knows; anything else refuses.
+//! - T5: Codex 0.164.0 or later (before it an update leaves approvals
+//!   valid, so there is nothing to do and nothing is said), and every hook
+//!   state entry and listed hook in exactly the shape this code knows;
+//!   anything else refuses. There is no version ceiling: a newer Codex that
+//!   hashes the plugin another way fails the hash comparison of T2, and one
+//!   that adds a field to an approval entry fails the exact shape. A newer
+//!   Codex that keeps both but changes what an approval permits is not
+//!   caught here; the nightly real-Codex test (#2291) is for that.
 //! - T6: the write goes through Codex's versioned configuration API
 //!   (`config/batchWrite` with `expectedVersion`, through [`WritePlan`]:
 //!   backup, lock, verify, rollback); a concurrent change refuses.
 //! - T7: one line says what happened; nothing prompts.
 //! - T8: the tag, the shim's release and the copy's `release.json` agree;
 //!   the retry entry is bound to the release, the Codex home and the old
-//!   copy's hash.
+//!   copy's hash. A downgrade the user asked for (`update --tag <older>`)
+//!   is approved under the same checks (maintainer ruling, 12 December
+//!   2026): only handlers approved before, with an unchanged command, for a
+//!   copy equal to that tag's clone.
 //!
 //! Accepted gaps: a process that can already write the user's home; a
 //! release built from bad content, or a release tag moved after the
 //! release (nothing records the release's commit yet, #2307); the skills
-//! Codex generates are allowed by path, their content unchecked; and a yes
+//! Codex generates are allowed by path, their content unchecked; a yes
 //! means trusting each later release's hook scripts, which the consent
-//! text says.
+//! text says; the record is bound to the Codex home's path, not the host,
+//! so a copied home carries its yes (copying it takes write access to the
+//! home, the first gap); and a Windows junction in the copy has no test,
+//! since making one needs a spawned `mklink` or privilege, while the walk
+//! refuses every entry that is neither a file nor a folder.
 //!
 //! The work is split around the pin: [`prepare`] runs every read-only check
 //! (and writes the retry entry) before Codex's copy moves, and [`finish`]
 //! verifies the new copy and writes the approval after. Every refusal is a
 //! report, never an error: re-approval is best effort and never fails the
 //! update.
-use super::{Edit, Rpc, WritePlan, marketplace, user_config};
+use super::{Edit, Rpc, WriteLeft, WritePlan, marketplace, user_config};
 use crate::setup::codex_hook_consent::{self as consent, PLUGIN, Pending, Recorded};
 use crate::setup::codex_hook_trust::{bundle_hash, is_hash, split_current_hash};
 use serde_json::{Value, json};
@@ -68,6 +81,9 @@ pub const DISABLED: &str = "disabled";
 /// there is no release copy to approve: nothing to say beyond the pin's
 /// own line.
 pub const NOT_PINNED: &str = "not-pinned";
+/// Codex older than [`CODEX_FLOOR`] binds no approval to the plugin's files,
+/// so an update leaves its approvals valid: nothing to do, nothing to say.
+pub const PREDATES: &str = "predates";
 
 /// Content binding arrived in Codex 0.164.0; before it there is nothing to
 /// re-approve and the record shapes differ.
@@ -85,10 +101,15 @@ pub fn installed_root(home: &Path) -> PathBuf {
         .join("pseudolife-memory/local")
 }
 
-/// The fix for a refusal a later run can clear. `--clients-only`, because
-/// on a host whose daemon already runs the release a plain update has
-/// nothing to do and never reaches the Codex step.
-pub const RERUN: &str = "rerun pseudolife-mcp update --clients-only";
+/// The fix for a refusal a later run of release `release` can clear, named
+/// only where a retry entry exists for that run to finish from.
+/// `--clients-only`, because on a host whose daemon already runs the
+/// release a plain update has nothing to do and never reaches the Codex
+/// step; `--tag`, because the run may have installed a release other than
+/// the newest, and a run for another release drops the retry entry.
+pub fn rerun(release: &str) -> String {
+    format!("rerun pseudolife-mcp update --clients-only --tag {release}")
+}
 
 /// This repository, as the release clone fetches it: [`ours`] has proved
 /// the marketplace names it, in whichever spelling Codex recorded, and a
@@ -141,6 +162,28 @@ pub struct Prepared {
     release_plugin: PathBuf,
     /// Kept so the clone is removed when this is dropped.
     _clone: Scratch,
+}
+
+impl Prepared {
+    /// The release this run installs.
+    pub fn release(&self) -> &str {
+        &self.release
+    }
+}
+
+#[cfg(test)]
+impl Prepared {
+    /// A run prepared for release `release` with nothing to approve, for
+    /// tests of the code around [`prepare`] and [`finish`].
+    pub(crate) fn stand_in(release: &str, scratch: &Path) -> Self {
+        Self {
+            release: release.to_owned(),
+            tag: format!("v{release}"),
+            keys: Vec::new(),
+            release_plugin: scratch.join("release/plugin"),
+            _clone: Scratch::new(scratch.join("release")),
+        }
+    }
 }
 
 /// What [`prepare`] decided.
@@ -276,9 +319,11 @@ pub async fn prepare(
     match user_agent.and_then(super::codex_version) {
         Some(version) if version >= CODEX_FLOOR => {}
         Some((major, minor, patch)) => {
-            return Before::Done(refused(
-                format!("Codex {major}.{minor}.{patch} is older than 0.164.0, which this needs"),
-                "update Codex",
+            return Before::Done(report(
+                PREDATES,
+                format!(
+                    "Codex {major}.{minor}.{patch} does not tie hook approvals to the plugin's files (that came in 0.164.0), so nothing needed approving again"
+                ),
             ));
         }
         None => {
@@ -294,9 +339,10 @@ pub async fn prepare(
     {
         Ok(read) => read,
         Err(error) => {
+            // Before the retry entry: a rerun would find nothing to carry.
             return Before::Done(refused(
                 format!("Codex's configuration could not be read ({error})"),
-                RERUN,
+                APPROVE_ONCE,
             ));
         }
     };
@@ -338,9 +384,11 @@ pub async fn prepare(
     // stored approval is unchanged since. Approvals for the copy installed
     // now are then either already current for the release or for a copy
     // that came between (stale before, so not carried).
-    let pending = consent::take_pending(home, release);
-    let (keys, recorded_bundle) = match pending {
-        Some(pending) => {
+    // An entry with nothing still owed was finished since (an earlier run
+    // whose write Codex saved without confirming) or overtaken by the user;
+    // the approvals stored now then decide, as without an entry.
+    let owed = consent::take_pending(home, release)
+        .map(|pending| {
             let still: BTreeSet<(String, String)> =
                 approved_for(&pending.old_bundle).into_iter().collect();
             let keys: Vec<_> = pending
@@ -349,10 +397,14 @@ pub async fn prepare(
                 .filter(|pair| still.contains(pair))
                 .collect();
             (keys, pending.old_bundle)
-        }
+        })
+        .filter(|(keys, _)| !keys.is_empty());
+    let (keys, recorded_bundle) = match owed {
+        Some(owed) => owed,
         None => {
             let keys = approved_for(&old_bundle);
             if settled && !keys.is_empty() {
+                consent::clear_pending(home);
                 return Before::Done(report(
                     CURRENT,
                     format!("PseudoLife's Codex hook approvals already cover release {tag}"),
@@ -387,7 +439,8 @@ pub async fn prepare(
             keys: keys.clone(),
         },
     ) {
-        return Before::Done(refused(cause, &format!("fix that, then {RERUN}")));
+        // No entry was written, so a rerun would find nothing to carry.
+        return Before::Done(refused(cause, APPROVE_ONCE));
     }
     let clone = Scratch::new(scratch.join("release"));
     if let Err(cause) = fetch(&source, &tag, clone.path()) {
@@ -395,7 +448,7 @@ pub async fn prepare(
             format!(
                 "release {tag} could not be fetched to check Codex's copy against it ({cause})"
             ),
-            &format!("{RERUN} once the repository can be reached"),
+            &format!("{} once the repository can be reached", rerun(release)),
         ));
     }
     let release_plugin = clone.path().join("plugin");
@@ -515,15 +568,11 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// After the pin: verify the copy Codex now has and approve again the
-/// handlers [`prepare`] found approved. `pinned` is #2290's pin report.
-pub async fn finish(
-    client: &mut impl Rpc,
-    home: &Path,
-    cwd: &Path,
-    prepared: Prepared,
-    pinned: &Value,
-) -> Value {
+/// After the pin and before any Codex starts for [`finish`]: the report
+/// when #2290's pin report `pinned` leaves nothing for it to approve, so
+/// no second Codex need start; `None` when the marketplace follows this
+/// release's tag.
+pub fn check_pin(home: &Path, prepared: &Prepared, pinned: &Value) -> Option<Value> {
     let tag = &prepared.tag;
     if matches!(
         pinned["state"].as_str(),
@@ -532,23 +581,40 @@ pub async fn finish(
         // A marketplace the user set (or none): nothing of ours to approve,
         // now or on a rerun; the pin's own line says why.
         consent::clear_pending(home);
-        return report(
+        return Some(report(
             NOT_PINNED,
             "the marketplace was not pinned to the release, so no hook was approved again",
-        );
+        ));
     }
     let at_release = matches!(
         pinned["state"].as_str(),
         Some(marketplace::PINNED | marketplace::CURRENT)
     ) && pinned["ref"].as_str() == Some(tag.as_str());
-    if !at_release {
-        return refused(
+    (!at_release).then(|| {
+        refused(
             format!(
                 "Codex's PseudoLife marketplace does not follow release {tag} after this update"
             ),
-            RERUN,
-        );
+            &rerun(&prepared.release),
+        )
+    })
+}
+
+/// After the pin: verify the copy Codex now has and approve again the
+/// handlers [`prepare`] found approved. `pinned` is #2290's pin report,
+/// checked again here by [`check_pin`].
+pub async fn finish(
+    client: &mut impl Rpc,
+    home: &Path,
+    cwd: &Path,
+    prepared: Prepared,
+    pinned: &Value,
+) -> Value {
+    if let Some(done) = check_pin(home, &prepared, pinned) {
+        return done;
     }
+    let tag = &prepared.tag;
+    let retry = rerun(&prepared.release);
     let hooks = match client.rpc("hooks/list", json!({"cwds": [cwd]})).await {
         Ok(result) => match listed(&result) {
             Ok(hooks) => hooks,
@@ -557,7 +623,7 @@ pub async fn finish(
         Err(error) => {
             return refused(
                 format!("Codex's hook list could not be read ({error})"),
-                RERUN,
+                &retry,
             );
         }
     };
@@ -663,7 +729,7 @@ pub async fn finish(
         Err(error) => {
             return refused(
                 format!("Codex's configuration could not be read ({error})"),
-                RERUN,
+                &retry,
             );
         }
     };
@@ -680,7 +746,7 @@ pub async fn finish(
     }) {
         return refused(
             "Codex's hook approvals changed while the update worked",
-            RERUN,
+            &retry,
         );
     }
     // The user's answer, read again right before the write: a no recorded
@@ -690,15 +756,29 @@ pub async fn finish(
         return done;
     }
     let written = match WritePlan::new(&fresh, home, edits) {
-        Ok(plan) => plan.apply(client, cwd).await,
-        Err(error) => Err(error),
+        Ok(plan) => plan.apply_reporting(client, cwd).await,
+        Err(error) => Err((error, WriteLeft::Unchanged)),
     };
     let backup = match written {
         Ok(applied) => applied.backup,
-        Err(error) => {
+        Err((error, WriteLeft::Unchanged)) => {
             return refused(
                 format!("Codex's configuration was not changed ({error})"),
-                RERUN,
+                &retry,
+            );
+        }
+        Err((error, WriteLeft::Unknown { backup })) => {
+            // A lost or timed-out answer: Codex may have saved the write.
+            // The retry entry stays, and a rerun finds which happened.
+            let backup = backup
+                .map(|path| format!("; the earlier config.toml is at {}", path.display()))
+                .unwrap_or_default();
+            return report(
+                REFUSED,
+                format!(
+                    "the update could not confirm whether Codex saved the approval of {} PseudoLife Codex hook handler(s) for release {tag} ({error}){backup}; check them in Codex (/hooks in the CLI, Settings > Hooks in the app), and if they are not approved, {retry}",
+                    again.len()
+                ),
             );
         }
     };

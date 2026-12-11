@@ -13361,8 +13361,9 @@ approves only when every check passes:
   already in Codex's files are not a yes;
 - it is a release update, and the pin left the marketplace on this
   release's tag (never checkout mode, a branch, a fork or a local folder);
-- Codex is 0.164.0 or later, and its hook records are in a shape this
-  release knows;
+- its hook records are in exactly a shape this release knows (Codex
+  0.164.0 or later; before it an update leaves approvals valid, so there is
+  nothing to do);
 - the copy Codex installed is this release: the update clones the release
   tag itself, with the same git Codex uses, and the copy must equal that
   clone's `plugin/` folder file for file, with the hash the update computes
@@ -13376,10 +13377,12 @@ approves only when every check passes:
 - the write goes through Codex's configuration API (`config/batchWrite`
   with a version check), after a private backup of `config.toml`; if the
   file changed meanwhile nothing is written, and `pseudolife-mcp update
-  --clients-only` finishes the job (a plain update on a host whose daemon
-  already runs the release has nothing to do).
+  --clients-only --tag <release>` finishes the job (a plain update on a host
+  whose daemon already runs the release has nothing to do).
 
-Otherwise it approves nothing, says why with the one fix, and the update
+With nothing to approve (every handler switched off, a marketplace you set
+yourself, a Codex before 0.164.0) it says nothing. Otherwise it approves
+nothing, says why with the one fix, and the update
 reports `needs-approval` with the steps (open `/hooks` and approve the
 PseudoLife handlers). An approval already out of date before the update
 (the copy had changed since you approved it) is not carried: approve once

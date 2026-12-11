@@ -1313,6 +1313,21 @@ fn codex_hook_trust_is_a_release_mode_answer() {
     std::fs::write(&file, b"x").unwrap();
     let error = record_codex_hook_trust(&file, Consent::No).unwrap_err();
     assert!(error.contains("Nothing was changed"), "{error}");
+    // ...and the update stops there with exit 2, after saying why; a
+    // recorded answer, or none given, lets it run.
+    let said = std::cell::RefCell::new(Vec::<String>::new());
+    let print = |line: &str| said.borrow_mut().push(line.to_owned());
+    assert_eq!(
+        super::record_flag(&file, Some(Consent::No), &print),
+        Some(2)
+    );
+    assert!(said.borrow()[0].contains("Nothing was changed"));
+    assert_eq!(
+        super::record_flag(&temp.0, Some(Consent::Yes), &print),
+        None
+    );
+    assert_eq!(super::record_flag(&file, None, &print), None);
+    assert_eq!(said.borrow().len(), 2);
 }
 #[test]
 fn native_update_engine_is_opt_in() {

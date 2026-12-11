@@ -1520,25 +1520,43 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         Ok(mut o) => {
             o.handoff = handoff;
             o.argv = argv;
-            if let Some(answer) = o.codex_hook_trust {
-                match record_codex_hook_trust(&crate::runtime::registrations::codex_home(), answer)
-                {
-                    Ok(line) => {
-                        let _ = output(&format!("{line}\n"), true);
-                    }
-                    // Going on would act on the earlier answer, a yes the
-                    // user may just have revoked.
-                    Err(line) => {
-                        let _ = output(&format!("{line}\n"), true);
-                        return 2;
-                    }
-                }
+            let print = |line: &str| {
+                let _ = output(&format!("{line}\n"), true);
+            };
+            if let Some(code) = record_flag(
+                &crate::runtime::registrations::codex_home(),
+                o.codex_hook_trust,
+                &print,
+            ) {
+                return code;
             }
             Update::new(o).run()
         }
         Err(e) => {
             let _ = output(&format!("{}\n", e.message), true);
             e.exit_code
+        }
+    }
+}
+
+/// `--codex-hook-trust`'s `answer`, recorded under the Codex home `home`
+/// before the update runs and said by `print`; `Some(2)` when it could not be
+/// recorded, which refuses the update, since going on would act on the
+/// earlier answer, a yes the user may just have revoked.
+pub(super) fn record_flag(
+    home: &Path,
+    answer: Option<crate::setup::codex_hook_consent::Consent>,
+    print: &dyn Fn(&str),
+) -> Option<u8> {
+    let answer = answer?;
+    match record_codex_hook_trust(home, answer) {
+        Ok(line) => {
+            print(&line);
+            None
+        }
+        Err(line) => {
+            print(&line);
+            Some(2)
         }
     }
 }

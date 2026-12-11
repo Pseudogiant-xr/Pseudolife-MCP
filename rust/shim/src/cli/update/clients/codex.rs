@@ -1,4 +1,5 @@
 use super::*;
+use crate::setup::codex::reapproval;
 use crate::setup::codex_launchers::{LAUNCHERS, launcher_previous};
 use plugin::{MARKETPLACE, PLUGIN, normalized_file};
 use sha2::{Digest, Sha256};
@@ -41,12 +42,11 @@ pub(super) fn digest(directory: &Path, names: &[&str]) -> Option<String> {
 /// CODEX_SKIPPED_HOOK_EVENTS; the shared consent cases pin both).
 pub(super) const CODEX_SKIPPED_HOOK_EVENTS: &[&str] = &["StopFailure"];
 
-// How the user retries a marketplace pin that failed: the clients' update,
-// because a plain release update stops at "nothing to do" once the daemon
-// runs the release, which it does right after the run that failed, and so
-// never reaches the Codex step again. The hook re-approval's retry reaches
-// the same step, so both use one text.
-use crate::setup::codex::reapproval::RERUN;
+/// How the user retries a marketplace pin that failed: the clients' update,
+/// because a plain release update stops at "nothing to do" once the daemon
+/// runs the release, which it does right after the run that failed, and so
+/// never reaches the Codex step again.
+const RERUN: &str = "rerun pseudolife-mcp update --clients-only";
 
 /// Whether valid JSON text holds a NaN or Infinity literal: outside strings
 /// those are the only tokens with an `N` or an `I`.
@@ -663,21 +663,145 @@ pub(super) fn step_around(
     report
 }
 
-/// The re-approval around the real pin: its read-only checks and the
-/// release clone in a plugins-off Codex before the pin (a plugins-on one
-/// would start Codex's own marketplace refresh), the pin, then the
-/// verification and write in a Codex with plugins on, which lists the
-/// plugin's hooks. Codex is not started without a recorded yes, nor for a
-/// marketplace the pin leaves as the user set it. Best effort: every
-/// outcome is a report and the scratch folder goes on every path.
+/// The two Codex sessions of the hook re-approval: [`RealCodex`] starts
+/// the user's Codex for each; tests stand in for it.
+pub(super) trait ReapprovalCodex {
+    /// Whether there is a Codex CLI to start.
+    fn found(&self) -> bool;
+    /// [`reapproval::prepare`] in a Codex with plugins off, before the pin
+    /// (one with plugins on would start Codex's own marketplace refresh).
+    fn before(
+        &self,
+        home: &Path,
+        scratch: &Path,
+        version: &str,
+        settled: bool,
+    ) -> reapproval::Before;
+    /// [`reapproval::finish`] in a Codex with plugins on, which lists the
+    /// plugin's hooks, after the pin.
+    fn after(
+        &self,
+        home: &Path,
+        scratch: &Path,
+        prepared: reapproval::Prepared,
+        pinned: &Value,
+    ) -> Value;
+}
+
+/// The user's Codex CLI, when one is installed.
+struct RealCodex(Option<PathBuf>);
+
+impl ReapprovalCodex for RealCodex {
+    fn found(&self) -> bool {
+        self.0.is_some()
+    }
+
+    fn before(
+        &self,
+        home: &Path,
+        scratch: &Path,
+        version: &str,
+        settled: bool,
+    ) -> reapproval::Before {
+        use crate::setup::codex::{Client, marketplace};
+        let Some(executable) = &self.0 else {
+            return reapproval::Before::Done(not_found());
+        };
+        let fetch =
+            |source: &str, tag: &str, dest: &Path| fetch_release(&NativeRunner, source, tag, dest);
+        super::super::seams::block_on(async {
+            match Client::open_with_overrides(executable, home, scratch, &marketplace::overrides())
+                .await
+            {
+                Ok(mut client) => {
+                    let agent = client.user_agent().map(str::to_owned);
+                    let before = reapproval::prepare(
+                        &mut client,
+                        home,
+                        scratch,
+                        version,
+                        agent.as_deref(),
+                        scratch,
+                        &fetch,
+                        settled,
+                    )
+                    .await;
+                    client.close().await;
+                    before
+                }
+                // Before the retry entry: a rerun would find nothing to carry.
+                Err(error) => reapproval::Before::Done(reapproval::refused(
+                    format!("Codex could not be started ({error})"),
+                    reapproval::APPROVE_ONCE,
+                )),
+            }
+        })
+    }
+
+    fn after(
+        &self,
+        home: &Path,
+        scratch: &Path,
+        prepared: reapproval::Prepared,
+        pinned: &Value,
+    ) -> Value {
+        use crate::setup::codex::Client;
+        let Some(executable) = &self.0 else {
+            return not_found();
+        };
+        let retry = reapproval::rerun(prepared.release());
+        super::super::seams::block_on(async {
+            match Client::open(executable, home, scratch).await {
+                Ok(mut client) => {
+                    let again =
+                        reapproval::finish(&mut client, home, scratch, prepared, pinned).await;
+                    client.close().await;
+                    again
+                }
+                // The retry entry exists: a rerun finishes from it.
+                Err(error) => {
+                    reapproval::refused(format!("Codex could not be started ({error})"), &retry)
+                }
+            }
+        })
+    }
+}
+
+fn not_found() -> Value {
+    reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE)
+}
+
+/// The re-approval around the real pin, with the user's Codex.
 pub(super) fn reapprove_around_pin(
     home: &Path,
     version: &str,
     settled: Option<Value>,
     pin: &dyn Fn(&Path, &str) -> Value,
 ) -> (Value, Option<Value>) {
-    use crate::setup::codex::reapproval::{self, Before};
-    use crate::setup::codex::{Client, marketplace};
+    reapprove_with(
+        home,
+        version,
+        settled,
+        pin,
+        &RealCodex(codex_executable(home)),
+    )
+}
+
+/// The re-approval around the pin: its read-only checks and the release
+/// clone before the pin, the pin, then the verification and write. Codex is
+/// not started without a recorded yes, nor for a marketplace the pin leaves
+/// as the user set it, and no second Codex starts when the pin's outcome
+/// leaves nothing to approve. Best effort: every outcome is a report and
+/// the scratch folder goes on every path.
+pub(super) fn reapprove_with(
+    home: &Path,
+    version: &str,
+    settled: Option<Value>,
+    pin: &dyn Fn(&Path, &str) -> Value,
+    codex: &impl ReapprovalCodex,
+) -> (Value, Option<Value>) {
+    use crate::setup::codex::marketplace;
+    use reapproval::Before;
     let left = settled
         .as_ref()
         .is_some_and(|s| s["state"] == marketplace::LEFT);
@@ -687,61 +811,28 @@ pub(super) fn reapprove_around_pin(
     if let Some(done) = reapproval::gate(home) {
         return (pin_only(home, version, settled, pin).0, Some(done));
     }
-    let is_settled = settled.is_some();
-    let Some(executable) = codex_executable(home) else {
-        let refused = reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE);
-        return (pin_only(home, version, settled, pin).0, Some(refused));
-    };
+    if !codex.found() {
+        return (pin_only(home, version, settled, pin).0, Some(not_found()));
+    }
     let scratch = match super::super::seams::private_scratch("pseudolife-native-codex-hooks") {
         Ok(scratch) => scratch,
         Err(error) => {
-            let refused =
-                reapproval::refused(format!("no private folder to work in ({error})"), RERUN);
+            // Before the retry entry: a rerun would find nothing to carry.
+            let refused = reapproval::refused(
+                format!("no private folder to work in ({error})"),
+                reapproval::APPROVE_ONCE,
+            );
             return (pin_only(home, version, settled, pin).0, Some(refused));
         }
     };
-    let fetch =
-        |source: &str, tag: &str, dest: &Path| fetch_release(&NativeRunner, source, tag, dest);
-    let unstarted = |error: &dyn std::fmt::Display| {
-        reapproval::refused(format!("Codex could not be started ({error})"), RERUN)
-    };
-    let before = super::super::seams::block_on(async {
-        match Client::open_with_overrides(&executable, home, &scratch, &marketplace::overrides())
-            .await
-        {
-            Ok(mut client) => {
-                let agent = client.user_agent().map(str::to_owned);
-                let before = reapproval::prepare(
-                    &mut client,
-                    home,
-                    &scratch,
-                    version,
-                    agent.as_deref(),
-                    &scratch,
-                    &fetch,
-                    is_settled,
-                )
-                .await;
-                client.close().await;
-                before
-            }
-            Err(error) => Before::Done(unstarted(&error)),
-        }
-    });
+    let before = codex.before(home, &scratch, version, settled.is_some());
     let pinned = pin_only(home, version, settled, pin).0;
     let again = match before {
         Before::Done(report) => report,
-        Before::Ready(prepared) => super::super::seams::block_on(async {
-            match Client::open(&executable, home, &scratch).await {
-                Ok(mut client) => {
-                    let again =
-                        reapproval::finish(&mut client, home, &scratch, prepared, &pinned).await;
-                    client.close().await;
-                    again
-                }
-                Err(error) => unstarted(&error),
-            }
-        }),
+        Before::Ready(prepared) => match reapproval::check_pin(home, &prepared, &pinned) {
+            Some(done) => done,
+            None => codex.after(home, &scratch, prepared, &pinned),
+        },
     };
     let _ = fs::remove_dir_all(&scratch);
     (pinned, Some(again))
@@ -837,7 +928,7 @@ pub(super) fn refreshes_after(pinned: Option<&Value>) -> bool {
 
 /// The pin in a Codex app-server of its own, started with plugins off
 /// (`marketplace::overrides`) in a private scratch folder.
-fn pin_in_codex(home: &Path, version: &str) -> Value {
+pub(super) fn pin_in_codex(home: &Path, version: &str) -> Value {
     use crate::setup::codex::{Client, marketplace};
     let failed = |detail: String| marketplace::report(marketplace::FAILED, detail);
     let Some(executable) = codex_executable(home) else {
