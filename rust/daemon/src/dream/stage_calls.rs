@@ -17,7 +17,8 @@
 use serde_json::{Map, Value, json};
 
 use super::extractor::{
-    Cause, Compat, ExtractFailure, ExtractorError, Uncaught, confidence, field, loads, truthy,
+    Cause, Compat, ExtractFailure, ExtractorError, Raised, Uncaught, confidence, field, pass_reply,
+    truthy,
 };
 use super::prompts;
 use crate::storage::{py_repr, py_strip};
@@ -254,19 +255,18 @@ fn field_or(obj: &Map<String, Value>, key: &str, default: &str) -> String {
     }
 }
 
-/// `content[s:e + 1]` from the first `{` to the last `}`, or None when the
-/// reply has no such span.
-fn object_span(content: &str) -> Option<&str> {
-    match (content.find('{'), content.rfind('}')) {
-        (Some(s), Some(e)) if e > s => Some(&content[s..=e]),
-        _ => None,
-    }
+/// Whether the reply has a span from a first `{` to a later last `}`. A
+/// reply without one is malformed before any parse, as `content[s:e + 1]`
+/// would be empty; no reading of [`pass_reply`] can yield from it either,
+/// since every row is an object.
+fn has_object_span(content: &str) -> bool {
+    matches!((content.find('{'), content.rfind('}')), (Some(s), Some(e)) if e > s)
 }
 
-/// `json.loads` under `except ValueError`: None for a decode failure, the
+/// A reading under `except ValueError`: None for a decode failure, the
 /// escaping `RecursionError` as an uncaught exception.
-fn loads_value_error(text: &str) -> Result<Option<Value>, Uncaught> {
-    match loads(text) {
+fn value_error(read: Result<Value, Raised>) -> Result<Option<Value>, Uncaught> {
+    match read {
         Ok(v) => Ok(Some(v)),
         Err(r) if r.cause == Cause::Other("RecursionError".into()) => Err(Uncaught {
             type_name: "RecursionError",
@@ -278,7 +278,9 @@ fn loads_value_error(text: &str) -> Result<Option<Value>, Uncaught> {
 
 /// `_parse_outcome_claims(content, cap)`: None = malformed (retryable),
 /// an empty list = nothing found, else at most `cap` claims; enum
-/// violations dropped.
+/// violations dropped. The content is read by [`pass_reply`] under
+/// `outcomes`, a bare list or a chatty object taken only when it gives at
+/// least one claim.
 pub fn parse_outcome_claims(
     content: &str,
     cap: i64,
@@ -286,10 +288,14 @@ pub fn parse_outcome_claims(
     if cap <= 0 {
         return Ok(Some(Vec::new()));
     }
-    let Some(span) = object_span(content) else {
+    if !has_object_span(content) {
         return Ok(None);
-    };
-    let Some(parsed) = loads_value_error(span)? else {
+    }
+    let read = pass_reply(content, &["outcomes"], |v| match v.get("outcomes") {
+        Some(Value::Array(items)) => !outcome_rows(items, cap).is_empty(),
+        _ => false,
+    });
+    let Some(parsed) = value_error(read)? else {
         return Ok(None);
     };
     let Some(raw) = parsed.as_object().and_then(|m| m.get("outcomes")) else {
@@ -355,12 +361,17 @@ fn collapse_ws(s: &str) -> String {
 
 /// `_parse_digest(content, context_text=...)`: None = malformed or blank
 /// (retryable), or a digest echoing the prompt's own phrases that the
-/// session record does not carry.
+/// session record does not carry. The content is read by [`pass_reply`]
+/// under `digest`, a chatty object taken only when its digest is a
+/// non-blank string.
 pub fn parse_digest(content: &str, context: Option<&str>) -> Result<Option<String>, Uncaught> {
-    let Some(span) = object_span(content) else {
+    if !has_object_span(content) {
         return Ok(None);
-    };
-    let Some(parsed) = loads_value_error(span)? else {
+    }
+    let read = pass_reply(content, &["digest"], |v| {
+        matches!(v.get("digest"), Some(Value::String(d)) if !py_strip(d).is_empty())
+    });
+    let Some(parsed) = value_error(read)? else {
         return Ok(None);
     };
     let Some(Value::String(digest)) = parsed.as_object().and_then(|m| m.get("digest")) else {
@@ -453,15 +464,17 @@ pub fn lesson_claims(raw: &[Value], rule: bool) -> Result<Vec<LessonClaim>, Clai
 }
 
 /// A lesson call's reply content (`_lessons_completion`, then
-/// `_lesson_claims`): the content cut from the first `{` to the last `}`
-/// and parsed, its `lessons` list (empty for any other shape) read as
-/// lesson claims. A decode failure is `extract_lessons failed: <cause>`.
+/// `_lesson_claims`): read by [`pass_reply`] under `lessons`, a bare list
+/// or a chatty object taken only when `_lesson_claims` keeps at least one
+/// claim from it without raising, its `lessons` list (empty for any other
+/// shape) read as lesson claims. A decode failure is `extract_lessons
+/// failed: <cause>`.
 pub(crate) fn lessons_reply(content: &str, rule: bool) -> Result<Vec<LessonClaim>, ExtractFailure> {
-    let cut = match (content.find('{'), content.rfind('}')) {
-        (Some(s), Some(e)) if e > s => &content[s..=e],
-        _ => content,
-    };
-    let parsed = loads(cut).map_err(|r| {
+    let read = pass_reply(content, &["lessons"], |v| match v.get("lessons") {
+        Some(Value::Array(items)) => lesson_claims(items, rule).is_ok_and(|c| !c.is_empty()),
+        _ => false,
+    });
+    let parsed = read.map_err(|r| {
         r.reading(super::extractor::ReadPart::Content)
             .label("extract_lessons", false)
     })?;
@@ -1003,6 +1016,7 @@ mod tests {
     // output. Each stage's reading of a reply's content is pure, so no
     // server is needed.
 
+    use super::super::extractor::loads;
     use super::super::{candidates, curation_judge, extractor, judge, queue_judges};
     use crate::pyjson;
     use std::collections::HashSet;
@@ -1148,7 +1162,7 @@ mod tests {
                 let Some(span) = span else {
                     return shown::<_, Uncaught>(Ok(None::<Vec<OutcomeClaim>>));
                 };
-                shown(loads_value_error(span).map(|parsed| {
+                shown(value_error(loads(span)).map(|parsed| {
                     let items = parsed?.get("outcomes")?.as_array()?.clone();
                     Some(outcome_rows(&items, 3))
                 }))
@@ -1157,7 +1171,7 @@ mod tests {
                 let Some(span) = span else {
                     return shown::<_, Uncaught>(Ok(None::<String>));
                 };
-                shown(loads_value_error(span).map(|parsed| {
+                shown(value_error(loads(span)).map(|parsed| {
                     let digest = parsed?.get("digest")?.as_str()?.to_string();
                     let digest = py_strip(&digest).to_string();
                     (!digest.is_empty()).then_some(digest)

@@ -1902,20 +1902,21 @@ impl Compat {
     }
 }
 
-/// A judge reply's content as `judge_request` reads it: the content cut
-/// from the first `{` to the last `}` and parsed, its `verdicts` list
-/// (empty for any other shape) read by the judge's own row parser `parse`.
-/// A decode failure is `<label> failed: <cause>`.
+/// A judge reply's content as `judge_request` reads it ([`pass_reply`]
+/// under `verdicts`, a reading taken only when the judge's own row parser
+/// `parse` keeps at least one verdict from it without failing), its
+/// `verdicts` list (empty for any other shape) read by `parse`. A decode
+/// failure is `<label> failed: <cause>`.
 pub(super) fn judge_reply<T>(
     content: &str,
     label: &str,
     parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
 ) -> Result<Vec<T>, String> {
-    let cut = match (content.find('{'), content.rfind('}')) {
-        (Some(s), Some(e)) if e > s => &content[s..=e],
-        _ => content,
-    };
-    let parsed = loads(cut).map_err(|e| e.label(label, false).message)?;
+    let parsed = pass_reply(content, &["verdicts"], |v| match v.get("verdicts") {
+        Some(Value::Array(items)) => parse(items).is_ok_and(|rows| !rows.is_empty()),
+        _ => false,
+    })
+    .map_err(|e| e.label(label, false).message)?;
     match parsed.get("verdicts") {
         Some(Value::Array(items)) => parse(items),
         _ => parse(&[]),
@@ -1973,10 +1974,15 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
     Ok(parse_relations(&raw)?)
 }
 
-/// The reply of an extraction pass whose list sits under `keys[0]` (the
-/// claims pass also reads `events`): the content cut from the first `{` to
-/// the last `}` and parsed, exactly as every pass read it before this
-/// reader, unless that is not an object carrying one of `keys`. Then two more
+/// The one reader of a model reply's content for every dream call that asks
+/// for a JSON object: the extraction passes (claims, events, relations), the
+/// judges ([`judge_reply`]), the lesson calls, outcome inference and the
+/// digest (`stage_calls`). The pass's list sits under `keys[0]` (the claims
+/// pass also reads `events`; the digest's value is a string, so only the
+/// first-object reading below can yield for it): the content cut from the
+/// first `{` to the last `}` and parsed, exactly as every call read it
+/// before this reader, unless that is not an object carrying one of `keys`.
+/// Then two more
 /// readings are tried, each taken only when `yields` says the pass's own
 /// item parsing gets at least one item from it without failing:
 ///
@@ -2008,7 +2014,7 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 /// Anything else keeps the cut's own result or error, so a reply the pass
 /// gets nothing from fails the pass as before (the claims pass holding its
 /// batch for a retry) instead of succeeding with nothing.
-fn pass_reply(
+pub(super) fn pass_reply(
     content: &str,
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
