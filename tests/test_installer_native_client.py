@@ -437,6 +437,9 @@ def test_without_unzip_windows_powershell_under_systemroot_unpacks_and_installs(
     # the environment, never spliced into the command.
     assert "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive')" in unpacks[0]
     assert "$ErrorActionPreference = 'Stop'" in unpacks[0]
+    # Only its own modules, so finding a command never reads every module
+    # installed under Program Files (tens of seconds on a hosted runner).
+    assert "$env:PSModulePath = $PSHOME + '\\Modules'; Import-Module" in unpacks[0]
     assert ("-LiteralPath $env:PSEUDOLIFE_UNPACK_ARCHIVE -DestinationPath $env:PSEUDOLIFE_UNPACK_DIR"
             in unpacks[0])
     assert str(tmp_path.name) not in unpacks[0]

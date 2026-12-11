@@ -587,6 +587,7 @@ native_windows_version() {
     PSEUDOLIFE_NATIVE_PROBE_EXE="$probe_exe" PSEUDOLIFE_NATIVE_PROBE_TIMEOUT="$probe_seconds" \
         native_bounded windows "$probe_ps" -NoProfile -NonInteractive -Command '
         $ErrorActionPreference = "Stop"
+        $env:PSModulePath = $PSHOME + "\Modules"
         $info = [Diagnostics.ProcessStartInfo]::new($env:PSEUDOLIFE_NATIVE_PROBE_EXE, "version")
         $info.UseShellExecute = $false
         $info.RedirectStandardOutput = $true
@@ -749,12 +750,15 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
                 unzip -q -o "$NATIVE_ARCHIVE" "$native_binary" -d "$native_stage_dir" || native_unpack_status=$?
             elif native_windows_program "$NATIVE_WINDOWS_POWERSHELL" >/dev/null; then
                 native_unpacker="Windows PowerShell's Expand-Archive"
-                # Its own Archive module by path: no other module of that name
-                # takes over, and no search of every installed module first.
-                # The paths travel in the environment, so no character in
-                # them (an apostrophe) can break the command.
+                # Its own modules only, and its Archive module by path: no
+                # other module of that name takes over. Windows PowerShell
+                # always adds Program Files' modules to an inherited path, and
+                # finding a command there first can mean reading every module
+                # installed (tens of seconds on a hosted runner); only the
+                # session can narrow it. The paths travel in the environment,
+                # so no character in them (an apostrophe) can break the command.
                 PSEUDOLIFE_UNPACK_ARCHIVE="$(cygpath -w "$NATIVE_ARCHIVE")" PSEUDOLIFE_UNPACK_DIR="$(cygpath -w "$native_stage_dir")" \
-                    native_windows_powershell -Command "\$ErrorActionPreference = 'Stop'; Import-Module (Join-Path \$PSHOME 'Modules\\Microsoft.PowerShell.Archive'); Expand-Archive -LiteralPath \$env:PSEUDOLIFE_UNPACK_ARCHIVE -DestinationPath \$env:PSEUDOLIFE_UNPACK_DIR -Force" ||
+                    native_windows_powershell -Command "\$ErrorActionPreference = 'Stop'; \$env:PSModulePath = \$PSHOME + '\\Modules'; Import-Module (Join-Path \$PSHOME 'Modules\\Microsoft.PowerShell.Archive'); Expand-Archive -LiteralPath \$env:PSEUDOLIFE_UNPACK_ARCHIVE -DestinationPath \$env:PSEUDOLIFE_UNPACK_DIR -Force" ||
                     native_unpack_status=$?
             else
                 native_refuse "no program here unpacks $native_name: unzip is not on PATH, and Windows PowerShell is neither on PATH nor at $(native_windows_root)\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "Rerun with SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell, or install from PowerShell 7 with ops\\install.ps1, which unpacks the archive itself."
