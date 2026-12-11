@@ -62,6 +62,10 @@ NONE_LINE = re.compile(r"(?im)^[ \t]*changelog:[ \t]*none\b(.*)$")
 NONE_REASON = re.compile(r"[ \t]*[-—–:;,.(][ \t]*(\S.*)")
 SIGNAL = "Changelog: none - <reason>"
 SHOWN = 8
+# GitHub shows at most ten warning annotations per step (Actions workflow
+# commands documentation, December 2026); the last one says how many more.
+ANNOTATED = 9
+FORK_WARNING = "Warning, not a failure, because this pull request comes from a fork: "
 
 Get = Callable[[str], object]
 
@@ -237,9 +241,12 @@ def main(env: Mapping[str, str] = os.environ, get: Get | None = None, cwd: Path 
     problems = author_problems(commits)
     warned = len(problems) if from_fork(event) else 0
     if warned:
-        for problem in problems:
-            print(annotation("warning", "Warning, not a failure, because this pull request comes from a fork: "
-                             + problem))
+        for index, problem in enumerate(problems):
+            text = FORK_WARNING + problem
+            print(annotation("warning", text) if index < ANNOTATED else text)
+        if warned > ANNOTATED:
+            print(annotation("warning", f"{FORK_WARNING}{warned - ANNOTATED} more commits have an address that "
+                             "is not a GitHub noreply address; the step log lists each one."))
         problems = []
     if opened_by_bot(event):
         print("changelog check skipped: a bot opened this pull request and cannot add a fragment")

@@ -345,6 +345,27 @@ def test_main_only_warns_on_a_real_address_in_a_fork(merge_checkout, tmp_path, c
     assert "not a GitHub noreply address" not in captured.err
 
 
+def test_main_fails_a_fork_on_its_changelog_and_still_only_warns_on_addresses(merge_checkout, tmp_path, capsys):
+    get, _ = compare({1: [commit(author="dev@example.com")]}, 1)
+    assert hygiene.main(main_env(tmp_path, pr_event(head_repo="someone/r")), get=get, cwd=merge_checkout) == 1
+    captured = capsys.readouterr()
+    assert "::warning::" in captured.out and "ops/tool.py" in captured.err
+    assert "not a GitHub noreply address" not in captured.err
+
+
+def test_main_annotates_at_most_ten_warnings_and_logs_every_one(merge_checkout, tmp_path, capsys):
+    # GitHub shows at most ten warning annotations per step; the rest would
+    # vanish from the run summary without a word.
+    message = "feat: a tool\n\nChangelog: none - a test\n"
+    listed = [commit(author="dev@example.com", message=message, sha=f"{i:040x}") for i in range(12)]
+    get, _ = compare({1: listed}, 12)
+    assert hygiene.main(main_env(tmp_path, pr_event(head_repo="someone/r")), get=get, cwd=merge_checkout) == 0
+    out = capsys.readouterr().out.splitlines()
+    annotated = [line for line in out if line.startswith("::warning::")]
+    assert len(annotated) == 10 and "3 more commits" in annotated[-1]
+    assert sum("comes from a fork: Commit " in line for line in out) == 12
+
+
 def test_main_still_checks_a_forks_changelog_whatever_its_branch_is_called(merge_checkout, tmp_path, capsys):
     get, _ = compare({1: [commit()]}, 1)
     event = pr_event("integrate/2026-12-11-batch-1", head_repo="someone/r")
