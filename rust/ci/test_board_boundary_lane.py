@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import json
 import posixpath
 import re
+import subprocess
 import sys
 
 import yaml
@@ -99,7 +100,10 @@ def test_the_batch_harness_reader_admits_the_step_as_a_native_file():
     assert entry["kind"] == "native" and entry["reason"].strip()
     sys.path.insert(0, str(ROOT / "ops"))
     import harness_selection
-    paths = tuple(p.relative_to(ROOT).as_posix() for p in (ROOT / "rust").rglob("test_*.py"))
+    # The reader takes the commit's whole path list, as the controller passes
+    # it, so the requirement files a parity install names are present.
+    paths = tuple(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT,
+                                          encoding="utf-8").rstrip("\0").split("\0"))
     recipe = harness_selection.recipe(lambda path: (ROOT / path).read_text(encoding="utf-8"), paths)
     assert all(WRAPPER not in path for command in recipe.commands for path in command.paths)
 
