@@ -435,7 +435,9 @@ def test_an_unexpected_request_fails_the_step(tmp_path):
 
 # --- Isolation ---------------------------------------------------------------------
 
-def test_the_environment_keeps_no_credential_setting_or_home(tmp_path):
+@pytest.mark.parametrize("nt", [True, False])
+def test_the_environment_keeps_no_credential_setting_or_home(tmp_path, nt):
+    # Each platform's allowlist, whatever this host is: SystemRoot is Windows's.
     scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
     scenario.dead = "http://127.0.0.1:9"
     inherited = {"PATH": "/usr/bin", "SystemRoot": "C:\\Windows", "GITHUB_TOKEN": "x", "GH_TOKEN": "x",
@@ -444,8 +446,9 @@ def test_the_environment_keeps_no_credential_setting_or_home(tmp_path):
                  "ACTIONS_RUNTIME_URL": "x", "RUNNER_TEMP": "x", "GITHUB_WORKSPACE": "x", "SSH_AUTH_SOCK": "x",
                  "XDG_CONFIG_HOME": "/home/real/.config", "TMPDIR": "/tmp", "HTTPS_PROXY": "http://proxy:3128",
                  "http_proxy": "http://proxy:3128", "ALL_PROXY": "socks5://proxy", "NO_PROXY": "example.com"}
-    env = driver.scratch_environment(inherited, scenario)
-    assert env["PATH"] == "/usr/bin" and env["SystemRoot"] == "C:\\Windows"
+    env = driver.scratch_environment(inherited, scenario, nt=nt)
+    assert env["PATH"] == "/usr/bin"
+    assert env.get("SystemRoot") == ("C:\\Windows" if nt else None)
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "AWS_SECRET", "ANTHROPIC_X", "ACTIONS_RUNTIME_URL",
                 "RUNNER_TEMP", "GITHUB_WORKSPACE", "SSH_AUTH_SOCK", "PSEUDOLIFE_MCP_TOKEN"):
         assert key not in env, key
@@ -480,11 +483,13 @@ def test_codex_gets_only_the_variables_it_is_known_to_need(tmp_path, nt):
     assert set(env) - set(known) == set(driver.SCRATCH_VARIABLES) | {"PSEUDOLIFE_MCP_DAEMON_URL"}
 
 
-def test_doctors_file_form_cannot_find_a_codex_on_path(tmp_path):
+@pytest.mark.parametrize("name", ["codex", "codex.exe", "codex.cmd", "codex.bat", "codex.com"])
+def test_doctors_file_form_cannot_find_a_codex_on_path(tmp_path, name):
+    # Every name either platform's launcher could find, whatever this host is.
     with_codex, without = tmp_path / "a", tmp_path / "b"
     with_codex.mkdir()
     without.mkdir()
-    (with_codex / ("codex.exe" if driver.os.name == "nt" else "codex")).write_text("", encoding="utf-8")
+    (with_codex / name).write_text("", encoding="utf-8")
     joined = driver.os.pathsep.join([str(with_codex), str(without)])
     assert driver.path_without_codex(joined) == str(without)
 
@@ -682,11 +687,21 @@ def test_only_a_process_proven_this_runs_is_a_leftover():
     assert found == {10, 11, 12, 20, 30}
 
 
-def test_start_times_compare_at_each_platforms_precision():
+def test_equal_start_times_match_and_distant_ones_never_do():
     assert driver.same_start(1_000_000, 1_000_000) and not driver.same_start(1_000_000, 2_000_000)
-    if driver.os.name == "nt":
-        # CIM reports microseconds, GetProcessTimes 100 ns.
-        assert driver.same_start(1_000_000, 1_000_009) and not driver.same_start(1_000_000, 1_000_030)
+
+
+# same_start reads the host's own os.name; each branch is tested only on its
+# host, and the other host's report shows it skipped.
+@pytest.mark.skipif(driver.os.name != "nt", reason="Windows's start-time precision; Linux's is exact")
+def test_windows_start_times_compare_at_cims_microsecond():
+    # CIM reports microseconds, GetProcessTimes 100 ns.
+    assert driver.same_start(1_000_000, 1_000_009) and not driver.same_start(1_000_000, 1_000_030)
+
+
+@pytest.mark.skipif(driver.os.name == "nt", reason="Linux's start times are exact; Windows's compare at microseconds")
+def test_linux_start_times_compare_exactly():
+    assert not driver.same_start(1_000_000, 1_000_009)
 
 
 def test_the_scenario_leaves_the_cleanup_its_time(tmp_path, monkeypatch):
