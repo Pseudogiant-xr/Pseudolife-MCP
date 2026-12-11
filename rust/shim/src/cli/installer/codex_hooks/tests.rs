@@ -2195,3 +2195,77 @@ async fn hooks_awaiting_approval_name_the_trust_flag() {
         );
     }
 }
+
+/// A git runner answering by subcommand: `(code, output)` for `rev-parse`
+/// and for `diff`.
+struct Git {
+    rev_parse: (i32, &'static str),
+    diff: (i32, &'static str),
+}
+impl crate::cli::update::clients::Runner for Git {
+    fn run(
+        &self,
+        _: &Path,
+        args: &[&str],
+        _: Option<&Path>,
+        _: std::time::Duration,
+        _: &[(&str, &str)],
+    ) -> crate::cli::update::clients::Output {
+        let (code, text) = if args.contains(&"rev-parse") {
+            self.rev_parse
+        } else {
+            assert!(args.contains(&"diff"), "{args:?}");
+            self.diff
+        };
+        crate::cli::update::clients::Output {
+            code,
+            bytes: text.as_bytes().to_vec(),
+        }
+    }
+}
+
+/// The release gate names what happened: a difference only from git's own
+/// list of files, a missing tag or repository from git's own message, a
+/// timeout as a timeout, and a git that could not run (the runner's bare
+/// exit 1) as that, never as a difference.
+#[test]
+fn the_release_gate_names_what_happened() {
+    let gate = |rev_parse, diff| {
+        release_checkout_with(
+            &Git { rev_parse, diff },
+            Path::new("/usr/bin/git"),
+            Path::new("/src/checkout"),
+            "0.29.0",
+        )
+    };
+    let tagged = (0, "50c2062df0003f6754d44b73f6750c40881ab9f5\n");
+    assert_eq!(gate(tagged, (0, "")), Ok(()));
+    let error = gate(
+        tagged,
+        (0, "plugin/hooks/session-start.sh\nplugin/release.json\n"),
+    )
+    .unwrap_err();
+    assert!(error.contains("differs from release v0.29.0"), "{error}");
+    assert!(
+        error.contains("plugin/hooks/session-start.sh and 1 more"),
+        "{error}"
+    );
+    let error = gate((128, "fatal: Needed a single revision\n"), (0, "")).unwrap_err();
+    assert!(error.contains("find release tag v0.29.0"), "{error}");
+    assert!(error.contains("Needed a single revision"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
+    let error = gate(
+        (
+            128,
+            "fatal: detected dubious ownership in repository at '/src/checkout'\n",
+        ),
+        (0, ""),
+    )
+    .unwrap_err();
+    assert!(error.contains("dubious ownership"), "{error}");
+    let error = gate((124, ""), (0, "")).unwrap_err();
+    assert!(error.contains("did not finish"), "{error}");
+    let error = gate(tagged, (1, "")).unwrap_err();
+    assert!(error.contains("could not be run"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
+}

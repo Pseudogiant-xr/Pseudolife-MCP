@@ -143,6 +143,51 @@ fn the_decision_pins_only_what_is_ours() {
     }
 }
 
+/// Recognition is positive: a near miss of the table Codex writes for this
+/// repository is left alone and says why; Codex's own keys do not stop it.
+#[test]
+fn only_the_table_codex_writes_for_this_repository_is_pinned() {
+    let with = |extra: Value| {
+        let mut entry = json!({"source_type": "git", "source": URL});
+        for (key, value) in extra.as_object().unwrap() {
+            entry[key] = value.clone();
+        }
+        json!({"marketplaces": {MARKETPLACE: entry}})
+    };
+    for (near_miss, why) in [
+        (
+            json!({"marketplaces": {MARKETPLACE: {"source": URL}}}),
+            "no source_type",
+        ),
+        (
+            with(json!({"source_type": "svn"})),
+            "source_type is not git",
+        ),
+        (with(json!({"source_type": 1})), "source_type is not git"),
+        (
+            with(json!({"mirror": "https://example.com/x.git"})),
+            "carries mirror",
+        ),
+        (with(json!({"sparse_paths": ["plugin"]})), "sparse checkout"),
+    ] {
+        match decide(&near_miss, &near_miss, "v0.29.0") {
+            Decision::Leave(reason) => assert!(reason.contains(why), "{near_miss}: {reason}"),
+            other => panic!("{near_miss} was not left alone: {other:?}"),
+        }
+    }
+    for codexs_own in [
+        json!({"auto_update": true}),
+        json!({"last_updated": "2026-12-11T08:00:00Z", "last_revision": "50c2062df0003f6754d44b73f6750c40881ab9f5"}),
+        json!({"sparse_paths": []}),
+    ] {
+        let table = with(codexs_own);
+        assert!(
+            matches!(decide(&table, &table, "v0.29.0"), Decision::Pin { .. }),
+            "{table}"
+        );
+    }
+}
+
 /// A fake app-server: a versioned user configuration, Codex's upgrade
 /// writing the installed copy's release.json from the configured ref, and a
 /// record of the calls.
@@ -390,6 +435,16 @@ async fn a_failed_refresh_puts_the_default_branch_back() {
     let detail = result["detail"].as_str().unwrap();
     assert!(detail.contains("the previous ref was put back"), "{detail}");
     assert!(detail.contains("rerun the update"), "{detail}");
+    assert_eq!(backups(&home), 1);
+    // The next update tries again over the same config.toml: the backup
+    // already holding those bytes serves, so a pin that keeps failing does
+    // not add one backup per update.
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    assert_eq!(backups(&home), 1);
+    std::fs::write(home.join("config.toml"), "# the user's own config, edited\n").unwrap();
+    pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(backups(&home), 2, "changed bytes get a backup of their own");
 }
 
 #[tokio::test]

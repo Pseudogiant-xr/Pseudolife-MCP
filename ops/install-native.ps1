@@ -3033,7 +3033,8 @@ foreach ($selectedClient in $clients) {
         # left a user's choice or failed; a pinned host's rerun adds nothing.
         $marketplacePin = $codexSetup.marketplace
         if ($marketplacePin -and ($marketplacePin.state -in "pinned", "left", "failed") -and $marketplacePin.detail) {
-            Write-Host "    $($marketplacePin.detail)"
+            # One line, as the shell installer prints it.
+            Write-Host "    $((([string]$marketplacePin.detail) -split '\r?\n') -join ' ')"
         }
         continue
     }

@@ -1088,7 +1088,10 @@ fn a_release_update_moves_the_copy_even_when_a_definition_changed() {
             .unwrap()
             .contains("automatic refresh skipped")
     );
-    assert!(codex_reapproval_text(Some(&report)).contains("/hooks"));
+    let text = codex_reapproval_text(Some(&report));
+    assert!(text.contains("\n  1. In Codex run /hooks"), "{text}");
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    assert!(!text.contains("plugin manager"), "{text}");
 }
 
 /// A failed pin put the old ref back; the step must not then run Codex's
@@ -1117,10 +1120,87 @@ fn a_failed_pin_never_falls_back_to_codexs_branch_upgrade() {
     );
     assert_eq!(report["marketplace"]["state"], "failed");
     assert_eq!(report["state"], "behind", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(!detail.contains("marketplace upgrade"), "{detail}");
     assert!(
         ladder_ok(&json!({"codex": report})),
         "a failed pin never fails the update"
     );
+
+    // A changed definition (stale) and a missing copy (plugin-managed) after
+    // a failed pin name the pin again, never Codex's marketplace refresh.
+    f.write(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks/hooks.json"),
+        &json!({"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"changed","timeout":3}]}]}}),
+    );
+    let step = || {
+        codex::step_with(
+            &home,
+            None,
+            Some(&daemon),
+            &installed_release(),
+            &plugins,
+            &never_spawns(),
+            &pin,
+        )
+    };
+    let report = step();
+    assert_eq!(report["state"], "stale", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(!detail.contains("plugin manager"), "{detail}");
+    let text = codex_reapproval_text(Some(&report));
+    assert!(text.contains("\n  1. Rerun the update"), "{text}");
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    fs::remove_dir_all(home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"))
+        .unwrap();
+    let report = step();
+    assert_eq!(report["state"], "plugin-managed", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("rerun the update"), "{detail}");
+    assert!(detail.contains("codex plugin add"), "{detail}");
+    assert!(!detail.contains("plugin manager"), "{detail}");
+}
+
+/// The printed steps name the refresh that fits the pin's outcome: none when
+/// the copy is the release, the update again after a failed pin, and Codex's
+/// own refresh for a marketplace left as the user set it or never pinned.
+#[test]
+fn the_printed_steps_follow_the_pin_outcome() {
+    let steps = |marketplace: Option<&str>| {
+        let mut report = json!({"state": "needs-approval", "source": "plugin",
+                                "changed_files": ["hooks/session-start.sh"], "detail": "x"});
+        if let Some(state) = marketplace {
+            report["marketplace"] = json!({"state": state, "detail": "y"});
+        }
+        codex_reapproval_text(Some(&report))
+    };
+    for at_release in ["pinned", "current"] {
+        let text = steps(Some(at_release));
+        assert!(
+            text.contains("\n  1. In Codex run /hooks"),
+            "{at_release}: {text}"
+        );
+        assert!(text.contains("\n  2. Verify"), "{at_release}: {text}");
+        assert!(
+            !text.contains("marketplace upgrade"),
+            "{at_release}: {text}"
+        );
+        assert!(!text.contains("plugin manager"), "{at_release}: {text}");
+    }
+    let text = steps(Some("failed"));
+    assert!(text.contains("\n  1. Rerun the update"), "{text}");
+    assert!(text.contains("\n  2. In Codex run /hooks"), "{text}");
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    for followed in [Some("left"), Some("absent"), None] {
+        let text = steps(followed);
+        assert!(
+            text.contains("\n  1. Update the plugin in Codex's plugin manager, or run codex plugin marketplace upgrade pseudolife-mcp."),
+            "{followed:?}: {text}"
+        );
+        assert!(text.contains("\n  3. Verify"), "{followed:?}: {text}");
+    }
 }
 
 /// A marketplace the pin left as the user set it keeps the guarded upgrade,
