@@ -227,6 +227,20 @@ fn refuse_line_breaks(settings: &[OsString]) -> Result<(), String> {
     Ok(())
 }
 
+/// What a registration runs (`--native-exe`, else a default) and the runtime
+/// image that then serves, which the helper's health check and the task's
+/// runtime metadata name. `current` is this process's executable.
+fn registration_images(
+    explicit: Option<PathBuf>,
+    current: &std::path::Path,
+    _layout: Option<&crate::runtime::Layout>,
+) -> (PathBuf, PathBuf) {
+    (
+        explicit.unwrap_or_else(|| current.to_owned()),
+        current.to_owned(),
+    )
+}
+
 pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
     if args.is_empty() || args.iter().any(|a| a == "--help") {
         println!(
@@ -381,8 +395,10 @@ pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
             return Ok(());
         }
     }
-    let owner_exe = config::absolute_path(&std::env::current_exe().map_err(|e| e.to_string())?)?;
-    let native = config::absolute_path(&launcher.unwrap_or_else(|| owner_exe.clone()))?;
+    let current = config::absolute_path(&std::env::current_exe().map_err(|e| e.to_string())?)?;
+    let layout = crate::runtime::default_layout().ok();
+    let (native, owner_exe) = registration_images(launcher, &current, layout.as_ref());
+    let native = config::absolute_path(&native)?;
     if !native.is_file() {
         return Err(format!("native launcher not found: {}", native.display()).into());
     }
@@ -1141,6 +1157,125 @@ exit 0"#;
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod launcher_tests {
+    use super::registration_images;
+    use crate::runtime::{self, BINARY, Layout};
+    use std::{fs, path::PathBuf};
+
+    struct Host {
+        path: PathBuf,
+        layout: Layout,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("autostart-images-{}", uuid::Uuid::new_v4()));
+            crate::board::state::private_dir(&path).unwrap();
+            let layout = Layout {
+                root: path.join("runtimes"),
+                launcher: path.join("bin").join(BINARY),
+                user_bin: None,
+                user_path: false,
+            };
+            Self { path, layout }
+        }
+
+        /// Installs a runtime behind the launcher, as an update does.
+        fn install(&self, version: &str) -> PathBuf {
+            let binary = self.path.join(format!("fixture-{version}"));
+            let mut bytes = if cfg!(windows) {
+                b"MZ".to_vec()
+            } else if cfg!(target_os = "macos") {
+                b"\xcf\xfa\xed\xfe".to_vec()
+            } else {
+                b"\x7fELF".to_vec()
+            };
+            bytes.extend_from_slice(version.as_bytes());
+            fs::write(&binary, bytes).unwrap();
+            let _lock = runtime::UpdateLock::acquire(&self.layout).unwrap();
+            runtime::install_binary(
+                &self.layout,
+                version,
+                &format!("pseudolife-mcp=={version}"),
+                None,
+                &binary,
+            )
+            .unwrap()
+            .executable()
+        }
+    }
+
+    impl Drop for Host {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    /// #2217: run by hand, `pseudolife-mcp` is the launcher, which starts a
+    /// numbered runtime, so `current_exe()` is that runtime. Registering it
+    /// pinned the autostart to a runtime a later update prunes; the default
+    /// is the stable launcher, serving from the runtime it now starts.
+    #[test]
+    fn a_hand_run_from_an_installed_runtime_registers_the_stable_launcher() {
+        let host = Host::new();
+        let older = host.install("1.0.0");
+        let newest = host.install("1.0.1");
+        let launcher = host.layout.launcher.clone();
+        for current in [&newest, &older] {
+            assert_eq!(
+                registration_images(None, current, Some(&host.layout)),
+                (launcher.clone(), newest.clone()),
+                "run from {}",
+                current.display()
+            );
+        }
+        // --native-exe naming the launcher, run from an older runtime: the
+        // launcher starts the newest, so that is the image that serves.
+        assert_eq!(
+            registration_images(Some(launcher.clone()), &older, Some(&host.layout)),
+            (launcher.clone(), newest.clone())
+        );
+    }
+
+    /// Near misses keep registering this executable, as before: a checkout
+    /// build, a runtime directory without a valid marker, a launcher that is
+    /// the Python client's, no layout at all, and an explicit --native-exe.
+    #[test]
+    fn a_checkout_build_or_another_launcher_keeps_its_own_executable() {
+        let host = Host::new();
+        let newest = host.install("1.0.1");
+        let checkout = host.path.join("checkout/target/release").join(BINARY);
+        assert_eq!(
+            registration_images(None, &checkout, Some(&host.layout)),
+            (checkout.clone(), checkout.clone())
+        );
+        let forged = host.layout.root.join("000009").join(BINARY);
+        fs::create_dir_all(forged.parent().unwrap()).unwrap();
+        fs::copy(&newest, &forged).unwrap();
+        assert_eq!(
+            registration_images(None, &forged, Some(&host.layout)),
+            (forged.clone(), forged.clone())
+        );
+        assert_eq!(
+            registration_images(None, &newest, None),
+            (newest.clone(), newest.clone())
+        );
+        let custom = host.path.join("custom-launcher");
+        assert_eq!(
+            registration_images(Some(custom.clone()), &newest, Some(&host.layout)),
+            (custom, newest.clone())
+        );
+        let mut record = host.layout.launcher.clone().into_os_string();
+        record.push(".json");
+        fs::write(PathBuf::from(record), b"{}").unwrap();
+        assert_eq!(
+            registration_images(None, &newest, Some(&host.layout)),
+            (newest.clone(), newest.clone())
+        );
     }
 }
 
