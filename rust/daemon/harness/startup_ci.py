@@ -60,7 +60,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
-    "dream::judge::merge_queue_tests::a_fold_closes_a_link_its_new_endpoint_types_refuse",
+    "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
 )
 
 

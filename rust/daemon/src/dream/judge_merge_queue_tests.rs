@@ -1323,13 +1323,158 @@ async fn type_guard(app: &crate::http::App, caller: Caller, tag: &str, fails: &m
     fails.extend(errs.into_iter().map(|m| format!("{at}: {m}")));
 }
 
+/// The closure record of one closed proposal among `decided`: a merge's by
+/// its old id, a link's by its reason's `link #<id> ` prefix.
+fn closed_records(decided: &[Value], merge: Option<i64>, link: Option<i64>) -> Vec<Value> {
+    decided
+        .iter()
+        .filter(|d| d["status"] == "closed")
+        .filter(|d| match (merge, link) {
+            (Some(id), _) => d["proposal_id"] == json!(id),
+            (_, Some(id)) => {
+                d["proposal_id"].is_null()
+                    && d["reason"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with(&format!("link #{id} ")))
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect()
+}
+
+/// A moved pending proposal still passes what filing would refuse on its
+/// new pair: a merge onto a pair the name veto refuses, a merge onto a pair
+/// a decided analyzer link the same fold moves has dismissed, and a link
+/// the survivor already holds as an active edge are closed, not moved.
+async fn filing_refusals(
+    app: &crate::http::App,
+    caller: Caller,
+    tag: &str,
+    fails: &mut Vec<String>,
+) {
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let at = format!("{caller:?} filing refusals");
+    let (fd, sd, vd) = (
+        format!("Heron {tag} relay"),
+        format!("Heron {tag} relay v1"),
+        format!("Heron {tag} relay v2"),
+    );
+    // Filing would propose the folded name with `v2` but not the survivor's.
+    if crate::graph_review::merge_veto(&fd, &vd).is_some()
+        || crate::graph_consolidation::variant_conflict(&fd, &vd)
+        || crate::graph_review::merge_veto(&sd, &vd).is_none()
+    {
+        fails.push(format!(
+            "{at}: fixture: the name veto does not split {fd:?} / {sd:?} against {vd:?}"
+        ));
+        return;
+    }
+    let f = entity(c, &fd).await;
+    let sv = entity(c, &sd).await;
+    let mut hubs = Vec::new();
+    for hub in [format!("Wren {tag} meadow"), format!("Finch {tag} orchard")] {
+        let h = entity(c, &hub).await;
+        edge(c, sv, h).await;
+        hubs.push(h);
+    }
+    let v = entity(c, &vd).await;
+    let a = entity(c, &format!("Osprey {tag} quay")).await;
+    let accepted = entity_prop(c, "merge", f, Some(sv), true).await;
+    let vetoed = entity_prop(c, "merge", v, Some(f), true).await;
+    let dismissed = entity_prop(c, "merge", f, Some(a), true).await;
+    let analyzer = link_prop(c, f, "configures", a, "rejected", true).await;
+    sql_exec(
+        c,
+        "UPDATE edge_proposals SET source = 'analyzer' WHERE id = $1",
+        &[&analyzer],
+    )
+    .await;
+    // The survivor already holds `uses` to the first hub as an edge.
+    let held = link_prop(c, f, "uses", hubs[0], "pending", true).await;
+    let s = Seed {
+        folded: f,
+        survivor: sv,
+        accepted,
+        ..Default::default()
+    };
+    let decided0 = decisions(c).await.len();
+    fold(app, caller, &s).await;
+    if entity_exists(c, f).await {
+        fails.push(format!("{at}: fixture: {f} not folded into {sv}"));
+        return;
+    }
+    let mut errs = Vec::new();
+    let entities = entity_rows(c).await;
+    let links = link_rows(c).await;
+    let decided: Vec<Value> = decisions(c).await.into_iter().skip(decided0).collect();
+    let cause = format!("accepted merge proposal #{accepted}");
+    let pair = |r: &Value, x: i64, y: i64| {
+        let ends = [r["entity_id"].as_i64(), r["into_id"].as_i64()];
+        ends == [Some(x), Some(y)] || ends == [Some(y), Some(x)]
+    };
+    for (what, id, other, needle) in [
+        (
+            "merge the name veto refuses",
+            vetoed,
+            v,
+            "filing refuses the pair",
+        ),
+        (
+            "merge onto a pair the fold dismissed",
+            dismissed,
+            a,
+            "was dismissed",
+        ),
+    ] {
+        if entities
+            .values()
+            .any(|r| r["status"] == "pending" && pair(r, sv, other))
+        {
+            errs.push(format!("{what}: #{id} still queued on the survivor"));
+        }
+        closure_record(
+            &mut errs,
+            what,
+            &closed_records(&decided, Some(id), None),
+            &[needle],
+            &cause,
+            caller.decided_by(),
+            true,
+        );
+    }
+    if links.values().any(|r| {
+        r["status"] == "pending"
+            && r["src_id"] == json!(sv)
+            && r["relation"] == "uses"
+            && r["dst_id"] == json!(hubs[0])
+    }) {
+        errs.push(format!(
+            "link #{held} the survivor holds as an edge still queued"
+        ));
+    }
+    closure_record(
+        &mut errs,
+        "link the survivor holds as an edge",
+        &closed_records(&decided, None, Some(held)),
+        &["already holds it as edge"],
+        &cause,
+        caller.decided_by(),
+        true,
+    );
+    fails.extend(errs.into_iter().map(|m| format!("{at}: {m}")));
+}
+
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_fold_closes_a_link_its_new_endpoint_types_refuse() {
+async fn a_fold_closes_what_filing_would_refuse_on_the_new_pair() {
     let app = fixture_app().await;
     let mut fails = Vec::new();
     type_guard(&app, Caller::Console, "tgc", &mut fails).await;
     type_guard(&app, Caller::Judge, "tgj", &mut fails).await;
+    filing_refusals(&app, Caller::Console, "frc", &mut fails).await;
+    filing_refusals(&app, Caller::Judge, "frj", &mut fails).await;
     assert!(
         fails.is_empty(),
         "{} failure(s):\n{}",
