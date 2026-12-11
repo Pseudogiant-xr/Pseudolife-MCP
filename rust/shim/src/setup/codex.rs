@@ -1,6 +1,7 @@
 //! Codex configuration is written through its versioned app-server API.
 //! Never flatten project/managed settings into the user configuration.
 mod credentials;
+pub mod marketplace;
 mod outcome;
 mod rpc;
 pub mod token_copy;
