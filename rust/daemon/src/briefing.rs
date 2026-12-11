@@ -1285,11 +1285,14 @@ mod tests {
     }
 
     /// A plain dream claim carries the episodes of its whole batch
-    /// (`lineage:batch`), so it is the project's own only when every one of
-    /// them is the project's: a batch that mixed projects, or named an
-    /// episode no recorded project holds, falls back to the floor. A lesson
-    /// from one outcome (no batch lineage) reinforced in two projects stays
-    /// own in both.
+    /// (`lineage:batch`), so it is the project's own only when every
+    /// outcome of the batch named its episode (`lineage:attributed`) and
+    /// every one of them is the project's: a batch that mixed projects,
+    /// named an episode no recorded project holds, or had an outcome of
+    /// unknown project (no attribution, as every batch lesson written
+    /// before the marker) falls back to the floor. A lesson from one
+    /// outcome (no batch lineage) reinforced in two projects stays own in
+    /// both.
     #[test]
     fn a_batch_lesson_is_own_only_when_its_whole_batch_was_the_projects() {
         let log = crate::episodes::EpisodeLog {
@@ -1306,14 +1309,16 @@ mod tests {
             r.provenance = prov.iter().map(|t| t.to_string()).collect();
             r
         };
+        const BATCH: &str = "lineage:batch";
+        const ATTRIBUTED: &str = "lineage:attributed";
         let records = vec![
             with(
                 "mixed batch",
-                &["lineage:batch", "episode:child-a", "episode:root-b"],
+                &[BATCH, ATTRIBUTED, "episode:child-a", "episode:root-b"],
             ),
             with(
                 "single-project batch",
-                &["lineage:batch", "episode:root-a", "episode:child-a"],
+                &[BATCH, ATTRIBUTED, "episode:root-a", "episode:child-a"],
             ),
             with(
                 "two projects, no batch",
@@ -1321,9 +1326,16 @@ mod tests {
             ),
             with(
                 "batch with an unrecorded episode",
-                &["lineage:batch", "episode:root-a", "episode:unrecorded"],
+                &[BATCH, ATTRIBUTED, "episode:root-a", "episode:unrecorded"],
             ),
-            with("batch with no episode", &["lineage:batch", "signal:4"]),
+            with("batch with no episode", &[BATCH, "signal:4"]),
+            // One outcome named alpha's episode and the other none, so the
+            // batch is not attributed although every episode it names is
+            // the project's.
+            with(
+                "batch with an outcome of unknown project",
+                &[BATCH, "episode:root-a", "signal:5", "signal:6"],
+            ),
         ];
         let mut own: Vec<String> = own_lessons(&records, &log, &roots)
             .into_iter()

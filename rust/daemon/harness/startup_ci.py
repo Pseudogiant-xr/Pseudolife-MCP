@@ -55,6 +55,9 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
     "service::tests::lessons_follow_the_project_their_session_recorded",
+    # Issue #2269: a dream batch with an outcome of unknown project is no
+    # project's own lesson.
+    "service::tests::a_dream_batch_with_an_outcome_of_unknown_project_is_not_the_projects_own",
     "dream::run::preimage_tests::a_forget_while_a_claim_waits_for_the_lock_is_not_its_pre_image",
     "dream::run::preimage_tests::each_claim_writer_journals_the_slot_it_found",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",

@@ -917,6 +917,7 @@ mod tests {
                 "entry:5",
                 "episode:ep",
                 "inferred",
+                "lineage:attributed",
                 "lineage:batch",
                 "signal:1",
                 "signal:2"
@@ -926,5 +927,28 @@ mod tests {
         let c = sig(3, None, json!({}), 5.0);
         let (prov, _) = lineage(&[&c], false);
         assert_eq!(prov, ["episode:ep", "signal:3"]);
+    }
+
+    /// Issue #2269: a batch lesson is attributed only when every source
+    /// named its episode, since the briefing cannot tell which project a
+    /// source with no episode came from. Near misses: no episode id, an
+    /// empty one, a single-signal (rule) claim, and an empty batch.
+    #[test]
+    fn a_batch_is_attributed_only_when_every_source_named_its_episode() {
+        let a = sig(1, None, json!(null), 1.0);
+        let mut none = sig(2, None, json!(null), 2.0);
+        none.episode_id = None;
+        let mut empty = sig(3, None, json!(null), 3.0);
+        empty.episode_id = Some(String::new());
+        let attributed = |p: &[String]| p.iter().any(|t| t == "lineage:attributed");
+        assert!(attributed(&lineage(&[&a], true).0));
+        for (case, sources) in [("no episode id", &none), ("an empty episode id", &empty)] {
+            let (prov, _) = lineage(&[&a, sources], true);
+            assert!(prov.contains(&"lineage:batch".to_string()), "{case}");
+            assert!(prov.contains(&"episode:ep".to_string()), "{case}");
+            assert!(!attributed(&prov), "{case}: {prov:?}");
+        }
+        assert!(!attributed(&lineage(&[&a], false).0));
+        assert!(!attributed(&lineage(&[], true).0));
     }
 }

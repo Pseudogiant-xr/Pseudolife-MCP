@@ -2024,18 +2024,22 @@ mod tests {
         }
     }
 
-    /// Issue #2269 end to end: a lesson whose `episode:` provenance reaches
-    /// a session the hook recorded with a project is shown in that
-    /// project's later sessions even though its text fits neither project
-    /// name, and never in the other project's. Near misses: a lesson with no
-    /// provenance, a lesson from a session that recorded no project, and an
-    /// older client that sends no project (nothing is recorded for it, and
-    /// its briefing ranks by recency as before). Another project's lesson
-    /// that fits this project's name is still shown by its score (the
-    /// conductor's ruling B1, not B2).
-    #[tokio::test]
-    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
-    async fn lessons_follow_the_project_their_session_recorded() {
+    /// The bank the briefing-fit tests share: a disposable bank and the
+    /// offline fixture embedder through a whole Service, two project names
+    /// that embed apart ("memory cache" and "cursor query"), the floor
+    /// between them, and a unit vector orthogonal to both names, so no
+    /// lesson reaches the floor by its text.
+    struct FitBank {
+        dsn: String,
+        service: Arc<Service>,
+        app: Arc<crate::http::App>,
+        ready: Arc<Ready>,
+        alpha_vec: Vec<f32>,
+        floor: f64,
+        unrelated: Arc<[f32]>,
+    }
+
+    async fn fit_bank(tune: impl FnOnce(&mut Config)) -> FitBank {
         let dsn = identity_test_dsn();
         let model =
             PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -2090,6 +2094,7 @@ mod tests {
             let score = dot(name, &unrelated);
             assert!(score.abs() < 1e-3 && score < floor, "{score}");
         }
+        tune(&mut config);
         let service = Arc::new(Service::new(
             config,
             DaemonEnv::from_env(&|_| None).unwrap(),
@@ -2117,24 +2122,58 @@ mod tests {
             board,
         ));
         let ready = service.ensure_init().await.unwrap();
+        FitBank {
+            dsn,
+            service,
+            app,
+            ready,
+            alpha_vec,
+            floor,
+            unrelated,
+        }
+    }
+
+    /// The SessionStart hook's reply body for `query`.
+    async fn session_start(app: &Arc<crate::http::App>, query: &str) -> String {
+        let response = crate::http::handle(
+            axum::extract::State(app.clone()),
+            crate::http::tests::authed_request(
+                "GET",
+                &format!("/api/hook/session-start{query}"),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(response.status().as_u16(), 200);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    /// Issue #2269 end to end: a lesson whose `episode:` provenance reaches
+    /// a session the hook recorded with a project is shown in that
+    /// project's later sessions even though its text fits neither project
+    /// name, and never in the other project's. Near misses: a lesson with no
+    /// provenance, a lesson from a session that recorded no project, and an
+    /// older client that sends no project (nothing is recorded for it, and
+    /// its briefing ranks by recency as before). Another project's lesson
+    /// that fits this project's name is still shown by its score (the
+    /// conductor's ruling B1, not B2).
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn lessons_follow_the_project_their_session_recorded() {
+        let FitBank {
+            dsn,
+            app,
+            ready,
+            alpha_vec,
+            unrelated,
+            ..
+        } = fit_bank(|_| {}).await;
         let hook = |query: String| {
             let app = app.clone();
-            async move {
-                let response = crate::http::handle(
-                    axum::extract::State(app),
-                    crate::http::tests::authed_request(
-                        "GET",
-                        &format!("/api/hook/session-start{query}"),
-                        None,
-                    ),
-                )
-                .await;
-                assert_eq!(response.status().as_u16(), 200);
-                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap();
-                String::from_utf8(body.to_vec()).unwrap()
-            }
+            async move { session_start(&app, &query).await }
         };
         // The sessions the lessons were learned in: one per project, and
         // one whose client sent no project.
@@ -2300,6 +2339,163 @@ mod tests {
                 .get(0);
             assert_eq!(got.as_deref(), want, "{key}");
         }
+    }
+
+    /// A chat-completions stand-in on loopback that answers every request
+    /// with `content` as its one choice's message; returns its base URL.
+    fn serve_completions(content: String) -> String {
+        use std::io::{Read, Write};
+        let body = json!({"choices": [{"message": {"content": content}}]}).to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .map_or(0, |v| v.trim().parse().unwrap_or(0));
+                        if buf.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// Issue #2269 through the dream: lessons synthesized from three
+    /// batches of outcomes that all name alpha's session, except that in
+    /// two of them one outcome names no episode (NULL) or an empty one.
+    /// Only the batch whose every outcome came from alpha is alpha's own
+    /// in its later briefing; the others have an outcome of unknown project
+    /// and, below the floor, are not shown. No lesson's text reaches the
+    /// floor, which the test checks first.
+    #[tokio::test]
+    #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
+    async fn a_dream_batch_with_an_outcome_of_unknown_project_is_not_the_projects_own() {
+        // Each batch is its own lesson, never folded into an earlier one.
+        let bank = fit_bank(|c| c.memory.lessons_synthesis_dedup_min_similarity = 0.0).await;
+        session_start(
+            &bank.app,
+            "?session_id=learn-alpha&source=startup&project=memory%20cache",
+        )
+        .await;
+        let root = crate::session_register::registered_roots(&bank.ready, "learn-alpha")
+            .await
+            .first()
+            .cloned()
+            .expect("a registered root");
+        let mut side = crate::board::db::Conn::new(bank.dsn.clone());
+        let side = side.client().await.unwrap();
+        // (lesson task, lesson text, the episode each outcome names)
+        let batches: [(&str, &str, [Option<&str>; 2]); 3] = [
+            (
+                "whole-batch",
+                "whole batch lesson",
+                [Some(root.as_str()), Some(root.as_str())],
+            ),
+            (
+                "null-episode",
+                "null episode batch lesson",
+                [Some(root.as_str()), None],
+            ),
+            (
+                "empty-episode",
+                "empty episode batch lesson",
+                [Some(root.as_str()), Some("")],
+            ),
+        ];
+        for (task, lesson, episodes) in &batches {
+            for (n, episode) in episodes.iter().enumerate() {
+                side.execute(
+                    "INSERT INTO outcome_signals (task, outcome, about, detail, polarity, \
+                     origin, episode_id, created_at) \
+                     VALUES ($1, 'success', NULL, $2, '+', 'action', $3, $4)",
+                    &[
+                        task,
+                        &format!("outcome {n}"),
+                        episode,
+                        &crate::episodes::now(),
+                    ],
+                )
+                .await
+                .unwrap();
+            }
+            let content = json!({"lessons": [
+                {"task": task, "aspect": "approach", "lesson": lesson}
+            ]})
+            .to_string();
+            let extractor = crate::dream::extractor::Extractor::Compat(Box::new(
+                crate::dream::extractor::Compat::new(
+                    &serve_completions(content),
+                    "fixture-model",
+                    None,
+                    1024,
+                    30.0,
+                    None,
+                ),
+            ));
+            let out = crate::dream::lessons::synthesize_lessons(
+                &bank.service,
+                &bank.ready,
+                &crate::episodes::Caller::default(),
+                "fixture-writer",
+                &extractor,
+            )
+            .await
+            .unwrap();
+            assert_eq!(out["lessons"], json!(1), "{task}: {out}");
+        }
+        let body = session_start(
+            &bank.app,
+            "?session_id=later-alpha&source=startup&project=memory%20cache",
+        )
+        .await;
+        let snap = bank.ready.lessons.snapshot();
+        for (task, _, _) in &batches {
+            let r = snap
+                .records
+                .iter()
+                .find(|r| r.entity == *task && r.status == "current")
+                .unwrap_or_else(|| panic!("{task} was not written"));
+            assert!(
+                r.provenance.iter().any(|t| t == "lineage:batch")
+                    && r.provenance.contains(&format!("episode:{root}")),
+                "{task}: {:?}",
+                r.provenance
+            );
+            let unit = r.unit.as_deref().expect("a stored vector");
+            let score: f64 = unit
+                .iter()
+                .zip(&bank.alpha_vec)
+                .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                .sum();
+            assert!(score < bank.floor, "{task} fits alpha's name: {score}");
+        }
+        let shown: Vec<&str> = batches
+            .iter()
+            .map(|(_, lesson, _)| *lesson)
+            .filter(|lesson| body.contains(&format!("- prefer: {lesson}")))
+            .collect();
+        assert_eq!(shown, ["whole batch lesson"], "{body}");
     }
 
     fn identity_test_dsn() -> String {
