@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "7f902d4a7ee1932b",
+  "fingerprint": "517c3b6e8a2c7b45",
+  "reason": "Adds one last step on pull requests: rust/ci/pr_hygiene.py, standard library only (no install), two git calls (about 0.15 s locally) and one compare API page per 100 commits (about 2.7 s for one page from the maintainer's PC, 2026-12-11); fetch-depth 2 on the checkout adds one commit. About 0.1 minute against the job's 9.3; the step does nothing on pushes, the nightly or batches."
+}

@@ -340,10 +340,16 @@ pub(crate) async fn delete_entity_body(client: &Client, id: i64) -> anyhow::Resu
     Ok(deleted)
 }
 
+pub use super::merge_queue::{Guards, MergeCause};
+
+/// Fold `from` into `into`: its edges, facts, lessons, aliases, sources and
+/// review proposals move to `into` (proposals that cannot move are closed
+/// with a decision row naming `cause`), then `from` is deleted.
 pub(crate) async fn merge_entity_body(
     client: &Client,
     from: i64,
     into: i64,
+    cause: MergeCause<'_>,
 ) -> anyhow::Result<bool> {
     if from == into {
         return Ok(false);
@@ -360,6 +366,8 @@ pub(crate) async fn merge_entity_body(
     {
         return Ok(false);
     }
+    // Before the delete below: both proposal tables CASCADE from entities.
+    super::merge_queue::rehome(tx, from, into, cause).await?;
     for sql in [
         "DELETE FROM edges f WHERE f.src_id=$1 AND EXISTS(SELECT 1 FROM edges t WHERE t.src_id=$2 AND t.relation=f.relation AND t.dst_id=f.dst_id)",
         "DELETE FROM edges f WHERE f.dst_id=$1 AND EXISTS(SELECT 1 FROM edges t WHERE t.dst_id=$2 AND t.relation=f.relation AND t.src_id=f.src_id)",
@@ -544,7 +552,16 @@ pub async fn dispatch(client: &Client, r: &Value) -> anyhow::Result<Value> {
         )),
         "delete_entity" => Ok(json!(delete_entity(client, id("entity_id")?).await?)),
         "merge_entity" => Ok(json!(
-            merge_entity(client, id("from_id")?, id("into_id")?).await?
+            merge_entity(
+                client,
+                id("from_id")?,
+                id("into_id")?,
+                // Reached only from the graph contract harness, whose crate has no
+                // relation type table or name veto; every daemon fold passes
+                // `FILING_GUARDS`.
+                MergeCause::unproposed("merge_entity operation", "agent", Guards::NONE),
+            )
+            .await?
         )),
         "load_graph" => load_graph(client).await,
         _ => anyhow::bail!("unknown graph operation"),
@@ -640,9 +657,14 @@ pub async fn delete_entity(client: &Client, id: i64) -> anyhow::Result<bool> {
     .await
 }
 
-pub async fn merge_entity(client: &Client, from: i64, into: i64) -> anyhow::Result<bool> {
+pub async fn merge_entity(
+    client: &Client,
+    from: i64,
+    into: i64,
+    cause: MergeCause<'_>,
+) -> anyhow::Result<bool> {
     crate::txn::run(client, |client| async move {
-        merge_entity_body(client, from, into).await
+        merge_entity_body(client, from, into, cause).await
     })
     .await
 }
