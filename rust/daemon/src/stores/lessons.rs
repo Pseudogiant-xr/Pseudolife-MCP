@@ -148,7 +148,6 @@ pub struct SlotUndo {
     was_dirty: bool,
 }
 
-/// A set's union, kept as a sorted list (the store keeps sets).
 /// The provenance token of a plain dream claim: it names every outcome of
 /// its batch, not only the one it came from (`synthesize_lessons.lineage`).
 pub const BATCH_LINEAGE: &str = "lineage:batch";
@@ -161,6 +160,7 @@ pub const BATCH_LINEAGE: &str = "lineage:batch";
 /// project on either side makes the merged batch unknown in part.
 pub const ATTRIBUTED_LINEAGE: &str = "lineage:attributed";
 
+/// A set's union, kept as a sorted list (the store keeps sets).
 fn union(into: &mut Vec<String>, more: &[String]) {
     into.extend(more.iter().cloned());
     into.sort();
