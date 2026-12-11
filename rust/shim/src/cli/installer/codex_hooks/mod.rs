@@ -126,6 +126,9 @@ pub struct Report {
     pub instructions_path: Option<PathBuf>,
     /// The standing-instructions file that was not written, and why.
     pub instructions_error: Option<(PathBuf, String)>,
+    /// What pinning Codex's PseudoLife marketplace to this release did
+    /// (`setup::codex::marketplace::pin`), when the plugin is configured.
+    pub marketplace: Option<Value>,
 }
 
 impl Report {
@@ -160,6 +163,7 @@ impl Report {
                 json!(self.mailbox_approval_notice),
             ),
             ("instructions_path", json!(self.instructions_path)),
+            ("marketplace", json!(self.marketplace)),
             (
                 "instructions_error",
                 self.instructions_error
@@ -314,6 +318,10 @@ pub trait Host {
     fn codex(&self, home: &Path, cwd: &Path) -> Result<Self::Codex, Fail>;
     fn daemon(&self, url: String, token: Option<String>) -> Self::Daemon;
     fn var(&self, key: &str) -> Option<String>;
+    /// Whether `checkout`'s plugin folder is release `version`'s, so moving
+    /// Codex's copy to that release keeps it equal to what this run vets;
+    /// the reason when it is not or cannot be told.
+    fn release_checkout(&self, checkout: &Path, version: &str) -> Result<(), String>;
 }
 
 const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
@@ -457,6 +465,51 @@ pub async fn setup<H: Host>(
     report
 }
 
+/// The marketplace pin for this installer's release, in its own app-server
+/// with plugins off, or `None` when there is nothing to pin (no PseudoLife
+/// plugin or marketplace in the user's configuration). Codex is not started
+/// when the files decide it. A move happens only from a checkout whose
+/// plugin folder is the release's, since the hooks are vetted against the
+/// checkout right after.
+async fn pin_marketplace<H: Host>(
+    host: &H,
+    codex: &H::Codex,
+    home: &Path,
+    cwd: &Path,
+    checkout: &Path,
+) -> Option<Value> {
+    use crate::setup::codex::marketplace;
+    const RETRY: &str = "rerun the installer";
+    let version = env!("CARGO_PKG_VERSION");
+    if !marketplace::wanted(home) {
+        return None;
+    }
+    if let Some(settled) = marketplace::settled(home, version) {
+        return Some(settled);
+    }
+    if let Err(reason) = host.release_checkout(checkout, version) {
+        return Some(marketplace::report(
+            marketplace::LEFT,
+            format!(
+                "Codex's PseudoLife marketplace was not pinned to v{version}: {reason}, and the hooks are checked against this checkout; run the installer from the release checkout (git checkout v{version}) to pin it"
+            ),
+        ));
+    }
+    Some(match codex.open(&marketplace::overrides(), &[]).await {
+        Ok(mut client) => {
+            let pinned = marketplace::pin(&mut client, home, cwd, version, RETRY).await;
+            client.close().await;
+            pinned
+        }
+        Err(error) => marketplace::report(
+            marketplace::FAILED,
+            format!(
+                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; {RETRY} to retry"
+            ),
+        ),
+    })
+}
+
 async fn hook_setup<H: Host>(
     options: &Options,
     home: &Path,
@@ -469,6 +522,15 @@ async fn hook_setup<H: Host>(
     let neutral = super::codex_config::Neutral::new("pseudolife-hook-check-")?;
     let cwd = neutral.0.clone();
     let codex = host.codex(home, &cwd)?;
+    // Pin Codex's marketplace to this installer's release before any other
+    // Codex process starts and before the plugin's hooks are vetted against
+    // this checkout, so Codex's copy stops following master (#2290). It runs
+    // in its own app-server with plugins off (`marketplace::overrides`). A
+    // failure is reported, never fatal: the old ref is put back and vetting
+    // judges what is there.
+    if options.source != "manual" {
+        report.marketplace = pin_marketplace(host, &codex, home, &cwd, &options.checkout).await;
+    }
     let (config, hooks) = {
         let mut client = codex.open(&json!({}), &[]).await?;
         let outcome = async {
@@ -491,11 +553,12 @@ async fn hook_setup<H: Host>(
                     report.credential.insert(key.clone(), value.clone());
                 }
             }
-            if credential["credential_file_configured"] == true {
-                inventory(&mut client, &cwd).await
+            let (config, hooks) = if credential["credential_file_configured"] == true {
+                inventory(&mut client, &cwd).await?
             } else {
-                Ok((config, hooks))
-            }
+                (config, hooks)
+            };
+            Ok::<_, Fail>((config, hooks))
         }
         .await;
         client.close().await;
@@ -663,6 +726,93 @@ impl Host for RealHost {
     }
     fn var(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
+    }
+    fn release_checkout(&self, checkout: &Path, version: &str) -> Result<(), String> {
+        let git = crate::runtime::registrations::absolute_command("git").ok_or(
+            "git was not found on an absolute PATH entry to compare this checkout with the release",
+        )?;
+        release_checkout_with(
+            &crate::cli::update::clients::NativeRunner,
+            &git,
+            checkout,
+            version,
+        )
+    }
+}
+
+/// Whether the working tree's `plugin/` folder in `checkout` equals release
+/// tag `v<version>`, by `git` through `runner`; the error names what
+/// happened. Exit codes alone cannot say it: the runner also returns 1 for
+/// a failed spawn and 124 for a timeout, so a difference is read from git's
+/// own list of files and a failure from git's own message.
+pub(super) fn release_checkout_with(
+    runner: &impl crate::cli::update::clients::Runner,
+    git: &Path,
+    checkout: &Path,
+    version: &str,
+) -> Result<(), String> {
+    use crate::cli::update::clients::Output;
+    let checkout = checkout
+        .to_str()
+        .ok_or("this checkout's path is not Unicode")?;
+    let tag = format!("refs/tags/v{version}");
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C", checkout];
+        all.extend_from_slice(args);
+        runner.run(git, &all, None, std::time::Duration::from_secs(30), &[])
+    };
+    let failure = |output: &Output, doing: &str| -> String {
+        let said = output.text();
+        let said = said.lines().map(str::trim).find(|line| !line.is_empty());
+        match (output.code, said) {
+            (124, _) => format!("git did not finish {doing} within 30 s"),
+            (_, Some(message)) => {
+                let message: String = message.chars().take(200).collect();
+                format!("git could not {doing} ({message})")
+            }
+            (code, None) => format!("git could not be run to {doing} (exit {code})"),
+        }
+    };
+    let found = run(&["rev-parse", "--verify", &format!("{tag}^{{commit}}")]);
+    if found.code != 0 {
+        return Err(failure(
+            &found,
+            &format!("find release tag v{version} in this checkout"),
+        ));
+    }
+    let diff = run(&["diff", "-z", "--name-only", &tag, "--", "plugin"]);
+    if diff.code != 0 {
+        return Err(failure(
+            &diff,
+            &format!("compare this checkout's plugin folder with release v{version}"),
+        ));
+    }
+    // Only what the diff lists is a changed file. With `-z` git ends every
+    // listed path with a NUL and never quotes it, and the runner appends
+    // git's error stream after the listing, so whatever follows the last
+    // NUL is a warning (a line-ending notice, an unreadable configuration
+    // file), never a path; the pathspec puts every listed path under
+    // plugin/.
+    let listed = diff
+        .bytes
+        .iter()
+        .rposition(|byte| *byte == 0)
+        .map_or(&[][..], |end| &diff.bytes[..end]);
+    let changed: Vec<String> = listed
+        .split(|byte| *byte == 0)
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|path| path.starts_with("plugin/"))
+        .collect();
+    match changed.as_slice() {
+        [] => Ok(()),
+        [first, rest @ ..] => Err(format!(
+            "this checkout's plugin folder differs from release v{version} ({first}{})",
+            if rest.is_empty() {
+                String::new()
+            } else {
+                format!(" and {} more", rest.len())
+            }
+        )),
     }
 }
 

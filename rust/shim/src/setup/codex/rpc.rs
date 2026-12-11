@@ -18,6 +18,20 @@ pub trait Rpc {
         method: &str,
         params: Value,
     ) -> impl Future<Output = Result<Value, SetupError>>;
+
+    /// One request allowed up to `timeout` instead of the client's own bound,
+    /// for a call that does network work in Codex (a marketplace refresh
+    /// clones a repository). Clients without a bound of their own answer
+    /// it as `rpc`.
+    fn rpc_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<Value, SetupError>> {
+        let _ = timeout;
+        self.rpc(method, params)
+    }
 }
 
 /// An owned app-server process; transport output never enters diagnostics.
@@ -372,6 +386,18 @@ impl Client {
 impl Rpc for Client {
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
         let result = self.call(method, params).await;
+        result.map_err(|error| self.named(error))
+    }
+
+    async fn rpc_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, SetupError> {
+        let bound = std::mem::replace(&mut self.timeout, timeout);
+        let result = self.call(method, params).await;
+        self.timeout = bound;
         result.map_err(|error| self.named(error))
     }
 }

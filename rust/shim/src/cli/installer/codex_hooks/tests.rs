@@ -310,6 +310,8 @@ struct FakeHost {
     daemon: RefCell<Option<FakeDaemon>>,
     env: BTreeMap<String, String>,
     connected: RefCell<Option<(String, Option<String>)>>,
+    /// Why the checkout's plugin folder is not the release's, if it is not.
+    not_release: RefCell<Option<String>>,
 }
 
 impl Host for FakeHost {
@@ -324,6 +326,9 @@ impl Host for FakeHost {
     }
     fn var(&self, key: &str) -> Option<String> {
         self.env.get(key).cloned()
+    }
+    fn release_checkout(&self, _checkout: &Path, _version: &str) -> Result<(), String> {
+        self.not_release.borrow().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -385,6 +390,7 @@ impl World {
             daemon: RefCell::new(Some(daemon)),
             env,
             connected: RefCell::new(None),
+            not_release: RefCell::new(None),
         };
         let world = Self {
             _temp: temp,
@@ -758,6 +764,113 @@ async fn an_approved_plugin_setup_trusts_every_listed_hook_and_verifies() {
         // The prompt hook's cursor was removed after the check.
         assert!(!world.codex().turn_mark.clone().unwrap().exists());
     }
+}
+
+/// The installer pins Codex's PseudoLife marketplace to its own release
+/// (#2290) first, in an app-server of its own with plugins off, so Codex's
+/// startup auto-upgrade cannot race the refresh; a pinned host's rerun starts
+/// no such app-server.
+#[tokio::test]
+async fn the_installer_pins_codexs_marketplace_first_in_its_own_process() {
+    let world = World::new();
+    world.codex().hooks = world.plugin();
+    let source = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+    let config = world.home.join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[plugins.\"{PLUGIN_ID}\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\n"
+    ));
+    fs::write(&config, &text).unwrap();
+    {
+        let mut codex = world.codex();
+        codex.user["plugins"] = json!({(PLUGIN_ID): {"enabled": true}});
+        codex.user["marketplaces"] =
+            json!({"pseudolife-mcp": {"source_type": "git", "source": source}});
+    }
+    let target = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let plugins_off = |world: &World| {
+        world
+            .host
+            .shared
+            .opened
+            .borrow()
+            .iter()
+            .filter(|(overrides, _)| *overrides == json!({"features.plugins": false}))
+            .count()
+    };
+
+    let report = world.run("auto", "yes", "auto").await;
+    let pin = report.marketplace.clone().unwrap();
+    assert_eq!(pin["state"], "pinned", "{pin}");
+    assert_eq!(pin["ref"], target.as_str());
+    assert_eq!(report.status, "ready", "{:?}", report.recovery);
+    assert_eq!(
+        world.host.shared.opened.borrow()[0].0,
+        json!({"features.plugins": false}),
+        "the pin's app-server is the first Codex process"
+    );
+    assert_eq!(plugins_off(&world), 1);
+    let methods = world.methods();
+    let upgrade = methods
+        .iter()
+        .position(|m| m == "marketplace/upgrade")
+        .unwrap();
+    let listed = methods.iter().position(|m| m == "hooks/list").unwrap();
+    assert!(upgrade < listed, "{methods:?}");
+    assert_eq!(
+        world.codex().user["marketplaces"]["pseudolife-mcp"]["ref"],
+        target.as_str()
+    );
+    assert_eq!(report.json()["marketplace"]["state"], "pinned");
+
+    // Codex wrote the ref into config.toml; the rerun reads it there and
+    // starts no app-server for the pin.
+    fs::write(
+        &config,
+        text.replace(
+            &format!("source = \"{source}\"\n"),
+            &format!("source = \"{source}\"\nref = \"{target}\"\n"),
+        ),
+    )
+    .unwrap();
+    let report = world.run("auto", "yes", "auto").await;
+    assert_eq!(report.marketplace.unwrap()["state"], "current");
+    assert_eq!(plugins_off(&world), 1);
+}
+
+/// From a checkout whose plugin folder is not the release's, the installer
+/// leaves Codex's marketplace where it is and says why, since the hooks are
+/// vetted against that checkout right after.
+#[tokio::test]
+async fn a_checkout_that_is_not_the_release_does_not_move_the_marketplace() {
+    let world = World::new();
+    world.codex().hooks = world.plugin();
+    let source = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+    let config = world.home.join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[plugins.\"{PLUGIN_ID}\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\n"
+    ));
+    fs::write(&config, &text).unwrap();
+    *world.host.not_release.borrow_mut() =
+        Some("this checkout's plugin folder differs from release v0.29.0".into());
+    let report = world.run("auto", "yes", "auto").await;
+    let pin = report.marketplace.clone().unwrap();
+    assert_eq!(pin["state"], "left", "{pin}");
+    let detail = pin["detail"].as_str().unwrap();
+    assert!(detail.contains("differs from release"), "{detail}");
+    assert!(detail.contains("git checkout v"), "{detail}");
+    assert!(
+        world
+            .host
+            .shared
+            .opened
+            .borrow()
+            .iter()
+            .all(|(overrides, _)| *overrides != json!({"features.plugins": false})),
+        "no app-server is started for the pin"
+    );
+    assert!(!world.methods().iter().any(|m| m == "marketplace/upgrade"));
 }
 
 /// Codex 0.164.0 and later lists a plugin hook's hash as
@@ -2081,4 +2194,137 @@ async fn hooks_awaiting_approval_name_the_trust_flag() {
             "{trust}: {recovery}"
         );
     }
+}
+
+/// A git runner answering by subcommand: `(code, output)` for `rev-parse`
+/// and for `diff`.
+/// A git that answers `rev-parse` with fixed text and `diff --name-only`
+/// as real git does: the listed paths, NUL-terminated and unquoted with
+/// `-z`, else one per line with a non-ASCII name quoted, then the error
+/// stream, which the runner appends after the output.
+struct Git {
+    rev_parse: (i32, &'static str),
+    diff: (i32, &'static [&'static str], &'static str),
+}
+impl crate::cli::update::clients::Runner for Git {
+    fn run(
+        &self,
+        _: &Path,
+        args: &[&str],
+        _: Option<&Path>,
+        _: std::time::Duration,
+        _: &[(&str, &str)],
+    ) -> crate::cli::update::clients::Output {
+        if args.contains(&"rev-parse") {
+            let (code, text) = self.rev_parse;
+            return crate::cli::update::clients::Output {
+                code,
+                bytes: text.as_bytes().to_vec(),
+            };
+        }
+        assert!(args.contains(&"diff"), "{args:?}");
+        let (code, paths, stderr) = self.diff;
+        let nul = args.contains(&"-z");
+        let mut bytes = Vec::new();
+        for path in paths {
+            if nul {
+                bytes.extend(path.as_bytes());
+                bytes.push(0);
+            } else if path.is_ascii() {
+                bytes.extend(path.as_bytes());
+                bytes.push(b'\n');
+            } else {
+                let quoted: String = path
+                    .bytes()
+                    .map(|b| {
+                        if b.is_ascii() {
+                            char::from(b).to_string()
+                        } else {
+                            format!("\\{b:o}")
+                        }
+                    })
+                    .collect();
+                bytes.extend(format!("\"{quoted}\"\n").as_bytes());
+            }
+        }
+        bytes.extend(stderr.as_bytes());
+        crate::cli::update::clients::Output { code, bytes }
+    }
+}
+
+/// The release gate names what happened: a difference only from git's own
+/// list of files, a missing tag or repository from git's own message, a
+/// timeout as a timeout, and a git that could not run (the runner's bare
+/// exit 1) as that, never as a difference.
+#[test]
+fn the_release_gate_names_what_happened() {
+    let gate = |rev_parse, diff| {
+        release_checkout_with(
+            &Git { rev_parse, diff },
+            Path::new("/usr/bin/git"),
+            Path::new("/src/checkout"),
+            "0.29.0",
+        )
+    };
+    let tagged = (0, "50c2062df0003f6754d44b73f6750c40881ab9f5\n");
+    assert_eq!(gate(tagged, (0, &[], "")), Ok(()));
+    let error = gate(
+        tagged,
+        (
+            0,
+            &["plugin/hooks/session-start.sh", "plugin/release.json"],
+            "",
+        ),
+    )
+    .unwrap_err();
+    assert!(error.contains("differs from release v0.29.0"), "{error}");
+    assert!(
+        error.contains("plugin/hooks/session-start.sh and 1 more"),
+        "{error}"
+    );
+    // A warning git prints on a diff that succeeded is not a changed file:
+    // alone it leaves the checkout the release, and beside a real change
+    // only the change is named.
+    let warning =
+        "warning: unable to access '/home/<user>/.config/git/attributes': Permission denied\n";
+    assert_eq!(gate(tagged, (0, &[], warning)), Ok(()));
+    let error = gate(tagged, (0, &["plugin/hooks/hooks.json"], warning)).unwrap_err();
+    assert!(
+        error.ends_with("differs from release v0.29.0 (plugin/hooks/hooks.json)"),
+        "{error}"
+    );
+    // A name git would quote is named as it is.
+    let error = gate(tagged, (0, &["plugin/hooks/caf\u{e9}.sh"], "")).unwrap_err();
+    assert!(
+        error.ends_with("differs from release v0.29.0 (plugin/hooks/caf\u{e9}.sh)"),
+        "{error}"
+    );
+    let error = gate((128, "fatal: Needed a single revision\n"), (0, &[], "")).unwrap_err();
+    assert!(error.contains("find release tag v0.29.0"), "{error}");
+    assert!(error.contains("Needed a single revision"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
+    let error = gate(
+        (
+            128,
+            "fatal: detected dubious ownership in repository at '/src/checkout'\n",
+        ),
+        (0, &[], ""),
+    )
+    .unwrap_err();
+    assert!(error.contains("dubious ownership"), "{error}");
+    let error = gate(
+        (
+            128,
+            "fatal: not a git repository (or any of the parent directories): .git\n",
+        ),
+        (0, &[], ""),
+    )
+    .unwrap_err();
+    assert!(error.contains("not a git repository"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
+    let error = gate((124, ""), (0, &[], "")).unwrap_err();
+    assert!(error.contains("did not finish"), "{error}");
+    let error = gate(tagged, (1, &[], "")).unwrap_err();
+    assert!(error.contains("could not be run"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
 }

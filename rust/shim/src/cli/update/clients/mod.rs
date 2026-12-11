@@ -83,7 +83,10 @@ pub fn run_steps(
         report["plugin"] = update_plugin(repo);
     }
     if steps.contains(&"codex") {
-        report["codex"] = check_codex_hooks(repo, daemon_digest, true);
+        // The release the shim step installed is the one Codex's
+        // marketplace is pinned to, never the daemon's or the newest (#2290).
+        let shim = report["shim"].clone();
+        report["codex"] = codex::codex_step(repo, daemon_digest, &shim);
     }
     if let Some(step) = autostart_step(repo) {
         report["autostart"] = step;

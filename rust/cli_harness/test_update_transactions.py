@@ -71,8 +71,10 @@ def _command_fixture(tmp_path, source):
                           encoding="utf-8", newline="\n")
         docker.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PSEUDOLIFE_")}
+    # CODEX_HOME too: the client steps resolve Codex's home from it, so an
+    # inherited one would point a run that reaches them at the developer's.
     env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"),
-               PSEUDOLIFE_DOCKER=str(docker))
+               PSEUDOLIFE_DOCKER=str(docker), CODEX_HOME=str(tmp_path / ".codex"))
     argv = [binary, "update", "--clients-only"]
     if os.name == "posix":
         # Background shells may ignore INT/HUP. Establish the fixture's own
@@ -1896,7 +1898,7 @@ def test_the_retired_python_runtime_option_is_refused_before_anything_runs(tmp_p
         interpreter.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PSEUDOLIFE_")}
     env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"),
-               PSEUDOLIFE_DOCKER=str(tmp_path / "no-docker"))
+               PSEUDOLIFE_DOCKER=str(tmp_path / "no-docker"), CODEX_HOME=str(tmp_path / ".codex"))
     for argv in (["--python-runtime", str(interpreter)], ["--clients-only", "--python-runtime"]):
         result = subprocess.run([binary, "update", *argv], cwd=tmp_path, env=env, capture_output=True, text=True,
                                 timeout=60)
