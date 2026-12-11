@@ -3067,6 +3067,12 @@ compression echo) confirms it without raising its tier; only an exact
 restatement can. With `protect_provenance` off, these rules are off as
 well.
 
+A shorter value, from the dream or from `memory_fact_set`, is an echo only
+when it rewords the current value and changes nothing in it. One that
+changes a number (in digits or in words, such as "six months" to "nine
+months"), a date, a unit, a frequency, a state or a name, or that adds a
+negation, is a correction: it supersedes or parks like any other new value.
+
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as
 `agent`) parks against a fact the dream consolidated at `user` tier. A
