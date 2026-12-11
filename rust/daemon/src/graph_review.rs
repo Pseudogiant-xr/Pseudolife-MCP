@@ -847,46 +847,7 @@ pub(crate) fn proposed_links(proposals: &[LinkProposal]) -> Vec<Map<String, Valu
     vec![f]
 }
 
-/// The maximal `[a-z0-9-]` prefix of `s`.
-fn relation_run(s: &str) -> &str {
-    let end = s
-        .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-        .unwrap_or(s.len());
-    &s[..end]
-}
-
-/// `re.search(r"\): relate:([a-z0-9-]+) ", seg)`.
-fn relate_tail(seg: &str) -> Option<String> {
-    const MARK: &str = "): relate:";
-    seg.match_indices(MARK).find_map(|(i, _)| {
-        let rest = &seg[i + MARK.len()..];
-        let run = relation_run(rest);
-        (!run.is_empty() && rest[run.len()..].starts_with(' ')).then(|| run.to_string())
-    })
-}
-
-/// `relate_relations(note)`: the first and second opinions' relations.
-pub(crate) fn relate_relations(note: Option<&str>) -> (Option<String>, Option<String>) {
-    let note = note.unwrap_or("");
-    let head = note
-        .strip_prefix("relate:")
-        .map(relation_run)
-        .filter(|r| !r.is_empty())
-        .map(str::to_string);
-    let tail = note.rfind("| 2nd (").and_then(|cut| {
-        let rest = &note[cut..];
-        let seg = rest.find("| 3rd (").map_or(rest, |end| &rest[..end]);
-        relate_tail(seg)
-    });
-    (head, tail)
-}
-
-/// `third_relate_relation(note)`.
-pub(crate) fn third_relate_relation(note: Option<&str>) -> Option<String> {
-    let note = note.unwrap_or("");
-    note.rfind("| 3rd (")
-        .and_then(|cut| relate_tail(&note[cut..]))
-}
+pub(crate) use crate::storage::proposal_votes::{relate_relations, third_relate_relation};
 
 /// A merge row's grouping key: its id, or (id-less) its display name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

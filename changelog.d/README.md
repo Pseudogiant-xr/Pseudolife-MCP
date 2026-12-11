@@ -11,6 +11,14 @@ Add your change's CHANGELOG entry here as one file, not by editing
   (YYYY-MM-DD — title)`, optionally followed by ` [#NNN]`, with the same date as the file name. One or more
   `- ` bullets follow. Write one entry per file, with no `## ` release
   headers.
+- **None needed:** documentation (other than the files the installer
+  ships to users), test code and test data, a release cut and a pull
+  request opened by a bot account (such as Dependabot) need no fragment.
+  Any other change that needs none (a CI-only change, a refactor with no
+  visible effect) says so in a commit message line
+  `Changelog: none - <reason>`. The `guards` job in `ci.yml` fails a pull
+  request that has neither (`rust/ci/pr_hygiene.py` lists exactly what
+  counts as documentation and test code).
 - **Release:** the version cut runs `python ops/assemble_changelog.py`. It
   folds every fragment into `## [Unreleased]`, above any entries already
   there, newest first by the file name's date (then by slug), and deletes the

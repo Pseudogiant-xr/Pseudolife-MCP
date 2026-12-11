@@ -53,9 +53,19 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::writes_embed_before_taking_the_write_lock",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
+    # Issue #2269: a lesson follows the project its session recorded.
+    "service::tests::lessons_follow_the_project_their_session_recorded",
+    # Issue #2269: a dream batch with an outcome of unknown project is no
+    # project's own lesson.
+    "service::tests::a_dream_batch_with_an_outcome_of_unknown_project_is_not_the_projects_own",
     "dream::run::preimage_tests::a_forget_while_a_claim_waits_for_the_lock_is_not_its_pre_image",
     "dream::run::preimage_tests::each_claim_writer_journals_the_slot_it_found",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #1516: a merge keeps the folded entity's review rows.
+    "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",
+    "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
+    "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
+    "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
 )

@@ -15,6 +15,8 @@
 #![allow(dead_code)]
 
 pub mod graph;
+pub mod merge_queue;
+pub mod proposal_votes;
 pub mod schema;
 mod tls;
 mod tls_transport;
