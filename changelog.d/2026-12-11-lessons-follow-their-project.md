@@ -10,8 +10,8 @@
   (#1515), case-folded so that `Widget-Tool` and `widget-tool` are one
   project. It keeps the first name a session sent. The name is never a path,
   is never logged, is not shown in the Console, and is not exported.
-  Sessions registered before v62, and clients that send no project, store
-  none.
+  Clients that send no project store none, and a session registered before
+  v62 stores the name the next time its hook registers it.
 - A lesson whose `episode:` provenance reaches a session registered with the
   current session's project is shown in that project whatever its score.
   Every other lesson, including one from another project, is shown only if
@@ -21,6 +21,17 @@
   own lesson below the floor can still lose its place to a better-fitting
   lesson. A lesson learned in a sub-episode whose session ended with nothing
   stored loses the link and falls back to its score.
+- Known limits, where the link falls back to the score rather than showing
+  a lesson in a project it did not come from:
+  - The link works today for Claude Code sessions. Codex and Desktop
+    sessions are linked only when the agent passes its episode handle to
+    `memory_outcome`; otherwise the outcome lands on the shim's own session,
+    which has no project (#2288). Their lessons rank exactly as before.
+  - A lesson a dream learned from a batch of outcomes counts as a project's
+    only when every outcome in the batch came from that project, so when
+    sessions in several projects feed one dream, the link mostly helps
+    lessons learned from a single outcome.
+  - Two repositories with the same name count as one project.
 - Without a project name the briefing shows the most recently confirmed
   lessons, as before. If the project name is known but cannot be embedded,
   the project's own lessons come first, newest first.

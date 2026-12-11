@@ -216,10 +216,30 @@ lesson whose `episode:` provenance names one of that project's sessions
 (or an episode under one) is shown to the project's later sessions
 whatever its similarity score.
 
+The link is only as precise as the label, and where it is not, the lesson
+falls back to its similarity score rather than being shown in a project it
+did not come from:
+
+- **It works today for Claude Code sessions.** Any other client (Codex,
+  the Desktop app) is linked only when the agent passes its episode handle
+  to `memory_outcome`: without it the outcome lands on the shim's own
+  session, which has no project
+  ([#2288](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2288)).
+  Those clients' lessons rank exactly as before.
+- A lesson a dream learned from a batch of outcomes names every outcome in
+  the batch, so it counts as a project's only when the whole batch came
+  from that project. With sessions in several projects feeding one dream,
+  that is often not the case, and the link then mostly helps lessons from
+  a single outcome.
+- The name is the repository's name, not its owner, so two repositories
+  with the same name (two `api` repositories) count as one project, and
+  each one's lessons are shown in the other.
+
 What is kept, and for how long:
 
 - only the name the hook sent, never a path, and nothing when it sent none
-  (an older plugin, the `api` registration, a session at home);
+  (an older plugin, the `api` registration, a session at home); a session
+  registered before v62 gets one the next time its hook registers it;
 - it is not logged, not shown in the Console or any tool answer, and left
   out of `pseudolife-mcp export` with the rest of the session record;
 - it stays as long as the session's `client_sessions` row, which nothing

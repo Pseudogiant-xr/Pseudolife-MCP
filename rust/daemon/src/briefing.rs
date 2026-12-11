@@ -141,7 +141,10 @@ pub fn choose_lessons(
                     .unit
                     .as_deref()
                     .filter(|u| u.len() == q.len())
-                    .map(|unit| f64::from(crate::stores::cortex::dot_f32(unit, q)));
+                    .map(|unit| f64::from(crate::stores::cortex::dot_f32(unit, q)))
+                    // A NaN from a corrupt stored vector is no score: an own
+                    // lesson would otherwise sort above every real one.
+                    .filter(|s| !s.is_nan());
                 let mine = own.contains(&i);
                 match score {
                     Some(score) if score >= f.floor || mine => Some((i, score)),
@@ -833,8 +836,9 @@ async fn project_roots(ready: &Ready, project: &str) -> HashSet<String> {
 /// project's episodes: its sessions' roots (`roots`, which a pruned root
 /// stays in) and every episode of the log below one of them, since an
 /// outcome recorded without a handle names the session's open
-/// sub-episode. A sub-episode pruned with its session is no longer below
-/// a root, so its lessons fall back to their score.
+/// sub-episode. A lesson with batch lineage needs every episode it names
+/// to be the project's. A sub-episode pruned with its session is no
+/// longer below a root, so its lessons fall back to their score.
 fn own_lessons(
     records: &[LessonRecord],
     log: &crate::episodes::EpisodeLog,
@@ -848,31 +852,45 @@ fn own_lessons(
         .iter()
         .filter_map(|e| e.parent_id.as_deref().map(|p| (e.id.as_str(), p)))
         .collect();
-    let mut episodes: HashSet<&str> = roots.iter().map(String::as_str).collect();
-    for e in &log.episodes {
-        // Up the parent chain, bounded so a cycle ends.
-        let mut cur = e.id.as_str();
-        for _ in 0..log.episodes.len() {
-            let Some(&p) = parent.get(cur) else { break };
-            if roots.contains(p) {
-                episodes.insert(e.id.as_str());
-                break;
-            }
-            cur = p;
-        }
-    }
     records
         .iter()
         .enumerate()
         .filter(|(_, r)| r.status == "current")
         .filter(|(_, r)| {
-            r.provenance
+            let mut episodes = r
+                .provenance
                 .iter()
                 .filter_map(|t| t.strip_prefix("episode:"))
-                .any(|ep| episodes.contains(ep))
+                .peekable();
+            if r.provenance.iter().any(|t| t == "lineage:batch") {
+                // A plain dream claim names every outcome of its batch, not
+                // the one it came from: own only when the whole batch was
+                // this project's (the conductor's ruling R1), so a batch
+                // that mixed projects falls back to the floor.
+                episodes.peek().is_some() && episodes.all(|ep| below_roots(ep, &parent, roots))
+            } else {
+                episodes.any(|ep| below_roots(ep, &parent, roots))
+            }
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// Whether `episode` is one of `roots` or below one up the log's parent
+/// chain (`parent`), bounded so a cycle ends. Only the episodes lessons
+/// name are walked, so the write lock is held for their chains alone.
+fn below_roots(episode: &str, parent: &HashMap<&str, &str>, roots: &HashSet<String>) -> bool {
+    let mut cur = episode;
+    for _ in 0..=parent.len() {
+        if roots.contains(cur) {
+            return true;
+        }
+        match parent.get(cur) {
+            Some(&p) => cur = p,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// The briefing's lessons: the project's query embedding and its sessions'
@@ -887,7 +905,9 @@ async fn briefing_lessons(
 ) -> Result<Vec<Map<String, Value>>, String> {
     let (query, roots) = match project {
         Some(p) => {
-            let stored = crate::storage::graph::py_lower(p);
+            // The registration's spelling (`stored_project`); `p` already
+            // passed `project_name`, so this is always `Some`.
+            let stored = stored_project(Some(p)).unwrap_or_default();
             tokio::join!(fit_query(ready, p), project_roots(ready, &stored))
         }
         None => (None, HashSet::new()),
