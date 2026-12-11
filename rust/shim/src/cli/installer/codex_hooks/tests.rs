@@ -596,16 +596,25 @@ fn only_an_answer_the_user_gave_is_recorded() {
     }
 }
 
-/// Both prompts say what a yes lets later updates do.
+/// Both prompts say what a yes lets later updates do, and what happens
+/// without it, in the wording the maintainer chose (12 December 2026); the
+/// menu stays inside 80 columns and its default stays option 1.
 #[test]
 fn the_consent_text_says_updates_approve_the_hooks_again() {
     for prompt in [HOOKS_PROMPT, MENU_PROMPT] {
         let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("update approve the hooks again for the release it installs"),
+            flat.contains("the hooks again for the release it installs"),
             "{flat}"
         );
+        assert!(flat.contains("Codex asks after every update"), "{flat}");
+        assert!(!flat.contains("--codex-hook-trust"), "{flat}");
     }
+    assert!(HOOKS_PROMPT.ends_with("[y/N] "));
+    assert!(
+        MENU_PROMPT.lines().all(|line| line.len() < 80),
+        "{MENU_PROMPT}"
+    );
     assert_eq!(MENU_DEFAULT, "1");
 }
 
