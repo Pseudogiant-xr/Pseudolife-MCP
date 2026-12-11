@@ -280,13 +280,16 @@ fn newest_runtime(layout: &Layout, verify_digest: bool) -> Option<Runtime> {
         .find_map(|(_, path)| read_runtime_with_digest(&path, verify_digest).ok())
 }
 pub fn running_runtime(layout: &Layout) -> Option<Runtime> {
-    let executable = std::env::current_exe().ok()?;
+    runtime_at(&std::env::current_exe().ok()?, layout)
+}
+/// The installed runtime whose executable `executable` is, under `layout`.
+pub fn runtime_at(executable: &Path, layout: &Layout) -> Option<Runtime> {
     let path = executable.parent()?;
     if !same_path(path.parent()?, &layout.root) {
         return None;
     }
     let runtime = read_runtime(path).ok()?;
-    same_path(&executable, &runtime.executable()).then_some(runtime)
+    same_path(executable, &runtime.executable()).then_some(runtime)
 }
 pub fn same_path(a: &Path, b: &Path) -> bool {
     fn norm(path: &Path) -> PathBuf {
@@ -390,12 +393,15 @@ pub(crate) fn shim_target(
 }
 
 /// `autostart` says whether a native extractor autostart runs the layout's
-/// stable launcher (`extractor_shim::restart::runs_launcher`).
+/// stable launcher (`extractor_shim::restart::runs_launcher`);
+/// `autostart_runtimes` names the runtimes one runs directly
+/// (`extractor_shim::restart::pinned_runtimes`), which the prune keeps.
 pub fn update_shim(
     source: &str,
     repo: Option<&Path>,
     reinstall: bool,
     autostart: &dyn Fn(&Layout) -> Result<bool>,
+    autostart_runtimes: &dyn Fn(&Layout) -> Result<std::collections::BTreeSet<PathBuf>>,
 ) -> Value {
     let result = (|| -> Result<Value> {
         let layout = default_layout()?;
@@ -460,7 +466,7 @@ pub fn update_shim(
         let evidence = if failed {
             Err("client registration migration is incomplete; no runtime was removed".into())
         } else {
-            collect_evidence(&layout)
+            with_autostart_runtimes(collect_evidence(&layout), || autostart_runtimes(&layout))
         };
         let pruned = remove_unused(&layout, evidence);
         Ok(
@@ -470,6 +476,18 @@ pub fn update_shim(
         )
     })();
     result.unwrap_or_else(|detail| json!({"state":"failed", "detail":format!("native shim update failed ({detail}); existing sessions and registrations are preserved; retry pseudolife-mcp update --clients-only")}))
+}
+
+/// `evidence` with the runtimes extractor autostarts run directly added to
+/// its registration pins; an unknown answer is unknown evidence, so the
+/// prune removes nothing.
+pub(crate) fn with_autostart_runtimes(
+    evidence: Result<Evidence>,
+    autostart_runtimes: impl FnOnce() -> Result<std::collections::BTreeSet<PathBuf>>,
+) -> Result<Evidence> {
+    let mut evidence = evidence?;
+    evidence.registrations.extend(autostart_runtimes()?);
+    Ok(evidence)
 }
 
 pub(crate) fn io_error(error: io::Error) -> String {
