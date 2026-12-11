@@ -1,4 +1,5 @@
 """Run Windows hook installation and native hook commands in disposable homes."""
+import hashlib
 import json
 import hmac
 import os
@@ -6,6 +7,7 @@ import re
 import select
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -964,3 +966,403 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
     assert not (digest / f"{key}.bell-prompt-seen").exists()
     invoke(text)
     assert (digest / f"{key}.bell-prompt-seen").read_text(encoding="utf-8").strip() == nonce
+
+
+# ── Issue #2330: a down loopback daemon costs the tight hooks no OS retry ──
+#
+# On Windows a connect to a loopback port nothing listens on is refused only
+# after about two seconds of SYN retries (2.0-2.1 s, measured on the second
+# Windows dev VM on 12 December 2026, whatever -TimeoutSec said), which left
+# UserPromptSubmit at 2.9-3.6 s of its 5 s and SessionEnd at 2.9-3.5 s of its
+# 3 s when the daemon was down. lifecycle.ps1 now asks once with SYN
+# retransmission off and skips those two hooks' request on a refusal from
+# every loopback address. These tests pin that the cost is gone, that every
+# near miss of a live daemon is still served, and that nothing else changed.
+
+LIFECYCLE = ROOT / "plugin/hooks/lifecycle.ps1"
+PROBED_EVENTS = ("UserPromptSubmit", "SessionEnd")
+PROBE_SESSION = "11111111-2222-3333-4444-555555555555"
+PROBE_NOTE = "Memory changed since your last turn:\n- 1 new lesson"
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="the refused-SYN retry the probe avoids is Windows behaviour")
+# Makes `[Net.Sockets.Socket]::new(...)` inside the script throw, or answer
+# IOControl with "operation not supported" (WSAEOPNOTSUPP), through a type
+# accelerator registered before the script runs: the probe's failure paths
+# without a test switch in the product.
+_ACCELERATOR = ("[psobject].Assembly.GetType('System.Management.Automation.TypeAccelerators')"
+                "::Add('Net.Sockets.Socket', [{name}]); ")
+PROBE_THROWS = ("class ProbeFault { ProbeFault($f, $t, $p) { throw 'injected probe fault' } }; "
+                + _ACCELERATOR.format(name="ProbeFault"))
+PROBE_UNSUPPORTED = ("class NoRtoOption { NoRtoOption($f, $t, $p) {} "
+                     "[int] IOControl([int]$code, [byte[]]$in, [byte[]]$out) "
+                     "{ throw [Net.Sockets.SocketException]::new(10045) } [void] Dispose() {} }; "
+                     + _ACCELERATOR.format(name="NoRtoOption"))
+
+
+def _budget(event):
+    """The hooks.json timeout of the handler lifecycle.ps1 serves for
+    ``event`` on Windows (user-prompt-submit.sh, session-end.sh elsewhere)."""
+    script = {"UserPromptSubmit": "user-prompt-submit.sh", "SessionEnd": "session-end.sh"}[event]
+    manifest = json.loads((ROOT / "plugin/hooks/hooks.json").read_text(encoding="utf-8"))
+    [timeout] = [hook["timeout"] for group in manifest["hooks"][event] for hook in group["hooks"]
+                 if script in hook.get("command", "")]
+    return timeout
+
+
+def _closed_loopback_port():
+    """A port nothing listens on, on 127.0.0.1 and (where the host has IPv6)
+    on ::1 alike, since ``localhost`` probes both."""
+    for _ in range(20):
+        with socket.socket() as v4:
+            v4.bind(("127.0.0.1", 0))
+            port = v4.getsockname()[1]
+            if not socket.has_ipv6:
+                return port
+            try:
+                with socket.socket(socket.AF_INET6) as v6:
+                    v6.bind(("::1", port))
+                    return port
+            except OSError:
+                continue
+    raise AssertionError("no loopback port free on both address families")
+
+
+def _run_lifecycle(event, url, tmp_path, *, prelude="", payload=None, env_extra=None):
+    """One run of the native hook as Codex starts it (``-File``), or after
+    ``prelude`` under ``-Command``; returns (seconds, completed process) and
+    stamps the process's end on the result as ``ended``. No proxy, launcher
+    or local-app-data setting of the host reaches it. ``pwsh_run`` raises on
+    a non-zero exit."""
+    env = isolated_env(tmp_path / "codex-home")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        env.pop(name, None)
+        env.pop(name.lower(), None)
+    # The switches that turn the Stop gate and coordination off.
+    env.pop("PSEUDOLIFE_AGENT_WAKE_HOOK", None)
+    env.pop("PSEUDOLIFE_AGENT_COORDINATION", None)
+    env.update(PSEUDOLIFE_MCP_DAEMON_URL=url, PSEUDOLIFE_MCP_TOKEN="fixture-token",
+               PSEUDOLIFE_DIGEST_DIR=str(tmp_path / "digests"),
+               PSEUDOLIFE_SHIM_LAUNCHER=str(tmp_path / "no-launcher"),
+               LOCALAPPDATA=str(tmp_path / "localappdata"))
+    env.update(env_extra or {})
+    body = json.dumps(payload if payload is not None else {"session_id": PROBE_SESSION, "prompt": "hi"})
+    args = (("-Command", f"{prelude}& '{LIFECYCLE.as_posix()}' -Event {event}") if prelude
+            else ("-File", LIFECYCLE, "-Event", event))
+    started = time.monotonic()
+    result = pwsh_run(*args, input=body, env=env)
+    result.ended = time.monotonic()
+    return result.ended - started, result
+
+
+def _down_cost(event, host, tmp_path, *, prelude=""):
+    """Three interleaved pairs: the hook against a closed ``host`` port, and
+    the same run with a URL the script rejects before any request (same
+    start, parse and files). Returns ([closed - rejected], [closed totals],
+    [outputs])."""
+    port = _closed_loopback_port()
+    deltas, totals, outputs = [], [], []
+    for _ in range(3):
+        closed_s, closed = _run_lifecycle(event, f"http://{host}:{port}", tmp_path, prelude=prelude)
+        rejected_s, rejected = _run_lifecycle(event, f"http://{host}:{port}/x", tmp_path, prelude=prelude)
+        deltas.append(closed_s - rejected_s)
+        totals.append(closed_s)
+        outputs += [(closed.stdout, closed.stderr), (rejected.stdout, rejected.stderr)]
+    return deltas, totals, outputs
+
+
+class _HookDaemon:
+    """A loopback daemon for the hook paths: memory-changes answers a cursor
+    and ``PROBE_NOTE``, session-start a briefing, session-end ``{}``, any
+    other path an empty body. Records each connection's request line cut at
+    the query (``b""`` for one that sent nothing), each request's method,
+    path, ``since`` and body, and when the last reply was about to be sent.
+    ``accept_after`` holds the first accept, so the handshake completes in
+    the kernel and the daemon takes the connection late; ``answer_after``
+    holds each reply. A request through a proxy names the whole URL; its
+    path is recorded the same."""
+
+    def __init__(self, port=0, *, accept_after=0.0, answer_after=0.0):
+        stub = self
+        self.first_lines, self.requests, self.replied_at, self._held = [], [], None, False
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def handle(self):
+                self.close_connection = True
+                try:
+                    self.raw_requestline = self.rfile.readline(65537)
+                except OSError:
+                    self.raw_requestline = None
+                stub.first_lines.append((self.raw_requestline or b"").split(b"?")[0])
+                if not self.raw_requestline or not self.parse_request():
+                    return
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                parts = urlsplit(self.path)
+                stub.requests.append((self.command, parts.path,
+                                      parse_qs(parts.query).get("since"), body))
+                time.sleep(answer_after)
+                # Stamped before the reply leaves, so a hook that ended
+                # after this stamp was still waiting when it was sent.
+                stub.replied_at = time.monotonic()
+                answer = {"/api/hook/memory-changes": ("200.250000\n" + PROBE_NOTE + "\n").encode(),
+                          "/api/hook/session-start": b"Fixture briefing",
+                          "/api/hook/session-end": b"{}"}.get(parts.path, b"")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+                self.wfile.flush()
+
+        class Server(ThreadingHTTPServer):
+            # close() joins every handler, so what they record is complete
+            # once it returns; the hook has exited by then, so none blocks.
+            daemon_threads = False
+
+            def get_request(self):
+                if accept_after and not stub._held:
+                    stub._held = True
+                    time.sleep(accept_after)
+                return super().get_request()
+
+        self.server = Server(("127.0.0.1", port), Handler)
+        self.worker = Thread(target=self.server.serve_forever, daemon=True)
+        self.worker.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.worker.join(timeout=5)
+
+
+def _context(stdout):
+    return json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
+        tmp_path, event, host, record_property):
+    """The regression gate for #2330, measured as a difference so that runner
+    load does not decide it: each closed-port run is paired with a run whose
+    URL the script rejects before any request, and the median of three
+    differences must stay under 1.0 s. Before the fix that difference is the
+    OS's refused-SYN retry, at least 2.0 s (2.0-2.5 s measured under load on
+    the second Windows dev VM, 12 December 2026); with it, about 0-0.1 s.
+    That is a 1 s margin either side; pairing cancels the load on pwsh's own
+    start, and the median drops a one-off stall on either side of a pair (a
+    minimum would keep the one pair whose control run stalled, the sample
+    most likely to hide the retry). Each run's totals are recorded as junit
+    properties. What the hook prints is master's for a down daemon: nothing,
+    and exit 0.
+
+    The total is gated too, at half the event's hooks.json budget (median of
+    the three closed-port runs): the 20-run windows-latest stress loop at
+    e8cee452f (run 48845258126, 12 December 2026, 180 runs per event) saw
+    UserPromptSubmit at median 0.58 s and at most 1.36 s, SessionEnd at
+    median 0.55 s and at most 0.66 s, and the worst median of three at 0.66
+    and 0.64 s, more than twice clear of 2.5 and 1.5 s."""
+    deltas, totals, outputs = _down_cost(event, host, tmp_path)
+    record_property("closed_totals_s", ",".join(f"{t:.3f}" for t in totals))
+    record_property("closed_minus_rejected_s", ",".join(f"{d:.3f}" for d in deltas))
+    assert set(outputs) == {("", "")}
+    assert sorted(deltas)[1] < 1.0, (
+        f"{event} against a closed {host} port still pays the connect retry: "
+        f"differences {deltas}, totals {totals}")
+    assert sorted(totals)[1] < _budget(event) / 2, (
+        f"{event} against a closed {host} port uses more than half its "
+        f"{_budget(event)} s budget: totals {totals}")
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_print_nothing_for_a_down_loopback_daemon(tmp_path, event):
+    """With nothing listening at the loopback daemon URL, the probed hooks end
+    as master's did after its refused request: exit 0, nothing on stdout or
+    stderr. Untimed, so the required Windows lane can run it; the timing
+    gate above runs in the nightly lane."""
+    _, result = _run_lifecycle(event, f"http://127.0.0.1:{_closed_loopback_port()}", tmp_path)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("prelude", [PROBE_THROWS, PROBE_UNSUPPORTED], ids=["throws", "unsupported"])
+def test_native_probe_failure_makes_todays_request(tmp_path, prelude):
+    """When the probe throws, or the socket option is refused, the hook makes
+    the request it made before: a live daemon sees exactly that request and
+    no probe connection (which also proves the fault was injected, since a
+    working probe adds a silent one), and the note is printed."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path, prelude=prelude)
+    finally:
+        daemon.close()
+    assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
+    assert daemon.first_lines == [b"GET /api/hook/memory-changes"]
+
+
+@WINDOWS_ONLY
+def test_native_prompt_hook_through_a_proxy_is_not_probed(tmp_path):
+    """With HTTP_PROXY set, .NET sends a loopback request to the proxy, so a
+    refusal at the daemon's port says nothing about it: the hook asks the
+    proxy as before. The daemon's port is closed; the proxy answers."""
+    proxy = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{_closed_loopback_port()}",
+                                   tmp_path, env_extra={"HTTP_PROXY": proxy.url})
+    finally:
+        proxy.close()
+    assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
+    assert [r[1] for r in proxy.requests] == ["/api/hook/memory-changes"]
+
+
+@WINDOWS_ONLY
+def test_native_prompt_hook_that_bypasses_the_proxy_is_probed(tmp_path):
+    """With HTTP_PROXY set and NO_PROXY naming the daemon's host, .NET sends
+    the request straight to the daemon, so the hook probes it as without a
+    proxy: the daemon sees the silent probe and then the request itself.
+    The proxy names a closed port, so a request sent there would fail."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path, env_extra={
+            "HTTP_PROXY": f"http://127.0.0.1:{_closed_loopback_port()}", "NO_PROXY": "127.0.0.1"})
+    finally:
+        daemon.close()
+    assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
+    assert sorted(daemon.first_lines) == [b"", b"GET /api/hook/memory-changes"]
+
+
+@WINDOWS_ONLY
+def test_native_probe_asks_every_localhost_address(tmp_path):
+    """``localhost`` resolves to ::1 first, then 127.0.0.1. A daemon that
+    listens only on 127.0.0.1 is refused on ::1 and accepts on 127.0.0.1, so
+    the probe must not stop at the first refusal: the daemon sees its silent
+    connection, and the hook makes the request as on master (which then
+    loses this daemon to the OS's ::1 retry, #2332)."""
+    daemon = _HookDaemon()
+    try:
+        _run_lifecycle("UserPromptSubmit", f"http://localhost:{daemon.server.server_port}", tmp_path)
+    finally:
+        daemon.close()
+    assert b"" in daemon.first_lines
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_serve_a_daemon_that_accepts_late(tmp_path, event):
+    """A daemon whose listener holds the first accept for 0.8 s is up: the
+    kernel completed the handshake, so the probe sees an accept and the
+    request goes as before and waits for the reply, inside its old
+    two-second bound."""
+    daemon = _HookDaemon(accept_after=0.8)
+    try:
+        _, result = _run_lifecycle(event, daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    _assert_served(event, result, daemon)
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_serve_a_daemon_that_answers_late(tmp_path, event):
+    """A daemon that answers 1.0 s after the request, inside the old
+    two-second bound, is still served, and the hook waits for its reply."""
+    daemon = _HookDaemon(answer_after=1.0)
+    try:
+        _, result = _run_lifecycle(event, daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    _assert_served(event, result, daemon)
+
+
+def _assert_served(event, result, daemon):
+    assert result.stderr == ""
+    assert daemon.replied_at is not None and result.ended > daemon.replied_at
+    if event == "UserPromptSubmit":
+        assert _context(result.stdout) == PROBE_NOTE
+        assert [r[1] for r in daemon.requests] == ["/api/hook/memory-changes"]
+    else:
+        assert result.stdout == ""
+        assert [(r[0], r[1], json.loads(r[3])) for r in daemon.requests] == [
+            ("POST", "/api/hook/session-end", {"session_id": PROBE_SESSION})]
+
+
+def test_native_probe_sends_nothing_and_the_request_follows(tmp_path):
+    """Against a live daemon the request still goes, once, and any other
+    connection (the probe's, on Windows) sends no byte: no request, no
+    credential. A required-lane pick, so it does not insist the probe
+    connected inside its 250 ms window on a cold runner; the NO_PROXY and
+    localhost tests pin that a probe runs."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    assert _context(result.stdout) == PROBE_NOTE
+    requests = [line for line in daemon.first_lines if line]
+    assert requests == [b"GET /api/hook/memory-changes"]
+    assert daemon.first_lines.count(b"") <= (1 if os.name == "nt" else 0)
+
+
+def test_native_prompt_hook_skip_defers_the_note_to_the_next_prompt(tmp_path):
+    """A prompt whose request was skipped loses nothing: the cursor stays
+    where it was, and the next prompt asks for the same window and prints
+    the note the skipped one would have."""
+    port = _closed_loopback_port()
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    mark = digests / (hashlib.sha256(PROBE_SESSION.encode()).hexdigest() + ".mark")
+    mark.write_text("100.500000\n", encoding="ascii")
+    _, skipped = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{port}", tmp_path)
+    assert (skipped.stdout, mark.read_text(encoding="ascii")) == ("", "100.500000\n")
+    daemon = _HookDaemon(port)
+    try:
+        _, served = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{port}", tmp_path)
+    finally:
+        daemon.close()
+    assert _context(served.stdout) == PROBE_NOTE
+    assert [r[2] for r in daemon.requests] == [["100.500000"]]
+    assert mark.read_text(encoding="ascii") == "200.250000\n"
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "MemoryPolicy", "CoordinationStart",
+                                   "Stop", "SubagentStop"])
+def test_native_other_hooks_are_not_probed(tmp_path, event):
+    """The session-start hooks, Stop and SubagentStop keep their request
+    exactly as before (#2333): a live daemon sees it and no probe
+    connection. The shim may start a local daemon while they run."""
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    (digests / (hashlib.sha256(PROBE_SESSION.encode()).hexdigest() + ".agent")).write_text(
+        "0123456789abcdef0123456789abcdef\n", encoding="ascii")
+    payload = {"session_id": PROBE_SESSION, "source": "startup", "agent_id": PROBE_SESSION}
+    daemon = _HookDaemon()
+    try:
+        _run_lifecycle(event, daemon.url, tmp_path, payload=payload)
+    finally:
+        daemon.close()
+    assert daemon.requests, f"{event} made no request"
+    assert b"" not in daemon.first_lines
+
+
+def test_native_session_end_without_a_session_is_not_probed(tmp_path):
+    """A SessionEnd with no session id makes no request, and no probe."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("SessionEnd", daemon.url, tmp_path, payload={})
+    finally:
+        daemon.close()
+    assert (result.stdout, result.stderr, daemon.first_lines) == ("", "", [])
+
+
+def test_native_probe_is_scoped_to_the_tight_hooks():
+    """The probe is called in two places, each just before the request of
+    UserPromptSubmit or SessionEnd and with that request's own URL, so the
+    proxy decision it reads is the request's; the behavioural tests above
+    pin what each event does."""
+    lines = [line.strip() for line in LIFECYCLE.read_text(encoding="utf-8").splitlines()]
+    calls = [i for i, line in enumerate(lines) if "Test-LoopbackRefused $" in line]
+    assert [lines[i] for i in calls] == ["if (Test-LoopbackRefused $promptUri) { exit 0 }",
+                                         "if (Test-LoopbackRefused $endUri) { exit 0 }"]
+    assert lines[calls[0] + 1].startswith("$response = Invoke-WebRequest -Uri $promptUri ")
+    assert lines[calls[1] + 1].startswith("Invoke-RestMethod -Uri $endUri -Method Post ")
