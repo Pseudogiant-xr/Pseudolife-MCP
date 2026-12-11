@@ -482,7 +482,8 @@ another still succeeds and gates the wrong set.
   lanes instead, a push after labelling), so `build` is where each member
   is checked. A member that passes gets a line `checked #N <sha>: pull
   request checks passed`; a fork's own addresses are printed as warnings, as
-  on its pull request, and a bot's pull request needs no fragment. A member
+  on its pull request, and a bot's pull request needs no fragment (both read
+  from the pull request's REST record, as the step's event carries it). A member
   that fails is left out keeping its label, with no comment, and one line
   naming the offending commits or the missing fragment and reason line, and
   the fix; under `--expect` that stops the build as any left-out member
@@ -491,7 +492,8 @@ another still succeeds and gates the wrong set.
   release cut that fails is not chosen to be batched alone, and the
   `#N, once ready:` report names a failing check for a member that waits.
   A check that cannot be evaluated (GitHub's comparison refused or
-  listed short, a listing field missing, an unreadable diff) refuses the
+  listed short, an unreadable field of the pull request's record, an
+  unreadable diff) refuses the
   whole build and removes its branch. Stacked builds, `--from-stacked` and
   `--after-drop` run the same checks, and `build` loads `pr_hygiene.py`
   from the controller checkout before it checks out any member. Not

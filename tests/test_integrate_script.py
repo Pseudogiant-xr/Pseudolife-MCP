@@ -119,9 +119,7 @@ class FakeGh:
         pr = {"number": number, "title": title or f"change {number}",
               "headRefOid": sha, "url": f"https://github.example/pr/{number}",
               "isDraft": False, "reviewDecision": "APPROVED",
-              "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}],
-              "isCrossRepository": False,
-              "author": {"id": "U_1", "is_bot": False, "login": "someone", "name": ""}}
+              "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}
         pr.update(extra)
         self.ready.append(pr)
         if labeled_at:
@@ -220,6 +218,9 @@ class FakeGh:
             return self._actions(args)
         if args[0] == "api" and "/compare/" in args[1]:
             return self._compare(args)
+        if args[0] == "api" and re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/\d+", args[1]):
+            assert len(args) == 2, args
+            return json.dumps(self.rest_pull(int(args[1].rsplit("/", 1)[1])))
         if args[0] == "api":
             number = int(next(a for a in args if "/issues/" in a).split("/")[-2])
             return self.labeled_at.get(number, "") + "\n"
@@ -249,6 +250,18 @@ class FakeGh:
         if args[:2] in (["pr", "comment"], ["pr", "edit"]):
             return ""
         raise AssertionError(f"unexpected gh call: {args}")
+
+    def rest_pull(self, number: int) -> dict:
+        """The REST pull request (the fields the guards step's event carries
+        and `build` reads): a row's `pull` replaces it whole; `fork` and
+        `bot` shape it."""
+        pr = self.pr(number)
+        if "pull" in pr:
+            return pr["pull"]
+        return {"number": number, "user": {"login": "someone", "type": "Bot" if pr.get("bot") else "User"},
+                "head": {"sha": pr["headRefOid"], "ref": f"change-{number}",
+                         "repo": {"full_name": "someone/fork" if pr.get("fork") else "o/r"}},
+                "base": {"ref": "master", "repo": {"full_name": "o/r"}}}
 
     def _compare(self, args: list[str]) -> str:
         """GitHub's compare API over the bare origin: the commits `head` adds
@@ -2635,10 +2648,11 @@ def test_a_failure_the_checkout_defines_no_gate_for_reads_nothing(world, capsys)
     assert _build() == 0, capsys.readouterr()
 
     assert FAILING in capsys.readouterr().out
-    # The members that join are read for the pull request checks (compare);
-    # the failing gate reads nothing.
+    # The members that join are read for the pull request checks (their
+    # REST record and the compare); the failing gate reads nothing.
+    checks = re.compile(r"/?repos/\{owner\}/\{repo\}/(pulls/\d+|compare/.*)")
     assert not [args for args, _ in world.gh.calls if args[0] == "api"
-                and "/issues/" not in " ".join(args) and "/compare/" not in " ".join(args)]
+                and "/issues/" not in " ".join(args) and not checks.fullmatch(args[1])]
 
 
 def test_a_gate_in_another_workflow_of_the_checkout_is_no_match(world, capsys):
@@ -11647,6 +11661,28 @@ def test_a_member_needing_a_fragment_without_one_or_a_reason_is_left_out(world, 
     assert world.gh.mutations() == []
 
 
+@pytest.mark.parametrize("user", [{"login": "renovate[bot]", "type": "User"},
+                                  {"login": "ghost", "type": "Mannequin"}],
+                         ids=["bot-like-login", "mannequin"])
+def test_only_a_bot_user_type_skips_the_changelog_check(world, capsys, user):
+    # The guards step skips the changelog check only for `user.type == "Bot"`
+    # (opened_by_bot); a login that looks like a bot's, or another account
+    # type, still needs a fragment or a reason line in `build` too.
+    sha = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")
+    world.gh.add(10, sha)
+    pull = world.gh.rest_pull(10)
+    pull["user"] = user
+    world.gh.pr(10)["pull"] = pull
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11]
+    assert "changes b.txt and adds no changelog.d/ fragment" in next(
+        text for text in out.splitlines() if text.startswith("  left out #10: "))
+
+
 def test_a_failing_member_named_by_expect_builds_nothing(world, capsys):
     world.gh.add(10, _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b"))
     world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
@@ -11664,10 +11700,17 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
     # left half-built.
     world.gh.add(10, world.pr(10, {"b.txt": "b\n"}))
     sha11 = world.pr(11, {"c.txt": "c\n"})
-    extra = {"no-fork-field": {"isCrossRepository": None},
-             "no-author-field": {"author": None},
-             "bot-not-bool": {"author": {"login": "x", "is_bot": "false"}}}.get(case, {})
-    world.gh.add(11, sha11, **extra)
+    rest = world.gh.rest_pull
+    world.gh.add(11, sha11)
+    pull = rest(11)
+    if case == "no-fork-field":
+        del pull["head"]["repo"]
+    if case == "no-author-field":
+        del pull["user"]
+    if case == "bot-not-bool":
+        pull["user"]["type"] = None
+    if case in ("no-fork-field", "no-author-field", "bot-not-bool"):
+        world.gh.pr(11)["pull"] = pull
     if case == "http-error":
         world.gh.compare_error = "HTTP 502"
     if case == "short-listing":
@@ -11686,9 +11729,9 @@ def test_a_check_that_cannot_be_evaluated_refuses_the_build(world, capsys, case)
 
     assert "could not run the pull request checks on #1" in err
     cause = {"http-error": "HTTP 502", "short-listing": "listed 0 distinct of 1 commits",
-             "no-fork-field": "no boolean `isCrossRepository`",
-             "no-author-field": "no boolean `author.is_bot`",
-             "bot-not-bool": "no boolean `author.is_bot` ('false')",
+             "no-fork-field": "has no readable `head.repo`",
+             "no-author-field": "has no readable `user.type`",
+             "bot-not-bool": "has no readable `user.type`",
              "not-json": "JSONDecodeError", "item-not-an-object": "AttributeError",
              "commit-not-an-object": "not shaped as the compare API lists one"}[case]
     assert cause in err, err
@@ -11703,8 +11746,7 @@ def test_a_legitimate_member_passes_the_checks(world, capsys, case):
         "test-only": ({"tests/test_x.py": "def test_x(): pass\n"}, "test: x", {}),
         "fragment": ({"b.txt": "b\n", "changelog.d/2026-12-11-b.md": "### Fixed\n\n- b\n"}, "fix: b", {}),
         "reason-line": ({"b.txt": "b\n"}, "chore: b\n\nChangelog: none: a maintainer tool", {}),
-        "bot": ({"requirements.txt": "x==2\n"}, "build(deps): bump x",
-                {"author": {"login": "app/dependabot", "is_bot": True}}),
+        "bot": ({"requirements.txt": "x==2\n"}, "build(deps): bump x", {"bot": True}),
     }[case]
     sha = _hygiene_pr(world, 10, files, message=message)
     world.gh.add(10, sha, **extra)
@@ -11743,7 +11785,7 @@ def test_a_fork_member_with_the_contributors_own_address_joins_with_a_warning(wo
     # address; the check warns, as the guards step does on a fork.
     sha = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - fixture",
                       author=PRIVATE)
-    world.gh.add(10, sha, isCrossRepository=True)
+    world.gh.add(10, sha, fork=True)
 
     assert _build() == 0, capsys.readouterr()
 

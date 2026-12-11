@@ -872,7 +872,6 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
         # Its runtime edit is under pseudolife_memory/: since the Python
         # freeze only a member carrying the exception label is admitted.
         value.labels = ("freeze-exception",)
-        value.fork = value.bot = False
         plan = integrate.Plan("integrate/2026-11-06-batch-1", base)
 
         def gh(*args, **kwargs):
@@ -886,6 +885,9 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
                         "author": {"email": git("log", "-1", "--format=%ae", commit)},
                         "committer": {"email": git("log", "-1", "--format=%ce", commit)},
                         "message": git("log", "-1", "--format=%B", commit)}} for commit in listed]})
+            if args[0] == "api" and args[1].startswith("repos/{owner}/{repo}/pulls/"):
+                return json.dumps({"user": {"type": "User"}, "head": {"repo": {"full_name": "o/r"}},
+                                   "base": {"repo": {"full_name": "o/r"}}})
             return "[]"   # the freeze pre-pass lists open pull requests: none here
 
         monkeypatch.setattr(integrate, "gh", gh)

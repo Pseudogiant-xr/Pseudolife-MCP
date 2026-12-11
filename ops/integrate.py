@@ -292,11 +292,6 @@ class Member:
     snapshot_why: str = ""
     rust_jobs: str = ""
     labels: tuple[str, ...] = ()   # label names, for the Python freeze exception
-    # From the listing, for the pull request checks (_hygiene_verdict): a
-    # fork's address problems are warnings, a bot's pull request needs no
-    # fragment. None, or anything but a bool, is an unread field and refuses.
-    fork: bool | None = None
-    bot: bool | None = None
 
 
 @dataclass
@@ -1233,8 +1228,7 @@ def _labeled_at(number: int, label: str) -> str | None:
 
 def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None = None) -> list[Member]:
     """Open labelled pull requests on master, in label-applied order."""
-    fields = ("number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels,"
-              "isCrossRepository,author")
+    fields = "number,title,headRefOid,url,isDraft,reviewDecision,statusCheckRollup,labels"
     rows = json.loads(gh("pr", "list", "--state", "open", "--label", label,
                          "--base", BASE, "--limit", "100", "--json", fields) or "[]")
     if exclude:
@@ -1247,10 +1241,7 @@ def ready(label: str, base_sha: str | None = None, *, exclude: set[int] | None =
                               checks=checks, draft=bool(r.get("isDraft")), checks_why=why,
                               report_only_red=_report_only_red(r.get("statusCheckRollup")),
                               labels=tuple(label.get("name", "") for label in r.get("labels") or []
-                                           if isinstance(label, dict)),
-                              fork=r.get("isCrossRepository"),
-                              bot=(r.get("author") or {}).get("is_bot")
-                              if isinstance(r.get("author") or {}, dict) else None))
+                                           if isinstance(label, dict))))
     base_sha = base_sha or _out("rev-parse", f"{REMOTE}/{BASE}")
     for m, row in zip(members, rows):
         jobs = {c.get("name"): c for c in _latest_checks(row.get("statusCheckRollup") or [])}
@@ -2647,12 +2638,32 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
     hygiene = _hygiene()
     why = f"could not run the pull request checks on #{m.number} at {m.sha[:12]}"
     fix = "; nothing was built. Retry build once GitHub answers"
-    for field_name, value, read in (("isCrossRepository", m.fork, "fork"),
-                                    ("author.is_bot", m.bot, "bot")):
-        if type(value) is not bool:
-            raise Refusal(f"{why}: GitHub's pull request listing gave no boolean `{field_name}` "
-                          f"({value!r}), so whether it is a {read} pull request is unknown{fix}; if it "
-                          f"repeats, read `gh pr view {m.number} --json isCrossRepository,author`")
+    # Fork and bot as the guards step decides them: its own functions on the
+    # REST pull request its event carries (head and base repositories,
+    # `user.type`). A field it reads that is absent or of the wrong type is
+    # unknown, never the default those functions would fall back to.
+    try:
+        pull = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/pulls/{m.number}"))
+    except (Refusal, ValueError) as error:
+        raise Refusal(f"{why}: GitHub's record of the pull request could not be read ({error}){fix}") from None
+    head = pull.get("head") if isinstance(pull, Mapping) else None
+    head_repo = head.get("repo", ...) if isinstance(head, Mapping) else ...   # ...: absent
+    unread = [name for name, ok in (
+        ("user.type", isinstance(pull, Mapping) and isinstance(pull.get("user"), Mapping)
+         and isinstance(pull["user"].get("type"), str)),
+        ("head.repo", head_repo is None or isinstance(head_repo, Mapping)
+         and isinstance(head_repo.get("full_name"), str)),
+        ("base.repo.full_name", isinstance(pull, Mapping) and isinstance(pull.get("base"), Mapping)
+         and isinstance(pull["base"].get("repo"), Mapping)
+         and isinstance(pull["base"]["repo"].get("full_name"), str)),
+    ) if not ok]
+    if unread:
+        raise Refusal(f"{why}: GitHub's record of the pull request has no readable "
+                      f"{', '.join(f'`{name}`' for name in unread)}, so whether it is a fork's or a bot's "
+                      f"pull request is unknown{fix}; if it repeats, read "
+                      f"`gh api repos/{{owner}}/{{repo}}/pulls/{m.number}`")
+    event = {"pull_request": pull}
+    fork, bot = hygiene.from_fork(event), hygiene.opened_by_bot(event)
     # The merge tree, as CI's merge checkout is the head merged with its
     # base: a conflicting merge still writes one (its conflicted files with
     # markers), and a member merged after a census or budget conflict needs
@@ -2687,7 +2698,7 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
                       f"could not be read in full ({type(error).__name__}: {error}){fix}; an HTTP 4xx "
                       "or a short listing that repeats needs the maintainer to look at that "
                       "comparison") from None
-    problems, warnings = hygiene.evaluate(changes, commits, fork=m.fork, bot=m.bot)
+    problems, warnings = hygiene.evaluate(changes, commits, fork=fork, bot=bot)
     reason = ""
     if problems:
         # The address problems (one per commit) said once, naming every
@@ -2706,7 +2717,7 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
     if not problems:
         addresses = (f"{len(warnings)} address warning(s) above, which do not fail a fork pull request"
                      if warnings else "noreply addresses")
-        fragment = ("changelog check skipped, a bot opened it" if m.bot else
+        fragment = ("changelog check skipped, a bot opened it" if bot else
                     "changelog fragment present or not needed")
         print(f"  checked #{m.number} {m.sha[:12]}: pull request checks passed "
               f"({len(commits)} commit(s): {addresses}; {fragment})")
