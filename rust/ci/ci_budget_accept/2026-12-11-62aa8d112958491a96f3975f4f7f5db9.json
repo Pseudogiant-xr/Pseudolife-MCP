@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-windows",
+  "before": "65a006d01d2c06f3",
+  "fingerprint": "fc921c6e13d52807",
+  "reason": "Adds six picks from tests/test_codex_hooks.py (#2330, conductor's lane ruling of 12 December 2026): the tests that show the Windows down-daemon check never drops a request a running daemon would answer (print_nothing_for_a_down_loopback_daemon, probe_failure_makes_todays_request, serve_a_daemon_that_accepts_late, serve_a_daemon_that_answers_late, probe_sends_nothing_and_the_request_follows, other_hooks_are_not_probed). 14 test cases; 13.8-17.7 s of test time over three runs on the second Windows dev VM (19-23 s wall with interpreter start), well under a minute on the job. No other step changed."
+}
