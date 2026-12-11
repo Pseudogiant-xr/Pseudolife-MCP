@@ -1920,28 +1920,31 @@ pub enum JudgeEffect {
     Additive,
 }
 
-/// Whether [`read_reply`] may take an answer object followed by prose (its
-/// first-object reading).
+/// How much of a reply [`read_reply`] may read beyond the cut: one value
+/// decides both of its further readings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Prose {
-    /// Read it unless the prose may hold another answer
-    /// ([`answer_may_follow`]), as every non-destructive call does.
-    Read,
-    /// Never read it: the reply keeps the cut's result or error. A reply
-    /// reaches that reading only when its cut failed or carried no key, and
-    /// the cut runs to the last `}`, so the text after its first object
-    /// always holds another brace there. Refusing such text whatever it holds
-    /// (an object, a list or a brace, empty or not, mid-sentence or not) is
-    /// refusing the reading.
-    Refused,
+pub(super) enum Reading {
+    /// Both readings as [`pass_reply`] documents them, as every
+    /// non-destructive call takes them.
+    Tolerant,
+    /// Only a reply that is wholly its answer. The bare-list reading is
+    /// taken only when the list is the whole reply ([`whole_reply`]), and
+    /// the first-object reading never: a reply reaches that reading only
+    /// when its cut failed or carried no key, and the cut runs to the last
+    /// `}`, so the text after its first object always holds another brace
+    /// there, and an answer followed by more text is never wholly the
+    /// answer. Anything else keeps the cut's result or error.
+    Whole,
 }
 
 /// A judge reply's content as `judge_request` reads it ([`read_reply`]
 /// under `verdicts`, a reading taken only when the judge's own row parser
 /// `parse` keeps at least one verdict from it without failing; a
-/// destructive judge never takes the answer object followed by prose,
-/// [`Prose::Refused`]), its `verdicts` list (empty for any other shape)
-/// read by `parse`. A decode failure is `<label> failed: <cause>`.
+/// destructive judge reads only a reply that is wholly its answer,
+/// [`Reading::Whole`]: never an answer followed by more text, and a bare
+/// list only when it is the whole reply), its `verdicts` list (empty for
+/// any other shape) read by `parse`. A decode failure is
+/// `<label> failed: <cause>`.
 ///
 /// The cost of that refusal: a model that always follows its answer with a
 /// quoted example stalls destructive judging with a visible error (the tick
@@ -1956,11 +1959,11 @@ pub(super) fn judge_reply<T>(
         Some(Value::Array(items)) => parse(items).is_ok_and(|rows| !rows.is_empty()),
         _ => false,
     };
-    let prose = match effect {
-        JudgeEffect::Destructive => Prose::Refused,
-        JudgeEffect::Additive => Prose::Read,
+    let reading = match effect {
+        JudgeEffect::Destructive => Reading::Whole,
+        JudgeEffect::Additive => Reading::Tolerant,
     };
-    let parsed = read_reply(content, &["verdicts"], yields, prose)
+    let parsed = read_reply(content, &["verdicts"], yields, reading)
         .map_err(|e| e.label(label, false).message)?;
     match parsed.get("verdicts") {
         Some(Value::Array(items)) => parse(items),
@@ -2064,16 +2067,16 @@ pub(super) fn pass_reply(
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
 ) -> Result<Value, Raised> {
-    read_reply(content, keys, yields, Prose::Read)
+    read_reply(content, keys, yields, Reading::Tolerant)
 }
 
-/// [`pass_reply`], with its first-object reading taken only under
-/// [`Prose::Read`].
+/// [`pass_reply`] under [`Reading::Tolerant`]; under [`Reading::Whole`], the
+/// cut, or a bare list that is the whole reply.
 fn read_reply(
     content: &str,
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
-    prose: Prose,
+    reading: Reading,
 ) -> Result<Value, Raised> {
     let cut = match (content.find('{'), content.rfind('}')) {
         (Some(s), Some(e)) if e > s => &content[s..=e],
@@ -2085,8 +2088,9 @@ fn read_reply(
     {
         return parsed;
     }
-    if let Some((items, end)) = outermost_list(content, keys)
+    if let Some((items, start, end)) = outermost_list(content, keys)
         && !answer_may_follow(&content[end + 1..], keys, &yields)
+        && (reading == Reading::Tolerant || whole_reply(&content[..start], &content[end + 1..]))
     {
         let mut m = Map::new();
         m.insert(keys[0].to_string(), Value::Array(items));
@@ -2095,7 +2099,7 @@ fn read_reply(
             return Ok(listed);
         }
     }
-    if prose == Prose::Read
+    if reading == Reading::Tolerant
         && let Some((first, rest)) = first_object(content)
         && yields(&first)
         && !answer_may_follow(rest, keys, &yields)
@@ -2253,9 +2257,45 @@ fn value_prefix(text: &str) -> Option<(Value, usize)> {
     crate::mcp::py_loads::loads_reply_prefix(text, lone)
 }
 
+/// Whether `before` and `after`, the text around a reply's outermost list,
+/// leave that list the whole reply. Recognised, and nothing else:
+///
+/// - nothing but JSON whitespace (spaces, tabs, line breaks) on both sides;
+/// - or one code fence around it: before the list, whitespace, three
+///   backticks, an optional language tag (ASCII letters, digits, `_`, `+`,
+///   `-`, `.`), spaces or tabs, then a line break and whitespace; after it,
+///   whitespace holding a line break, three backticks, then whitespace.
+///
+/// So prose or a mark on either side (a sentence, a full stop, a quote or
+/// list marker, a byte order mark), a fence on one side only, a fence of
+/// four backticks or tildes, a tag holding a space, the list on the fence
+/// line and a closing fence on the list's line are all refused.
+fn whole_reply(before: &str, after: &str) -> bool {
+    const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
+    let (before, after) = (
+        before.trim_start_matches(SPACE),
+        after.trim_end_matches(SPACE),
+    );
+    if before.trim_end_matches(SPACE).is_empty() && after.trim_start_matches(SPACE).is_empty() {
+        return true;
+    }
+    let opened = before.strip_prefix("```").is_some_and(|rest| {
+        rest.split_once('\n').is_some_and(|(tag, gap)| {
+            tag.trim_end_matches([' ', '\t', '\r'])
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.'))
+                && gap.trim_start_matches(SPACE).is_empty()
+        })
+    });
+    let closed = after
+        .strip_suffix("```")
+        .is_some_and(|gap| gap.contains('\n') && gap.trim_start_matches(SPACE).is_empty());
+    opened && closed
+}
+
 /// The items of `content`'s outermost list, as [`pass_reply`] reads it,
-/// and the index of its closing `]`.
-fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
+/// and the indexes of its opening `[` and closing `]`.
+fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize, usize)> {
     let (start, end) = (content.find('[')?, content.rfind(']')?);
     if end <= start
         || content.find('{').is_some_and(|i| i < start)
@@ -2269,7 +2309,7 @@ fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
     let wrapped = items
         .iter()
         .any(|item| item.as_object().is_some_and(|m| carries(m, keys)));
-    (!wrapped).then_some((items, end))
+    (!wrapped).then_some((items, start, end))
 }
 
 fn type_name(v: &Value) -> &'static str {
