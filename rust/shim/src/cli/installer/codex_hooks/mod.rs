@@ -780,17 +780,28 @@ pub(super) fn release_checkout_with(
             &format!("find release tag v{version} in this checkout"),
         ));
     }
-    let diff = run(&["diff", "--name-only", &tag, "--", "plugin"]);
+    let diff = run(&["diff", "-z", "--name-only", &tag, "--", "plugin"]);
     if diff.code != 0 {
         return Err(failure(
             &diff,
             &format!("compare this checkout's plugin folder with release v{version}"),
         ));
     }
-    let text = diff.text();
-    let changed: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
+    // Only what the diff lists is a changed file. With `-z` git ends every
+    // listed path with a NUL and never quotes it, and the runner appends
+    // git's error stream after the listing, so whatever follows the last
+    // NUL is a warning (a line-ending notice, an unreadable configuration
+    // file), never a path; the pathspec puts every listed path under
+    // plugin/.
+    let listed = diff
+        .bytes
+        .iter()
+        .rposition(|byte| *byte == 0)
+        .map_or(&[][..], |end| &diff.bytes[..end]);
+    let changed: Vec<String> = listed
+        .split(|byte| *byte == 0)
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|path| path.starts_with("plugin/"))
         .collect();
     match changed.as_slice() {
         [] => Ok(()),

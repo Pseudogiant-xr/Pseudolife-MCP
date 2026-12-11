@@ -2198,9 +2198,13 @@ async fn hooks_awaiting_approval_name_the_trust_flag() {
 
 /// A git runner answering by subcommand: `(code, output)` for `rev-parse`
 /// and for `diff`.
+/// A git that answers `rev-parse` with fixed text and `diff --name-only`
+/// as real git does: the listed paths, NUL-terminated and unquoted with
+/// `-z`, else one per line with a non-ASCII name quoted, then the error
+/// stream, which the runner appends after the output.
 struct Git {
     rev_parse: (i32, &'static str),
-    diff: (i32, &'static str),
+    diff: (i32, &'static [&'static str], &'static str),
 }
 impl crate::cli::update::clients::Runner for Git {
     fn run(
@@ -2211,16 +2215,40 @@ impl crate::cli::update::clients::Runner for Git {
         _: std::time::Duration,
         _: &[(&str, &str)],
     ) -> crate::cli::update::clients::Output {
-        let (code, text) = if args.contains(&"rev-parse") {
-            self.rev_parse
-        } else {
-            assert!(args.contains(&"diff"), "{args:?}");
-            self.diff
-        };
-        crate::cli::update::clients::Output {
-            code,
-            bytes: text.as_bytes().to_vec(),
+        if args.contains(&"rev-parse") {
+            let (code, text) = self.rev_parse;
+            return crate::cli::update::clients::Output {
+                code,
+                bytes: text.as_bytes().to_vec(),
+            };
         }
+        assert!(args.contains(&"diff"), "{args:?}");
+        let (code, paths, stderr) = self.diff;
+        let nul = args.contains(&"-z");
+        let mut bytes = Vec::new();
+        for path in paths {
+            if nul {
+                bytes.extend(path.as_bytes());
+                bytes.push(0);
+            } else if path.is_ascii() {
+                bytes.extend(path.as_bytes());
+                bytes.push(b'\n');
+            } else {
+                let quoted: String = path
+                    .bytes()
+                    .map(|b| {
+                        if b.is_ascii() {
+                            char::from(b).to_string()
+                        } else {
+                            format!("\\{b:o}")
+                        }
+                    })
+                    .collect();
+                bytes.extend(format!("\"{quoted}\"\n").as_bytes());
+            }
+        }
+        bytes.extend(stderr.as_bytes());
+        crate::cli::update::clients::Output { code, bytes }
     }
 }
 
@@ -2239,10 +2267,14 @@ fn the_release_gate_names_what_happened() {
         )
     };
     let tagged = (0, "50c2062df0003f6754d44b73f6750c40881ab9f5\n");
-    assert_eq!(gate(tagged, (0, "")), Ok(()));
+    assert_eq!(gate(tagged, (0, &[], "")), Ok(()));
     let error = gate(
         tagged,
-        (0, "plugin/hooks/session-start.sh\nplugin/release.json\n"),
+        (
+            0,
+            &["plugin/hooks/session-start.sh", "plugin/release.json"],
+            "",
+        ),
     )
     .unwrap_err();
     assert!(error.contains("differs from release v0.29.0"), "{error}");
@@ -2250,7 +2282,24 @@ fn the_release_gate_names_what_happened() {
         error.contains("plugin/hooks/session-start.sh and 1 more"),
         "{error}"
     );
-    let error = gate((128, "fatal: Needed a single revision\n"), (0, "")).unwrap_err();
+    // A warning git prints on a diff that succeeded is not a changed file:
+    // alone it leaves the checkout the release, and beside a real change
+    // only the change is named.
+    let warning =
+        "warning: unable to access '/home/<user>/.config/git/attributes': Permission denied\n";
+    assert_eq!(gate(tagged, (0, &[], warning)), Ok(()));
+    let error = gate(tagged, (0, &["plugin/hooks/hooks.json"], warning)).unwrap_err();
+    assert!(
+        error.ends_with("differs from release v0.29.0 (plugin/hooks/hooks.json)"),
+        "{error}"
+    );
+    // A name git would quote is named as it is.
+    let error = gate(tagged, (0, &["plugin/hooks/caf\u{e9}.sh"], "")).unwrap_err();
+    assert!(
+        error.ends_with("differs from release v0.29.0 (plugin/hooks/caf\u{e9}.sh)"),
+        "{error}"
+    );
+    let error = gate((128, "fatal: Needed a single revision\n"), (0, &[], "")).unwrap_err();
     assert!(error.contains("find release tag v0.29.0"), "{error}");
     assert!(error.contains("Needed a single revision"), "{error}");
     assert!(!error.contains("differs"), "{error}");
@@ -2259,7 +2308,7 @@ fn the_release_gate_names_what_happened() {
             128,
             "fatal: detected dubious ownership in repository at '/src/checkout'\n",
         ),
-        (0, ""),
+        (0, &[], ""),
     )
     .unwrap_err();
     assert!(error.contains("dubious ownership"), "{error}");
@@ -2268,14 +2317,14 @@ fn the_release_gate_names_what_happened() {
             128,
             "fatal: not a git repository (or any of the parent directories): .git\n",
         ),
-        (0, ""),
+        (0, &[], ""),
     )
     .unwrap_err();
     assert!(error.contains("not a git repository"), "{error}");
     assert!(!error.contains("differs"), "{error}");
-    let error = gate((124, ""), (0, "")).unwrap_err();
+    let error = gate((124, ""), (0, &[], "")).unwrap_err();
     assert!(error.contains("did not finish"), "{error}");
-    let error = gate(tagged, (1, "")).unwrap_err();
+    let error = gate(tagged, (1, &[], "")).unwrap_err();
     assert!(error.contains("could not be run"), "{error}");
     assert!(!error.contains("differs"), "{error}");
 }
