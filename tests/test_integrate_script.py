@@ -113,6 +113,7 @@ class FakeGh:
         # error it answers with, or commits it leaves out of a listing.
         self.compare_error: str | None = None
         self.compare_short = 0
+        self.compare_error_heads: dict[str, str] = {}   # head sha -> the error its compare gives
 
     def add(self, number: int, sha: str, *, title: str | None = None,
             labeled_at: str | None = None, **extra) -> None:
@@ -272,8 +273,9 @@ class FakeGh:
         base, head = path.split("/compare/", 1)[1].split("...")
         params = dict(urllib.parse.parse_qsl(query))
         page, per = int(params["page"]), int(params["per_page"])
-        if self.compare_error:
-            raise integrate.Refusal(f"`gh api` failed (1): {self.compare_error}")
+        if self.compare_error or head in self.compare_error_heads:
+            error = self.compare_error or self.compare_error_heads[head]
+            raise integrate.Refusal(f"`gh api` failed (1): {error}")
         raw = subprocess.run(["git", "log", "--reverse", "-z", "--format=%H%x1f%ae%x1f%ce%x1f%B",
                               f"{base}..{head}"], cwd=self.origin, capture_output=True,
                              check=True).stdout.decode("utf-8")
@@ -12004,6 +12006,69 @@ def test_a_child_carrying_a_parent_that_fails_the_checks_is_left_out(world, caps
     assert ("left out #11: its head carries #10, which fails the pull request checks, so #10's "
             "change would land through it") in out
     assert not _git(world.work, "branch", "--contains", parent, "--list", "integrate/*")
+
+
+def test_a_check_that_cannot_run_on_a_member_the_cut_defers_does_not_stop_the_cut(world, capsys):
+    # Codex review of 3c7245fb6: judging every member before the cut search
+    # let an unrelated member's unreadable comparison refuse a build that
+    # would have batched the cut alone, deferring that member anyway.
+    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
+    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "cut 0.19.1\n\nChangelog: none - a test fixture")
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
+    cut = _git(seed, "rev-parse", "HEAD")
+    other = world.pr(11, {"b.txt": "b\n"})
+    world.gh.add(10, cut, labeled_at="2026-10-19T09:00:00Z")
+    world.gh.add(11, other, labeled_at="2026-10-19T09:30:00Z")
+    world.gh.compare_error_heads[other] = "HTTP 502"
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "#10 is a release cut; it is batched alone" in out
+    assert _built_members() == [10]
+
+
+def test_the_once_ready_report_names_a_failing_parent_its_head_carries(world, capsys):
+    # Both reviews of 3c7245fb6: a waiting child carrying a parent that fails
+    # the checks was reported as "nothing else refuses it", though once ready
+    # it is left out for that parent.
+    parent = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b")        # no reason line
+    child = _hygiene_pr(world, 11, {"c.txt": "c\n", "changelog.d/2026-12-11-c.md": "### Added\n\n- c\n"},
+                        message="feat: c", base="pr-10")
+    world.gh.add(10, parent)
+    world.gh.add(11, child, isDraft=True)
+    world.gh.add(12, world.pr(12, {"d.txt": "d\n"}))
+    world.gh.add(13, world.pr(13, {"e.txt": "e\n"}))
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [12, 13]
+    assert "#11, once ready: its head carries #10, which fails the pull request checks" in out
+
+
+def test_the_once_ready_report_does_not_say_the_build_failed(world, capsys):
+    # Codex review of 3c7245fb6: a waiting member whose checks could not be
+    # read was reported with the build's own refusal text ("nothing was
+    # built"), after a batch was built.
+    waiting = _hygiene_pr(world, 10, {"b.txt": "b\n"}, message="feat: b\n\nChangelog: none - a test fixture")
+    world.gh.add(10, waiting, isDraft=True)
+    world.gh.add(11, world.pr(11, {"c.txt": "c\n"}))
+    world.gh.add(12, world.pr(12, {"d.txt": "d\n"}))
+    world.gh.compare_error_heads[waiting] = "HTTP 502"
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert _built_members() == [11, 12]
+    line = next(text for text in out.splitlines() if text.startswith("  #10, once ready: "))
+    assert "could not run the pull request checks on #10" in line
+    assert "nothing was built" not in line and "Retry build" not in line
 
 
 def test_the_once_ready_report_names_a_failing_check(world, capsys):

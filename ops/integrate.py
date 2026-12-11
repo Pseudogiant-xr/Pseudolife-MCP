@@ -1486,12 +1486,17 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
         # would still merge there, beside the other members.
         if m.sha in refused or _carried(refused, m):
             continue
-        # Likewise a cut that fails the pull request checks, or carries one
-        # that does (_hygiene_prepass judged them all).
-        if plan.hygiene.get(m.sha, (None, ""))[1] or _hygiene_carried(plan, m):
-            continue
         base = _out("merge-base", plan.base_sha, m.sha)
         if not _changes_release_version(base, m.sha):
+            continue
+        # Likewise a cut that fails the pull request checks, or carries a
+        # ready member that does. Only the cut and what it carries are judged
+        # here: the rest are judged once the batch's members are known, so a
+        # check that cannot run on a member this cut defers does not stop it.
+        _hygiene_prepass(plan, [m] + [other for other in members if other is not m
+                                      and _has_commit(other.sha) and _is_ancestor(other.sha, m.sha)
+                                      and not _is_ancestor(other.sha, plan.base_sha)])
+        if plan.hygiene.get(m.sha, (None, "not judged"))[1] or _hygiene_carried(plan, m):
             continue
         reason = _unfolded_reason(plan.base_sha, base, m)
         if reason:
@@ -2525,7 +2530,8 @@ def _carried_reason(freeze, carried: list[int]) -> str:
             "an exception")
 
 
-def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str]:
+def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
+                hygiene: dict | None = None) -> list[str]:
     """What would still refuse a member that sits this batch out as not
     ready, once it is: the checks `_merge_members` runs only after
     readiness, judged against master alone. Without this, a pending replay
@@ -2552,11 +2558,17 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
         _budget_member_evidence(base_sha, m)
     except (ValueError, TypeError, KeyError, Refusal) as error:
         reasons.append(f"CI budget metadata refused: {error}")
+    # The batch's own verdicts (a copy), so a parent that fails the checks
+    # is named for the child that carries it, as `_merge_members` would.
+    scratch = Plan(branch="", base_sha=base_sha)
+    scratch.hygiene = dict(hygiene or {})
     try:
-        if failed := _hygiene_verdict(Plan(branch="", base_sha=base_sha), m, quiet=True):
+        if failed := _hygiene_verdict(scratch, m, quiet=True):
             reasons.append(failed)
+        elif carried := _hygiene_carried(scratch, m):
+            reasons.append(_hygiene_carried_reason(carried))
     except Refusal as error:
-        reasons.append(f"the pull request checks could not be run ({error})")
+        reasons.append(str(error))
     merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base_sha, m.sha, check=False)
     lines = merged.stdout.splitlines()
     if merged.returncode == 1:
@@ -2576,11 +2588,12 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
     return list(dict.fromkeys(reasons))
 
 
-def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass) -> None:
+def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass,
+                       hygiene: dict | None = None) -> None:
     """Report only: it never refuses, so a build it follows stands as built."""
     for m, _ in waiting:
         try:
-            later = _once_ready(base_sha, m, freeze, prepass)
+            later = _once_ready(base_sha, m, freeze, prepass, hygiene)
         except Refusal as error:
             later = [f"it could not be judged further ({error})"]
         print(f"  #{m.number}, once ready: " + ("nothing else refuses it" if not later else
@@ -2637,7 +2650,8 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
         return plan.hygiene[m.sha][1]
     hygiene = _hygiene()
     why = f"could not run the pull request checks on #{m.number} at {m.sha[:12]}"
-    fix = "; nothing was built. Retry build once GitHub answers"
+    fix = ("; it is judged again at the next build" if quiet
+           else "; nothing was built. Retry build once GitHub answers")
     # Fork and bot as the guards step decides them: its own functions on the
     # REST pull request its event carries (head and base repositories,
     # `user.type`). A field it reads that is absent or of the wrong type is
@@ -2725,9 +2739,9 @@ def _hygiene_verdict(plan: Plan, m: Member, *, quiet: bool = False) -> str:
 
 
 def _hygiene_prepass(plan: Plan, members: list[Member]) -> None:
-    """Every ready member's verdict before anything merges, so the release
-    cut search and a child that carries a failing parent see it whichever
-    order they were labelled in."""
+    """Every ready member's verdict before anything merges, so a child that
+    carries a failing parent sees it whichever order they were labelled in
+    (the release cut search judges a cut and what it carries itself)."""
     for m in members:
         if not _not_ready(m) and _has_commit(m.sha):
             _hygiene_verdict(plan, m)
@@ -3087,8 +3101,8 @@ def _merge_batch(plan: Plan, members: list[Member]) -> tuple:
     freeze = _freeze_module(plan.base_sha, members)
     prepass = _freeze_prepass(plan, freeze, members)
     judged = (freeze, prepass)
-    _hygiene_prepass(plan, members)
     members = _release_cut_alone(plan, members, prepass.refused)
+    _hygiene_prepass(plan, members)
     cut_drops = list(plan.dropped)
     _merge_members(plan, members, freeze, prepass)
     _harness_recipe(_out("rev-parse", "HEAD"))
@@ -5234,7 +5248,7 @@ def build(args: argparse.Namespace) -> int:
     for d in plan.dropped:
         print(f"  left out #{d.member.number}: {d.reason}")
     if waiting and judged:
-        _report_once_ready(base_sha, waiting, *judged)
+        _report_once_ready(base_sha, waiting, *judged, hygiene=plan.hygiene)
     if len(plan.merged) < MIN_MEMBERS:
         merged = ", ".join(f"#{m.number}" for m in plan.merged) or "none"
         print(f"{merged} merged cleanly; no batch built.")

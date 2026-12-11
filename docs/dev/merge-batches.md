@@ -487,10 +487,13 @@ another still succeeds and gates the wrong set.
   that fails is left out keeping its label, with no comment, and one line
   naming the offending commits or the missing fragment and reason line, and
   the fix; under `--expect` that stops the build as any left-out member
-  does. Every ready member is checked before anything merges, so a member
-  whose head carries one that fails (a stacked child) is left out too, a
-  release cut that fails is not chosen to be batched alone, and the
-  `#N, once ready:` report names a failing check for a member that waits.
+  does. Every ready member of the batch is checked before anything merges,
+  so a member whose head carries one that fails (a stacked child) is left
+  out too; a release cut, and the ready members its head carries, are
+  checked when the cut search reaches it, so a cut that fails is not chosen
+  to be batched alone and a check that cannot run on a member the cut
+  defers does not stop it. The `#N, once ready:` report names a failing
+  check, or a failing member its head carries, for a member that waits.
   A check that cannot be evaluated (GitHub's comparison refused or
   listed short, an unreadable field of the pull request's record, an
   unreadable diff) refuses the
