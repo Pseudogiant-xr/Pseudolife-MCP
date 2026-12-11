@@ -2,7 +2,8 @@
 //! tests: `config/read` over one versioned user layer (plus optional
 //! stronger layers), `config/batchWrite` with compare-and-swap, `hooks/list`
 //! over a fixed listing plus the manual hooks of `<home>/hooks.json` (trust
-//! following `hooks.state`), and a thread whose first turn reports hook runs.
+//! following `hooks.state`), `marketplace/upgrade` installing the release a
+//! marketplace's ref names, and a thread whose first turn reports hook runs.
 use crate::setup::codex::{Rpc, SetupError};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -284,6 +285,28 @@ impl FakeCodex {
                 }
                 self.version += 1;
                 Ok(json!({"status":"ok","version":format!("version-{}", self.version)}))
+            }
+            // Codex refreshes the marketplace at its configured ref: a release
+            // tag installs that release's plugin copy (its `release.json`).
+            "marketplace/upgrade" => {
+                let home = Path::new(&self.file).parent().unwrap().to_owned();
+                let name = params["marketplaceName"].as_str().unwrap_or("");
+                let reference = self.user["marketplaces"][name]["ref"].as_str();
+                let Some(version) = reference.and_then(|r| r.strip_prefix('v')) else {
+                    return Ok(json!({"selectedMarketplaces": [name], "upgradedRoots": [],
+                        "errors": [{"marketplaceName": name, "message": "fixture: no release ref"}]}));
+                };
+                let root = home
+                    .join("plugins/cache")
+                    .join(name)
+                    .join("pseudolife-memory/local");
+                std::fs::create_dir_all(&root).unwrap();
+                std::fs::write(
+                    root.join("release.json"),
+                    json!({"version": version}).to_string(),
+                )
+                .unwrap();
+                Ok(json!({"selectedMarketplaces": [name], "upgradedRoots": [root], "errors": []}))
             }
             "thread/start" => Ok(json!({"thread": {"id": THREAD}})),
             "turn/start" => {

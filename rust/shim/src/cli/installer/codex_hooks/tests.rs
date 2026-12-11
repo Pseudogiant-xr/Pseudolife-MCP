@@ -760,6 +760,78 @@ async fn an_approved_plugin_setup_trusts_every_listed_hook_and_verifies() {
     }
 }
 
+/// The installer pins Codex's PseudoLife marketplace to its own release
+/// (#2290) first, in an app-server of its own with plugins off, so Codex's
+/// startup auto-upgrade cannot race the refresh; a pinned host's rerun starts
+/// no such app-server.
+#[tokio::test]
+async fn the_installer_pins_codexs_marketplace_first_in_its_own_process() {
+    let world = World::new();
+    world.codex().hooks = world.plugin();
+    let source = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+    let config = world.home.join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[plugins.\"{PLUGIN_ID}\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\n"
+    ));
+    fs::write(&config, &text).unwrap();
+    {
+        let mut codex = world.codex();
+        codex.user["plugins"] = json!({(PLUGIN_ID): {"enabled": true}});
+        codex.user["marketplaces"] =
+            json!({"pseudolife-mcp": {"source_type": "git", "source": source}});
+    }
+    let target = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let plugins_off = |world: &World| {
+        world
+            .host
+            .shared
+            .opened
+            .borrow()
+            .iter()
+            .filter(|(overrides, _)| *overrides == json!({"features.plugins": false}))
+            .count()
+    };
+
+    let report = world.run("auto", "yes", "auto").await;
+    let pin = report.marketplace.clone().unwrap();
+    assert_eq!(pin["state"], "pinned", "{pin}");
+    assert_eq!(pin["ref"], target.as_str());
+    assert_eq!(report.status, "ready", "{:?}", report.recovery);
+    assert_eq!(
+        world.host.shared.opened.borrow()[0].0,
+        json!({"features.plugins": false}),
+        "the pin's app-server is the first Codex process"
+    );
+    assert_eq!(plugins_off(&world), 1);
+    let methods = world.methods();
+    let upgrade = methods
+        .iter()
+        .position(|m| m == "marketplace/upgrade")
+        .unwrap();
+    let listed = methods.iter().position(|m| m == "hooks/list").unwrap();
+    assert!(upgrade < listed, "{methods:?}");
+    assert_eq!(
+        world.codex().user["marketplaces"]["pseudolife-mcp"]["ref"],
+        target.as_str()
+    );
+    assert_eq!(report.json()["marketplace"]["state"], "pinned");
+
+    // Codex wrote the ref into config.toml; the rerun reads it there and
+    // starts no app-server for the pin.
+    fs::write(
+        &config,
+        text.replace(
+            &format!("source = \"{source}\"\n"),
+            &format!("source = \"{source}\"\nref = \"{target}\"\n"),
+        ),
+    )
+    .unwrap();
+    let report = world.run("auto", "yes", "auto").await;
+    assert_eq!(report.marketplace.unwrap()["state"], "current");
+    assert_eq!(plugins_off(&world), 1);
+}
+
 /// Codex 0.164.0 and later lists a plugin hook's hash as
 /// `<declaration>/<bundle>` and runs it only while both are approved
 /// (issue #1875): consent writes both, at exactly the hashes Codex reported.

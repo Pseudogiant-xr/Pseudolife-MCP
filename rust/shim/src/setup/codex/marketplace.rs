@@ -21,6 +21,19 @@
 //! after a private backup of `config.toml`; Codex then refreshes the
 //! marketplace and the installed copy (`marketplace/upgrade`). A refresh that
 //! fails or does not verify puts the previous ref back.
+//!
+//! The pin runs in its own app-server, started with plugins off
+//! ([`overrides`]) before any other Codex process of the run: an app-server
+//! with plugins on starts Codex's own auto-upgrade, which on an unpinned host
+//! clones the default branch into the same folders while the pin refreshes
+//! them. Measured on Codex 0.175.0 (11 December 2026, the maintainer's Windows
+//! host, an unpinned home with a stale recorded revision): with plugins on,
+//! no round of three came out right (the refresh failed with "failed to move
+//! previous marketplace root out of the way", or reported success with the
+//! old copy in place, and the clone was left half-written after close); with
+//! plugins off, three of three pinned and installed the release, unchanged
+//! 25 s after close. Codex's own start afterwards sees the pinned ref and its
+//! recorded revision agree and skips the clone.
 use super::{Rpc, SetupError, dotted, files, user_config};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -36,6 +49,9 @@ const REPOSITORY: &str = "pseudogiant-xr/pseudolife-mcp";
 /// 0.175.0, 11 December 2026), each git call bounded at 30 s by Codex
 /// itself. The same bound as the updater's CLI upgrade.
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The plugin whose hooks the pin protects.
+const PLUGIN: &str = "pseudolife-memory@pseudolife-mcp";
 
 /// The pin's outcome states.
 pub const PINNED: &str = "pinned";
@@ -142,8 +158,59 @@ pub fn decide(effective: &Value, user: &Value, target: &str) -> Decision {
     }
 }
 
-fn report(state: &str, detail: impl Into<String>) -> Value {
+/// The report for state `state`, as [`pin`] returns it.
+pub fn report(state: &str, detail: impl Into<String>) -> Value {
     json!({"state": state, "detail": detail.into()})
+}
+
+/// The `-c` overrides for the app-server the pin runs in: plugins off, so its
+/// start does not launch Codex's marketplace auto-upgrade beside the pin's
+/// own refresh (module documentation). The configuration API and
+/// `marketplace/upgrade` still answer with plugins off.
+pub fn overrides() -> Value {
+    json!({"features.plugins": false})
+}
+
+/// The user's `config.toml` in the Codex home `home`, parsed, or `None`.
+fn user_file(home: &Path) -> Option<toml::Value> {
+    let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
+    toml::from_str(&text).ok()
+}
+
+/// Whether the pin has anything to look at, from the user's `config.toml`
+/// alone and without starting Codex: the PseudoLife plugin is configured
+/// and so is a PseudoLife marketplace table. A marketplace set only in
+/// another configuration layer is left as it is, as [`decide`] would.
+pub fn wanted(home: &Path) -> bool {
+    user_file(home).is_some_and(|config| {
+        config.get("plugins").and_then(|p| p.get(PLUGIN)).is_some()
+            && config
+                .get("marketplaces")
+                .and_then(|m| m.get(MARKETPLACE))
+                .is_some()
+    })
+}
+
+/// The pin's outcome when the files already show it in place, so Codex need
+/// not start: the user's marketplace is ours and follows `version`'s tag,
+/// and the installed copy is that release. `None` when Codex must decide.
+pub fn settled(home: &Path, version: &str) -> Option<Value> {
+    let target = release_ref(version)?;
+    let config = user_file(home)?;
+    let table = config.get("marketplaces")?.get(MARKETPLACE)?;
+    let ours = table
+        .get("source_type")
+        .is_none_or(|kind| kind.as_str() == Some("git"))
+        && table
+            .get("source")
+            .and_then(toml::Value::as_str)
+            .is_some_and(is_ours);
+    (ours
+        && table.get("ref").and_then(toml::Value::as_str) == Some(target.as_str())
+        && installed_version(home).as_deref() == Some(version))
+    .then(|| {
+        json!({"state": CURRENT, "ref": target, "detail": format!("Codex's PseudoLife marketplace follows release {target}")})
+    })
 }
 
 fn ref_key() -> String {

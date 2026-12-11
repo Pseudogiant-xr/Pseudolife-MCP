@@ -432,3 +432,53 @@ async fn the_refresh_is_allowed_the_long_bound() {
     );
     assert!(REFRESH_TIMEOUT >= std::time::Duration::from_secs(300));
 }
+
+/// The files alone say the pin is in place only for our source, the target
+/// tag and the installed release; anything else starts Codex to decide.
+#[test]
+fn the_files_settle_the_pin_only_when_everything_matches() {
+    let scratch = Scratch::new();
+    let home = &scratch.0;
+    let write = |source: &str, reference: &str, installed: &str| {
+        std::fs::write(
+            home.join("config.toml"),
+            format!("[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\nref = \"{reference}\"\n"),
+        )
+        .unwrap();
+        let local = home.join(INSTALLED);
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(
+            local.join("release.json"),
+            format!("{{\"version\":\"{installed}\"}}"),
+        )
+        .unwrap();
+    };
+    assert!(!wanted(home), "no config.toml");
+    write(URL, "v0.29.0", "0.29.0");
+    assert!(wanted(home));
+    assert_eq!(settled(home, "0.29.0").unwrap()["state"], CURRENT);
+    for (source, reference, installed, version) in [
+        (URL, "v0.29.0", "0.28.1", "0.29.0"),
+        (URL, "v0.28.1", "0.29.0", "0.29.0"),
+        (
+            "https://github.com/someone/Pseudolife-MCP.git",
+            "v0.29.0",
+            "0.29.0",
+            "0.29.0",
+        ),
+        (URL, "v0.29.0", "0.29.0", "0.29.0-dev"),
+    ] {
+        write(source, reference, installed);
+        assert_eq!(
+            settled(home, version),
+            None,
+            "{source} {reference} {installed} {version}"
+        );
+    }
+    std::fs::write(
+        home.join("config.toml"),
+        "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n",
+    )
+    .unwrap();
+    assert!(!wanted(home), "no marketplace table");
+}

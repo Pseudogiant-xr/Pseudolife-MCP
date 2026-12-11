@@ -488,6 +488,136 @@ pub async fn runtime_hook_status() -> &'static str {
         .unwrap_or("unknown")
 }
 
+/// The release this run's shim step installed or found
+/// (`installed:<version>` or `current:<version>`), or `None`.
+pub(super) fn shim_release(shim: &Value) -> Option<String> {
+    let state = shim["state"].as_str()?;
+    let version = state
+        .strip_prefix("installed:")
+        .or_else(|| state.strip_prefix("current:"))?;
+    Some(version.strip_prefix('v').unwrap_or(version).to_owned())
+}
+
+/// The update's Codex step. A release update first pins Codex's PseudoLife
+/// marketplace to `release`, the version the shim step reported (#2290;
+/// `setup::codex::marketplace`), then checks the hooks against what Codex
+/// installed. Checkout mode never moves the ref.
+pub fn codex_step(
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    release: Option<&str>,
+) -> Value {
+    step_with(
+        &registrations::codex_home(),
+        repo,
+        daemon_digest,
+        release,
+        &NativeRunner,
+        &pin_in_codex,
+    )
+}
+
+/// [`codex_step`] over the Codex home `home`, with `pin` standing in for
+/// the pin in a Codex app-server.
+///
+/// The pin runs only in release mode, when no manual hook copies are in use
+/// and the user's configuration names the PseudoLife plugin and
+/// marketplace; Codex is not started when the files show it in place. After
+/// a pin that moved or verified the copy, or that failed and put the old ref
+/// back, the check does not refresh through `codex plugin marketplace
+/// upgrade`: the copy is already at the release, and after a failure that
+/// upgrade would follow the old ref, the default branch included. A
+/// marketplace the pin left as the user set it (a branch, a fork) keeps the
+/// guarded upgrade, which refuses a changed hook definition.
+pub(super) fn step_with(
+    home: &Path,
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    release: Option<&str>,
+    runner: &impl Runner,
+    pin: &dyn Fn(&Path, &str) -> Value,
+) -> Value {
+    use crate::setup::codex::marketplace;
+    let pinned = release
+        .filter(|_| {
+            repo.is_none() && !home.join("pseudolife/hooks").is_dir() && marketplace::wanted(home)
+        })
+        .map(|version| marketplace::settled(home, version).unwrap_or_else(|| pin(home, version)));
+    let at_release = pinned.as_ref().is_some_and(|p| {
+        matches!(
+            p["state"].as_str(),
+            Some(marketplace::PINNED | marketplace::CURRENT)
+        )
+    });
+    let mut report = check_with(
+        home,
+        repo,
+        daemon_digest,
+        refreshes_after(pinned.as_ref()),
+        runner,
+    );
+    if at_release && matches!(report["state"].as_str(), Some("behind" | "stale")) {
+        let reference = pinned.as_ref().unwrap()["ref"]
+            .as_str()
+            .unwrap_or("this release");
+        report["detail"] = json!(format!(
+            "Codex's plugin copy is release {reference}, which its marketplace now follows, but the daemon serves other hooks; update the daemon and the clients to one release (pseudolife-mcp update), then review Codex /hooks"
+        ));
+    }
+    if let Some(pinned) = pinned {
+        report["marketplace"] = pinned;
+    }
+    report
+}
+
+/// Whether the hook check may refresh through `codex plugin marketplace
+/// upgrade` after the pin's outcome `pinned` ([`step_with`] says why).
+pub(super) fn refreshes_after(pinned: Option<&Value>) -> bool {
+    use crate::setup::codex::marketplace;
+    !pinned.is_some_and(|p| {
+        matches!(
+            p["state"].as_str(),
+            Some(marketplace::PINNED | marketplace::CURRENT | marketplace::FAILED)
+        )
+    })
+}
+
+/// The pin in a Codex app-server of its own, started with plugins off
+/// (`marketplace::overrides`) in a private scratch folder.
+fn pin_in_codex(home: &Path, version: &str) -> Value {
+    use crate::setup::codex::{Client, marketplace};
+    let failed = |detail: String| marketplace::report(marketplace::FAILED, detail);
+    let Some(executable) = codex_executable(home) else {
+        return failed(
+            "the Codex CLI was not found, so its PseudoLife marketplace was not pinned; nothing changed".into(),
+        );
+    };
+    let scratch = match super::super::seams::private_scratch("pseudolife-native-codex-pin") {
+        Ok(scratch) => scratch,
+        Err(error) => {
+            return failed(format!(
+                "no private folder to start Codex in ({error}), so its PseudoLife marketplace was not pinned; nothing changed"
+            ));
+        }
+    };
+    let pinned = super::super::seams::block_on(async {
+        match Client::open_with_overrides(&executable, home, &scratch, &marketplace::overrides())
+            .await
+        {
+            Ok(mut client) => {
+                let pinned = marketplace::pin(&mut client, home, &scratch, version).await;
+                client.close().await;
+                pinned
+            }
+            Err(error) => failed(format!(
+                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; rerun the update to retry"
+            )),
+        }
+    });
+    let _ = fs::remove_dir_all(&scratch);
+    pinned
+}
+
 pub fn check_codex_hooks(repo: Option<&Path>, daemon_digest: Option<&str>, refresh: bool) -> Value {
     check_with(
         &registrations::codex_home(),

@@ -461,6 +461,34 @@ pub async fn setup<H: Host>(
     report
 }
 
+/// The marketplace pin for this installer's release, in its own app-server
+/// with plugins off, or `None` when there is nothing to pin (no PseudoLife
+/// plugin or marketplace in the user's configuration). Codex is not started
+/// when the files show the pin already in place.
+async fn pin_marketplace<C: verify::Codex>(codex: &C, home: &Path, cwd: &Path) -> Option<Value> {
+    use crate::setup::codex::marketplace;
+    let version = env!("CARGO_PKG_VERSION");
+    if !marketplace::wanted(home) {
+        return None;
+    }
+    if let Some(settled) = marketplace::settled(home, version) {
+        return Some(settled);
+    }
+    Some(match codex.open(&marketplace::overrides(), &[]).await {
+        Ok(mut client) => {
+            let pinned = marketplace::pin(&mut client, home, cwd, version).await;
+            client.close().await;
+            pinned
+        }
+        Err(error) => marketplace::report(
+            marketplace::FAILED,
+            format!(
+                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; rerun to retry"
+            ),
+        ),
+    })
+}
+
 async fn hook_setup<H: Host>(
     options: &Options,
     home: &Path,
@@ -473,6 +501,15 @@ async fn hook_setup<H: Host>(
     let neutral = super::codex_config::Neutral::new("pseudolife-hook-check-")?;
     let cwd = neutral.0.clone();
     let codex = host.codex(home, &cwd)?;
+    // Pin Codex's marketplace to this installer's release before any other
+    // Codex process starts and before the plugin's hooks are vetted against
+    // this checkout, so Codex's copy stops following master (#2290). It runs
+    // in its own app-server with plugins off (`marketplace::overrides`). A
+    // failure is reported, never fatal: the old ref is put back and vetting
+    // judges what is there.
+    if options.source != "manual" {
+        report.marketplace = pin_marketplace(&codex, home, &cwd).await;
+    }
     let (config, hooks) = {
         let mut client = codex.open(&json!({}), &[]).await?;
         let outcome = async {
@@ -500,26 +537,6 @@ async fn hook_setup<H: Host>(
             } else {
                 (config, hooks)
             };
-            // Pin Codex's marketplace to this installer's release before the
-            // plugin's hooks are vetted against this checkout, so Codex's copy
-            // stops following master (#2290). A failure is reported, never
-            // fatal: the old ref is put back and vetting judges what is there.
-            if options.source != "manual"
-                && !config["config"]["plugins"][definitions::PLUGIN_ID].is_null()
-            {
-                let pinned = crate::setup::codex::marketplace::pin(
-                    &mut client,
-                    home,
-                    &cwd,
-                    env!("CARGO_PKG_VERSION"),
-                )
-                .await;
-                let moved = pinned["state"] == crate::setup::codex::marketplace::PINNED;
-                report.marketplace = Some(pinned);
-                if moved {
-                    return inventory(&mut client, &cwd).await;
-                }
-            }
             Ok((config, hooks))
         }
         .await;
