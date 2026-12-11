@@ -455,14 +455,19 @@ function Get-PseudolifeConnection {
 # open port accepts in 0-3 ms.
 # The host must be positively loopback: an IP literal, or a name the URI
 # parser itself classes loopback (localhost) whose every address is one. Any
-# other name is never resolved here. Each address is connected and closed;
-# no byte is sent and no credential is involved. Every outcome but a refusal
-# on every address (an accept, no answer in time, another error, the option
-# unsupported, anything thrown, a platform other than Windows) returns
-# false, and the caller makes its request as before.
+# other name is never resolved here. The request must go straight to that
+# host: when .NET's default proxy, which Invoke-WebRequest uses, names a
+# proxy for the URL (HTTP_PROXY, the Windows proxy settings), the request
+# goes to the proxy instead, so a refusal here says nothing about it. Each
+# address is connected and closed; no byte is sent and no credential is
+# involved. Every outcome but a refusal on every address (an accept, no
+# answer in time, another error, the option unsupported, anything thrown, a
+# proxied request, a platform other than Windows) returns false, and the
+# caller makes its request as before.
 function Test-LoopbackRefused([Uri]$Url) {
     if (-not $IsWindows) { return $false }
     try {
+        if ($null -ne [Net.Http.HttpClient]::DefaultProxy.GetProxy($Url)) { return $false }
         $literal = $null
         if ([Net.IPAddress]::TryParse($Url.DnsSafeHost, [ref]$literal)) {
             $addresses = @($literal)
@@ -478,17 +483,23 @@ function Test-LoopbackRefused([Uri]$Url) {
         # UCHAR MaxSynRetransmissions = 0xFE (none); one pad byte }.
         $sioTcpInitialRto = [int]0x98000011
         $noSynRetransmissions = [byte[]](0xFF, 0xFF, 0xFE, 0x00)
-        # How long one loopback probe may take before the hook stops asking
-        # and makes its request instead. Refusals and accepts took 0-31 ms on
-        # the same VM (idle); the bound only matters when neither comes.
-        $probeMilliseconds = 500
+        # How long all the probes together may take before the hook stops
+        # asking and makes its request instead; it only matters when neither
+        # an accept nor a refusal comes. On the same VM under 24 busy
+        # processes, a whole probe in a fresh PowerShell (socket, option,
+        # connect, answer) took 18-48 ms over 40 runs each against an open
+        # and a closed port, so this leaves five times the worst seen.
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        $probeMilliseconds = 250
         foreach ($address in $addresses) {
+            $left = $probeMilliseconds - $deadline.ElapsedMilliseconds
+            if ($left -le 0) { return $false }
             $socket = [Net.Sockets.Socket]::new($address.AddressFamily,
                 [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
             try {
                 [void]$socket.IOControl($sioTcpInitialRto, $noSynRetransmissions, $null)
                 $connect = $socket.ConnectAsync($address, $Url.Port)
-                try { if (-not $connect.Wait($probeMilliseconds)) { return $false } } catch {}
+                try { if (-not $connect.Wait([int]$left)) { return $false } } catch {}
                 if (-not $connect.IsFaulted) { return $false }
                 $cause = $connect.Exception.GetBaseException()
                 if ($cause -isnot [Net.Sockets.SocketException] -or
@@ -676,7 +687,9 @@ try {
     # refused request: silently. The session-start hooks, SubagentStop and
     # Stop keep their request, which may still reach a daemon the shim is
     # starting at that moment, inside budgets the refusal fits (#2333).
-    if ($Event -in 'UserPromptSubmit', 'SessionEnd' -and (Test-LoopbackRefused $parsedUrl)) { exit 0 }
+    # A SessionEnd without a session id makes no request, so it is not probed.
+    if (($Event -eq 'UserPromptSubmit' -or ($Event -eq 'SessionEnd' -and $sessionId)) -and
+        (Test-LoopbackRefused $parsedUrl)) { exit 0 }
     $tokenFile = if ($explicitTokenFile) {
         $explicitTokenFile
     } elseif ($connection) {
