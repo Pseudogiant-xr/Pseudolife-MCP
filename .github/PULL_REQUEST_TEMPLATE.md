@@ -42,7 +42,9 @@ with a coding agent" in CONTRIBUTING.md.
 ## Checklist
 
 - [ ] A changelog fragment in `changelog.d/` (see its README), not a
-      `CHANGELOG.md` edit (docs-only and test-only changes are exempt)
+      `CHANGELOG.md` edit (docs-only and test-only changes are exempt; any
+      other change that needs none says why in a commit message line
+      `Changelog: none - <reason>`)
 - [ ] The touched and dependent tests green, with a Postgres up —
       PG-backed tests skip silently without it, which is not a pass; a full
       local suite only where `CONTRIBUTING.md` requires one (docs-only: the

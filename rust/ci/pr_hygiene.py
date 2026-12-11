@@ -25,12 +25,18 @@ commits use a GitHub noreply address ("Repo hygiene").
   fork pull request another address is a warning, not a failure, because
   CONTRIBUTING.md lets an outside contributor commit under their own.
 
-Integration batches (an `integrate/*` branch of this repository) are not
-checked: their members carry the fragments and passed these checks on
-their own pull requests. Fork pull requests are otherwise checked like any
-other, an `integrate/*` branch on a fork included; the job's read-only
-token is enough. Standard library only: the step runs whatever the job
-installed.
+Where it runs: wherever `guards` runs, which is where ci.yml's `scope`
+skips the Python lanes. That is every ordinary pull request with a
+readable, non-empty diff. A pull request whose head ref is `integrate/*`
+(a fork's included) or that has no head ref is classified by its diff, so
+the step runs there only when that diff is Rust-only or docs-only; an
+unreadable or empty diff runs the full lanes and not this step. When it
+runs on an integration batch (an `integrate/*` branch of this repository)
+it skips both checks: the members carry the fragments and passed these
+checks on their own pull requests. A fork pull request is otherwise
+checked like any other, an `integrate/*` branch on a fork included; the
+job's read-only token is enough. Standard library only: the step runs
+whatever the job installed.
 """
 from __future__ import annotations
 
