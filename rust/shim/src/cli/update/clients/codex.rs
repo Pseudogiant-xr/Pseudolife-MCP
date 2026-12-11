@@ -532,19 +532,7 @@ pub(super) fn pin_only(
     (settled.unwrap_or_else(|| pin(home, version)), None)
 }
 
-/// [`codex_step`] over the Codex home `home` and Claude Code's plugin root
-/// `plugins`, with `pin` standing in for the pin in a Codex app-server.
-///
-/// The pin runs only in release mode, when no manual hook copies are in use
-/// and the user's configuration names the PseudoLife plugin and
-/// marketplace, to the release the shim step reported (`shim`); without one
-/// it says so and pins nothing. Codex is not started when the files decide
-/// it. After a pin that moved or verified the copy, or that failed and put
-/// the old ref back, the check does not refresh through `codex plugin
-/// marketplace upgrade`: the copy is already at the release, and after a
-/// failure that upgrade would follow the old ref, the default branch
-/// included. A marketplace the pin left as the user set it (a branch, a
-/// fork) keeps the guarded upgrade, which refuses a changed hook definition.
+/// [`step_around`] with the pin alone, no re-approval around it.
 #[cfg(test)]
 pub(super) fn step_with(
     home: &Path,
@@ -567,9 +555,23 @@ pub(super) fn step_with(
     )
 }
 
-/// [`step_with`] with `around` running in place of the pin, so the
-/// re-approval's checks come before it and its write after; its report is
-/// the step's `reapproval`. It runs exactly where the pin does.
+/// [`codex_step`] over the Codex home `home` and Claude Code's plugin root
+/// `plugins`, with `pin` standing in for the pin in a Codex app-server.
+///
+/// The pin runs only in release mode, when no manual hook copies are in use
+/// and the user's configuration names the PseudoLife plugin and
+/// marketplace, to the release the shim step reported (`shim`); without one
+/// it says so and pins nothing. Codex is not started when the files decide
+/// it. After a pin that moved or verified the copy, or that failed and put
+/// the old ref back, the check does not refresh through `codex plugin
+/// marketplace upgrade`: the copy is already at the release, and after a
+/// failure that upgrade would follow the old ref, the default branch
+/// included. A marketplace the pin left as the user set it (a branch, a
+/// fork) keeps the guarded upgrade, which refuses a changed hook definition.
+///
+/// `around` runs in place of the pin, so the re-approval's checks come
+/// before it and its write after; its report is the step's `reapproval`.
+/// It runs exactly where the pin does.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step_around(
     home: &Path,
@@ -777,7 +779,7 @@ pub(super) fn fetch_release(
 }
 
 /// Whether the hook check may refresh through `codex plugin marketplace
-/// upgrade` after the pin's outcome `pinned` ([`step_with`] says why).
+/// upgrade` after the pin's outcome `pinned` ([`step_around`] says why).
 pub(super) fn refreshes_after(pinned: Option<&Value>) -> bool {
     use crate::setup::codex::marketplace;
     !pinned.is_some_and(|p| {
