@@ -12104,6 +12104,32 @@ def test_a_release_cut_failing_the_checks_does_not_hold_back_the_rest(world, cap
     assert "is a release cut" not in out
 
 
+
+def test_a_check_that_cannot_run_on_a_member_the_cut_defers_does_not_stop_the_cut(world, capsys):
+    # Codex review of 3c7245fb6: judging every member before the cut search
+    # let an unrelated member's unreadable comparison refuse a build that
+    # would have batched the cut alone, deferring that member anyway.
+    world.advance_master({"pyproject.toml": _cut("0.19.0")})
+    seed = world.gh.seed
+    _git(seed, "fetch", "-q", "origin")
+    _git(seed, "switch", "-q", "-C", "pr-10", "origin/master")
+    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "cut 0.19.1\n\nChangelog: none - a test fixture")
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/10/head")
+    cut = _git(seed, "rev-parse", "HEAD")
+    other = world.pr(11, {"b.txt": "b\n"})
+    world.gh.add(10, cut, labeled_at="2026-10-19T09:00:00Z")
+    world.gh.add(11, other, labeled_at="2026-10-19T09:30:00Z")
+    world.gh.compare_error_heads[other] = "HTTP 502"
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    assert "#10 is a release cut; it is batched alone" in out
+    assert _built_members() == [10]
+
+
 @pytest.mark.parametrize("child_first", [False, True])
 def test_a_child_carrying_a_parent_that_fails_only_the_changelog_check_joins_and_says_so(
         world, capsys, child_first):
