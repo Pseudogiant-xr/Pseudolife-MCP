@@ -1155,10 +1155,9 @@ def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
     That is a 1 s margin either side; pairing cancels the load on pwsh's own
     start, and the median drops a one-off stall on either side of a pair (a
     minimum would keep the one pair whose control run stalled, the sample
-    most likely to hide the retry). The totals are recorded,
-    not gated (the conductor's ruling of 12 December 2026): the fix removes
-    the 2 s and cannot promise headroom under arbitrary load. What the hook
-    prints is master's for a down daemon: nothing, and exit 0.
+    most likely to hide the retry). Each run's totals are recorded as junit
+    properties. What the hook prints is master's for a down daemon: nothing,
+    and exit 0.
 
     The total is gated too, at half the event's hooks.json budget (median of
     the three closed-port runs): the 20-run windows-latest stress loop at
@@ -1176,6 +1175,16 @@ def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
     assert sorted(totals)[1] < _budget(event) / 2, (
         f"{event} against a closed {host} port uses more than half its "
         f"{_budget(event)} s budget: totals {totals}")
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_print_nothing_for_a_down_loopback_daemon(tmp_path, event):
+    """With nothing listening at the loopback daemon URL, the probed hooks end
+    as master's did after its refused request: exit 0, nothing on stdout or
+    stderr. Untimed, so the required Windows lane can run it; the timing
+    gate above runs in the nightly lane."""
+    _, result = _run_lifecycle(event, f"http://127.0.0.1:{_closed_loopback_port()}", tmp_path)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
 @WINDOWS_ONLY
