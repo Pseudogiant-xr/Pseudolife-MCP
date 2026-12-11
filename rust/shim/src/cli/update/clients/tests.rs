@@ -1641,11 +1641,8 @@ fn a_report_made_before_the_pin_gives_way_to_a_pin_that_left_the_marketplace() {
 /// installed from release 0.28.1 with its handlers approved as a yes at
 /// install approves them, then the update's re-approval around the real pin
 /// to 0.29.0 (whose hooks.json is unchanged and whose other files differ),
-/// then a quiet rerun. While #2322 keeps the pin from pinning on a current
-/// Codex (it reports the marketplace `left`), the pin is staged as it would
-/// move the copy: the ref written through `config/batchWrite`, then `codex
-/// plugin marketplace upgrade pseudolife-mcp`; the output says which ran.
-/// Run explicitly, with `HOME` a throwaway folder too:
+/// then a quiet rerun. Nothing is staged: the update's own pin moves the
+/// copy. Run explicitly, with `HOME` a throwaway folder too:
 /// `PSEUDOLIFE_TEST_REAL_CODEX=1 PSEUDOLIFE_CODEX_BIN=<codex> cargo test -p
 /// pseudolife-stdio --lib -- --ignored a_real_codex`. Needs GitHub.
 #[test]
@@ -1754,41 +1751,13 @@ fn a_real_codex_reapproves_the_hooks_a_release_update_moved() {
     assert!(approved.iter().all(|h| h["trustStatus"] == "trusted"));
     consent::write(&home, Consent::Yes).unwrap();
 
-    let pin = |home: &Path, version: &str| -> Value {
-        let pinned = codex::pin_in_codex(home, version);
-        let blocked = pinned["state"] == marketplace::LEFT
-            && pinned["detail"]
-                .as_str()
-                .is_some_and(|d| d.contains("set outside your user configuration"));
-        if !blocked {
-            println!("pin: the update's own");
-            return pinned;
-        }
-        println!("pin: staged (#2322 left it: {pinned})");
-        runtime.block_on(async {
-            let mut client = Client::open(&codex_bin, home, home).await.unwrap();
-            let read = client
-                .rpc("config/read", json!({"includeLayers": true, "cwd": home}))
-                .await
-                .unwrap();
-            let edit = Edit::new(
-                &["marketplaces", "pseudolife-mcp", "ref"],
-                json!(format!("v{version}")),
-            );
-            WritePlan::new(&read, home, vec![edit])
-                .unwrap()
-                .apply(&mut client, home)
-                .await
-                .unwrap();
-            client.close().await;
-        });
-        cli(&["plugin", "marketplace", "upgrade", "pseudolife-mcp"]);
-        json!({"state": marketplace::PINNED, "ref": format!("v{version}"), "detail": "staged"})
-    };
+    // The update's own pin, nothing staged: it must move the copy itself.
+    let pin = |home: &Path, version: &str| codex::pin_in_codex(home, version);
     let settled = marketplace::settled(&home, "0.29.0");
     let (pinned, again) = codex::reapprove_around_pin(&home, "0.29.0", settled, &pin);
     println!("pin: {pinned}\nre-approval: {}", again.as_ref().unwrap());
     let again = again.unwrap();
+    assert_eq!(pinned["state"], marketplace::PINNED, "{pinned}");
     assert_eq!(pinned["ref"], "v0.29.0", "{pinned}");
     assert_eq!(again["state"], REAPPROVED, "{again}");
     assert_eq!(again["count"], json!(before.len()), "{again}");
