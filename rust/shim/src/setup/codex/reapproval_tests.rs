@@ -977,7 +977,92 @@ fn a_write_codex_does_not_confirm_says_it_was_written() {
         "{detail}"
     );
     assert!(detail.contains("the earlier config.toml is at"), "{detail}");
+    // It could not be read: the line says so, not that Codex denied it.
+    assert!(
+        detail.contains("hook list could not be read to confirm it (fixture: Codex went away)"),
+        "{detail}"
+    );
+    assert!(
+        !detail.contains("does not report them approved"),
+        "{detail}"
+    );
     assert_eq!(codex.writes().len(), 1);
+
+    // Read, but not approved: that is what the line says.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut listing = Listing {
+        codex: &mut codex,
+        edit: |hooks| {
+            for hook in hooks.iter_mut() {
+                hook["trustStatus"] = json!("modified");
+            }
+        },
+        after_write: true,
+    };
+    let report = finish_with(&world, &mut listing, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Codex does not report them approved"),
+        "{detail}"
+    );
+    assert!(!detail.contains("could not be read"), "{detail}");
+}
+
+/// Edits the hooks `hooks/list` reports, on every call or, with
+/// `after_write`, only once a write was made.
+struct Listing<'a> {
+    codex: &'a mut FakeCodex,
+    edit: fn(&mut Vec<Value>),
+    after_write: bool,
+}
+
+impl Rpc for Listing<'_> {
+    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
+        let mut result = self.codex.call(method, params)?;
+        if method == "hooks/list"
+            && (!self.after_write || !self.codex.writes().is_empty())
+            && let Some(hooks) = result["data"][0]["hooks"].as_array_mut()
+        {
+            (self.edit)(hooks);
+        }
+        Ok(result)
+    }
+}
+
+/// T7: after the update Codex lists no PseudoLife hook (the plugin off,
+/// removed or not loaded). Nothing is in /hooks to approve, so the line
+/// does not send the user there; the retry entry stays, and the rerun it
+/// names finishes once the hooks are listed again.
+#[test]
+fn a_copy_codex_lists_no_hooks_for_names_a_fix_that_works() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let mut listing = Listing {
+        codex: &mut codex,
+        edit: |hooks| hooks.retain(|hook| !hook["key"].as_str().unwrap_or("").starts_with(PLUGIN)),
+        after_write: false,
+    };
+    let report = finish_with(&world, &mut listing, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("lists no PseudoLife hooks"), "{detail}");
+    assert!(!detail.contains(APPROVE_ONCE), "{detail}");
+    assert!(
+        detail.ends_with("rerun pseudolife-mcp update --clients-only --tag 0.30.0"),
+        "{detail}"
+    );
+    assert!(consent::pending_path(&world.home).is_file());
+    assert!(codex.writes().is_empty());
+    // Listed again: the rerun finishes from the entry.
+    let rerun = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    let report = finish_with(&world, &mut codex, rerun, &pinned());
+    assert_eq!(report["state"], REAPPROVED, "{report}");
 }
 
 /// A settled rerun with a retry entry still owed finishes it, even after

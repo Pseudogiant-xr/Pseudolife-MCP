@@ -1564,6 +1564,79 @@ fn the_second_codex_starts_only_when_the_pin_left_something_to_approve() {
     }
 }
 
+/// Stands in for the user's Codex when the re-approval ends before the
+/// pin: not found at all, or found with `before` already done.
+struct EndsBeforePin {
+    found: bool,
+}
+
+impl codex::ReapprovalCodex for EndsBeforePin {
+    fn found(&self) -> bool {
+        self.found
+    }
+    fn before(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: bool,
+    ) -> crate::setup::codex::reapproval::Before {
+        use crate::setup::codex::reapproval::{Before, NOTHING_APPROVED, report};
+        Before::Done(report(
+            NOTHING_APPROVED,
+            "none approved; later updates then carry the approval",
+        ))
+    }
+    fn after(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: crate::setup::codex::reapproval::Prepared,
+        _: &Value,
+    ) -> Value {
+        unreachable!("no Codex starts after a report made before the pin")
+    }
+}
+
+/// A report made before the pin (nothing to carry, Codex not found) stands
+/// only when the pin then followed the release or failed: when the pin left
+/// the marketplace as the user set it, or found none, the run is quiet and
+/// its retry entry goes, since no update approves anything while that
+/// marketplace is not pinned.
+#[test]
+fn a_report_made_before_the_pin_gives_way_to_a_pin_that_left_the_marketplace() {
+    use crate::setup::codex::reapproval::{NOT_PINNED, NOTHING_APPROVED, REFUSED};
+    use crate::setup::codex_hook_consent::{self as consent, Consent, Pending};
+    let f = Fixture::new();
+    let home = pinnable(&f, "same\n");
+    consent::write(&home, Consent::Yes).unwrap();
+    for found in [true, false] {
+        let before = if found { NOTHING_APPROVED } else { REFUSED };
+        for (outcome, state, entry_kept) in [
+            (json!({"state": "left", "detail": "x"}), NOT_PINNED, false),
+            (json!({"state": "absent", "detail": "x"}), NOT_PINNED, false),
+            (json!({"state": "failed", "detail": "x"}), before, true),
+            (json!({"state": "pinned", "ref": "v0.29.0"}), before, true),
+        ] {
+            let entry = consent::write_pending(
+                &home,
+                &Pending {
+                    release: "0.29.0".into(),
+                    old_bundle: format!("sha256:{}", "a".repeat(64)),
+                    keys: vec![("k".into(), format!("sha256:{}", "b".repeat(64)))],
+                },
+            )
+            .unwrap();
+            let pin = |_: &Path, _: &str| outcome.clone();
+            let (pinned, again) =
+                codex::reapprove_with(&home, "0.29.0", None, &pin, &EndsBeforePin { found });
+            assert_eq!(pinned, outcome);
+            assert_eq!(again.unwrap()["state"], state, "found {found}, {outcome}");
+            assert_eq!(entry.exists(), entry_kept, "found {found}, {outcome}");
+        }
+    }
+}
+
 /// Against a real Codex (0.164.0 or later) in a throwaway home: the plugin
 /// installed from release 0.28.1 with its handlers approved as a yes at
 /// install approves them, then the update's re-approval around the real pin

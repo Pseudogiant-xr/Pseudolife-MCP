@@ -24,11 +24,13 @@
 //! - T4: release mode only, and only when #2290's pin left the marketplace
 //!   following this release's tag.
 //! - T5: Codex 0.164.0 or later (before it an update leaves approvals
-//!   valid, so there is nothing to do and nothing is said), and every hook
-//!   state entry and listed hook in exactly the shape this code knows;
-//!   anything else refuses. There is no version ceiling: a newer Codex that
-//!   hashes the plugin another way fails the hash comparison of T2, and one
-//!   that adds a field to an approval entry fails the exact shape. A newer
+//!   valid, so there is nothing to do and nothing is said), every hook
+//!   state entry of ours in exactly the shape this code knows, and every
+//!   listed hook of ours carrying the fields this code reads, with a
+//!   two-part hash (other fields of a listed hook are ignored); anything
+//!   else refuses. There is no version ceiling: a newer Codex that hashes
+//!   the plugin another way fails the hash comparison of T2, and one that
+//!   adds a field to an approval entry fails the exact shape. A newer
 //!   Codex that keeps both but changes what an approval permits is not
 //!   caught here; the nightly real-Codex test (#2291) is for that.
 //! - T6: the write goes through Codex's versioned configuration API
@@ -486,7 +488,9 @@ fn ours(user: &Value) -> Result<String, String> {
     }
 }
 
-/// One listed hook of ours, checked to be exactly the shape this code knows.
+/// One listed hook of ours: the fields this code reads, each required and
+/// of its type, with a two-part hash. Other fields are ignored; the exact
+/// shape is checked on the `hooks.state` entries, which are what is written.
 struct Listed {
     enabled: bool,
     trust: String,
@@ -568,23 +572,34 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The quiet report when #2290's pin report `pinned` left the marketplace
+/// as the user set it, or found none: nothing of ours to approve, now or on
+/// a rerun, so the retry entry goes and the pin's own line says why. It
+/// replaces any report [`prepare`] made before the pin, since a line about
+/// what this or a later update approves is untrue while the marketplace is
+/// not pinned. `None` for any other pin outcome.
+pub fn unpinned(home: &Path, pinned: &Value) -> Option<Value> {
+    matches!(
+        pinned["state"].as_str(),
+        Some(marketplace::LEFT | marketplace::ABSENT)
+    )
+    .then(|| {
+        consent::clear_pending(home);
+        report(
+            NOT_PINNED,
+            "the marketplace was not pinned to the release, so no hook was approved again",
+        )
+    })
+}
+
 /// After the pin and before any Codex starts for [`finish`]: the report
 /// when #2290's pin report `pinned` leaves nothing for it to approve, so
 /// no second Codex need start; `None` when the marketplace follows this
 /// release's tag.
 pub fn check_pin(home: &Path, prepared: &Prepared, pinned: &Value) -> Option<Value> {
     let tag = &prepared.tag;
-    if matches!(
-        pinned["state"].as_str(),
-        Some(marketplace::LEFT | marketplace::ABSENT)
-    ) {
-        // A marketplace the user set (or none): nothing of ours to approve,
-        // now or on a rerun; the pin's own line says why.
-        consent::clear_pending(home);
-        return Some(report(
-            NOT_PINNED,
-            "the marketplace was not pinned to the release, so no hook was approved again",
-        ));
+    if let Some(quiet) = unpinned(home, pinned) {
+        return Some(quiet);
     }
     let at_release = matches!(
         pinned["state"].as_str(),
@@ -635,9 +650,13 @@ pub async fn finish(
         )
     };
     if hooks.is_empty() {
+        // Nothing is in /hooks to approve: the plugin is off, removed or
+        // not loaded. The retry entry stays for when it is back.
         return refused(
             "Codex lists no PseudoLife hooks after this update",
-            APPROVE_ONCE,
+            &format!(
+                "nothing needs approving while the PseudoLife plugin is off or removed in Codex; once Codex lists its hooks again, {retry}"
+            ),
         );
     }
     let contents: BTreeSet<&str> = hooks.values().map(|h| h.content.as_str()).collect();
@@ -784,21 +803,25 @@ pub async fn finish(
     };
     // Codex itself must now call them approved.
     let confirmed = match client.rpc("hooks/list", json!({"cwds": [cwd]})).await {
-        Ok(result) => listed(&result).ok().is_some_and(|hooks| {
+        Ok(result) => listed(&result).map(|hooks| {
             again
                 .iter()
                 .all(|key| hooks.get(key).is_some_and(|h| h.trust == "trusted"))
         }),
-        Err(_) => false,
+        Err(error) => Err(error.to_string()),
     };
-    if !confirmed {
+    if confirmed != Ok(true) {
         let backup = backup
             .map(|path| format!(" (the earlier config.toml is at {})", path.display()))
             .unwrap_or_default();
+        let unconfirmed = match confirmed {
+            Err(error) => format!("Codex's hook list could not be read to confirm it ({error})"),
+            Ok(_) => "Codex does not report them approved".to_owned(),
+        };
         return report(
             REFUSED,
             format!(
-                "the update wrote the approval of {} PseudoLife Codex hook handler(s) for release {tag}{backup}, but Codex does not report them approved; check them in Codex (/hooks in the CLI, Settings > Hooks in the app)",
+                "the update wrote the approval of {} PseudoLife Codex hook handler(s) for release {tag}{backup}, but {unconfirmed}; check them in Codex (/hooks in the CLI, Settings > Hooks in the app)",
                 again.len()
             ),
         );

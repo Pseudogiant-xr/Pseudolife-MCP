@@ -811,24 +811,33 @@ pub(super) fn reapprove_with(
     if let Some(done) = reapproval::gate(home) {
         return (pin_only(home, version, settled, pin).0, Some(done));
     }
+    // A refusal made before the pin stands only if the pin then followed
+    // the release (see `reapproval::unpinned`).
+    let refuse_around_pin = |refused: Value| {
+        let pinned = pin_only(home, version, settled.clone(), pin).0;
+        let done = reapproval::unpinned(home, &pinned).unwrap_or(refused);
+        (pinned, Some(done))
+    };
     if !codex.found() {
-        return (pin_only(home, version, settled, pin).0, Some(not_found()));
+        return refuse_around_pin(not_found());
     }
     let scratch = match super::super::seams::private_scratch("pseudolife-native-codex-hooks") {
         Ok(scratch) => scratch,
         Err(error) => {
             // Before the retry entry: a rerun would find nothing to carry.
-            let refused = reapproval::refused(
+            return refuse_around_pin(reapproval::refused(
                 format!("no private folder to work in ({error})"),
                 reapproval::APPROVE_ONCE,
-            );
-            return (pin_only(home, version, settled, pin).0, Some(refused));
+            ));
         }
     };
     let before = codex.before(home, &scratch, version, settled.is_some());
     let pinned = pin_only(home, version, settled, pin).0;
     let again = match before {
-        Before::Done(report) => report,
+        // A report made before the pin holds only if the pin then followed
+        // the release; one that left the marketplace (or found none) makes
+        // it quiet.
+        Before::Done(report) => reapproval::unpinned(home, &pinned).unwrap_or(report),
         Before::Ready(prepared) => match reapproval::check_pin(home, &prepared, &pinned) {
             Some(done) => done,
             None => codex.after(home, &scratch, prepared, &pinned),
