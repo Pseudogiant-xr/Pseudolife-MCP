@@ -23,9 +23,7 @@ use super::{
     merge_evidence, parse_graph, py_json, py_truthy, py_type, recent_ids, should_fold,
     version_is_one,
 };
-use crate::graph_review::{
-    BRANCH_PREFIXES, CMD_PREFIXES, FILE_EXT, relate_relations, third_relate_relation,
-};
+use crate::graph_review::{BRANCH_PREFIXES, CMD_PREFIXES, FILE_EXT};
 use crate::mcp::dispatch::ToolError;
 use crate::service::Ready;
 use crate::storage::graph::{self, norm_name, py_lower};
@@ -1172,76 +1170,18 @@ async fn set_entity_proposal_status_body(
         > 0)
 }
 
-/// `judge_agreement.proposal_votes` over `entity_proposal_votes`' columns
-/// (3962-3974): each opinion with a verdict, or None.
+/// [`crate::storage::proposal_votes::entity_proposal_votes`] with a tool error.
 pub(crate) async fn entity_proposal_votes_body(
     c: &Client,
     id: i64,
 ) -> Result<Option<Value>, ToolError> {
-    let Some(r) = c
-        .query_opt(
-            "SELECT judge_verdict, judge_confidence::text::double precision, judge_model, \
-             judge_served_model, judge_note, \
-             judge2_verdict, judge2_confidence::text::double precision, judge2_model, \
-             judge2_served_model, \
-             judge3_verdict, judge3_confidence::text::double precision, judge3_model, \
-             judge3_served_model \
-             FROM entity_proposals WHERE id = $1",
-            &[&id],
-        )
+    crate::storage::proposal_votes::entity_proposal_votes(c, id)
         .await
-        .map_err(internal)?
-    else {
-        return Ok(None);
-    };
-    let opinion = |base: usize| Opinion {
-        verdict: r.get(base),
-        confidence: r.get(base + 1),
-        model: r.get(base + 2),
-        served: r.get(base + 3),
-    };
-    Ok(proposal_votes(
-        r.get::<_, Option<String>>(4).as_deref(),
-        [opinion(0), opinion(5), opinion(9)],
-    ))
+        .map_err(internal)
 }
 
-/// One judge opinion's columns on an `entity_proposals` row.
-#[derive(Debug, Default)]
-pub(super) struct Opinion {
-    verdict: Option<String>,
-    confidence: Option<f64>,
-    model: Option<String>,
-    served: Option<String>,
-}
-
-/// `judge_agreement.proposal_votes`: `{judge: {verdict, confidence, model,
-/// [served_model,] relation}}` for each opinion with a verdict, or None.
-pub(super) fn proposal_votes(note: Option<&str>, opinions: [Opinion; 3]) -> Option<Value> {
-    let (rel1, rel2) = relate_relations(note);
-    let rel3 = third_relate_relation(note);
-    let mut out = Map::new();
-    for ((name, rel), o) in [("judge", rel1), ("judge2", rel2), ("judge3", rel3)]
-        .into_iter()
-        .zip(opinions)
-    {
-        let Some(verdict) = o.verdict.filter(|v| !v.is_empty()) else {
-            continue;
-        };
-        let (confidence, model, served) = (o.confidence, o.model, o.served);
-        let mut vote = Map::new();
-        vote.insert("verdict".into(), json!(verdict));
-        vote.insert("confidence".into(), json!(confidence.unwrap_or(0.0)));
-        vote.insert("model".into(), json!(model));
-        if let Some(s) = served.filter(|s| !s.is_empty()) {
-            vote.insert("served_model".into(), json!(s));
-        }
-        let relation = if verdict == "relate" { rel } else { None };
-        vote.insert("relation".into(), json!(relation));
-        out.insert(name.into(), Value::Object(vote));
-    }
-    (!out.is_empty()).then_some(Value::Object(out))
-}
+#[cfg(test)]
+use crate::storage::proposal_votes::{Opinion, proposal_votes};
 
 /// `record_merge_decision` (3933-3952) on a borrowed client.
 #[allow(clippy::too_many_arguments)]
@@ -1607,8 +1547,8 @@ async fn accept_merge(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Valu
         std::mem::swap(&mut frm, &mut into);
     }
     let decided_at = now();
-    // The audit row is written first: the proposal row CASCADEs away with
-    // the folded entity.
+    // The audit row is written first: the fold deletes the accepted
+    // proposal's row (`merge_queue::rehome`), so this row is its record.
     let (from_disp, into_disp) = (disp_or_unknown(&disp, frm), disp_or_unknown(&disp, into));
     let reason = prop.reason.clone();
     in_txn(client, |c| async move {
@@ -1629,7 +1569,11 @@ async fn accept_merge(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Valu
     })
     .await?;
     let ok = match (frm, into) {
-        (Some(f), Some(i)) => graph::merge_entity(client, f, i).await.map_err(internal)?,
+        (Some(f), Some(i)) => {
+            graph::merge_entity(client, f, i, graph::MergeCause::accepted(id, decided_by))
+                .await
+                .map_err(internal)?
+        }
         _ => false,
     };
     in_txn(client, |c| async move {

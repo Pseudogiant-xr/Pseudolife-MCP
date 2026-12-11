@@ -946,9 +946,14 @@ async fn accept_locked(c: &Client, review: &Review, row: &Row, id: i64) -> Resul
     )
     .await?;
     let ok = match (frm, into) {
-        (Some(f), Some(i)) => crate::storage::graph::merge_entity_body(c, f, i)
-            .await
-            .map_err(internal)?,
+        (Some(f), Some(i)) => crate::storage::graph::merge_entity_body(
+            c,
+            f,
+            i,
+            crate::storage::graph::MergeCause::accepted(id, "dream-judge"),
+        )
+        .await
+        .map_err(internal)?,
         _ => false,
     };
     c.execute(

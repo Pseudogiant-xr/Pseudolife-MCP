@@ -275,12 +275,16 @@ async fn entity_fact_counts(c: &Client) -> Result<HashMap<i64, i64>, tokio_postg
     .collect())
 }
 
-/// `recent_entity_decisions(limit=20)` (4070-4082).
+/// `recent_entity_decisions(limit=20)` (4070-4082). A link proposal a
+/// merge closed (`status = 'closed'` with no proposal id, `merge_queue`)
+/// is left out: this list is the merge and junk queue's, and its rows
+/// render as `entity -> into`.
 async fn recent_entity_decisions(c: &Client) -> anyhow::Result<Vec<Value>> {
     Ok(c.query(
         "SELECT id, proposal_id, entity_display, into_display, status, \
              score::text::double precision, reason, decided_by, decided_at \
              FROM merge_decisions \
+             WHERE NOT (status = 'closed' AND proposal_id IS NULL) \
              ORDER BY decided_at DESC, id DESC LIMIT $1",
         &[&(RECENT_LIMIT as i64)],
     )

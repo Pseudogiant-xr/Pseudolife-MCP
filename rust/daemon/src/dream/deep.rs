@@ -1663,9 +1663,14 @@ pub(crate) async fn deep_dream(
     }
     if cfg.auto_apply_safe {
         for &(frm, into) in &dups {
-            if graph::merge_entity(client, frm, into)
-                .await
-                .map_err(internal)?
+            if graph::merge_entity(
+                client,
+                frm,
+                into,
+                graph::MergeCause::unproposed("exact-duplicate merge", "dream-auto"),
+            )
+            .await
+            .map_err(internal)?
             {
                 merged += 1;
                 dropped.insert(frm);

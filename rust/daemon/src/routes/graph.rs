@@ -325,6 +325,7 @@ async fn write(
             c,
             from["id"].as_i64().unwrap(),
             into["id"].as_i64().unwrap(),
+            graph::MergeCause::unproposed("manual merge", actor),
         )
         .await
         .map_err(internal)?;
