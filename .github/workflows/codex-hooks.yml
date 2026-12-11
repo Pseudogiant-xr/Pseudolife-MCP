@@ -1,0 +1,246 @@
+# Runs PseudoLife's plugin hooks through a real Codex CLI (issue #2291).
+# Every other test of Codex hook approval uses a stand-in that echoes our
+# own hashes back, so nothing noticed when a real Codex stopped agreeing with
+# us. Each leg installs the checkout's plugin into a scratch Codex home,
+# approves it the way the installer does, runs real `codex exec` turns
+# against loopback stubs and checks the hooks ran, doctor agrees, an update
+# stops them and approving again restores them (rust/ci/real_codex_hooks.py).
+#
+# Legs: "pinned" is the exact Codex release the driver pins, sha512-checked,
+# and is all the nightly runs. "newest" is the registry's latest release
+# and runs only from a branch or a pull request, by a dispatch: the driver
+# refuses it on the default branch, or on any ref it does not positively
+# know (newest_refusal in the driver). A new Codex reaches the nightly only
+# by a pull request that moves the pin, whose branch runs it first (#2324).
+# The CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py)
+# turns the nightly's results into one issue per leg, and reads the
+# registry's latest version itself (metadata only, nothing installed or
+# run) to keep one issue open while a newer Codex than the pin is out.
+#
+# What a job here can and cannot do: it holds no secret, its token has no
+# write permission (contents: read), the checkout keeps no credential, and
+# the Codex under test sees a scratch home, an allowlisted environment and
+# loopback stubs for every PseudoLife and model endpoint. A process on the
+# runner can still write Actions caches in the run's own scope, through
+# the runner's token, which `permissions:` does not govern. The default
+# branch's caches are restored by every branch, and a branch's or a pull
+# request's are restored only by runs on that branch or that pull request
+# (GitHub docs, "Dependency caching", "Restrictions for accessing a
+# cache"); that is why unpinned code never runs on the default branch.
+# A newest-leg dispatch on a branch can so write caches that a later
+# dispatch on the same branch (a stress run, say) restores.
+#
+# Accepted:
+# - The pinned Codex is a third-party binary run on the default branch
+#   with that cache reach, as any pinned dependency in CI is.
+# - The daemon URL the hooks see answers 503 to every request, so they
+#   meet "daemon answers 503", not "nothing listens": the hooks'
+#   refused-connection path is not covered here (a closed port costs about
+#   2 s a connect on Windows and starved a 5-second hook, issue #2330).
+# - Codex reaches the internet on its own account, neither blocked nor
+#   checked here: it syncs its curated plugin marketplace from GitHub in
+#   background git processes (seen on a Linux dev box, 12 December 2026),
+#   which the driver stops once it proves them its own. No credential or
+#   PseudoLife endpoint is in its reach.
+#
+# Not a pull-request workflow, so it takes no slot from a batch or push
+# (rust/ci/ci_budget.py prices only the jobs a pull request can start).
+# Price, measured on its first hosted run (48817202452, 11 December 2026,
+# warm Rust cache): plan 0.3 min; pinned 3.2 min on ubuntu-latest and 4.6 on
+# windows-latest (a 1.7-minute build, a 1.6-minute scenario); the 20-run
+# windows-latest proof (48837204717) took 3.6 to 5.5 min a job. The nightly
+# is the plan and the two pinned legs: about 9 runner minutes a night, more
+# on the night a week's Rust cache is cold. A newest leg, run only by a
+# dispatch from a branch, costs 0.3-0.5 min while the newest release is the
+# pinned one and about as long as pinned once it is not. At most five jobs
+# at once.
+name: Real Codex hooks
+
+on:
+  schedule:
+    # 18:53 UTC: 05:53 AEDT, clear of ci.yml's 15:17 and rust.yml's 03:23
+    # nightlies and before ci-headroom.yml reads the results at 20:41.
+    - cron: "53 18 * * *"
+  workflow_dispatch:
+    inputs:
+      leg:
+        description: Which Codex to test
+        type: choice
+        options: [both, pinned, newest]
+        default: both
+      os:
+        description: Which runner
+        type: choice
+        options: [both, ubuntu-latest, windows-latest]
+        default: both
+      iterations:
+        description: Runs of each leg (1 to 20; 20 on windows-latest is the 20-run rule)
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  # By event too, so a dispatch never cancels a pending nightly.
+  group: codex-hooks-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Real Codex hooks / plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      legs: ${{ steps.plan.outputs.legs }}
+      systems: ${{ steps.plan.outputs.systems }}
+      iterations: ${{ steps.plan.outputs.iterations }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: List the legs to run
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          LEG: ${{ inputs.leg }}
+          OS: ${{ inputs.os }}
+          ITERATIONS: ${{ inputs.iterations }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 rust/ci/real_codex_hooks.py plan --event "$EVENT" --leg "${LEG:-both}" --os "${OS:-both}" --iterations "${ITERATIONS:-1}" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --github-output "$GITHUB_OUTPUT"
+
+  hooks:
+    name: Real Codex hooks / ${{ matrix.leg }} / ${{ matrix.os }} / ${{ matrix.iteration }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    # The slowest measured leg took 5.5 minutes with a warm Rust cache (run
+    # 48837204717, windows-latest, the slowest of 20). A cold weekly cache
+    # adds the full debug build, which ci.yml's installer lanes measure at
+    # several minutes more on Windows; 15 is about 30% over that estimate of
+    # 11 to 12 minutes.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        leg: ${{ fromJSON(needs.plan.outputs.legs) }}
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+        iteration: ${{ fromJSON(needs.plan.outputs.iterations) }}
+    env:
+      REAL_CODEX_HOOKS_OS: ${{ matrix.os }}
+    steps:
+      # The driver stops its scenario in time to clean up and keep its
+      # result before the job's 15 minutes run out: a hang then reads as
+      # the hook failure it is, not as a cancelled job.
+      - name: Start the job's clock
+        shell: bash
+        run: echo "REAL_CODEX_HOOKS_DEADLINE=$(( $(date +%s) + 14 * 60 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      # Before anything is built: a newest leg equal to the pinned one, in a
+      # run that also has the pinned leg, stops here and passes. The newest
+      # leg refuses on the default branch. A failed download or check is
+      # "could not run".
+      - name: Fetch Codex
+        id: fetch
+        shell: bash
+        env:
+          LEG: ${{ matrix.leg }}
+          PLANNED: ${{ needs.plan.outputs.legs }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python rust/ci/real_codex_hooks.py fetch --leg "$LEG" --dest "$RUNNER_TEMP/codex" --planned "$PLANNED" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --github-output "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.fetch.outputs.same == 'false'
+        with:
+          toolchain: 1.94.0
+      - name: Keep only the pinned Rust toolchain
+        if: steps.fetch.outputs.same == 'false'
+        shell: pwsh
+        run: |
+          $toolchainFile = Join-Path $env:GITHUB_WORKSPACE 'rust/rust-toolchain.toml'
+          $match = Select-String -LiteralPath $toolchainFile -Pattern '^channel = "([^"]+)"$' | Select-Object -First 1
+          if (-not $match) { throw "rust/rust-toolchain.toml names no channel; nothing is known to keep" }
+          $pinned = $match.Matches[0].Groups[1].Value
+          foreach ($line in @(rustup toolchain list)) {
+            $name = ($line -split '\s+')[0]
+            if ($name -and -not $name.StartsWith("$pinned-")) {
+              rustup toolchain uninstall $name
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          rustup toolchain list
+          exit $LASTEXITCODE
+      # The Rust caches' key starts with this UTC ISO week (rust.yml's Rust
+      # job says why), so its entries are never a week old.
+      - name: Name this week's Rust cache
+        id: cache_week
+        shell: pwsh
+        run: |
+          $now = [DateTime]::UtcNow
+          $week = '{0}-W{1:D2}' -f [System.Globalization.ISOWeek]::GetYear($now), [System.Globalization.ISOWeek]::GetWeekOfYear($now)
+          "week=$week" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Rust cache week: $week"
+      # Read-only reuse of the Rust job's cache (rust.yml), as ci.yml's
+      # installer lanes do: the same toolchain and CARGO* environment, or the
+      # key never meets the Rust job's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.fetch.outputs.same == 'false'
+        env:
+          CARGO_TERM_COLOR: always
+          CARGO_BUILD_JOBS: 4
+        with:
+          prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
+          workspaces: rust
+          shared-key: rust
+          save-if: false
+      - name: Build the native client the hook test runs
+        if: steps.fetch.outputs.same == 'false'
+        shell: pwsh
+        working-directory: rust
+        run: |
+          cargo build --locked -p pseudolife-stdio -j 4
+          exit $LASTEXITCODE
+
+      # Exit 1 is a hook test failure, 2 could not run; the line it prints
+      # names the leg, the Codex version, the step and what it expected.
+      - name: Run the hook scenario
+        if: steps.fetch.outputs.same == 'false'
+        shell: bash
+        env:
+          CODEX_BIN: ${{ steps.fetch.outputs.codex }}
+          CODEX_VERSION: ${{ steps.fetch.outputs.version }}
+          LEG: ${{ matrix.leg }}
+        run: |
+          suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=".exe"
+          python rust/ci/real_codex_hooks.py run --leg "$LEG" --version "$CODEX_VERSION" \
+            --codex "$CODEX_BIN" --native "rust/target/debug/pseudolife-stdio$suffix" --checkout . \
+            --work "$RUNNER_TEMP/real-codex-hooks" --result "$RUNNER_TEMP/real-codex-hooks/result.json" \
+            --deadline "$REAL_CODEX_HOOKS_DEADLINE"
+
+      # The result the headroom check reads (result.json only) and each
+      # command's output for whoever reads the failure.
+      - name: Keep the result and logs
+        if: always() && steps.fetch.outputs.same == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: real-codex-hooks-${{ matrix.leg }}-${{ matrix.os }}-${{ matrix.iteration }}
+          path: |
+            ${{ runner.temp }}/real-codex-hooks/result.json
+            ${{ runner.temp }}/real-codex-hooks/logs/
+          retention-days: 14
+          if-no-files-found: ignore
+          overwrite: true
