@@ -2,7 +2,11 @@
 //!
 //! Every pending merge, junk and link proposal on the folded entity is
 //! re-pointed to the survivor or closed with a `merge_decisions` row that
-//! names the fold, and a decided link row keeps its verdict. Checked through
+//! names the fold, and a decided link row keeps its verdict. A re-pointed
+//! row takes a new id, so a caller still holding the old one (a batch, a
+//! stale listing) is refused instead of settling a pair it never saw, and
+//! an automatic rejection's record retires instead of reopening the row.
+//! Checked through
 //! each fold the daemon makes on its own (the Console accept, the merge
 //! judge's accept, the deep dream's exact-duplicate merge), in both stored
 //! directions: the fold direction is re-derived from the evidence, so the
@@ -143,6 +147,15 @@ struct Seed {
     accepted_dup: i64,
     accepted_target: i64,
     rejected_self: i64,
+    /// A link the merge judge rejected on its own, with its automatic
+    /// decision record.
+    auto_rejected: i64,
+    /// Rows naming the folded entity in their second column.
+    repoint_merge_into: i64,
+    repoint_link_dst: i64,
+    /// A pending merge duplicating a rejected one once moved.
+    decided_dup: i64,
+    decided_dup_target: i64,
 }
 
 async fn sql_one(
@@ -298,7 +311,107 @@ async fn seed(c: &Client, tag: &str, flip: bool) -> Seed {
     s.accepted_target = link_prop(c, other, "uses", sv, "accepted", false).await;
     s.accepted_dup = link_prop(c, other, "uses", f, "accepted", true).await;
     s.rejected_self = link_prop(c, sv, "hosts", f, "rejected", true).await;
+    let tern = entity(c, &format!("Tern {tag} jetty")).await;
+    let lark = entity(c, &format!("Lark {tag} cellar")).await;
+    s.repoint_merge_into = entity_prop(c, "merge", tern, Some(f), true).await;
+    s.repoint_link_dst = link_prop(c, tern, "depends-on", f, "pending", true).await;
+    s.decided_dup_target = entity_prop(c, "merge", sv, Some(lark), false).await;
+    sql_exec(
+        c,
+        "UPDATE entity_proposals SET status = 'rejected', decided_by = 'agent', \
+         decided_at = 4 WHERE id = $1",
+        &[&s.decided_dup_target],
+    )
+    .await;
+    s.decided_dup = entity_prop(c, "merge", lark, Some(f), true).await;
+    s.auto_rejected = link_prop(c, f, "configures", s.peer, "rejected", true).await;
+    sql_exec(
+        c,
+        "UPDATE edge_proposals SET decided_by = 'dream-judge' WHERE id = $1",
+        &[&s.auto_rejected],
+    )
+    .await;
     s
+}
+
+fn fixture_judge() -> Compat {
+    Compat::new("http://127.0.0.1:9/v1", "fixture-judge", None, 1, 1.0, None)
+}
+
+/// Record the link judge's automatic decision for rejected link `id`, as
+/// `record_proposal_terminal` does after a judge reject, signed with the
+/// row's real fingerprint.
+async fn record_auto_reject(app: &crate::http::App, c: &Client, id: i64) {
+    let (config, ex) = (&app.service.config, fixture_judge());
+    let ex = &ex;
+    in_txn(c, |c| async move {
+        let row = rj::get_row(c, rj::Queue::Link, id)
+            .await?
+            .expect("the auto-rejected link");
+        let g = graph::load_graph_body(c).await.unwrap();
+        let disp = |k: &str| {
+            let id = row.get(k).and_then(Value::as_i64);
+            g["entities"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["id"].as_i64() == id)
+                .map(|e| e["display"].clone())
+                .unwrap_or(Value::Null)
+        };
+        let mut projection = row.clone();
+        projection.insert("status".into(), json!("pending"));
+        projection.insert("decided_by".into(), Value::Null);
+        projection.insert("decided_at".into(), Value::Null);
+        let (src, dst) = (disp("src_id"), disp("dst_id"));
+        projection.insert("src".into(), src);
+        projection.insert("dst".into(), dst);
+        let mut review = Review::new(config, ex, rj::Queue::Link, Vec::new(), None);
+        review.expected = review.signatures(c, &[projection]).await?;
+        let prior = rj::capture_proposal_pair(c, rj::Queue::Link, &row).await?;
+        rj::record_proposal_terminal(c, &review, &row, &prior, None).await
+    })
+    .await
+    .unwrap();
+}
+
+/// One reconsideration pass over the link queue's automatic decisions.
+async fn refresh_link_terminals(app: &crate::http::App, c: &Client) -> Value {
+    let ex = fixture_judge();
+    let review = Review::new(&app.service.config, &ex, rj::Queue::Link, Vec::new(), None);
+    rj::refresh_proposal_terminals(c, &review, 50, None)
+        .await
+        .unwrap()
+}
+
+/// The new id of row `old`, moved: `old` is gone and exactly one other row
+/// equals `want`.
+fn moved(rows: &BTreeMap<i64, Value>, old: i64, want: &Value) -> Result<i64, String> {
+    if let Some(r) = rows.get(&old) {
+        return Err(format!(
+            "#{old} kept its id: {r}, want {want} under a new id"
+        ));
+    }
+    let hits: Vec<i64> = rows
+        .iter()
+        .filter(|(id, r)| **id != old && *r == want)
+        .map(|(id, _)| *id)
+        .collect();
+    match hits.as_slice() {
+        [id] => Ok(*id),
+        _ => Err(format!("#{old}: {} rows equal {want}", hits.len())),
+    }
+}
+
+/// `row` with the folded entity replaced by the survivor in `keys`.
+fn refolded(row: &Value, keys: [&str; 2], folded: i64, survivor: i64) -> Value {
+    let mut want = row.clone();
+    for k in keys {
+        if want[k] == json!(folded) {
+            want[k] = json!(survivor);
+        }
+    }
+    want
 }
 
 /// The proposal rows by id, as comparable JSON.
@@ -410,7 +523,7 @@ async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
             assert_eq!(out["accepted"], json!(true), "Console accept: {out}");
         }
         Caller::Judge => {
-            let ex = Compat::new("http://127.0.0.1:9/v1", "fixture-judge", None, 1, 1.0, None);
+            let ex = fixture_judge();
             let mut review =
                 Review::new(&app.service.config, &ex, rj::Queue::Merge, Vec::new(), None);
             review.valid.insert(s.accepted);
@@ -448,6 +561,15 @@ async fn check(
     let ready = app.service.ensure_init().await.unwrap();
     let c = ready.storage.client();
     let s = seed(c, tag, flip).await;
+    record_auto_reject(app, c, s.auto_rejected).await;
+    let control = refresh_link_terminals(app, c).await;
+    if control["reopened"] != json!(0) || control["superseded"] != json!(0) {
+        fails.push(format!(
+            "{caller:?} flip={flip}: fixture: the automatic decision did not hold \
+             before the fold: {control}"
+        ));
+        return;
+    }
     let (ents0, links0) = (entity_rows(c).await, link_rows(c).await);
     let decided0 = decisions(c).await.len();
     fold(app, caller, &s).await;
@@ -518,16 +640,12 @@ async fn check(
             }
         }
     }
-    // Re-pointed merge: same id, survivor in the folded side's column,
+    // Re-pointed merge: a new id, survivor in the folded side's column,
     // still pending, votes kept.
     let mut want = ents0[&s.repoint_merge].clone();
     want["entity_id"] = json!(s.survivor);
-    if ents.get(&s.repoint_merge) != Some(&want) {
-        errs.push(format!(
-            "merge proposal #{} not re-pointed: {:?}, want {want}",
-            s.repoint_merge,
-            ents.get(&s.repoint_merge)
-        ));
+    if let Err(e) = moved(&ents, s.repoint_merge, &want) {
+        errs.push(format!("merge proposal not re-pointed: {e}"));
     }
     // Duplicate merge: closed, naming the row it duplicates; that row kept.
     if ents.contains_key(&s.dup_merge) {
@@ -542,6 +660,32 @@ async fn check(
     );
     if ents.get(&s.dup_merge_target) != ents0.get(&s.dup_merge_target) {
         errs.push(format!("merge #{} changed", s.dup_merge_target));
+    }
+    // A pending merge meeting a decided one on the survivor's pair closes
+    // too, the decided row untouched.
+    if ents.contains_key(&s.decided_dup) {
+        errs.push(format!(
+            "merge duplicating a rejected one #{} still queued",
+            s.decided_dup
+        ));
+    }
+    one_closure(
+        &mut errs,
+        "merge duplicating a rejected one",
+        closed_entity(s.decided_dup),
+        &[&format!("#{} (rejected)", s.decided_dup_target)],
+        true,
+    );
+    if ents.get(&s.decided_dup_target) != ents0.get(&s.decided_dup_target) {
+        errs.push(format!("rejected merge #{} changed", s.decided_dup_target));
+    }
+    // The folded entity in the second column moves too.
+    let mut want = ents0[&s.repoint_merge_into].clone();
+    want["into_id"] = json!(s.survivor);
+    if let Err(e) = moved(&ents, s.repoint_merge_into, &want) {
+        errs.push(format!(
+            "merge proposal (folded as target) not re-pointed: {e}"
+        ));
     }
     if ents.contains_key(&s.dismissed_merge) {
         errs.push(format!(
@@ -570,12 +714,13 @@ async fn check(
     // Re-pointed link, votes kept.
     let mut want = links0[&s.repoint_link].clone();
     want["src_id"] = json!(s.survivor);
-    if links.get(&s.repoint_link) != Some(&want) {
-        errs.push(format!(
-            "link #{} not re-pointed: {:?}, want {want}",
-            s.repoint_link,
-            links.get(&s.repoint_link)
-        ));
+    if let Err(e) = moved(&links, s.repoint_link, &want) {
+        errs.push(format!("link not re-pointed: {e}"));
+    }
+    let mut want = links0[&s.repoint_link_dst].clone();
+    want["dst_id"] = json!(s.survivor);
+    if let Err(e) = moved(&links, s.repoint_link_dst, &want) {
+        errs.push(format!("link (folded as dst) not re-pointed: {e}"));
     }
     for (what, id, needles) in [
         (
@@ -611,13 +756,18 @@ async fn check(
     // A decided link keeps its verdict on the survivor.
     let mut want = links0[&s.rejected_link].clone();
     want["src_id"] = json!(s.survivor);
-    if links.get(&s.rejected_link) != Some(&want) {
-        errs.push(format!(
-            "rejected link #{} not re-pointed with its verdict: {:?}, want {want}",
-            s.rejected_link,
-            links.get(&s.rejected_link)
-        ));
-    }
+    let rejected_now = moved(&links, s.rejected_link, &want)
+        .map_err(|e| {
+            errs.push(format!(
+                "rejected link not re-pointed with its verdict: {e}"
+            ))
+        })
+        .ok();
+    let mut want = links0[&s.auto_rejected].clone();
+    want["src_id"] = json!(s.survivor);
+    let auto_now = moved(&links, s.auto_rejected, &want)
+        .map_err(|e| errs.push(format!("auto-rejected link not re-pointed: {e}")))
+        .ok();
     // A decided row meeting the same verdict, or a decided self-pair, goes
     // without a record: the verdict stands on the survivor's row, or names
     // no pair.
@@ -694,18 +844,53 @@ async fn check(
     if merge_votes.iter().any(|m| m["status"] == "closed") {
         errs.push("judge agreement reads a closure as a decision".into());
     }
-    if !link_votes.iter().any(|l| l["id"] == json!(s.rejected_link)) {
+    if !link_votes
+        .iter()
+        .any(|l| rejected_now.is_some_and(|id| l["id"] == json!(id)))
+    {
         errs.push(format!(
-            "judge agreement lost the re-pointed rejected link #{}",
+            "judge agreement lost the re-pointed rejected link (#{} now {rejected_now:?})",
             s.rejected_link
         ));
+    }
+    // The judge's automatic rejection survives reconsideration: its record
+    // retires with the old row, and the moved row stays rejected.
+    let refreshed = refresh_link_terminals(app, c).await;
+    if refreshed["reopened"] != json!(0) {
+        errs.push(format!(
+            "reconsideration reopened a moved rejection: {refreshed}"
+        ));
+    }
+    let after = link_rows(c).await;
+    let auto_row = after.get(&auto_now.unwrap_or(s.auto_rejected));
+    if auto_row.is_none_or(|r| r["status"] != "rejected" || r["decided_by"] != "dream-judge") {
+        errs.push(format!(
+            "auto-rejected link lost its verdict after reconsideration: {auto_row:?}"
+        ));
+    }
+    // A caller holding a moved row's old id (a batch, a stale listing) is
+    // refused, never settling a pair it did not review.
+    for (action, old) in [
+        ("accept_merge", s.repoint_merge),
+        ("accept_link", s.repoint_link),
+    ] {
+        let out = call(
+            app,
+            "memory_graph_review",
+            json!({"action": action, "proposal_id": old}),
+        )
+        .await;
+        if out["accepted"] != json!(false) || out["reason"] != "not_pending" {
+            errs.push(format!("{action} of moved #{old} was not refused: {out}"));
+        }
     }
     // Nothing pending vanished without a record.
     for (id, row) in &ents0 {
         if row["status"] != "pending" || (caller != Caller::Deep && *id == s.accepted) {
             continue;
         }
-        let kept = ents.get(id).is_some_and(|r| r["status"] == "pending");
+        let want = refolded(row, ["entity_id", "into_id"], s.folded, s.survivor);
+        let kept = ents.values().any(|r| *r == want);
         if !kept && closed_entity(*id).is_empty() {
             errs.push(format!(
                 "pending entity proposal #{id} vanished without a record: {row}"
@@ -716,7 +901,8 @@ async fn check(
         if row["status"] != "pending" {
             continue;
         }
-        let kept = links.get(id).is_some_and(|r| r["status"] == "pending");
+        let want = refolded(row, ["src_id", "dst_id"], s.folded, s.survivor);
+        let kept = links.values().any(|r| *r == want);
         if !kept && closed_link(*id).is_empty() {
             errs.push(format!(
                 "pending link proposal #{id} vanished without a record: {row}"
