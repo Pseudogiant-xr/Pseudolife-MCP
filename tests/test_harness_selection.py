@@ -736,6 +736,32 @@ def test_a_pip_word_outside_a_plain_install_refuses(tree, command):
         recipe(tree)
 
 
+@pytest.mark.parametrize("command", [
+    "set -o pipefail",
+    "cat rust/ci/pipeline-inputs.txt",
+    "some-tool --pipe rust/ci/output.txt",
+    "echo piping the report",
+    "set -o pipefail # don't let a failed stage hide",
+])
+def test_a_word_that_only_starts_with_pip_is_not_a_pip_call(tree, command):
+    """Only pip's program names count: pipefail, a pipeline* path, --pipe
+    and piping are not pip, also on a line the lexer cannot split."""
+    onnx_unit(tree)
+    workflow(tree, "parity-checks", 'python -m pip install "onnx==1.22.0"')
+    workflow(tree, "parity-checks", command)
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+
+
+@pytest.mark.parametrize("command", ["pip3.12 install onnx==1.23.0", "/usr/bin/pip3 install onnx==1.23.0",
+                                     "& 'C:\\tools\\pip.exe' install onnx==1.23.0", "pip.exe install onnx==1.23.0"])
+def test_a_pip_program_by_version_path_or_extension_refuses(tree, command):
+    onnx_unit(tree)
+    workflow(tree, "parity-checks", 'python -m pip install "onnx==1.22.0"')
+    workflow(tree, "parity-checks", command)
+    with pytest.raises(selection.SelectionError, match="unsupported pip call"):
+        recipe(tree)
+
+
 def test_requirement_files_nested_too_deep_refuse(tree):
     onnx_unit(tree)
     for depth in range(10):

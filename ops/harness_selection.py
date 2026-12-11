@@ -181,9 +181,9 @@ def _numbered_lines(step, *, installs=False):
             except ValueError as error:
                 # Run bodies can be Python or another language. A shell
                 # lexer failure without a test token is a classified skip.
-                if _test_bearing(line) or (installs and PIP_WORD.search(line)):
+                if _test_bearing(line) or (installs and PIP_TEXT.search(line)):
                     raise SelectionError(f"line {start}: cannot parse workflow command: {error}") from None
-    if pending and (_test_bearing(pending) or (installs and PIP_WORD.search(pending))):
+    if pending and (_test_bearing(pending) or (installs and PIP_TEXT.search(pending))):
         raise SelectionError(f"line {start}: unfinished workflow command continuation")
 
 
@@ -505,12 +505,21 @@ def _unittest_from_wrapper(path, source, tree_paths):
 
 
 PIP_INSTALL = (["python", "-m", "pip", "install"], ["python3", "-m", "pip", "install"])
-# Any word that starts with pip (pip3, -mpip, pip.exe, uv pip, pipx,
-# pipenv). In a parity job only PIP_INSTALL may carry one, so an install the
+# pip's program names, as a word or the last part of a path: pip, pip3,
+# pip3.12, pip.exe, -mpip, pip.__main__, pipx, pipenv (and so uv pip). A word
+# that only starts with pip (pipefail, pipeline_check.py, --pipe, piping) is
+# not one. In a parity job only PIP_INSTALL may carry one, so an install the
 # reader cannot order is refused, not skipped. Installers that never say pip
 # (conda, a subprocess call inside a Python script) are outside what a
 # workflow reader can see.
-PIP_WORD = re.compile(r"(?<![A-Za-z0-9_])pip", re.I)
+PIP_PROGRAM = re.compile(r"(?:-m)?pip(?:[0-9]+(?:\.[0-9]+)*)?(?:x|env)?(?:\.exe|\.__main__)?", re.I)
+# The same names in a line the shell lexer cannot split into words.
+PIP_TEXT = re.compile(r"(?<![\w.-])(?:-m\s*)?pip(?:[0-9]+(?:\.[0-9]+)*)?(?:x|env)?(?:\.exe|\.__main__)?(?![\w.-])",
+                      re.I)
+
+
+def _names_pip(words):
+    return any(PIP_PROGRAM.fullmatch(re.split(r"[/\\]", word)[-1]) for word in words)
 # Text pip reads as a file, a URL or a VCS source rather than a project
 # name and version: whatever it holds would be installed.
 NOT_A_NAME = re.compile(r"[/:\\]|\.(?:whl|zip|tar\.gz|tar\.bz2|tgz)$", re.I)
@@ -738,7 +747,7 @@ def recipe(read, tree_paths):
     pins = {name: set() for name in needed}
     for job in PARITY_JOBS:
         for where, words, directory in audited.get(job, []):
-            if any(PIP_WORD.search(word) for word in words) \
+            if _names_pip(words) \
                     and words[:4] not in PIP_INSTALL:
                 raise SelectionError(f"{where}: unsupported pip call in a parity job; install with "
                                      "python -m pip install so its pins can be read")
