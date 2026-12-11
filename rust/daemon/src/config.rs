@@ -109,7 +109,10 @@ pub struct MemoryConfig {
     pub lessons_synthesis_dedup_min_similarity: f64,
     /// `memory.lessons.briefing_min_score` (0.45): the cosine between the
     /// session's project name and a lesson that the session-start briefing
-    /// needs before it shows the lesson (issue #1515). Set midway between
+    /// needs before it shows the lesson (issue #1515), unless the lesson is
+    /// the project's own by its `episode:` provenance (issue #2269), which
+    /// admits it whatever its cosine; so since v62 the floor decides only
+    /// lessons with no recorded project of this session's. Set midway between
     /// two measurements of 11 December 2026 with the default embedder,
     /// through `memory_lesson_search`: the highest score any other
     /// project's lesson reached against a name was about 0.41 (the

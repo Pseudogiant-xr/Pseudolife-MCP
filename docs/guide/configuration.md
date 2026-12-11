@@ -8,7 +8,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v61). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v62). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
@@ -3824,18 +3824,24 @@ The LongMemEval measurements cited in this section came from the Python engine.
   remote URL (not a local path), else the main checkout's folder name;
   outside one, the folder's own name; and nothing from the home folder or a
   drive root, nor from a repository rooted at either, whatever its origin.
-  The briefing embeds that name and
-  shows only lessons whose similarity to it reaches this floor, best fit
-  first, then the most recently confirmed; when none reaches it, the block
-  is empty rather than filled with unrelated lessons. Without a name, or
-  when the embedding fails or takes over a second, it shows the most
-  recently confirmed lessons. The default sits midway between two
+  The briefing shows the project's own lessons, those learned in an
+  earlier session of the same project (schema v62 records each session's
+  project, and a lesson's `episode:` provenance names its sessions),
+  whatever their score. Every other lesson, another project's included,
+  is shown only when its similarity to the embedded name reaches this
+  floor. The lessons shown rank by that similarity, best fit first, then
+  the most recently confirmed, so a project's own lesson that fits the
+  name poorly can lose its place to one that fits it well. When nothing
+  qualifies, the block is empty rather than filled with unrelated
+  lessons. Without a name it shows the most recently confirmed lessons;
+  when the embedding fails or takes over a second, the project's own
+  lessons first, then the rest, each newest first. The default sits midway between two
   measurements of 11 December 2026 with the default embedder: other
   projects' lessons reached at most about 0.41 against a project or folder
   name, and a project's own related lessons scored at least 0.488 (real
   projects' own lessons scored 0.53–0.64 against their repository names).
-  A lesson that never names its project can score below the floor in that
-  project's sessions. A different
+  Lessons written before v62, and lessons whose sessions sent no project,
+  have no recorded project, so this floor alone decides them. A different
   embedding model needs its own floor. Lower the floor to show more loosely
   related lessons; `-1` keeps every lesson that has a vector, best fit first.
 - **Lesson-synthesis batch cap** (`memory.lessons.synthesis_max_signals =
@@ -6285,6 +6291,7 @@ The milestones:
 | v59 | Whose principals are the bank owner's, and the tables for Console sign-in (2026-11-02). `principals.owned` (`BOOLEAN NOT NULL DEFAULT TRUE`): every stored principal is the owner's unless `pseudolife-mcp invite --someone-else` made it someone else's; the migration marks every existing row the owner's, so an existing install needs no step. With the new config key `coordination.not_owner_principals` for environment principals, it decides whose mail the Console's Board shows: a token of the owner's sees the board metadata (never bodies) of all the owner's sessions, and any other token its own. `invite --list` gains an owner column. Two new tables, `console_sessions` (a signed-in browser: the SHA-256 of its token, the principal it acts as, what issued it and how, created, last used, expiry and revocation times) and `console_signin_codes` (a one-time sign-in code's SHA-256, the principal, issuer and origin it was issued for, its expiry and use), which `pseudolife-mcp console` and the Console's sign-in use (see [Signing in to the Console](#signing-in-to-the-console)); both are credentials and stay out of logical exports. `maintainer_passkeys.signs_in_as`: the principal a passkey will sign in to the Console as, filled once from the key's own `enrol` or `add` event in the board's audit log, and empty where retention pruned that event; a Console enrolment records it, and the passkey sign-in signs in as it (see [Signing in to the Console](#signing-in-to-the-console)). Additive/idempotent: guarded `ADD COLUMN` and `CREATE TABLE IF NOT EXISTS`. |
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 | v61 | T3 rings (2026-12-10). `coordination_agents` gains `ring_mode` (`TEXT NOT NULL DEFAULT 'listener'`; `t3` once a T3 Code session confirms the board may ring it through T3, back to `listener` on a withdrawal), `executor_env` and `executor_suspended` (the T3 environment a session may run `t3 thread send` in, and whether its claims are suspended after a fault), and the turn-order columns `t3_stand_down`, `t3_reported`, `t3_failed_attachment`, `t3_attachment`, `t3_attach_gen`, `t3_opened_at`, `t3_turn`, `t3_end_turn`, `t3_end_gen` and `t3_end_at`. `coordination_wakes` gains the T3 ring columns: `route` (`t3` for a ring carried by `t3 thread send`, otherwise NULL or `listener`), `host_state`, `origin_agent_id`, the claim (`claimed_by`, `claim_token`, `claimed_at`, `claim_until`, `claim_generation`), the retry clock (`host_attempts`, `retry_at`, `server_backoff`), the fence (`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`, `fence_turn`, `fence_running`), the hourly send cap (`cap_env`, `cap_thread`, `cap_reserved`, `cap_charged`) and the outcome (`sent_at`, `host_run_id`, `host_error`, `unattended_at`), with the partial index `coordination_wakes_t3_idx` on T3 rings. Existing rows read as listener rows and listener rings, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
+| v62 | The project a session belongs to (2026-12-11). `client_sessions` gains `project`: the project name the session-start hook sent, case-folded and never a path, kept from the session's first registration that sent one, with the partial index `client_sessions_project_idx` on rows that have one. The briefing shows a lesson in that project's later sessions when the lesson's `episode:` provenance reaches one of the session's episodes, whatever its score against the project name. Existing rows read as no project, so lessons written before v62 keep the score rule. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:

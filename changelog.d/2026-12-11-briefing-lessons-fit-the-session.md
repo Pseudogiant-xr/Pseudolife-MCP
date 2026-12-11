@@ -13,8 +13,9 @@
   name. They never send a path or a name taken from a local origin path,
   and send nothing from the home folder or a filesystem root, nor for a
   repository rooted at either, whatever its origin (dotfiles at home are the
-  user's own). The daemon reads the name, does not log it, and does not
-  store it.
+  user's own). The daemon reads the name and does not log it. Schema v62
+  also stores it on the session's registration (see the entry for lessons
+  that follow their project).
 - With a project name, the daemon embeds it once per session start, outside
   the write lock and within one second; when the embedder is still busy with
   other work at that deadline, the embedding is skipped instead of queued.

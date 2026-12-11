@@ -2030,7 +2030,9 @@ mod tests {
     /// name, and never in the other project's. Near misses: a lesson with no
     /// provenance, a lesson from a session that recorded no project, and an
     /// older client that sends no project (nothing is recorded for it, and
-    /// its briefing ranks by recency as before).
+    /// its briefing ranks by recency as before). Another project's lesson
+    /// that fits this project's name is still shown by its score (the
+    /// conductor's ruling B1, not B2).
     #[tokio::test]
     #[ignore = "run by startup_ci.py with PostgreSQL and the offline embedder"]
     async fn lessons_follow_the_project_their_session_recorded() {
@@ -2154,16 +2156,49 @@ mod tests {
         // Oldest first: alpha's, then beta's, then the near misses, newest,
         // so a recency order shows the near misses first.
         let now = crate::episodes::now();
-        let lessons: [(&str, &str, Vec<String>, f64); 6] = [
-            ("alpha-one", "alpha lesson one", vec![alpha_root.clone()], now - 1000.0),
-            ("alpha-two", "alpha lesson two", vec![alpha_root], now - 900.0),
-            ("beta-one", "beta lesson one", vec![beta_root.clone()], now - 800.0),
+        let lessons: [(&str, &str, Vec<String>, f64); 7] = [
+            (
+                "beta-names-alpha",
+                "beta lesson naming alpha",
+                vec![beta_root.clone()],
+                now - 1100.0,
+            ),
+            (
+                "alpha-one",
+                "alpha lesson one",
+                vec![alpha_root.clone()],
+                now - 1000.0,
+            ),
+            (
+                "alpha-two",
+                "alpha lesson two",
+                vec![alpha_root],
+                now - 900.0,
+            ),
+            (
+                "beta-one",
+                "beta lesson one",
+                vec![beta_root.clone()],
+                now - 800.0,
+            ),
             ("beta-two", "beta lesson two", vec![beta_root], now - 700.0),
             ("unattributed", "no provenance lesson", vec![], now - 200.0),
-            ("no-project", "no project session lesson", vec![none_root], now - 100.0),
+            (
+                "no-project",
+                "no project session lesson",
+                vec![none_root],
+                now - 100.0,
+            ),
         ];
+        let alpha_unit: Arc<[f32]> = alpha_vec.clone().into();
         ready.lessons.write(|store| {
             for (task, value, provenance, at) in &lessons {
+                // Only the B1 case's text fits a project name (alpha's).
+                let vector = if *task == "beta-names-alpha" {
+                    Arc::clone(&alpha_unit)
+                } else {
+                    Arc::clone(&unrelated)
+                };
                 let write = crate::stores::lessons::LessonWrite {
                     about: None,
                     outcome: "success",
@@ -2178,13 +2213,7 @@ mod tests {
                     writer_id: None,
                     session_id: None,
                 };
-                store.write_fact(
-                    task,
-                    "approach",
-                    value,
-                    Some(Arc::clone(&unrelated)),
-                    &write,
-                );
+                store.write_fact(task, "approach", value, Some(vector), &write);
             }
         });
         let shown = |body: &str| -> Vec<&'static str> {
@@ -2195,25 +2224,52 @@ mod tests {
                 .collect()
         };
         // A later session of each project sees its own lessons, whatever
-        // their text, and not the other project's or the near misses. The
-        // name's case does not split a project.
-        let body = hook("?session_id=later-alpha&source=startup&project=Memory%20Cache".into()).await;
+        // their text, and not the other project's or the near misses.
+        let body =
+            hook("?session_id=later-alpha&source=startup&project=memory%20cache".into()).await;
         assert_eq!(
             shown(&body),
-            ["alpha lesson one", "alpha lesson two"],
+            [
+                "beta lesson naming alpha",
+                "alpha lesson one",
+                "alpha lesson two"
+            ],
             "{body}"
         );
-        let body = hook("?session_id=later-beta&source=startup&project=cursor%20query".into()).await;
+        // The name's case does not split a project. (The name is embedded
+        // as sent, and the fixture embedder tells the cases apart, so only
+        // the own lessons are pinned here.)
+        let body =
+            hook("?session_id=later-alpha-cased&source=startup&project=Memory%20Cache".into())
+                .await;
+        let cased = shown(&body);
+        assert!(
+            cased.contains(&"alpha lesson one")
+                && cased.contains(&"alpha lesson two")
+                && !cased.contains(&"beta lesson one")
+                && !cased.contains(&"beta lesson two"),
+            "{body}"
+        );
+        let body =
+            hook("?session_id=later-beta&source=startup&project=cursor%20query".into()).await;
         assert_eq!(
             shown(&body),
-            ["beta lesson one", "beta lesson two"],
+            [
+                "beta lesson naming alpha",
+                "beta lesson one",
+                "beta lesson two"
+            ],
             "{body}"
         );
         // An older client sends no project: the newest lessons, as before.
         let body = hook("?session_id=older-client&source=startup".into()).await;
         assert_eq!(
             shown(&body),
-            ["beta lesson two", "no provenance lesson", "no project session lesson"],
+            [
+                "beta lesson two",
+                "no provenance lesson",
+                "no project session lesson"
+            ],
             "{body}"
         );
         // What was recorded: the case-folded name for a session that sent
@@ -2224,6 +2280,7 @@ mod tests {
             ("learn-alpha", Some("memory cache")),
             ("learn-beta", Some("cursor query")),
             ("later-alpha", Some("memory cache")),
+            ("later-alpha-cased", Some("memory cache")),
             ("learn-none", None),
             ("older-client", None),
         ] {

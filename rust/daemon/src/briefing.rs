@@ -12,6 +12,7 @@ use crate::service::Ready;
 use crate::stores::lessons::LessonRecord;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// What `session_briefing` assembles.
@@ -98,13 +99,22 @@ fn record_is_avoid(r: &LessonRecord) -> bool {
 /// The lessons the briefing shows, as indexes into `records`, chosen from
 /// every current lesson (issue #1515: never the alphabetically first rows).
 ///
-/// - With the session's project (`fit`): only lessons whose cosine to the
-///   project name's query embedding reaches `fit.floor` are candidates, best
-///   fit first. A lesson below the floor is left out, never backfilled, so
-///   fewer than `max` (or none) may come back. A lesson with no vector, or
-///   one of another length, never fits.
-/// - Without one: the whole current set, most recently confirmed first, then
-///   the most confident.
+/// - With the session's project (`fit`): a lesson is a candidate when it is
+///   one of the project's own (`own`: its `episode:` provenance reaches a
+///   session registered with that project, issue #2269), whatever its
+///   cosine, or when its cosine to the project name's query embedding
+///   reaches `fit.floor` (every other lesson, another project's included).
+///   Candidates rank by that cosine, best first, as before: being the
+///   project's own admits a lesson, it does not lift it, so a lesson below
+///   the floor still ranks below every lesson above it. Nothing else is
+///   backfilled, so fewer than `max` (or none) may come back. A lesson with
+///   no comparable vector (none, or another length) fits only as one of the
+///   project's own, ranked after every scored candidate.
+/// - With a known project but no query embedding (it failed or timed out):
+///   the project's own lessons first, then the rest, each most recently
+///   confirmed first, then the most confident.
+/// - Without a project: the whole current set, most recently confirmed
+///   first, then the most confident; `own` is empty then.
 ///
 /// Ties then go to the more recently confirmed lesson, then to the
 /// avoid-class one, then by case-folded task and aspect, so the choice is
@@ -117,6 +127,7 @@ fn record_is_avoid(r: &LessonRecord) -> bool {
 pub fn choose_lessons(
     records: &[LessonRecord],
     fit: Option<&SessionFit<'_>>,
+    own: &HashSet<usize>,
     max: i64,
 ) -> Vec<usize> {
     let query = fit.map(|f| crate::stores::cortex::unit_f32(f.query));
@@ -126,9 +137,17 @@ pub fn choose_lessons(
         .filter(|(_, r)| r.status == "current")
         .filter_map(|(i, r)| match (&query, fit) {
             (Some(q), Some(f)) => {
-                let unit = r.unit.as_deref().filter(|u| u.len() == q.len())?;
-                let score = f64::from(crate::stores::cortex::dot_f32(unit, q));
-                (score >= f.floor).then_some((i, score))
+                let score = r
+                    .unit
+                    .as_deref()
+                    .filter(|u| u.len() == q.len())
+                    .map(|unit| f64::from(crate::stores::cortex::dot_f32(unit, q)));
+                let mine = own.contains(&i);
+                match score {
+                    Some(score) if score >= f.floor || mine => Some((i, score)),
+                    None if mine => Some((i, f64::NEG_INFINITY)),
+                    _ => None,
+                }
             }
             _ => Some((i, r.confidence)),
         })
@@ -140,7 +159,9 @@ pub fn choose_lessons(
         let by_fit = if fit.is_some() {
             sb.total_cmp(&sa)
         } else {
-            Ordering::Equal
+            // No query: the project's own lessons first (`own` is empty
+            // without a project).
+            own.contains(&b).cmp(&own.contains(&a))
         };
         by_fit
             .then_with(|| confirmed(rb).total_cmp(&confirmed(ra)))
@@ -175,6 +196,14 @@ const LESSON_POOL: usize = 120;
 /// measured one: well under the hooks' 5-second request timeout, and far
 /// above one short query's forward pass on CPU.
 pub const FIT_EMBED_BUDGET: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+/// The project as a session's registration stores it and the briefing
+/// matches it (`client_sessions.project`, issue #2269): `project_name`'s
+/// name, case-folded, so one repository under two spellings (a checkout
+/// folder `Widget-Tool`, a remote `widget-tool`) is one project.
+pub fn stored_project(raw: Option<&str>) -> Option<String> {
+    project_name(raw).map(|n| crate::storage::graph::py_lower(&n))
+}
 
 /// The session's project as a name the briefing may use: trimmed, at most
 /// 100 characters, with no path separator or control character. Anything
@@ -766,30 +795,116 @@ where
     }
 }
 
-/// The briefing's lessons: the project's query embedding first (outside
-/// the write lock), then under it the refreshed lesson snapshot,
-/// `choose_lessons`, and the staleness annotation of the chosen rows only.
+/// The root episode ids of every session registered with `project`
+/// (`client_sessions.project`, stored by `stored_project`). Empty when there
+/// are none or the read fails (logged without the name), so the briefing
+/// then admits lessons by their score alone, as before issue #2269.
+async fn project_roots(ready: &Ready, project: &str) -> HashSet<String> {
+    let res = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query(
+            "SELECT episode_ids FROM client_sessions WHERE project = $1",
+            &[&project],
+        )
+        .await
+    })
+    .await;
+    match res {
+        Ok(rows) => rows
+            .iter()
+            .filter_map(|row| row.get::<_, Option<Value>>(0))
+            .filter_map(|ids| match ids {
+                Value::Array(ids) => Some(ids),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|id| match id {
+                Value::String(id) => Some(id),
+                _ => None,
+            })
+            .collect(),
+        Err(e) => {
+            eprintln!("briefing: project sessions read failed, admitting lessons by score: {e:#}");
+            HashSet::new()
+        }
+    }
+}
+
+/// The current lessons whose `episode:` provenance names one of the
+/// project's episodes: its sessions' roots (`roots`, which a pruned root
+/// stays in) and every episode of the log below one of them, since an
+/// outcome recorded without a handle names the session's open
+/// sub-episode. A sub-episode pruned with its session is no longer below
+/// a root, so its lessons fall back to their score.
+fn own_lessons(
+    records: &[LessonRecord],
+    log: &crate::episodes::EpisodeLog,
+    roots: &HashSet<String>,
+) -> HashSet<usize> {
+    if roots.is_empty() {
+        return HashSet::new();
+    }
+    let parent: HashMap<&str, &str> = log
+        .episodes
+        .iter()
+        .filter_map(|e| e.parent_id.as_deref().map(|p| (e.id.as_str(), p)))
+        .collect();
+    let mut episodes: HashSet<&str> = roots.iter().map(String::as_str).collect();
+    for e in &log.episodes {
+        // Up the parent chain, bounded so a cycle ends.
+        let mut cur = e.id.as_str();
+        for _ in 0..log.episodes.len() {
+            let Some(&p) = parent.get(cur) else { break };
+            if roots.contains(p) {
+                episodes.insert(e.id.as_str());
+                break;
+            }
+            cur = p;
+        }
+    }
+    records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == "current")
+        .filter(|(_, r)| {
+            r.provenance
+                .iter()
+                .filter_map(|t| t.strip_prefix("episode:"))
+                .any(|ep| episodes.contains(ep))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The briefing's lessons: the project's query embedding and its sessions'
+/// roots first (outside the write lock), then under it the refreshed lesson
+/// snapshot, the project's own lessons, `choose_lessons`, and the staleness
+/// annotation of the chosen rows only.
 async fn briefing_lessons(
     ready: &Ready,
     config: &Config,
     project: Option<&str>,
     max: i64,
 ) -> Result<Vec<Map<String, Value>>, String> {
-    let query = match project {
-        Some(p) => fit_query(ready, p).await,
-        None => None,
+    let (query, roots) = match project {
+        Some(p) => {
+            let stored = crate::storage::graph::py_lower(p);
+            tokio::join!(fit_query(ready, p), project_roots(ready, &stored))
+        }
+        None => (None, HashSet::new()),
     };
-    let _ws = ready.write.lock().await;
+    let ws = ready.write.lock().await;
     crate::forget_tools::ensure_lessons_refreshed(ready).await?;
     let lessons = ready.lessons.snapshot();
+    let own = own_lessons(&lessons.records, &ws.log, &roots);
     let fit = query.as_deref().map(|q| SessionFit {
         query: q,
         floor: config.memory.lessons_briefing_min_score,
     });
-    let mut rows: Vec<Map<String, Value>> = choose_lessons(&lessons.records, fit.as_ref(), max)
-        .into_iter()
-        .map(|i| crate::lesson_tools::record_to_dict(&lessons.records[i]))
-        .collect();
+    let mut rows: Vec<Map<String, Value>> =
+        choose_lessons(&lessons.records, fit.as_ref(), &own, max)
+            .into_iter()
+            .map(|i| crate::lesson_tools::record_to_dict(&lessons.records[i]))
+            .collect();
     let cortex = ready.cortex.snapshot();
     crate::lesson_tools::annotate_staleness(ready.storage.client(), &cortex, &mut rows)
         .await
@@ -1015,6 +1130,154 @@ mod tests {
         }
     }
 
+    /// Issue #2269: a project's own lessons are admitted below the floor;
+    /// every other lesson, another project's included, still needs the
+    /// floor (the conductor's ruling B1), and admission does not lift a
+    /// lesson over a better-scored one.
+    #[test]
+    fn own_lessons_are_admitted_below_the_floor_and_rank_by_score() {
+        let query = toward(0, 1, 0.0);
+        let records = vec![
+            // Own, nowhere near the project's name.
+            lesson("own far", "+", "success", 100.0, Some(toward(5, 6, 0.0))),
+            lesson("own fits", "+", "success", 50.0, Some(toward(0, 1, 0.3))),
+            // Another project's, near the name: shown by score.
+            lesson("other near", "+", "success", 10.0, Some(toward(0, 2, 0.2))),
+            // Another project's, far: never shown.
+            lesson("other far", "+", "success", 200.0, Some(toward(7, 8, 0.0))),
+            // Own, with no comparable vector: shown last.
+            lesson("own unscored", "+", "success", 300.0, None),
+        ];
+        let own: HashSet<usize> = [0, 1, 4].into_iter().collect();
+        let fit = SessionFit {
+            query: &query,
+            floor: 0.5,
+        };
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), &own, 9)),
+            ["other near", "own fits", "own far", "own unscored"]
+        );
+        // The near miss: without the provenance only the floor admits.
+        assert_eq!(
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 9)
+            ),
+            ["other near", "own fits"]
+        );
+        // A superseded own lesson is never a candidate.
+        let mut gone = records.clone();
+        gone[0].status = "superseded".into();
+        assert_eq!(
+            tasks(&gone, &choose_lessons(&gone, Some(&fit), &own, 9)),
+            ["other near", "own fits", "own unscored"]
+        );
+    }
+
+    /// A known project whose name could not be embedded: its own lessons
+    /// first, each group newest first.
+    #[test]
+    fn without_a_query_the_projects_own_lessons_come_first() {
+        let records = vec![
+            lesson("own old", "+", "success", 10.0, None),
+            lesson("other new", "+", "success", 500.0, None),
+            lesson("own new", "+", "success", 20.0, None),
+            lesson("other newer", "+", "success", 600.0, None),
+        ];
+        let own: HashSet<usize> = [0, 2].into_iter().collect();
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, None, &own, 3)),
+            ["own new", "own old", "other newer"]
+        );
+        assert_eq!(
+            tasks(
+                &records,
+                &choose_lessons(&records, None, &HashSet::new(), 3)
+            ),
+            ["other newer", "other new", "own new"]
+        );
+    }
+
+    fn episode(id: &str, parent: Option<&str>) -> crate::episodes::Episode {
+        crate::episodes::Episode {
+            id: id.into(),
+            title: id.into(),
+            started_at: 0.0,
+            ended_at: None,
+            hint: None,
+            closed_by_new_start: false,
+            session_key: None,
+            parent_id: parent.map(String::from),
+        }
+    }
+
+    /// The provenance chain: a root the session registered (still in the
+    /// log, or pruned from it), a sub-episode below one, and the near
+    /// misses: another project's root, a pruned sub-episode, no episode
+    /// token, and a parent cycle that must end.
+    #[test]
+    fn own_lessons_follow_episode_provenance_to_the_projects_roots() {
+        let log = crate::episodes::EpisodeLog {
+            episodes: vec![
+                episode("root-a", None),
+                episode("child-a", Some("root-a")),
+                episode("grandchild-a", Some("child-a")),
+                episode("child-of-pruned", Some("pruned-root-a")),
+                episode("root-b", None),
+                episode("loop-1", Some("loop-2")),
+                episode("loop-2", Some("loop-1")),
+            ],
+            ..Default::default()
+        };
+        let roots: HashSet<String> = ["root-a", "pruned-root-a"].map(String::from).into();
+        let with = |task: &str, prov: &[&str]| {
+            let mut r = lesson(task, "+", "success", 1.0, None);
+            r.provenance = prov.iter().map(|t| t.to_string()).collect();
+            r
+        };
+        let records = vec![
+            with("root", &["episode:root-a", "signal:1"]),
+            with("grandchild", &["signal:2", "episode:grandchild-a"]),
+            with("pruned root", &["episode:pruned-root-a"]),
+            with("below pruned root", &["episode:child-of-pruned"]),
+            with("other project", &["episode:root-b"]),
+            with("pruned child", &["episode:gone-child"]),
+            with("no episode", &["signal:3", "entry:9"]),
+            with("cycle", &["episode:loop-1"]),
+            with("shared", &["episode:root-b", "episode:child-a"]),
+        ];
+        let mut own: Vec<String> = own_lessons(&records, &log, &roots)
+            .into_iter()
+            .map(|i| records[i].entity.clone())
+            .collect();
+        own.sort();
+        assert_eq!(
+            own,
+            [
+                "below pruned root",
+                "grandchild",
+                "pruned root",
+                "root",
+                "shared"
+            ]
+        );
+        assert!(own_lessons(&records, &log, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_stored_project_is_the_case_folded_name() {
+        assert_eq!(
+            stored_project(Some("  Widget-Tool ")).as_deref(),
+            Some("widget-tool")
+        );
+        assert_eq!(
+            stored_project(Some("Café Ünïcode")).as_deref(),
+            Some("café ünïcode")
+        );
+        assert_eq!(stored_project(Some("/home/someone")), None);
+        assert_eq!(stored_project(None), None);
+    }
+
     fn tasks(records: &[LessonRecord], chosen: &[usize]) -> Vec<String> {
         chosen.iter().map(|&i| records[i].entity.clone()).collect()
     }
@@ -1076,8 +1339,14 @@ mod tests {
             query: &qb,
             floor: 0.5,
         };
-        let a = tasks(&records, &choose_lessons(&records, Some(&fit_a), 3));
-        let b = tasks(&records, &choose_lessons(&records, Some(&fit_b), 3));
+        let a = tasks(
+            &records,
+            &choose_lessons(&records, Some(&fit_a), &HashSet::new(), 3),
+        );
+        let b = tasks(
+            &records,
+            &choose_lessons(&records, Some(&fit_b), &HashSet::new(), 3),
+        );
         assert_eq!(a.len(), 3, "{a:?}");
         assert_eq!(b.len(), 3, "{b:?}");
         assert_ne!(a, b);
@@ -1087,7 +1356,7 @@ mod tests {
         assert_ne!(a, alphabetical);
         assert_ne!(b, alphabetical);
         // The best fits win: tilt 0 lessons (i % 7 == 0) fit exactly.
-        let best: Vec<usize> = choose_lessons(&records, Some(&fit_a), 3);
+        let best: Vec<usize> = choose_lessons(&records, Some(&fit_a), &HashSet::new(), 3);
         assert!(
             best.iter()
                 .all(|&i| records[i].unit.as_deref().unwrap()[0] > 0.999),
@@ -1108,7 +1377,10 @@ mod tests {
             floor: 0.5,
         };
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), 2)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 2)
+            ),
             ["newest", "middle"]
         );
     }
@@ -1121,7 +1393,7 @@ mod tests {
             query: &unrelated,
             floor: 0.5,
         };
-        assert!(choose_lessons(&records, Some(&fit), 3).is_empty());
+        assert!(choose_lessons(&records, Some(&fit), &HashSet::new(), 3).is_empty());
     }
 
     #[test]
@@ -1131,8 +1403,8 @@ mod tests {
             query: &q,
             floor: 0.5,
         };
-        assert!(choose_lessons(&[], Some(&fit), 3).is_empty());
-        assert!(choose_lessons(&[], None, 3).is_empty());
+        assert!(choose_lessons(&[], Some(&fit), &HashSet::new(), 3).is_empty());
+        assert!(choose_lessons(&[], None, &HashSet::new(), 3).is_empty());
     }
 
     #[test]
@@ -1153,12 +1425,18 @@ mod tests {
             floor: 0.5,
         };
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 3)
+            ),
             ["fits"]
         );
         // No known project: both, newest first.
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, None, 3)),
+            tasks(
+                &records,
+                &choose_lessons(&records, None, &HashSet::new(), 3)
+            ),
             ["other project", "fits"]
         );
     }
@@ -1170,7 +1448,10 @@ mod tests {
         records.push(lesson("zzzz newest", "+", "success", 5_000.0, None));
         records.push(lesson("zzzz second", "+", "success", 4_000.0, None));
         records.push(lesson("zzzz third", "+", "success", 3_000.0, None));
-        let got = tasks(&records, &choose_lessons(&records, None, 3));
+        let got = tasks(
+            &records,
+            &choose_lessons(&records, None, &HashSet::new(), 3),
+        );
         assert_eq!(got, ["zzzz newest", "zzzz second", "zzzz third"]);
         assert_ne!(got, alphabetical_pick(&records, 3));
     }
@@ -1192,7 +1473,10 @@ mod tests {
         // Chosen by fit then recency, with "avoid tied" winning its tie; the
         // avoid-class rows of the chosen three are listed first.
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 3)
+            ),
             ["avoid older", "avoid tied", "prefer newest"]
         );
     }
@@ -1210,7 +1494,10 @@ mod tests {
             floor: 0.5,
         };
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), 3)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 3)
+            ),
             ["fits"]
         );
     }
@@ -1230,14 +1517,20 @@ mod tests {
             floor: 0.5,
         };
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), 9)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), 9)
+            ),
             ["b", "a"]
         );
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, Some(&fit), -1)),
+            tasks(
+                &records,
+                &choose_lessons(&records, Some(&fit), &HashSet::new(), -1)
+            ),
             ["b"]
         );
-        assert!(choose_lessons(&records, Some(&fit), 0).is_empty());
+        assert!(choose_lessons(&records, Some(&fit), &HashSet::new(), 0).is_empty());
     }
 
     /// The pool is cut to 120 after ranking, so a negative cap drops from
@@ -1247,7 +1540,7 @@ mod tests {
         let records: Vec<LessonRecord> = (0..130)
             .map(|n| lesson(&format!("t{n:03}"), "+", "success", f64::from(n), None))
             .collect();
-        let chosen = choose_lessons(&records, None, -1);
+        let chosen = choose_lessons(&records, None, &HashSet::new(), -1);
         assert_eq!(chosen.len(), LESSON_POOL - 1);
         assert_eq!(tasks(&records, &chosen[..1]), ["t129"]);
         assert_eq!(tasks(&records, &chosen[chosen.len() - 1..]), ["t011"]);
@@ -1265,7 +1558,10 @@ mod tests {
             sure,
         ];
         assert_eq!(
-            tasks(&records, &choose_lessons(&records, None, 3)),
+            tasks(
+                &records,
+                &choose_lessons(&records, None, &HashSet::new(), 3)
+            ),
             ["zeta", "Alpha", "beta"]
         );
     }
