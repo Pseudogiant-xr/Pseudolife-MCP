@@ -275,8 +275,9 @@ touched, with no retrofit sweep.
   leaves the GPU usable on Windows; `PSEUDOLIFE_TEST_CUDA=1` opts in).
 - A full run the bench Postgres rejects refuses to start; follow the fix
   its preflight names (often the maintainer's `pseudolife-mcp test-login
-  create`), never copying `ops/.env` into a worktree, which holds the bank
-  owner's password.
+  create`), never copying `ops/.env`, which holds the bank owner's
+  password, into a worktree other than the locked ops worktree the deploy
+  runs from.
 
 ### Sharing the machine
 
