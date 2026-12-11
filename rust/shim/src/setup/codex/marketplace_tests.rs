@@ -111,14 +111,23 @@ fn the_decision_pins_only_what_is_ours() {
     );
     // A downgrade the updater installed moves the pin back too.
     let newer = table(URL, Some("v0.30.0"));
-    assert!(matches!(decide(&newer, &newer, "v0.29.0"), Decision::Pin { .. }));
+    assert!(matches!(
+        decide(&newer, &newer, "v0.29.0"),
+        Decision::Pin { .. }
+    ));
     let current = table(URL, Some("v0.29.0"));
     assert_eq!(decide(&current, &current, "v0.29.0"), Decision::Current);
     assert_eq!(decide(&json!({}), &json!({}), "v0.29.0"), Decision::Absent);
     for (effective, user) in [
         (table(URL, Some("master")), table(URL, Some("master"))),
-        (table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5")), table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5"))),
-        (table("https://github.com/someone/Pseudolife-MCP.git", None), table("https://github.com/someone/Pseudolife-MCP.git", None)),
+        (
+            table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5")),
+            table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5")),
+        ),
+        (
+            table("https://github.com/someone/Pseudolife-MCP.git", None),
+            table("https://github.com/someone/Pseudolife-MCP.git", None),
+        ),
         // Set by a project or managed layer: the user layer has no such table.
         (table(URL, None), json!({})),
         (
@@ -177,10 +186,16 @@ impl FakeCodex {
         .unwrap();
     }
     fn writes(&self) -> usize {
-        self.calls.iter().filter(|c| *c == "config/batchWrite").count()
+        self.calls
+            .iter()
+            .filter(|c| *c == "config/batchWrite")
+            .count()
     }
     fn upgrades(&self) -> usize {
-        self.calls.iter().filter(|c| *c == "marketplace/upgrade").count()
+        self.calls
+            .iter()
+            .filter(|c| *c == "marketplace/upgrade")
+            .count()
     }
 }
 
@@ -197,7 +212,9 @@ impl Rpc for FakeCodex {
                 if self.reject_writes
                     || params["expectedVersion"] != json!(format!("v{}", self.version))
                 {
-                    return Err(SetupError::rejected("Configuration was modified since last read."));
+                    return Err(SetupError::rejected(
+                        "Configuration was modified since last read.",
+                    ));
                 }
                 assert_eq!(params["edits"][0]["keyPath"], json!(ref_key()));
                 let table = self.user["marketplaces"][MARKETPLACE]
@@ -217,16 +234,24 @@ impl Rpc for FakeCodex {
             "marketplace/upgrade" => {
                 assert_eq!(params["marketplaceName"], json!(MARKETPLACE));
                 if self.upgrade_error {
-                    return Ok(json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": [],
-                        "errors": [{"marketplaceName": MARKETPLACE, "message": "git ls-remote timed out"}]}));
+                    return Ok(
+                        json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": [],
+                        "errors": [{"marketplaceName": MARKETPLACE, "message": "git ls-remote timed out"}]}),
+                    );
                 }
                 let installs = self
                     .upgrade_installs
                     .clone()
-                    .or_else(|| self.reference().and_then(|r| r.strip_prefix('v')).map(str::to_owned))
+                    .or_else(|| {
+                        self.reference()
+                            .and_then(|r| r.strip_prefix('v'))
+                            .map(str::to_owned)
+                    })
                     .unwrap_or_else(|| "0.30.0-master".into());
                 self.install(&installs);
-                Ok(json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": ["root"], "errors": []}))
+                Ok(
+                    json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": ["root"], "errors": []}),
+                )
             }
             other => panic!("unexpected call {other}"),
         }
@@ -256,11 +281,18 @@ async fn a_default_branch_marketplace_is_pinned_to_the_installed_release() {
     assert_eq!(result["ref"], "v0.29.0");
     assert_eq!(codex.reference(), Some("v0.29.0"));
     assert_eq!(installed_version(&home).as_deref(), Some("0.29.0"));
-    assert_eq!(backups(&home), 1, "config.toml is backed up before the write");
+    assert_eq!(
+        backups(&home),
+        1,
+        "config.toml is backed up before the write"
+    );
     let detail = result["detail"].as_str().unwrap();
     assert!(detail.contains("now follows release v0.29.0"), "{detail}");
     assert!(detail.contains("default branch"), "{detail}");
-    assert!(detail.contains("to follow a branch instead, set ref"), "{detail}");
+    assert!(
+        detail.contains("to follow a branch instead, set ref"),
+        "{detail}"
+    );
 }
 
 #[tokio::test]
@@ -270,7 +302,12 @@ async fn an_older_release_pin_moves_to_the_installed_release() {
     let home = codex.home.clone();
     let result = pin(&mut codex, &home, &home, "0.29.0").await;
     assert_eq!(result["state"], PINNED, "{result}");
-    assert!(result["detail"].as_str().unwrap().contains("release v0.27.0"));
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("release v0.27.0")
+    );
     assert_eq!(codex.reference(), Some("v0.29.0"));
 }
 
@@ -320,7 +357,12 @@ async fn a_refused_write_changes_nothing_and_refreshes_nothing() {
     let home = codex.home.clone();
     let result = pin(&mut codex, &home, &home, "0.29.0").await;
     assert_eq!(result["state"], FAILED, "{result}");
-    assert!(result["detail"].as_str().unwrap().contains("nothing changed"));
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("nothing changed")
+    );
     assert_eq!(codex.reference(), None);
     assert_eq!(codex.upgrades(), 0);
 }
@@ -332,7 +374,12 @@ async fn a_branch_the_user_chose_is_left_alone_with_one_line() {
     let home = codex.home.clone();
     let result = pin(&mut codex, &home, &home, "0.29.0").await;
     assert_eq!(result["state"], LEFT, "{result}");
-    assert!(result["detail"].as_str().unwrap().contains("follows master, which you chose"));
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("follows master, which you chose")
+    );
     assert_eq!(codex.writes() + codex.upgrades(), 0);
     assert_eq!(codex.reference(), Some("master"));
 }
@@ -342,9 +389,15 @@ async fn no_marketplace_and_a_non_release_version_change_nothing() {
     let scratch = Scratch::new();
     let mut codex = FakeCodex::new(&scratch, json!({}));
     let home = codex.home.clone();
-    assert_eq!(pin(&mut codex, &home, &home, "0.29.0").await["state"], ABSENT);
+    assert_eq!(
+        pin(&mut codex, &home, &home, "0.29.0").await["state"],
+        ABSENT
+    );
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
-    assert_eq!(pin(&mut codex, &home, &home, "0.29.0-dev").await["state"], LEFT);
+    assert_eq!(
+        pin(&mut codex, &home, &home, "0.29.0-dev").await["state"],
+        LEFT
+    );
     assert_eq!(codex.writes() + codex.upgrades(), 0);
     assert_eq!(codex.reference(), None);
 }

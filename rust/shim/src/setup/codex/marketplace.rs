@@ -48,16 +48,19 @@ pub fn is_ours(source: &str) -> bool {
     let lower = source.trim().to_ascii_lowercase();
     let lower = lower.strip_suffix('/').unwrap_or(&lower);
     let lower = lower.strip_suffix(".git").unwrap_or(lower);
-    ["https://github.com/", "git@github.com:", "ssh://git@github.com/", ""]
-        .iter()
-        .any(|prefix| lower.strip_prefix(prefix) == Some(REPOSITORY))
+    [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+        "",
+    ]
+    .iter()
+    .any(|prefix| lower.strip_prefix(prefix) == Some(REPOSITORY))
 }
 
 /// Whether `reference` is a release tag, `v<major>.<minor>.<patch>`.
 pub fn is_release_ref(reference: &str) -> bool {
-    reference
-        .strip_prefix('v')
-        .is_some_and(|version| release_version(version))
+    reference.strip_prefix('v').is_some_and(release_version)
 }
 
 fn release_version(version: &str) -> bool {
@@ -102,9 +105,9 @@ pub fn decide(effective: &Value, user: &Value, target: &str) -> Decision {
                 .into(),
         );
     }
-    if !table
+    if table
         .get("source_type")
-        .is_none_or(|kind| kind.as_str() == Some("git"))
+        .is_some_and(|kind| kind.as_str() != Some("git"))
     {
         return Decision::Leave("it is a local folder you chose, so it is left as it is".into());
     }
@@ -241,7 +244,9 @@ pub async fn pin(client: &mut impl Rpc, home: &Path, cwd: &Path, version: &str) 
     let Some(target) = release_ref(version) else {
         return report(
             LEFT,
-            format!("{version} is not a release version, so the Codex marketplace is left as it is"),
+            format!(
+                "{version} is not a release version, so the Codex marketplace is left as it is"
+            ),
         );
     };
     let read = match client
@@ -273,10 +278,14 @@ pub async fn pin(client: &mut impl Rpc, home: &Path, cwd: &Path, version: &str) 
         }
         Decision::Current => {
             return match refresh(client, home, version).await {
-                Ok(_) => json!({"state": CURRENT, "ref": target, "detail": format!("Codex's PseudoLife marketplace follows release {target}")}),
+                Ok(_) => {
+                    json!({"state": CURRENT, "ref": target, "detail": format!("Codex's PseudoLife marketplace follows release {target}")})
+                }
                 Err(cause) => report(
                     FAILED,
-                    format!("Codex's PseudoLife marketplace follows {target}, but {cause}; rerun the update to retry"),
+                    format!(
+                        "Codex's PseudoLife marketplace follows {target}, but {cause}; rerun the update to retry"
+                    ),
                 ),
             };
         }
@@ -296,12 +305,16 @@ pub async fn pin(client: &mut impl Rpc, home: &Path, cwd: &Path, version: &str) 
     if let Err(error) = write_ref(client, &user.path, &user.version, Some(&to)).await {
         return report(
             FAILED,
-            format!("Codex refused the ref change ({error}); nothing changed; rerun the update to retry"),
+            format!(
+                "Codex refused the ref change ({error}); nothing changed; rerun the update to retry"
+            ),
         );
     }
     let was = from
         .as_deref()
-        .map_or("the repository's default branch".to_owned(), |r| format!("release {r}"));
+        .map_or("the repository's default branch".to_owned(), |r| {
+            format!("release {r}")
+        });
     match refresh(client, home, version).await {
         Ok(_) => json!({"state": PINNED, "ref": to, "detail": format!(
             "Codex's PseudoLife marketplace now follows release {to} (it followed {was}), so its plugin copy changes only at a release; to follow a branch instead, set ref to that branch under [marketplaces.{MARKETPLACE}] in Codex's config.toml and it is kept"
@@ -310,7 +323,9 @@ pub async fn pin(client: &mut impl Rpc, home: &Path, cwd: &Path, version: &str) 
             let restored = restore(client, home, cwd, &to, from.as_deref()).await;
             report(
                 FAILED,
-                format!("Codex's PseudoLife marketplace was not moved to {to}: {cause}; {restored}; rerun the update to retry"),
+                format!(
+                    "Codex's PseudoLife marketplace was not moved to {to}: {cause}; {restored}; rerun the update to retry"
+                ),
             )
         }
     }
