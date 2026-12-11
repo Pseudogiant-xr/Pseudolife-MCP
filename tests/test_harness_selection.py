@@ -478,6 +478,28 @@ def test_unit_fixture_dependencies_read_the_pins_of_a_hashed_requirement_file(tr
     assert recipe(tree).requirements == ("onnx==1.23.0",)
 
 
+@pytest.mark.parametrize("spelling", [f"-r {ONNX_FIXTURE}", f"-r{ONNX_FIXTURE}", f"--requirement {ONNX_FIXTURE}",
+                                      f"--requirement={ONNX_FIXTURE}"])
+def test_every_requirement_file_spelling_is_read(tree, spelling):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes {spelling}")
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+
+
+def test_an_unhashed_requirement_file_installed_first_is_not_a_fixture_pin(tree):
+    """requirements-harness.txt pins onnxruntime 1.32.0, and the hashed
+    fixture file installed after it 1.27.0: the later, hashed one is the pin."""
+    value = json.loads(tree[selection.CLASSIFICATION])
+    value["files"]["rust/test_extra.py"]["requirements"] = ["onnxruntime"]
+    tree[selection.CLASSIFICATION] = json.dumps(value)
+    tree["rust/ci/requirements-harness.txt"] = "onnxruntime==1.32.0\n"
+    tree[ONNX_FIXTURE] = f"onnxruntime==1.27.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", "python -m pip install -r rust/ci/requirements-harness.txt")
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    assert recipe(tree).requirements == ("onnxruntime==1.27.0",)
+
+
 def test_a_requirement_file_the_head_lacks_refuses_and_names_it(tree):
     onnx_unit(tree)
     workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
@@ -497,15 +519,19 @@ def test_a_pin_both_inline_and_in_a_requirement_file_at_two_versions_refuses(tre
 SHA = "11d5960a326750d5838078e36cf38b85af677262"
 
 
-@pytest.mark.parametrize("uses", [f"actions/checkout@{SHA}", f"Swatinem/rust-cache@{SHA}"])
-def test_a_setup_action_pinned_by_full_sha_is_classified(tree, uses):
+# The tags the actions were pinned from stay readable, so a controller with
+# this reader also gates a head from before the pins.
+@pytest.mark.parametrize("uses", [f"actions/checkout@{SHA}", f"Swatinem/rust-cache@{SHA}",
+                                  "actions/checkout@v4", "Swatinem/rust-cache@v2", "dtolnay/rust-toolchain@stable"])
+def test_a_setup_action_pinned_by_full_sha_or_its_old_tag_is_classified(tree, uses):
     value = yaml.safe_load(tree[selection.WORKFLOW])
     value["jobs"]["parity-checks"]["steps"].insert(0, {"uses": uses})
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
     assert recipe(tree).commands
 
 
-@pytest.mark.parametrize("uses", ["actions/checkout@v4", "actions/checkout@11d5960", f"actions/checkout@{SHA.upper()}",
+@pytest.mark.parametrize("uses", ["actions/checkout@v5", "actions/checkout@main", "actions/checkout@11d5960",
+                                  f"actions/checkout@{SHA.upper()}",
                                   f"actions/checkout-extra@{SHA}", f"someone/checkout@{SHA}", "actions/checkout"])
 def test_a_setup_action_by_tag_short_sha_or_another_name_stays_unclassified(tree, uses):
     value = yaml.safe_load(tree[selection.WORKFLOW])
