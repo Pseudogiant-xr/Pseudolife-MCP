@@ -149,6 +149,18 @@ pub struct SlotUndo {
 }
 
 /// A set's union, kept as a sorted list (the store keeps sets).
+/// The provenance token of a plain dream claim: it names every outcome of
+/// its batch, not only the one it came from (`synthesize_lessons.lineage`).
+pub const BATCH_LINEAGE: &str = "lineage:batch";
+
+/// Issue #2269: every outcome of a batch lesson named its episode, so the
+/// briefing can tell which project the whole batch came from. A batch
+/// lesson without it (one written before the token existed included) is
+/// no project's own. A confirming write keeps it only when the stored
+/// record and the write both carry it, since one source of unknown
+/// project on either side makes the merged batch unknown in part.
+pub const ATTRIBUTED_LINEAGE: &str = "lineage:attributed";
+
 fn union(into: &mut Vec<String>, more: &[String]) {
     into.extend(more.iter().cloned());
     into.sort();
@@ -227,7 +239,12 @@ impl LessonStore {
                 cur.confidence
             };
             cur.confidence = if m < 1.0 { m } else { 1.0 };
+            let has = |p: &[String]| p.iter().any(|t| t == ATTRIBUTED_LINEAGE);
+            let attributed = has(&cur.provenance) && has(w.provenance);
             union(&mut cur.provenance, w.provenance);
+            if !attributed {
+                cur.provenance.retain(|t| t != ATTRIBUTED_LINEAGE);
+            }
             union(&mut cur.support, w.support);
             cur.outcome = outcome.to_string();
             cur.polarity = w.polarity.to_string();

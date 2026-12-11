@@ -289,11 +289,21 @@ async fn consume_signals(c: &Client, ids: &[i64]) -> Result<u64, tokio_postgres:
 }
 
 /// The lineage of one claim (`synthesize_lessons.lineage`): its provenance
-/// tokens and valid time.
+/// tokens and valid time. A batch claim is attributed (issue #2269) only
+/// when every source named a non-empty episode, since the briefing cannot
+/// tell which project a source without one came from.
 fn lineage(sources: &[&Signal], batch: bool) -> (Vec<String>, Option<f64>) {
+    use crate::stores::lessons::{ATTRIBUTED_LINEAGE, BATCH_LINEAGE};
     let mut prov: BTreeSet<String> = BTreeSet::new();
     if batch {
-        prov.insert("lineage:batch".into());
+        prov.insert(BATCH_LINEAGE.into());
+        if !sources.is_empty()
+            && sources
+                .iter()
+                .all(|s| s.episode_id.as_deref().is_some_and(|e| !e.is_empty()))
+        {
+            prov.insert(ATTRIBUTED_LINEAGE.into());
+        }
     }
     for s in sources {
         prov.insert(format!("signal:{}", s.id));

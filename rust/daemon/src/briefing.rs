@@ -836,14 +836,16 @@ async fn project_roots(ready: &Ready, project: &str) -> HashSet<String> {
 /// project's episodes: its sessions' roots (`roots`, which a pruned root
 /// stays in) and every episode of the log below one of them, since an
 /// outcome recorded without a handle names the session's open
-/// sub-episode. A lesson with batch lineage needs every episode it names
-/// to be the project's. A sub-episode pruned with its session is no
-/// longer below a root, so its lessons fall back to their score.
+/// sub-episode. A lesson with batch lineage needs its batch attributed
+/// (every outcome named its episode) and every episode it names to be the
+/// project's. A sub-episode pruned with its session is no longer below a
+/// root, so its lessons fall back to their score.
 fn own_lessons(
     records: &[LessonRecord],
     log: &crate::episodes::EpisodeLog,
     roots: &HashSet<String>,
 ) -> HashSet<usize> {
+    use crate::stores::lessons::{ATTRIBUTED_LINEAGE, BATCH_LINEAGE};
     if roots.is_empty() {
         return HashSet::new();
     }
@@ -862,12 +864,17 @@ fn own_lessons(
                 .iter()
                 .filter_map(|t| t.strip_prefix("episode:"))
                 .peekable();
-            if r.provenance.iter().any(|t| t == "lineage:batch") {
+            let has = |token: &str| r.provenance.iter().any(|t| t == token);
+            if has(BATCH_LINEAGE) {
                 // A plain dream claim names every outcome of its batch, not
                 // the one it came from: own only when the whole batch was
                 // this project's (the conductor's ruling R1), so a batch
-                // that mixed projects falls back to the floor.
-                episodes.peek().is_some() && episodes.all(|ep| below_roots(ep, &parent, roots))
+                // that mixed projects, or had an outcome of unknown project
+                // (not attributed, as every batch lesson from before the
+                // token), falls back to the floor.
+                has(ATTRIBUTED_LINEAGE)
+                    && episodes.peek().is_some()
+                    && episodes.all(|ep| below_roots(ep, &parent, roots))
             } else {
                 episodes.any(|ep| below_roots(ep, &parent, roots))
             }

@@ -30,7 +30,9 @@
   - A lesson a dream learned from a batch of outcomes counts as a project's
     only when every outcome in the batch came from that project, so when
     sessions in several projects feed one dream, the link mostly helps
-    lessons learned from a single outcome.
+    lessons learned from a single outcome. An outcome recorded with no
+    episode counts as from an unknown project, and so does every batch
+    lesson learned before this release: those keep the score rule.
   - Two repositories with the same name count as one project.
 - Without a project name the briefing shows the most recently confirmed
   lessons, as before. If the project name is known but cannot be embedded,

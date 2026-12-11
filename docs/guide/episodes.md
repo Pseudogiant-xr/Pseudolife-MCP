@@ -230,7 +230,10 @@ did not come from:
   the batch, so it counts as a project's only when the whole batch came
   from that project. With sessions in several projects feeding one dream,
   that is often not the case, and the link then mostly helps lessons from
-  a single outcome.
+  a single outcome. An outcome recorded with no episode is from an unknown
+  project, so a batch holding one is no project's own; nor is any batch
+  lesson learned before v62, since the dream did not yet record whether
+  every outcome named its episode.
 - The name is the repository's name, not its owner, so two repositories
   with the same name (two `api` repositories) count as one project, and
   each one's lessons are shown in the other.
