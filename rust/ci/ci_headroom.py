@@ -24,13 +24,16 @@ A run that used ``THRESHOLD`` or more of a bound is a finding.
 
     python rust/ci/ci_headroom.py report [--days N]
 
-prints the findings. ``sync`` (the scheduled ``ci-headroom.yml``) keeps them
+prints the findings, and the real-Codex hook nightly's state per leg
+(``codex_hooks_watch.py``). ``sync`` (the scheduled ``ci-headroom.yml``) keeps them
 in one issue instead of failing a run: nothing reads a red scheduled run, an
 issue lists every near miss with its numbers until the bound is raised, and
 it closes itself when no finding is left. A finding stays for
 ``RETENTION_DAYS`` (the diagnostics artifact's retention) unless the bound
 it was measured against has since been raised clear of it. The scheduled run
-fails only when the check itself cannot run.
+fails only when the check itself cannot run. It also keeps one issue per
+leg of the real-Codex hook nightly (codex-hooks.yml) while that leg fails,
+could not run or did not run, and closes it when the leg passes.
 
 Runs are data: a fork's run (its own workflow file, its branch's
 artifacts) is not read at all; of an artifact only the two named members are
@@ -52,6 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_budget  # noqa: E402
+import codex_hooks_watch  # noqa: E402
 
 ROOT = ci_budget.ROOT
 REPOSITORY = ci_budget.REPOSITORY
@@ -748,6 +752,12 @@ def main(argv: list[str] | None = None) -> int:
     print(summary(reading))
     if options.command == "sync":
         print(sync(github, bounds, reading.findings, now))
+    # The real-Codex hook nightly's legs, one issue each (codex_hooks_watch.py).
+    legs, note = codex_hooks_watch.read_legs(github, REPOSITORY, now, GitHubError)
+    print(codex_hooks_watch.summary(legs, note))
+    if options.command == "sync":
+        for line in codex_hooks_watch.sync(github, REPOSITORY, AUTHOR, legs, now):
+            print(line)
     return 0
 
 
