@@ -254,7 +254,9 @@ from hard experience:
   `chore:`, scope in parens — see `git log`).
 - Behavior, schema and performance changes add a changelog fragment,
   `changelog.d/<YYYY-MM-DD>-<slug>.md`, rather than editing `CHANGELOG.md`
-  (see [changelog.d/README.md](changelog.d/README.md)); the release folds
+  (see [changelog.d/README.md](changelog.d/README.md); docs-only and
+  test-only changes are exempt; any other change that needs none says why
+  in a commit message line `Changelog: none - <reason>`); the release folds
   the fragments into `[Unreleased]`.
 - Match the surrounding code's style and comment density. Comments explain
   *why*, not *what*.
@@ -283,7 +285,8 @@ Your pull request needs:
   [Running the tests](#running-the-tests)); a local full suite is needed
   only for the cases listed there;
 - a changelog fragment for any behavior, schema or performance change
-  (docs-only and test-only changes are exempt);
+  (docs-only and test-only changes are exempt; any other change that needs
+  none says why in a commit message line `Changelog: none - <reason>`);
 - a body that opens with the problem in plain words (the PR template shows
   the shape), naming anything you could not run, such as a `.ps1` change
   on a machine without PowerShell;
