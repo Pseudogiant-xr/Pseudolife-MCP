@@ -1,0 +1,753 @@
+//! Re-approval after a release update, against the installer's fake
+//! app-server (content-bound hook trust as Codex 0.164.0 and later keep it,
+//! `config/batchWrite` with compare-and-swap). One test or more per threat
+//! (T1-T8 in the module documentation), each beside its near-miss: the
+//! legitimate case that must still pass.
+use super::*;
+use crate::cli::fake_codex::FakeCodex;
+use crate::setup::codex::{SetupError, resolved_path};
+use crate::setup::codex_hook_consent::Consent;
+
+const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+const UA: &str = "pseudolife_hook_setup/0.175.0 (Windows 10.0.26300; x86_64) xterm";
+const RELEASE: &str = "0.30.0";
+
+fn key(event: &str) -> String {
+    format!("{PLUGIN}:hooks/hooks.json:{event}:0:0")
+}
+
+fn declaration(c: char) -> String {
+    format!("sha256:{}", c.to_string().repeat(64))
+}
+
+struct World {
+    _root: Scratch,
+    home: PathBuf,
+    cwd: PathBuf,
+    scratch: PathBuf,
+}
+
+impl World {
+    fn new() -> Self {
+        let raw = std::env::temp_dir().join(format!(
+            "pseudolife-reapproval-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&raw).unwrap();
+        let root = resolved_path(&raw).unwrap();
+        let home = root.join("codex");
+        let cwd = root.join("cwd");
+        let scratch = root.join("scratch");
+        for dir in [&home, &cwd, &scratch] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(home.join("config.toml"), "# the user's config\n").unwrap();
+        Self {
+            _root: Scratch::new(raw),
+            home,
+            cwd,
+            scratch,
+        }
+    }
+
+    fn installed(&self) -> PathBuf {
+        installed_root(&self.home)
+    }
+}
+
+/// The release's `plugin/` folder for `version`, as git checks it out.
+fn release_tree(root: &Path, version: &str) {
+    let _ = std::fs::remove_dir_all(root);
+    for (path, body) in [
+        ("hooks/hooks.json", "{\"hooks\":{}}\n".to_owned()),
+        (
+            "hooks/session-start.sh",
+            format!("# session start {version}\n"),
+        ),
+        (
+            "commands/memory-status.md",
+            "Report the memory stack.\n".to_owned(),
+        ),
+        ("commands/dream.md", "Dream.\n".to_owned()),
+        ("release.json", format!("{{\"version\": \"{version}\"}}")),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    }
+}
+
+/// What Codex installs from that release: the same files plus the skill it
+/// generates from one command.
+fn install(world: &World, version: &str) {
+    let root = world.installed();
+    release_tree(&root, version);
+    let skill =
+        root.join(".codex-plugin/migrated-command-skills/source-command-memory-status/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(skill, "---\nname: memory-status\n---\n").unwrap();
+}
+
+/// The fetch [`prepare`] uses: the release's tree for the tag it asks for.
+fn fetch_ok(source: &str, tag: &str, dest: &Path) -> Result<(), String> {
+    assert!(marketplace::is_ours(source), "{source}");
+    release_tree(&dest.join("plugin"), tag.strip_prefix('v').unwrap());
+    Ok(())
+}
+
+fn hook(world: &World, event: &str, c: char) -> Value {
+    json!({"key": key(event), "eventName": event, "handlerType": "command", "command": "x",
+           "currentHash": declaration(c), "source": "plugin", "pluginId": PLUGIN,
+           "sourcePath": world.installed().join("hooks/hooks.json"),
+           "enabled": true, "isManaged": false, "trustStatus": "untrusted"})
+}
+
+/// A host on release 0.29.0 whose two handlers are approved for the copy
+/// installed now, with the user's yes recorded and the marketplace ours.
+fn approved_host(world: &World) -> FakeCodex {
+    install(world, "0.29.0");
+    let bundle = bundle_hash(&world.installed()).unwrap();
+    consent::write(&world.home, Consent::Yes).unwrap();
+    let mut codex = FakeCodex::new(
+        &world.home,
+        json!({
+            "marketplaces": {"pseudolife-mcp": {"source_type": "git", "source": URL, "ref": "v0.29.0"}},
+            "plugins": {PLUGIN: {"enabled": true}},
+            "hooks": {"state": {
+                key("session_start"): {"trusted_hash": declaration('a'), "trusted_content_hash": bundle},
+                key("user_prompt_submit"): {"trusted_hash": declaration('b'), "trusted_content_hash": bundle},
+            }},
+        }),
+    );
+    codex.content_bound = true;
+    codex.hooks = vec![
+        hook(world, "session_start", 'a'),
+        hook(world, "user_prompt_submit", 'b'),
+    ];
+    codex
+}
+
+fn pinned() -> Value {
+    json!({"state": "pinned", "ref": format!("v{RELEASE}"), "detail": "pinned"})
+}
+
+fn trust_of(codex: &mut FakeCodex, key: &str) -> String {
+    let listed = codex.call("hooks/list", json!({})).unwrap();
+    listed["data"][0]["hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["key"] == key)
+        .map(|h| h["trustStatus"].as_str().unwrap().to_owned())
+        .unwrap_or_default()
+}
+
+fn prepare_with(
+    world: &World,
+    codex: &mut impl Rpc,
+    ua: Option<&str>,
+    fetch: &Fetch<'_>,
+) -> Before {
+    futures::executor::block_on(prepare(
+        codex,
+        &world.home,
+        &world.cwd,
+        RELEASE,
+        ua,
+        &world.scratch,
+        fetch,
+    ))
+}
+
+fn ready(before: Before) -> Prepared {
+    match before {
+        Before::Ready(prepared) => prepared,
+        Before::Done(report) => panic!("prepare stopped: {report}"),
+    }
+}
+
+fn done(before: Before) -> Value {
+    match before {
+        Before::Done(report) => report,
+        Before::Ready(_) => panic!("prepare went ahead"),
+    }
+}
+
+fn finish_with(world: &World, codex: &mut impl Rpc, prepared: Prepared, pin: &Value) -> Value {
+    futures::executor::block_on(finish(codex, &world.home, &world.cwd, prepared, pin))
+}
+
+/// The whole update: prepare, the pin moving the copy to the release, finish.
+fn update(world: &World, codex: &mut FakeCodex) -> Value {
+    match prepare_with(world, codex, Some(UA), &fetch_ok) {
+        Before::Done(report) => report,
+        Before::Ready(prepared) => {
+            install(world, RELEASE);
+            finish_with(world, codex, prepared, &pinned())
+        }
+    }
+}
+
+/// Near-miss for every refusal below: an approved host with a recorded yes
+/// gets its handlers approved again for the release, and nothing else.
+#[test]
+fn an_approved_handler_is_approved_again_for_the_release_this_update_installed() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let report = update(&world, &mut codex);
+    assert_eq!(report["state"], REAPPROVED, "{report}");
+    assert_eq!(report["count"], 2);
+    assert_eq!(
+        report["detail"],
+        "re-approved 2 PseudoLife Codex hook handler(s) for release v0.30.0"
+    );
+    for event in ["session_start", "user_prompt_submit"] {
+        assert_eq!(trust_of(&mut codex, &key(event)), "trusted", "{event}");
+    }
+    let state = &codex.user["hooks"]["state"][key("session_start")];
+    assert_eq!(state["trusted_hash"], json!(declaration('a')));
+    assert_eq!(
+        state["trusted_content_hash"],
+        json!(bundle_hash(&world.installed()).unwrap())
+    );
+    // The retry entry and the release clone are gone.
+    assert!(!consent::pending_path(&world.home).exists());
+    assert!(!world.scratch.join("release").exists());
+    // T7: a rerun on the approved host writes nothing and says so in one line.
+    let writes = codex.writes().len();
+    let again = update(&world, &mut codex);
+    assert_eq!(again["state"], CURRENT, "{again}");
+    assert_eq!(
+        again["detail"],
+        "PseudoLife's Codex hook approvals already cover release v0.30.0"
+    );
+    assert_eq!(codex.writes().len(), writes);
+}
+
+/// T1: no yes, no approval: without a record, with an explicit no, and with
+/// a record that is not exactly ours, nothing is written at all.
+#[test]
+fn without_a_recorded_yes_nothing_is_written() {
+    for case in ["absent", "no", "foreign"] {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        match case {
+            "absent" => std::fs::remove_file(consent::record_path(&world.home)).unwrap(),
+            "no" => {
+                consent::write(&world.home, Consent::No).unwrap();
+            }
+            _ => crate::board::state::atomic_write(
+                &consent::record_path(&world.home),
+                br#"{"consent":"yes"}"#,
+                None,
+            )
+            .unwrap(),
+        }
+        let before = codex.user.clone();
+        let report = update(&world, &mut codex);
+        let expected = if case == "no" { OFF } else { NO_CONSENT };
+        assert_eq!(report["state"], expected, "{case}: {report}");
+        if case != "no" {
+            assert!(
+                report["detail"].as_str().unwrap().contains(HOW_TO_SAY_YES),
+                "{case}: {report}"
+            );
+        }
+        assert!(codex.writes().is_empty(), "{case}");
+        assert_eq!(codex.user, before, "{case}");
+        // Nothing was even read from Codex or fetched.
+        assert!(codex.calls.is_empty(), "{case}: {:?}", codex.calls);
+    }
+}
+
+/// Codex with its reported content hash replaced, or its `currentHash`
+/// rewritten whole.
+struct Rewrite<'a> {
+    codex: &'a mut FakeCodex,
+    current: Box<dyn Fn(&str) -> String>,
+    /// Bump the configuration version before each write, as another writer
+    /// would.
+    race: bool,
+}
+
+impl Rpc for Rewrite<'_> {
+    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
+        if method == "config/batchWrite" && self.race {
+            self.codex.version += 1;
+        }
+        let mut result = self.codex.call(method, params)?;
+        if method == "hooks/list" {
+            for hook in result["data"][0]["hooks"].as_array_mut().unwrap() {
+                let current = hook["currentHash"].as_str().unwrap().to_owned();
+                hook["currentHash"] = json!((self.current)(&current));
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// T2: a copy Codex reports with another hash than ours is not the bundle
+/// this update installed.
+#[test]
+fn a_copy_codex_hashes_differently_is_refused() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let before = codex.user.clone();
+    let mut foreign = Rewrite {
+        codex: &mut codex,
+        current: Box::new(|current| {
+            let (declaration, _) = current.split_once('/').unwrap();
+            format!("{declaration}/sha256:{}", "e".repeat(64))
+        }),
+        race: false,
+    };
+    let report = finish_with(&world, &mut foreign, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("is not the bundle this update installed"),
+        "{report}"
+    );
+    assert!(codex.writes().is_empty());
+    assert_eq!(codex.user, before);
+}
+
+/// T2: a copy that differs from the release clone (a changed file, an extra
+/// file, a skill for something that is not a release command, a link) is
+/// refused, though Codex's hash and ours agree for it.
+#[test]
+fn a_copy_that_is_not_the_release_is_refused() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 5] = [
+        ("changed", |root| {
+            std::fs::write(root.join("hooks/session-start.sh"), "echo changed\n").unwrap()
+        }),
+        ("extra", |root| {
+            std::fs::write(root.join("hooks/extra.sh"), "x").unwrap()
+        }),
+        ("missing", |root| {
+            std::fs::remove_file(root.join("commands/dream.md")).unwrap()
+        }),
+        ("foreign skill", |root| {
+            let skill =
+                root.join(".codex-plugin/migrated-command-skills/source-command-evil/SKILL.md");
+            std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+            std::fs::write(skill, "x").unwrap();
+        }),
+        ("extra under .codex-plugin", |root| {
+            std::fs::write(root.join(".codex-plugin/plugin.json"), "{}").unwrap()
+        }),
+    ];
+    for (name, change) in changes {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+        install(&world, RELEASE);
+        change(&world.installed());
+        let report = finish_with(&world, &mut codex, prepared, &pinned());
+        assert_eq!(report["state"], REFUSED, "{name}: {report}");
+        assert!(
+            report["detail"]
+                .as_str()
+                .unwrap()
+                .contains("is not the bundle this update installed"),
+            "{name}: {report}"
+        );
+        assert!(codex.writes().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn the_tree_check_allows_only_codexs_skills_for_release_commands() {
+    let world = World::new();
+    let release = world.scratch.join("release-tree");
+    release_tree(&release, RELEASE);
+    install(&world, RELEASE);
+    // Near-miss: Codex's skill for a release command passes.
+    assert_eq!(same_tree(&release, &world.installed()), Ok(()));
+    // A skill folder holding anything but SKILL.md does not.
+    let other = world
+        .installed()
+        .join(".codex-plugin/migrated-command-skills/source-command-memory-status/run.sh");
+    std::fs::write(&other, "x").unwrap();
+    assert!(same_tree(&release, &world.installed()).is_err());
+    std::fs::remove_file(&other).unwrap();
+    // SKILL.md as a folder does not either.
+    let skill = world
+        .installed()
+        .join(".codex-plugin/migrated-command-skills/source-command-dream/SKILL.md");
+    std::fs::create_dir_all(&skill).unwrap();
+    assert!(same_tree(&release, &world.installed()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_copy_is_refused() {
+    let world = World::new();
+    let release = world.scratch.join("release-tree");
+    release_tree(&release, RELEASE);
+    install(&world, RELEASE);
+    std::os::unix::fs::symlink(
+        world.installed().join("release.json"),
+        world
+            .installed()
+            .join(".codex-plugin/migrated-command-skills/source-command-dream"),
+    )
+    .unwrap();
+    assert!(same_tree(&release, &world.installed()).is_err());
+}
+
+/// T3: only handlers approved for the copy installed right before the
+/// update, at the declaration they still have, are approved again. A new
+/// handler, a disabled one, one approved for an older copy, one whose
+/// declaration the release changed, and another plugin's hook all stay as
+/// they are.
+#[test]
+fn nothing_but_the_handlers_approved_before_is_approved() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let older = format!("sha256:{}", "0".repeat(64));
+    let state = codex.user["hooks"]["state"].as_object_mut().unwrap();
+    state.insert(key("stop"), json!({"enabled": false}));
+    state.insert(
+        key("session_end"),
+        json!({"trusted_hash": declaration('c'), "trusted_content_hash": older}),
+    );
+    // Approved for the copy before, but the release changes its command.
+    let bundle = bundle_hash(&world.installed()).unwrap();
+    state.insert(
+        key("pre_tool_use"),
+        json!({"trusted_hash": declaration('f'), "trusted_content_hash": bundle}),
+    );
+    state.insert(
+        "other@market:hooks/hooks.json:session_start:0:0".into(),
+        json!({"trusted_hash": declaration('9'), "trusted_content_hash": older}),
+    );
+    codex.hooks.extend([
+        hook(&world, "stop", '1'),
+        hook(&world, "session_end", 'c'),
+        hook(&world, "subagent_start", '2'),
+        hook(&world, "pre_tool_use", '3'),
+    ]);
+    let mut other = hook(&world, "session_start", '9');
+    other["key"] = json!("other@market:hooks/hooks.json:session_start:0:0");
+    other["pluginId"] = json!("other@market");
+    other["source"] = json!("user");
+    codex.hooks.push(other);
+    let before = codex.user.clone();
+    let report = update(&world, &mut codex);
+    assert_eq!(report["state"], REAPPROVED, "{report}");
+    assert_eq!(report["count"], 2, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("1 handler(s) changed in this release"),
+        "{report}"
+    );
+    let written: Vec<String> = codex
+        .writes()
+        .iter()
+        .flat_map(|w| w["edits"].as_array().unwrap().clone())
+        .map(|e| e["keyPath"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(written.len(), 4, "{written:?}");
+    assert!(
+        written
+            .iter()
+            .all(|path| path.contains("session_start:0:0")
+                || path.contains("user_prompt_submit:0:0")),
+        "{written:?}"
+    );
+    assert!(written.iter().all(|path| !path.contains("other@market")));
+    let after = &codex.user["hooks"]["state"];
+    for untouched in [
+        key("stop"),
+        key("session_end"),
+        key("pre_tool_use"),
+        "other@market:hooks/hooks.json:session_start:0:0".to_owned(),
+    ] {
+        assert_eq!(
+            after[&untouched], before["hooks"]["state"][&untouched],
+            "{untouched}"
+        );
+    }
+    assert!(after.get(key("subagent_start")).is_none());
+    // Nothing outside hooks.state moved either.
+    let mut rest_before = before.clone();
+    let mut rest_after = codex.user.clone();
+    rest_before.as_object_mut().unwrap().remove("hooks");
+    rest_after.as_object_mut().unwrap().remove("hooks");
+    assert_eq!(rest_after, rest_before);
+}
+
+/// B: a host whose approvals were already stale before the update gets
+/// none approved, and is told why and how to approve once.
+#[test]
+fn an_approval_stale_before_the_update_is_not_carried() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    // Codex's copy moved since the approvals (a branch refresh), before
+    // this update started.
+    std::fs::write(world.installed().join("README.md"), "moved\n").unwrap();
+    let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    assert_eq!(report["state"], NOTHING_APPROVED, "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("approved none again"), "{detail}");
+    assert!(detail.contains("--codex-hook-trust yes"), "{detail}");
+    assert!(detail.contains("later updates then carry"), "{detail}");
+    assert!(codex.writes().is_empty());
+    assert!(!world.scratch.join("release").exists());
+}
+
+/// T4: the approval follows only a pin that left the marketplace on this
+/// release's tag; a pin that left it alone (a branch, a fork, a hand-set
+/// ref), failed, or names another tag refuses.
+#[test]
+fn only_a_marketplace_on_this_releases_tag_is_followed() {
+    for pin in [
+        json!({"state": "left", "detail": "it follows main, which you chose"}),
+        json!({"state": "failed", "detail": "the previous ref was put back"}),
+        json!({"state": "pinned", "ref": "v0.29.9"}),
+        json!({"state": "absent"}),
+    ] {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+        install(&world, RELEASE);
+        let report = finish_with(&world, &mut codex, prepared, &pin);
+        assert_eq!(report["state"], REFUSED, "{pin}: {report}");
+        assert!(codex.writes().is_empty(), "{pin}");
+        // The retry entry stays for a rerun of this release.
+        assert!(consent::pending_path(&world.home).is_file(), "{pin}");
+    }
+    // Near-miss: "current" at the tag passes.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let current = json!({"state": "current", "ref": "v0.30.0"});
+    assert_eq!(
+        finish_with(&world, &mut codex, prepared, &current)["state"],
+        REAPPROVED
+    );
+}
+
+/// T4: a marketplace that is not this repository's git source is refused
+/// before anything is fetched.
+#[test]
+fn a_foreign_or_local_marketplace_is_refused() {
+    for table in [
+        json!({"source_type": "git", "source": "https://github.com/someone/fork.git", "ref": "v0.29.0"}),
+        json!({"source_type": "local", "source": "C:/plugins/pseudolife"}),
+    ] {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        codex.user["marketplaces"]["pseudolife-mcp"] = table.clone();
+        let fetch = |_: &str, _: &str, _: &Path| -> Result<(), String> {
+            panic!("fetched a foreign source")
+        };
+        let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch));
+        assert_eq!(report["state"], REFUSED, "{table}: {report}");
+    }
+}
+
+/// T5: Codex 0.164.0 or later, positively recognised; and every hook state
+/// entry of ours exactly in a known shape.
+#[test]
+fn an_unrecognised_codex_or_record_shape_refuses() {
+    for (agent, ok) in [
+        (Some(UA), true),
+        (Some("pseudolife_hook_setup/0.164.0 (Linux)"), true),
+        (Some("pseudolife_hook_setup/1.2.3"), true),
+        (Some("pseudolife_hook_setup/0.163.9 (Linux)"), false),
+        (Some("pseudolife_hook_setup/0.175.0-alpha.1 (Linux)"), false),
+        (Some("pseudolife_hook_setup/0.175 (Linux)"), false),
+        (Some("other_client/0.175.0 (Linux)"), false),
+        (None, false),
+    ] {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let before = prepare_with(&world, &mut codex, agent, &fetch_ok);
+        assert_eq!(matches!(before, Before::Ready(_)), ok, "{agent:?}");
+        if !ok {
+            assert_eq!(done(before)["state"], REFUSED, "{agent:?}");
+        }
+    }
+    let bundle_of = |world: &World| bundle_hash(&world.installed()).unwrap();
+    type Shape = fn(&str, &str) -> Value;
+    let shapes: [(&str, Shape); 6] = [
+        (
+            "unknown field",
+            |d, b| json!({"trusted_hash": d, "trusted_content_hash": b, "note": "x"}),
+        ),
+        ("legacy, no content hash", |d, _| json!({"trusted_hash": d})),
+        ("no hashes", |_, _| json!({"enabled": true})),
+        (
+            "enabled not a bool",
+            |d, b| json!({"trusted_hash": d, "trusted_content_hash": b, "enabled": "yes"}),
+        ),
+        (
+            "hash not a hash",
+            |_, b| json!({"trusted_hash": "md5:x", "trusted_content_hash": b}),
+        ),
+        (
+            "content hash a number",
+            |d, _| json!({"trusted_hash": d, "trusted_content_hash": 7}),
+        ),
+    ];
+    for (name, shape) in shapes {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let entry = shape(&declaration('a'), &bundle_of(&world));
+        codex.user["hooks"]["state"][key("session_start")] = entry;
+        let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+        assert_eq!(report["state"], REFUSED, "{name}: {report}");
+        assert!(
+            report["detail"]
+                .as_str()
+                .unwrap()
+                .contains("shape this release does not know"),
+            "{name}: {report}"
+        );
+        assert!(codex.writes().is_empty(), "{name}");
+    }
+}
+
+/// T5: a hook list whose hash is not exactly two parts refuses.
+#[test]
+fn a_listed_hash_that_is_not_exactly_two_parts_refuses() {
+    type Form = fn(&str) -> String;
+    let forms: [(&str, Form); 3] = [
+        ("declaration only", |c| {
+            c.split_once('/').unwrap().0.to_owned()
+        }),
+        ("three parts", |c| format!("{c}/sha256:{}", "1".repeat(64))),
+        ("upper case", |c| c.to_uppercase()),
+    ];
+    for (name, form) in forms {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+        install(&world, RELEASE);
+        let mut rewritten = Rewrite {
+            codex: &mut codex,
+            current: Box::new(move |c| form(c)),
+            race: false,
+        };
+        let report = finish_with(&world, &mut rewritten, prepared, &pinned());
+        assert_eq!(report["state"], REFUSED, "{name}: {report}");
+        assert!(codex.writes().is_empty(), "{name}");
+    }
+}
+
+/// T6: a configuration that changed while the update worked is not
+/// written; the update says to rerun.
+#[test]
+fn a_concurrent_configuration_change_leaves_everything_unchanged() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    let before = codex.user.clone();
+    let mut racing = Rewrite {
+        codex: &mut codex,
+        current: Box::new(str::to_owned),
+        race: true,
+    };
+    let report = finish_with(&world, &mut racing, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("rerun pseudolife-mcp update"),
+        "{report}"
+    );
+    assert_eq!(codex.user, before);
+    assert!(consent::pending_path(&world.home).is_file());
+}
+
+/// T8: a copy whose release.json names another release is not this
+/// update's bundle.
+#[test]
+fn a_copy_of_another_release_is_refused() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    // The pin reported this release, but the copy is an older one.
+    install(&world, "0.29.5");
+    let report = finish_with(&world, &mut codex, prepared, &pinned());
+    assert_eq!(report["state"], REFUSED, "{report}");
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("names 0.29.5, not 0.30.0"),
+        "{report}"
+    );
+    assert!(codex.writes().is_empty());
+}
+
+/// Retry, and T8: a run that moved the copy but could not finish is
+/// completed by a rerun for the same release; an entry left by another
+/// release's run is removed and never honoured.
+#[test]
+fn a_rerun_for_the_same_release_finishes_and_another_releases_entry_is_ignored() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    // The first run's finish never happened (Codex unreachable, a crash).
+    drop(prepared);
+    assert!(consent::pending_path(&world.home).is_file());
+    // A rerun: the copy is already this release, so its approvals are stale
+    // for it, but the retry entry carries them.
+    let rerun = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    let report = finish_with(&world, &mut codex, rerun, &pinned());
+    assert_eq!(report["state"], REAPPROVED, "{report}");
+    assert!(!consent::pending_path(&world.home).exists());
+
+    // The same leftover, but for another release: not honoured.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let old = bundle_hash(&world.installed()).unwrap();
+    install(&world, RELEASE);
+    consent::write_pending(
+        &world.home,
+        &Pending {
+            release: "0.29.9".into(),
+            old_bundle: old,
+            keys: vec![(key("session_start"), declaration('a'))],
+        },
+    )
+    .unwrap();
+    let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    assert_eq!(report["state"], NOTHING_APPROVED, "{report}");
+    assert!(!consent::pending_path(&world.home).exists());
+    assert!(codex.writes().is_empty());
+}
+
+/// Best effort: a release that cannot be fetched refuses with its cause and
+/// the fix, writes no retry entry and leaves no clone behind.
+#[test]
+fn a_fetch_that_fails_refuses_and_cleans_up() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let fetch = |_: &str, _: &str, dest: &Path| -> Result<(), String> {
+        std::fs::create_dir_all(dest).unwrap();
+        std::fs::write(dest.join("partial"), "x").unwrap();
+        Err("git timed out after 120 s".into())
+    };
+    let report = done(prepare_with(&world, &mut codex, Some(UA), &fetch));
+    assert_eq!(report["state"], REFUSED, "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains("git timed out after 120 s"), "{detail}");
+    assert!(detail.contains("rerun pseudolife-mcp update"), "{detail}");
+    assert!(!world.scratch.join("release").exists());
+    assert!(!consent::pending_path(&world.home).exists());
+}

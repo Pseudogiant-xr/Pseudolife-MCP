@@ -9,7 +9,7 @@ mod codex_token_copy;
 pub(in crate::cli) mod credentials;
 mod engine;
 #[cfg(test)]
-mod fake_codex;
+pub(crate) mod fake_codex;
 mod helpers;
 mod hook_settings;
 mod preflight;

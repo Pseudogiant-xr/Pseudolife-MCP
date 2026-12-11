@@ -18,6 +18,9 @@ mod hook_http;
 mod hook_json;
 mod host_connection;
 mod installer;
+/// The installer's fake `codex app-server`, for other modules' tests.
+#[cfg(test)]
+pub(crate) use installer::fake_codex;
 pub mod lease;
 pub mod maintainer;
 mod migrate_flat;

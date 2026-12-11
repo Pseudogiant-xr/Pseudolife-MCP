@@ -3,6 +3,7 @@
 mod credentials;
 pub mod marketplace;
 mod outcome;
+pub mod reapproval;
 mod rpc;
 pub mod token_copy;
 pub(crate) use credentials::{
@@ -11,7 +12,7 @@ pub(crate) use credentials::{
 pub use credentials::{configure_credential_file, daemon_url, effective_value};
 pub use outcome::{SetupFailure, apply_replace_detailed};
 use outcome::{WriteDisposition, WriteFailure};
-pub use rpc::{Client, Rpc, resolve_codex};
+pub use rpc::{Client, Rpc, codex_version, resolve_codex};
 
 use super::files::{self, PrivateEdit};
 use crate::credentials::CredentialProvider;
