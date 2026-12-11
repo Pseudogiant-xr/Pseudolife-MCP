@@ -1231,8 +1231,15 @@ mod tests {
     }
 
     /// The stages whose reply to `render(rows)` did not read as the answer
-    /// object around the same rows, so one run names every miss.
-    fn bare_list_misses(shape: &str, one: bool, render: impl Fn(&Value) -> String) -> Vec<String> {
+    /// object around the same rows, so one run names every miss. A reply
+    /// with text around its list (`whole` false) keeps the legacy cut's
+    /// result at a destructive judge.
+    fn bare_list_misses(
+        shape: &str,
+        one: bool,
+        whole: bool,
+        render: impl Fn(&Value) -> String,
+    ) -> Vec<String> {
         let mut misses = Vec::new();
         for stage in stages() {
             if stage == "digest" {
@@ -1242,8 +1249,14 @@ mod tests {
             if one {
                 rows = json!([rows[0].clone()]);
             }
-            let got = stage_at(stage, &render(&rows));
-            if got != want(stage, &rows) {
+            let content = render(&rows);
+            let got = stage_at(stage, &content);
+            let expected = if !whole && destructive(stage) {
+                legacy_at(stage, &content)
+            } else {
+                want(stage, &rows)
+            };
+            if got != expected {
                 misses.push(format!("{stage} {shape}: {got:?}"));
             }
         }
@@ -1252,9 +1265,12 @@ mod tests {
 
     #[test]
     fn a_bare_list_reply_is_each_stage_s_rows() {
-        let mut misses = bare_list_misses("pretty-printed", false, pretty);
-        misses.extend(bare_list_misses("one-line", false, pyjson::dumps));
-        misses.extend(bare_list_misses("fenced after prose", false, |v| {
+        let mut misses = bare_list_misses("pretty-printed", false, true, pretty);
+        misses.extend(bare_list_misses("one-line", false, true, pyjson::dumps));
+        misses.extend(bare_list_misses("fenced", false, true, |v| {
+            format!("```json\n{}\n```", pretty(v))
+        }));
+        misses.extend(bare_list_misses("fenced after prose", false, false, |v| {
             format!("Here they are:\n```json\n{}\n```", pretty(v))
         }));
         assert!(misses.is_empty(), "{misses:#?}");
@@ -1265,8 +1281,8 @@ mod tests {
         // A judge that read nothing stamps every row a zero-confidence
         // leave ("model returned no verdict"); lessons and outcomes that
         // read nothing are lost. The one row must be read instead.
-        let mut misses = bare_list_misses("one item", true, pyjson::dumps);
-        misses.extend(bare_list_misses("one item pretty", true, pretty));
+        let mut misses = bare_list_misses("one item", true, true, pyjson::dumps);
+        misses.extend(bare_list_misses("one item pretty", true, true, pretty));
         assert!(misses.is_empty(), "{misses:#?}");
     }
 
@@ -1374,18 +1390,108 @@ mod tests {
         assert!(misses.is_empty(), "{misses:#?}");
     }
 
+    /// A list of `stage`'s acting verdict, pretty-printed when `wide`, in
+    /// `frame` (`{}` stands for the list).
+    fn listed(stage: &str, frame: &str, wide: bool) -> String {
+        let rows = json!([acting_verdict(stage)]);
+        let list = if wide {
+            pretty(&rows)
+        } else {
+            pyjson::dumps(&rows)
+        };
+        frame.replace("{}", &list)
+    }
+
+    /// What `stage` reads from its acting verdict in an answer object,
+    /// checked to act, so no comparison against it passes vacuously.
+    fn acted(stage: &str) -> Result<String, String> {
+        let object = pyjson::dumps(&json!({"verdicts": [acting_verdict(stage)]}));
+        let got = stage_at(stage, &object);
+        assert!(
+            got.as_ref().is_ok_and(|rows| rows != "[]"),
+            "{stage}: {got:?}"
+        );
+        got
+    }
+
+    /// Replies that are wholly a bare list: whitespace around it, or one
+    /// code fence with or without a language tag.
+    const WHOLE_LISTS: [&str; 7] = [
+        "{}",
+        "  \n{}\n\n",
+        "```json\n{}\n```",
+        "```\n{}\n```",
+        "\n```json\n{}\n```\n",
+        "```json  \r\n{}\r\n```\r\n",
+        "\t```rust\n{}\n```",
+    ];
+
+    /// Replies whose bare list is not the whole reply: prose, a mark or a
+    /// fence that is not one whole code fence before or after it.
+    const FRAMED_LISTS: [&str; 17] = [
+        "A delete would look like {} but none of these qualify.",
+        "Here they are:\n{}",
+        "Here they are:\n```json\n{}\n```",
+        "{}\nThose are my verdicts.",
+        "{}.",
+        "\u{feff}{}",
+        "```json\n{}",
+        "{}\n```",
+        "````json\n{}\n````",
+        "~~~json\n{}\n~~~",
+        "```json title\n{}\n```",
+        "```json {}\n```",
+        "```json\n{}```",
+        "```json\n{}\n```\n```",
+        "```json\n{}\n``` done",
+        "> {}",
+        "- {}",
+    ];
+
     #[test]
-    fn a_bare_list_of_acting_verdicts_reads_at_every_judge() {
-        // Shape 1 stays read at destructive and additive judges alike: a bare
-        // list must be the reply's outermost value, so no complete answer
-        // can follow it.
+    fn a_bare_list_that_is_the_whole_reply_reads_at_every_judge() {
+        // Shape 1 stays read at destructive and additive judges alike when
+        // the list is the whole reply, so no prose can be quoting it.
+        let mut misses = Vec::new();
         for stage in JUDGES {
-            let rows = json!([acting_verdict(stage)]);
-            let object = crate::pyjson::dumps(&json!({"verdicts": rows}));
-            let got = stage_at(stage, &crate::pyjson::dumps(&rows));
-            assert_eq!(got, stage_at(stage, &object), "{stage}");
-            assert_ne!(got, Ok("[]".into()), "{stage}");
+            for frame in WHOLE_LISTS {
+                for wide in [false, true] {
+                    let got = stage_at(stage, &listed(stage, frame, wide));
+                    if got != acted(stage) {
+                        misses.push(format!("{stage} {frame:?} wide={wide}: {got:?}"));
+                    }
+                }
+            }
         }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_list_that_is_not_the_whole_reply_never_acts_at_a_destructive_judge() {
+        // A list quoted in a sentence may be an example the model gave of a
+        // verdict it did not mean. Read, it would merge, delete or fold; the
+        // cut reads its one item, which carries no `verdicts`, so every row
+        // is left (or fails as it did), and a destructive judge keeps that.
+        // A judge that only adds reads it as the tolerant reader does.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            for frame in FRAMED_LISTS {
+                for wide in [false, true] {
+                    let content = listed(stage, frame, wide);
+                    let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+                    assert_ne!(old, acted(stage), "{stage} {frame:?}: the cut acts");
+                    let expected = if destructive(stage) {
+                        old
+                    } else {
+                        acted(stage)
+                    };
+                    if got != expected {
+                        misses.push(format!("{stage} {frame:?} wide={wide}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
     }
 
     /// Replies the fix must leave reading exactly as the legacy cut read
