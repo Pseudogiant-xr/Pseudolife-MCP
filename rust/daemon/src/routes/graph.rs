@@ -325,7 +325,11 @@ async fn write(
             c,
             from["id"].as_i64().unwrap(),
             into["id"].as_i64().unwrap(),
-            graph::MergeCause::unproposed("manual merge", actor),
+            graph::MergeCause::unproposed(
+                "manual merge",
+                actor,
+                crate::graph_review_tools::actions::is_hard_type_violation,
+            ),
         )
         .await
         .map_err(internal)?;

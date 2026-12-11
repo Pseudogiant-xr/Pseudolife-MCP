@@ -417,6 +417,25 @@ fn moved(rows: &BTreeMap<i64, Value>, old: i64, want: &Value) -> Result<i64, Str
     }
 }
 
+/// The new id of pending row `old`, moved with its votes cleared: found as
+/// [`moved`] with votes ignored, then required to carry none.
+fn moved_unvoted(
+    errs: &mut Vec<String>,
+    rows: &BTreeMap<i64, Value>,
+    old: i64,
+    want: &Value,
+) -> Result<i64, String> {
+    let unvoted_rows: BTreeMap<i64, Value> = rows.iter().map(|(id, r)| (*id, unvoted(r))).collect();
+    let new = moved(&unvoted_rows, old, &unvoted(want))?;
+    if rows[&new] != unvoted(want) {
+        errs.push(format!(
+            "moved #{old} (now #{new}) kept the old pair's votes: {}",
+            rows[&new]
+        ));
+    }
+    Ok(new)
+}
+
 /// `row` with the folded entity replaced by the survivor in `keys`.
 fn refolded(row: &Value, keys: [&str; 2], folded: i64, survivor: i64) -> Value {
     let mut want = row.clone();
@@ -745,7 +764,7 @@ async fn check(
     // record.
     let mut want = unvoted(&ents0[&s.repoint_merge]);
     want["entity_id"] = json!(s.survivor);
-    let merge_now = moved(&ents, s.repoint_merge, &want)
+    let merge_now = moved_unvoted(&mut errs, &ents, s.repoint_merge, &want)
         .map_err(|e| errs.push(format!("merge proposal not re-pointed: {e}")))
         .ok();
     move_record(
@@ -791,7 +810,7 @@ async fn check(
     // The folded entity in the second column moves too.
     let mut want = unvoted(&ents0[&s.repoint_merge_into]);
     want["into_id"] = json!(s.survivor);
-    let merge_into_now = moved(&ents, s.repoint_merge_into, &want)
+    let merge_into_now = moved_unvoted(&mut errs, &ents, s.repoint_merge_into, &want)
         .map_err(|e| {
             errs.push(format!(
                 "merge proposal (folded as target) not re-pointed: {e}"
@@ -833,7 +852,7 @@ async fn check(
     // Re-pointed pending link: no votes on the row, kept in its record.
     let mut want = unvoted(&links0[&s.repoint_link]);
     want["src_id"] = json!(s.survivor);
-    let link_now = moved(&links, s.repoint_link, &want)
+    let link_now = moved_unvoted(&mut errs, &links, s.repoint_link, &want)
         .map_err(|e| errs.push(format!("link not re-pointed: {e}")))
         .ok();
     move_record(
@@ -846,7 +865,7 @@ async fn check(
     );
     let mut want = unvoted(&links0[&s.repoint_link_dst]);
     want["dst_id"] = json!(s.survivor);
-    let link_dst_now = moved(&links, s.repoint_link_dst, &want)
+    let link_dst_now = moved_unvoted(&mut errs, &links, s.repoint_link_dst, &want)
         .map_err(|e| errs.push(format!("link (folded as dst) not re-pointed: {e}")))
         .ok();
     move_record(
@@ -1085,11 +1104,13 @@ async fn check(
         let judged = row
             .and_then(|r| r.get("judge_verdict"))
             .and_then(Value::as_str);
-        let names_survivor = review.enriched.get(&new.to_string()).is_some_and(|p| {
-            ["entity_id", "into_id", "src_id", "dst_id"]
-                .iter()
-                .any(|k| p.get(*k) == Some(&json!(s.survivor)))
-        });
+        let signed = review.expected.contains_key(&new.to_string());
+        let names_survivor = signed
+            && row.is_some_and(|p| {
+                ["entity_id", "into_id", "src_id", "dst_id"]
+                    .iter()
+                    .any(|k| p.get(*k) == Some(&json!(s.survivor)))
+            });
         if row.is_none() || judged.is_some_and(|v| !v.is_empty()) || !names_survivor {
             errs.push(format!(
                 "{queue:?} #{new} is not judged afresh as the new pair: \

@@ -1569,11 +1569,14 @@ async fn accept_merge(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Valu
     })
     .await?;
     let ok = match (frm, into) {
-        (Some(f), Some(i)) => {
-            graph::merge_entity(client, f, i, graph::MergeCause::accepted(id, decided_by))
-                .await
-                .map_err(internal)?
-        }
+        (Some(f), Some(i)) => graph::merge_entity(
+            client,
+            f,
+            i,
+            graph::MergeCause::accepted(id, decided_by, is_hard_type_violation),
+        )
+        .await
+        .map_err(internal)?,
         _ => false,
     };
     in_txn(client, |c| async move {

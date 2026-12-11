@@ -950,7 +950,11 @@ async fn accept_locked(c: &Client, review: &Review, row: &Row, id: i64) -> Resul
             c,
             f,
             i,
-            crate::storage::graph::MergeCause::accepted(id, "dream-judge"),
+            crate::storage::graph::MergeCause::accepted(
+                id,
+                "dream-judge",
+                crate::graph_review_tools::actions::is_hard_type_violation,
+            ),
         )
         .await
         .map_err(internal)?,

@@ -4,21 +4,23 @@
 //! CASCADE`, so a fold that deletes the folded entity would drop every
 //! proposal naming it with no verdict and no audit row. Before that delete,
 //! [`rehome`] moves each proposal row naming the folded entity onto the
-//! survivor, or closes it with a `merge_decisions` row (status `closed`)
-//! that says which fold closed it and why:
+//! survivor, or closes it, and writes a `merge_decisions` row either way
+//! (status `moved` or `closed`) that says which fold did it and why:
 //!
-//! - a pending merge proposal is re-pointed, unless it would become a
-//!   self-pair, duplicate another merge proposal on the same pair (any
-//!   status), or name a dismissed pair, when it is closed;
+//! - a pending merge proposal moves, unless it would become a self-pair,
+//!   duplicate another merge proposal on the same pair (any status), or
+//!   name a dismissed pair, when it is closed;
 //! - a pending junk proposal is closed: it judged the folded entity's name,
 //!   and moved onto the survivor it would propose deleting an entity that
 //!   now carries both entities' facts;
-//! - a link proposal of any status is re-pointed, unless it would become a
-//!   self-pair or duplicate a link proposal already on the survivor's pair.
-//!   A pending one is then closed. A decided one is dropped without a record
-//!   only when it becomes a self-pair or the survivor's row holds the same
-//!   status, since its verdict then names no pair or already stands;
-//!   otherwise it is closed, so a differing verdict is never lost.
+//! - a link proposal of any status moves, unless it would become a
+//!   self-pair or duplicate a link proposal already on the survivor's pair,
+//!   or (pending only) its new endpoints break its relation's type
+//!   constraints. A pending one is then closed. A decided one is dropped
+//!   without a record only when it becomes a self-pair or the survivor's
+//!   row holds the same status, since its verdict then names no pair or
+//!   already stands; otherwise it is closed, so a differing verdict is
+//!   never lost.
 //!
 //! A decided merge or junk proposal on the folded entity still goes with
 //! the cascade: its verdict is already in `merge_decisions` and, for a
@@ -26,12 +28,17 @@
 //! deleted here, its `accepted` decision row being its record (the caller
 //! writes it first).
 //!
-//! A re-pointed row takes a new id ([`reissue`]): a caller still holding
-//! the old one (a batch accept, a stale listing) reviewed the old pair and
-//! is refused with `not_pending`, and an automatic decision record owning
-//! the old row retires with it instead of reopening the moved one.
+//! A moved row is a new pair, so nothing that described the old pair stays
+//! live on it ([`reissue`]): it takes a new id (a caller still holding the
+//! old one, a batch accept or a stale listing, reviewed the old pair and is
+//! refused with `not_pending`; an automatic decision record owning the old
+//! row retires with it instead of reopening the moved one), and a pending
+//! row's judge columns are cleared, the votes kept in its `moved` row. A
+//! decided link keeps its votes, the evidence for the verdict that moves
+//! with it, and a decided analyzer link dismisses its new pair at once
+//! instead of leaving that to the analyzer's reconcile cursor.
 //!
-//! A closed link has no proposal id in `merge_decisions` (link and entity
+//! A link's `merge_decisions` row has no proposal id (link and entity
 //! proposal ids are separate sequences); its reason starts `link #<id> `.
 //! Every function runs in the caller's transaction.
 
@@ -40,8 +47,13 @@ use tokio_postgres::{Client, Row};
 
 use super::py_repr;
 
+/// A relation's type check on a link's endpoint names: true when the link
+/// breaks the relation's type constraints
+/// (`relation_quality.is_hard_type_violation`).
+pub type LinkGuard = fn(&str, &str, &str) -> bool;
+
 /// Why one entity is folded into another, for the decision rows of the
-/// proposals the fold closes.
+/// proposals the fold moves or closes.
 #[derive(Clone, Copy, Debug)]
 pub struct MergeCause<'a> {
     /// The merge proposal the fold accepts, if any.
@@ -49,26 +61,31 @@ pub struct MergeCause<'a> {
     /// What folded the entities when no proposal is named
     /// (`exact-duplicate merge`, `manual merge`).
     pub what: &'a str,
-    /// Who decided the fold: the closing rows' `decided_by`.
+    /// Who decided the fold: the written rows' `decided_by`.
     pub decided_by: &'a str,
+    /// The type check a pending link must still pass on its new endpoints,
+    /// as filing a link does.
+    pub link_guard: LinkGuard,
 }
 
 impl<'a> MergeCause<'a> {
     /// The fold of an accepted merge proposal.
-    pub fn accepted(proposal_id: i64, decided_by: &'a str) -> Self {
+    pub fn accepted(proposal_id: i64, decided_by: &'a str, link_guard: LinkGuard) -> Self {
         MergeCause {
             proposal_id: Some(proposal_id),
             what: "accepted merge proposal",
             decided_by,
+            link_guard,
         }
     }
 
     /// A fold no proposal asked for.
-    pub fn unproposed(what: &'a str, decided_by: &'a str) -> Self {
+    pub fn unproposed(what: &'a str, decided_by: &'a str, link_guard: LinkGuard) -> Self {
         MergeCause {
             proposal_id: None,
             what,
             decided_by,
+            link_guard,
         }
     }
 
@@ -123,6 +140,7 @@ struct Fold<'c> {
     label: String,
     decided_by: String,
     decided_at: f64,
+    link_guard: LinkGuard,
 }
 
 /// Move or close every proposal row naming `from` before `from` is folded
@@ -146,6 +164,7 @@ pub(crate) async fn rehome(
         label,
         decided_by: cause.decided_by.to_string(),
         decided_at: now(),
+        link_guard: cause.link_guard,
     };
     if let Some(id) = cause.proposal_id {
         c.execute(
@@ -157,6 +176,40 @@ pub(crate) async fn rehome(
     }
     rehome_entity_proposals(&fold).await?;
     rehome_link_proposals(&fold).await
+}
+
+/// One `merge_decisions` row the fold writes for a proposal it moves or
+/// closes.
+#[allow(clippy::too_many_arguments)]
+async fn audit(
+    f: &Fold<'_>,
+    proposal_id: Option<i64>,
+    entity: &Option<String>,
+    into: &Option<String>,
+    status: &str,
+    score: Option<f32>,
+    reason: &str,
+    votes: &Option<Value>,
+) -> anyhow::Result<()> {
+    f.c.execute(
+        "INSERT INTO merge_decisions \
+         (proposal_id, entity_display, into_display, status, score, reason, \
+          decided_by, decided_at, votes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        &[
+            &proposal_id,
+            entity,
+            into,
+            &status,
+            &score,
+            &reason,
+            &f.decided_by,
+            &f.decided_at,
+            votes,
+        ],
+    )
+    .await?;
+    Ok(())
 }
 
 async fn rehome_entity_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
@@ -184,12 +237,33 @@ async fn rehome_entity_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
             ("junk", _) => Some("a junk proposal judges only the folded entity".to_string()),
             _ => Some(format!("a {kind} proposal names only the folded entity")),
         };
+        let votes = super::proposal_votes::entity_proposal_votes(f.c, id).await?;
+        let entity = display(f.c, Some(entity_id)).await?;
+        let into = display(f.c, into_id).await?;
+        let score = r.get::<_, Option<f32>>(4);
         match why {
-            Some(why) => close_entity_proposal(f, r, &why).await?,
+            Some(why) => {
+                let reason = format!("closed by {}: {why}", f.label);
+                audit(
+                    f,
+                    Some(id),
+                    &entity,
+                    &into,
+                    "closed",
+                    score,
+                    &reason,
+                    &votes,
+                )
+                .await?;
+                f.c.execute("DELETE FROM entity_proposals WHERE id = $1", &[&id])
+                    .await?;
+            }
             None => {
                 let moved = |e: Option<i64>| if e == Some(f.from) { Some(f.into) } else { e };
                 let set = json!({"entity_id": moved(Some(entity_id)), "into_id": moved(into_id)});
-                reissue(f.c, "entity_proposals", id, set).await?;
+                let new = reissue(f.c, "entity_proposals", id, set, true).await?;
+                let reason = format!("moved to #{new} by {}", f.label);
+                audit(f, Some(id), &entity, &into, "moved", score, &reason, &votes).await?;
             }
         }
     }
@@ -238,39 +312,17 @@ async fn merge_conflict(f: &Fold<'_>, id: i64, other: i64) -> anyhow::Result<Opt
     }))
 }
 
-async fn close_entity_proposal(f: &Fold<'_>, r: &Row, why: &str) -> anyhow::Result<()> {
-    let id: i64 = r.get(0);
-    let votes = super::proposal_votes::entity_proposal_votes(f.c, id).await?;
-    let entity = display(f.c, Some(r.get(2))).await?;
-    let into = display(f.c, r.get(3)).await?;
-    let reason = format!("closed by {}: {why}", f.label);
-    f.c.execute(
-        "INSERT INTO merge_decisions \
-         (proposal_id, entity_display, into_display, status, score, reason, \
-          decided_by, decided_at, votes) \
-         VALUES ($1, $2, $3, 'closed', $4, $5, $6, $7, $8)",
-        &[
-            &id,
-            &entity,
-            &into,
-            &r.get::<_, Option<f32>>(4),
-            &reason,
-            &f.decided_by,
-            &f.decided_at,
-            &votes,
-        ],
-    )
-    .await?;
-    f.c.execute("DELETE FROM entity_proposals WHERE id = $1", &[&id])
-        .await?;
-    Ok(())
-}
-
+/// Columns 0-15 are read by [`link_votes`] and [`link_label`] by position.
 const LINK_COLUMNS: &str = "id, src_id, relation, dst_id, status, confidence, \
      judge_verdict, judge_confidence::text::double precision, judge_model, \
      judge_served_model, judge_relation, \
      judge2_verdict, judge2_confidence::text::double precision, judge2_model, \
-     judge2_served_model, judge2_relation";
+     judge2_served_model, judge2_relation, \
+     source, COALESCE(decided_at, created_at)";
+
+/// The statuses the analyzer's reconcile turns into a dismissed pair
+/// (`dream/deep.rs` `reconcile_analyzer_proposals`).
+const RECONCILED: [&str; 3] = ["accepted", "rejected", "retyped"];
 
 async fn rehome_link_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
     let rows =
@@ -303,45 +355,115 @@ async fn rehome_link_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
                 &[&new_src, &relation, &new_dst],
             )
             .await?;
-        match dup {
-            Some(d) => {
-                let (dup_id, dup_status): (i64, String) = (d.get(0), d.get(1));
-                if !pending && status == dup_status {
-                    delete_link(f, id).await?;
-                } else {
-                    let why = format!("it duplicates link #{dup_id} ({dup_status})");
-                    close_link_proposal(f, r, &why).await?;
-                }
+        if let Some(d) = dup {
+            let (dup_id, dup_status): (i64, String) = (d.get(0), d.get(1));
+            if !pending && status == dup_status {
+                delete_link(f, id).await?;
+            } else {
+                let why = format!("it duplicates link #{dup_id} ({dup_status})");
+                close_link_proposal(f, r, &why).await?;
             }
-            None => {
-                let set = json!({"src_id": new_src, "dst_id": new_dst});
-                reissue(f.c, "edge_proposals", id, set).await?;
+            continue;
+        }
+        if pending {
+            let (s, d) = (
+                display(f.c, Some(new_src)).await?.unwrap_or_default(),
+                display(f.c, Some(new_dst)).await?.unwrap_or_default(),
+            );
+            if (f.link_guard)(&s, &relation, &d) {
+                let why = format!(
+                    "{} -[{relation}]-> {} breaks the relation's type constraints",
+                    py_repr(&s),
+                    py_repr(&d)
+                );
+                close_link_proposal(f, r, &why).await?;
+                continue;
             }
+        }
+        let set = json!({"src_id": new_src, "dst_id": new_dst});
+        let new = reissue(f.c, "edge_proposals", id, set, pending).await?;
+        let (src_disp, dst_disp, label) = link_label(f, r).await?;
+        let reason = format!("{label} moved to #{new} by {}", f.label);
+        let votes = link_votes(r);
+        let score = Some(r.get::<_, f32>(5));
+        audit(
+            f, None, &src_disp, &dst_disp, "moved", score, &reason, &votes,
+        )
+        .await?;
+        let source: String = r.get(16);
+        if source == "analyzer" && RECONCILED.contains(&status.as_str()) {
+            dismiss_pair(f, new_src, new_dst, r.get(17)).await?;
         }
     }
     Ok(())
 }
 
-/// Re-point proposal `id` of `table` under a new id: the row is copied
-/// whole as a record (no column goes through text) with `set`'s endpoint
-/// columns and a fresh id, then the old row is deleted. The copy goes in
-/// first; it cannot collide with the old row, whose endpoints the fold
-/// changed, and the callers checked the new endpoints are free.
-async fn reissue(c: &Client, table: &str, id: i64, set: Value) -> anyhow::Result<()> {
-    let inserted = c
-        .execute(
+/// Re-point proposal `id` of `table` under a new id, returned: the row is
+/// copied whole as a record (no column goes through text) with `set`'s
+/// endpoint columns, a fresh id and, when `clear_votes`, every judge column
+/// (`judge*`) null, then the old row is deleted. The copy goes in first; it
+/// cannot collide with the old row, whose endpoints the fold changed, and
+/// the callers checked the new endpoints are free.
+async fn reissue(
+    c: &Client,
+    table: &str,
+    id: i64,
+    set: Value,
+    clear_votes: bool,
+) -> anyhow::Result<i64> {
+    let mut set = set;
+    if clear_votes {
+        let nulls: Value = c
+            .query_one(
+                "SELECT COALESCE(jsonb_object_agg(column_name::text, NULL::text), '{}'::jsonb) \
+                 FROM information_schema.columns \
+                 WHERE table_schema::text = current_schema() AND table_name::text = $1 \
+                 AND column_name::text LIKE 'judge%'",
+                &[&table],
+            )
+            .await?
+            .get(0);
+        if let (Value::Object(set), Value::Object(nulls)) = (&mut set, nulls) {
+            set.extend(nulls);
+        }
+    }
+    let row = c
+        .query_opt(
             &format!(
                 "INSERT INTO {table} SELECT r.* FROM {table} p, \
                  LATERAL jsonb_populate_record(p, $2::jsonb || jsonb_build_object(\
                  'id', nextval(pg_get_serial_sequence('{table}', 'id')))) r \
-                 WHERE p.id = $1"
+                 WHERE p.id = $1 RETURNING id"
             ),
             &[&id, &set],
         )
         .await?;
-    anyhow::ensure!(inserted == 1, "{table} #{id} vanished during its re-point");
+    let Some(row) = row else {
+        anyhow::bail!("{table} #{id} vanished during its re-point");
+    };
     c.execute(&format!("DELETE FROM {table} WHERE id = $1"), &[&id])
         .await?;
+    Ok(row.get(0))
+}
+
+/// A decided analyzer link's dismissal, for its new pair: what the
+/// analyzer's reconcile writes for a decided analyzer link, at its decision
+/// time, written here so whether the moved row is reconciled again does not
+/// hang on where the reconcile cursor stands.
+async fn dismiss_pair(f: &Fold<'_>, a: i64, b: i64, at: f64) -> anyhow::Result<()> {
+    let (Some(a), Some(b)) = (canonical(f.c, a).await?, canonical(f.c, b).await?) else {
+        return Ok(());
+    };
+    if a.is_empty() || b.is_empty() || a == b {
+        return Ok(());
+    }
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    f.c.execute(
+        "INSERT INTO dismissed_pairs (a_norm, b_norm, dismissed_at) \
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        &[&a, &b, &at],
+    )
+    .await?;
     Ok(())
 }
 
@@ -382,34 +504,40 @@ fn link_votes(r: &Row) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
-async fn close_link_proposal(f: &Fold<'_>, r: &Row, why: &str) -> anyhow::Result<()> {
+/// A link row's displays and its `link #<id> '<src>' -[<relation>]->
+/// '<dst>' (<status>)` label, as it stood before the fold.
+async fn link_label(
+    f: &Fold<'_>,
+    r: &Row,
+) -> anyhow::Result<(Option<String>, Option<String>, String)> {
     let (id, src, relation, dst, status): (i64, i64, String, i64, String) =
         (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
     let (src_disp, dst_disp) = (
         display(f.c, Some(src)).await?,
         display(f.c, Some(dst)).await?,
     );
-    let reason = format!(
-        "link #{id} {} -[{relation}]-> {} ({status}) closed by {}: {why}",
+    let label = format!(
+        "link #{id} {} -[{relation}]-> {} ({status})",
         py_repr(src_disp.as_deref().unwrap_or_default()),
         py_repr(dst_disp.as_deref().unwrap_or_default()),
-        f.label
     );
-    f.c.execute(
-        "INSERT INTO merge_decisions \
-         (proposal_id, entity_display, into_display, status, score, reason, \
-          decided_by, decided_at, votes) \
-         VALUES (NULL, $1, $2, 'closed', $3, $4, $5, $6, $7)",
-        &[
-            &src_disp,
-            &dst_disp,
-            &r.get::<_, f32>(5),
-            &reason,
-            &f.decided_by,
-            &f.decided_at,
-            &link_votes(r),
-        ],
+    Ok((src_disp, dst_disp, label))
+}
+
+async fn close_link_proposal(f: &Fold<'_>, r: &Row, why: &str) -> anyhow::Result<()> {
+    let (src_disp, dst_disp, label) = link_label(f, r).await?;
+    let reason = format!("{label} closed by {}: {why}", f.label);
+    let score = Some(r.get::<_, f32>(5));
+    audit(
+        f,
+        None,
+        &src_disp,
+        &dst_disp,
+        "closed",
+        score,
+        &reason,
+        &link_votes(r),
     )
     .await?;
-    delete_link(f, id).await
+    delete_link(f, r.get(0)).await
 }

@@ -1667,7 +1667,11 @@ pub(crate) async fn deep_dream(
                 client,
                 frm,
                 into,
-                graph::MergeCause::unproposed("exact-duplicate merge", "dream-auto"),
+                graph::MergeCause::unproposed(
+                    "exact-duplicate merge",
+                    "dream-auto",
+                    crate::graph_review_tools::actions::is_hard_type_violation,
+                ),
             )
             .await
             .map_err(internal)?

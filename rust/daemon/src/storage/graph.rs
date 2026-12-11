@@ -556,7 +556,10 @@ pub async fn dispatch(client: &Client, r: &Value) -> anyhow::Result<Value> {
                 client,
                 id("from_id")?,
                 id("into_id")?,
-                MergeCause::unproposed("merge_entity operation", "agent"),
+                // Reached only from the graph contract harness, whose crate has no
+                // relation type table; every daemon fold passes
+                // `is_hard_type_violation`.
+                MergeCause::unproposed("merge_entity operation", "agent", |_, _, _| false),
             )
             .await?
         )),
