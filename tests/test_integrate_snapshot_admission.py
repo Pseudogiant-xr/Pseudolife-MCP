@@ -810,7 +810,8 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
 
     git("init", "-q", "-b", "master")
     git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.com")
+    # A noreply address, as `build`'s pull request checks require.
+    git("config", "user.email", "test@users.noreply.github.com")
     git("config", "commit.gpgsign", "false")
     for path in ("rust/ci/pr_precheck.py", "rust/ci/parity_scope.py"):
         write(path, (ROOT / path).read_text(encoding="utf-8"))
@@ -842,7 +843,7 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
     if budget_conflict:
         write(integrate.CI_BUDGET, budget(1))
     git("add", ".")
-    git("commit", "-qm", "feature")
+    git("commit", "-qm", "feature", "-m", "Changelog: none - a test fixture")
     sha = git("rev-parse", "HEAD")
     git("checkout", "-q", "master")
     write("pseudolife_memory/doctor_cli.py", master_value)
@@ -872,8 +873,24 @@ def test_already_landed_runtime_edit_does_not_stall_no_row_merge(
         # freeze only a member carrying the exception label is admitted.
         value.labels = ("freeze-exception",)
         plan = integrate.Plan("integrate/2026-11-06-batch-1", base)
-        # The freeze pre-pass lists open pull requests: none here.
-        monkeypatch.setattr(integrate, "gh", lambda *args, **kwargs: "[]")
+
+        def gh(*args, **kwargs):
+            # The pull request checks read the member's commits through the
+            # compare API: answered from this repository.
+            if args[0] == "api" and "/compare/" in args[1]:
+                spec = args[1].partition("?")[0].split("/compare/", 1)[1]
+                listed = git("log", "--reverse", "--format=%H", spec.replace("...", "..")).split()
+                return json.dumps({"total_commits": len(listed), "commits": [
+                    {"sha": commit, "commit": {
+                        "author": {"email": git("log", "-1", "--format=%ae", commit)},
+                        "committer": {"email": git("log", "-1", "--format=%ce", commit)},
+                        "message": git("log", "-1", "--format=%B", commit)}} for commit in listed]})
+            if args[0] == "api" and args[1].startswith("repos/{owner}/{repo}/pulls/"):
+                return json.dumps({"user": {"type": "User"}, "head": {"repo": {"full_name": "o/r"}},
+                                   "base": {"repo": {"full_name": "o/r"}}})
+            return "[]"   # the freeze pre-pass lists open pull requests: none here
+
+        monkeypatch.setattr(integrate, "gh", gh)
         integrate._merge_members(plan, [value])
         if budget_conflict == "semantic":
             assert not plan.merged and len(plan.dropped) == 1
