@@ -351,13 +351,12 @@ pin, the update:
   refused if `config.toml` changed meanwhile), after a private backup of
   `config.toml`; it never edits the file itself;
 - runs Codex's refresh (`marketplace/upgrade`) in an app-server of its own,
-  started with plugins off while no other Codex process of the run is open,
-  because Codex's startup refresh would otherwise clone the default branch
-  into the same folders at the same time;
+  started with plugins off, because Codex's startup refresh would otherwise
+  clone the default branch into the same folders at the same time;
 - checks that the refresh landed: Codex's install record names the release
-  tag and this repository, every file of the clone's `plugin/` folder is
-  identical in the installed copy, and its `release.json` names the
-  release; otherwise it puts the previous ref back (unless someone changed
+  tag and this repository, the installed copy holds exactly the clone's
+  `plugin/` folder (plus the `.codex-plugin` folder Codex adds), and its
+  `release.json` names the release; otherwise it puts the previous ref back (unless someone changed
   the marketplace meanwhile), and Codex's next start then refreshes the copy
   for that ref; a failed pin never fails the update, and one line says what
   happened and keeps Codex's own error;

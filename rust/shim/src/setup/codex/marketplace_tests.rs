@@ -162,8 +162,10 @@ struct FakeCodex {
     stale_cache: bool,
     /// While the upgrade runs, the user points the marketplace at this source.
     user_moves_source: Option<String>,
-    /// A write lands but its reply is lost.
-    lose_write_reply: bool,
+    /// The writes (1-based) that land but whose reply is lost.
+    lose_replies: Vec<usize>,
+    /// Writes time out without landing (no answer, no refusal).
+    drop_writes: bool,
     /// Someone else writes config.toml just before each write.
     conflict_on_write: bool,
     reject_writes: bool,
@@ -187,7 +189,8 @@ impl FakeCodex {
             upgrade_records: None,
             stale_cache: false,
             user_moves_source: None,
-            lose_write_reply: false,
+            lose_replies: Vec::new(),
+            drop_writes: false,
             conflict_on_write: false,
             reject_writes: false,
             bounds: Vec::new(),
@@ -239,6 +242,9 @@ impl Rpc for FakeCodex {
                 if self.conflict_on_write {
                     self.version += 1;
                 }
+                if self.drop_writes {
+                    return Err(SetupError("Codex did not answer within 60 s."));
+                }
                 if self.reject_writes
                     || params["expectedVersion"] != json!(format!("v{}", self.version))
                 {
@@ -259,23 +265,22 @@ impl Rpc for FakeCodex {
                     }
                 }
                 self.version += 1;
-                if self.lose_write_reply {
-                    self.lose_write_reply = false;
-                    return Err(SetupError("Codex closed before it answered."));
+                if self.lose_replies.contains(&self.writes()) {
+                    return Err(SetupError("Codex did not answer within 60 s."));
                 }
                 Ok(json!({"status": "ok", "version": format!("v{}", self.version)}))
             }
             "marketplace/upgrade" => {
                 assert_eq!(params["marketplaceName"], json!(MARKETPLACE));
+                if let Some(source) = self.user_moves_source.take() {
+                    self.user["marketplaces"][MARKETPLACE]["source"] = json!(source);
+                    self.version += 1;
+                }
                 if self.upgrade_error {
                     return Ok(
                         json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": [],
                         "errors": [{"marketplaceName": MARKETPLACE, "message": "git ls-remote timed out"}]}),
                     );
-                }
-                if let Some(source) = self.user_moves_source.take() {
-                    self.user["marketplaces"][MARKETPLACE]["source"] = json!(source);
-                    self.version += 1;
                 }
                 let installs = self
                     .upgrade_installs
@@ -608,7 +613,7 @@ async fn a_restore_leaves_a_marketplace_the_user_changed_meanwhile() {
 async fn a_lost_write_reply_is_checked_before_anything_is_claimed() {
     let scratch = Scratch::new();
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
-    codex.lose_write_reply = true;
+    codex.lose_replies = vec![1];
     let home = codex.home.clone();
     let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], PINNED, "{result}");
@@ -622,6 +627,53 @@ async fn a_lost_write_reply_is_checked_before_anything_is_claimed() {
     assert!(detail.contains("config.toml changed while"), "{detail}");
     assert!(detail.contains("nothing changed"), "{detail}");
     assert_eq!(codex.upgrades(), 0);
+
+    // No answer and no refusal: an unchanged read is no proof the write
+    // will not land later, so nothing is claimed either way.
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.drop_writes = true;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("could not be confirmed"), "{detail}");
+    assert!(!detail.contains("nothing changed"), "{detail}");
+    assert_eq!(codex.upgrades(), 0);
+}
+
+/// A restore whose reply was lost but which landed says the ref was put
+/// back; one that did not land says so.
+#[tokio::test]
+async fn a_restore_is_read_back_when_its_reply_is_lost() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.upgrade_error = true;
+    codex.lose_replies = vec![2];
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("the previous ref was put back"), "{detail}");
+    assert_eq!(codex.reference(), None);
+}
+
+/// A copy that still holds a file the release does not (a hook script left
+/// from the default branch) is not the release.
+#[test]
+fn an_installed_copy_with_a_file_the_release_lacks_is_not_the_release() {
+    let scratch = Scratch::new();
+    let home = &scratch.0;
+    std::fs::write(
+        home.join("config.toml"),
+        format!("[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{URL}\"\nref = \"v0.29.0\"\n"),
+    )
+    .unwrap();
+    fake_install(home, Some("v0.29.0"), "0.29.0");
+    assert_eq!(settled(home, "0.29.0").unwrap()["state"], CURRENT);
+    let extra = home.join(INSTALLED).join("hooks/from-master.sh");
+    std::fs::write(&extra, "#!/bin/sh\n").unwrap();
+    assert_eq!(settled(home, "0.29.0"), None, "an extra hook script");
+    let error = verify(home, "v0.29.0", "0.29.0").unwrap_err();
+    assert!(error.contains("from-master.sh"), "{error}");
 }
 
 /// Codex's own refresh error reaches the user.

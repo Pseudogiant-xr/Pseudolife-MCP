@@ -25,13 +25,14 @@
 //! copy from that ref, since its install record no longer matches.
 //!
 //! The pin runs in its own app-server, started with plugins off
-//! ([`overrides`]) while no other Codex process of the run is open: an
-//! app-server with plugins on starts Codex's own auto-upgrade, which on an
-//! unpinned host clones the default branch into the same folders while the
-//! pin refreshes them. (The installer's earlier steps open and close their
-//! own app-servers first; one closed mid-clone can leave the clone
-//! half-written, which the pin's refresh replaces, as the first measured
-//! round below did.) Measured on Codex 0.175.0 (11 December 2026, the maintainer's Windows
+//! ([`overrides`]): an app-server with plugins on starts Codex's own
+//! auto-upgrade, which on an unpinned host clones the default branch into
+//! the same folders while the pin refreshes them. The installer's earlier
+//! steps open and close app-servers of their own (plugins on) before the
+//! pin, and nothing proves a git child of theirs has exited by then; a clone
+//! they leave half-written is replaced by the pin's refresh, as in the first
+//! measured round below, and anything else fails [`verify`] and is reported,
+//! never claimed. Measured on Codex 0.175.0 (11 December 2026, the maintainer's Windows
 //! host, an unpinned home with a stale recorded revision): with plugins on,
 //! no round of three came out right (the refresh failed with "failed to move
 //! previous marketplace root out of the way", or reported success with the
@@ -277,10 +278,10 @@ fn tree(root: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Whether Codex's installed copy is release `version` from tag `target`:
-/// Codex's install record names that tag for this repository, every file of
-/// the clone's plugin folder is in the installed copy byte for byte (Codex
-/// adds its own `.codex-plugin`), and the copy's `release.json` says
-/// `version`. A copy of the default branch carries the last release's
+/// Codex's install record names that tag for this repository, the installed
+/// copy holds exactly the clone's plugin folder byte for byte plus the
+/// `.codex-plugin` folder Codex adds (layout read from a Codex 0.175.0 home,
+/// 11 December 2026), and the copy's `release.json` says `version`. A copy of the default branch carries the last release's
 /// version until the next cut, so the version alone cannot tell them apart.
 fn verify(home: &Path, target: &str, version: &str) -> Result<(), String> {
     let clone = home.join(CLONE);
@@ -312,6 +313,16 @@ fn verify(home: &Path, target: &str, version: &str) -> Result<(), String> {
                 relative.display()
             ));
         }
+    }
+    let extra = tree(&installed)
+        .map_err(|error| format!("Codex's plugin copy could not be read ({error})"))?
+        .into_iter()
+        .find(|relative| !files.contains(relative) && !relative.starts_with(".codex-plugin"));
+    if let Some(relative) = extra {
+        return Err(format!(
+            "Codex's plugin copy is not release {target} (it still holds {}, which the release does not)",
+            relative.display()
+        ));
     }
     match installed_version(home) {
         Some(found) if found == version => Ok(()),
@@ -384,8 +395,8 @@ async fn write_ref(
 enum AfterError {
     /// The ref is the target: the write landed and only its reply was lost.
     Landed,
-    /// The old configuration stands; `changed` when someone else wrote it
-    /// since it was read.
+    /// Codex refused the write, so the old configuration stands; `changed`
+    /// when someone else wrote it since it was read.
     Kept { changed: bool },
     /// It could not be read again.
     Unknown(String),
@@ -397,6 +408,7 @@ async fn after_error(
     cwd: &Path,
     target: &str,
     read_version: &str,
+    rejected: bool,
 ) -> AfterError {
     let read = match client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
@@ -408,6 +420,11 @@ async fn after_error(
     match user_config(&read, home) {
         Ok(user) if user.config["marketplaces"][MARKETPLACE]["ref"].as_str() == Some(target) => {
             AfterError::Landed
+        }
+        // Without Codex's refusal the write may still land after this read,
+        // so an unchanged read proves nothing.
+        Ok(_) if !rejected => {
+            AfterError::Unknown("Codex did not answer the write, so it may still land".into())
         }
         Ok(user) => AfterError::Kept {
             changed: user.version != read_version,
@@ -441,11 +458,25 @@ async fn restore(
         return "the marketplace was changed by someone else meanwhile, so it was left as it is";
     }
     let previous = before.get("ref").and_then(Value::as_str);
-    match write_ref(client, &user.path, &user.version, previous).await {
-        Ok(_) => "the previous ref was put back",
-        Err(_) => {
-            "the previous ref could not be put back; a private backup of config.toml is beside it"
-        }
+    if write_ref(client, &user.path, &user.version, previous)
+        .await
+        .is_ok()
+    {
+        return "the previous ref was put back";
+    }
+    // The reply may be lost while the write landed: read it back.
+    let landed = match client
+        .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
+        .await
+    {
+        Ok(read) => user_config(&read, home)
+            .is_ok_and(|user| user.config["marketplaces"][MARKETPLACE]["ref"].as_str() == previous),
+        Err(_) => false,
+    };
+    if landed {
+        "the previous ref was put back"
+    } else {
+        "the previous ref could not be put back; a private backup of config.toml is beside it"
     }
 }
 
@@ -516,7 +547,16 @@ pub async fn pin(
         );
     }
     if let Err(error) = write_ref(client, &user.path, &user.version, Some(&to)).await {
-        match after_error(client, home, cwd, &to, &user.version).await {
+        match after_error(
+            client,
+            home,
+            cwd,
+            &to,
+            &user.version,
+            error.definite_rejection,
+        )
+        .await
+        {
             AfterError::Landed => {}
             AfterError::Kept { changed: true } => {
                 return report(
