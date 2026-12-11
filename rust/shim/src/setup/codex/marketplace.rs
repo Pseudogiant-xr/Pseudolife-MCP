@@ -613,21 +613,30 @@ pub(crate) fn fake_install(home: &Path, reference: Option<&str>, version: &str) 
     let clone = home.join(CLONE);
     let plugin = clone.join("plugin");
     let installed = home.join(INSTALLED);
-    for root in [&plugin, &installed] {
-        std::fs::create_dir_all(root.join("hooks")).unwrap();
-        std::fs::write(
-            root.join("release.json"),
-            json!({"version": version}).to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            root.join("hooks/session-start.sh"),
-            format!("# {}\n", reference.unwrap_or("default branch")),
-        )
-        .unwrap();
-    }
+    std::fs::create_dir_all(installed.join("hooks")).unwrap();
+    std::fs::write(
+        installed.join("release.json"),
+        json!({"version": version}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        installed.join("hooks/session-start.sh"),
+        format!("# {}\n", reference.unwrap_or("default branch")),
+    )
+    .unwrap();
     std::fs::create_dir_all(installed.join(".codex-plugin")).unwrap();
     std::fs::write(installed.join(".codex-plugin/plugin.json"), b"{}").unwrap();
+    // As in a real home, the clone's plugin folder is the installed copy
+    // without the folder Codex adds.
+    let _ = std::fs::remove_dir_all(&plugin);
+    for relative in tree(&installed).unwrap() {
+        if relative.starts_with(".codex-plugin") {
+            continue;
+        }
+        let to = plugin.join(&relative);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(installed.join(&relative), to).unwrap();
+    }
     std::fs::write(
         clone.join(RECORD),
         json!({"source_type": "git", "source": "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git",
