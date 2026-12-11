@@ -23,15 +23,18 @@ pub const SUPERSESSION_LOG_CAP: usize = 200;
 const ECHO_CONTAINMENT: f64 = 0.75;
 const ECHO_MIN_TOKENS: usize = 3;
 /// Negation on either side means the values can disagree: Python's five
-/// (`_ECHO_NEGATORS`), the other negating words, and `t`, the token a
-/// contraction such as "doesn't" leaves (#1924).
-const ECHO_NEGATORS: [&str; 12] = [
+/// (`_ECHO_NEGATORS`), the other negating words, and contractions written
+/// without their apostrophe; `has_negating_contraction` finds "n't" (#1924).
+#[rustfmt::skip]
+const ECHO_NEGATORS: [&str; 28] = [
     "not", "no", "never", "none", "without", "nor", "neither", "nobody", "nothing", "nowhere",
-    "cannot", "t",
+    "cannot", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "hasnt",
+    "havent", "hadnt", "cant", "couldnt", "wouldnt", "shouldnt", "wont", "mustnt", "aint",
 ];
 /// Words that state a quantity. A value that adds one, or drops one the
 /// current value has, changes the quantity ("twenty-one" to "twenty"), so
 /// it is not an echo; digit-bearing tokens count the same way (#1924).
+#[rustfmt::skip]
 const ECHO_QUANTITY_WORDS: [&str; 109] = [
     // cardinals (every `dream::gates::SPELLED_NUMBERS` word) and scale words
     "zero", "nil", "nought", "one", "two", "three", "four", "five", "six", "seven", "eight",
@@ -56,13 +59,11 @@ const ECHO_QUANTITY_WORDS: [&str; 109] = [
     "once", "twice", "thrice", "double", "doubled", "triple", "tripled", "quadruple",
     "quadrupled", "single", "couple", "pair", "pairs",
 ];
-/// Other words that carry a value: a value that adds one is not an echo.
-/// Dropping one only says less (the richer current value is kept).
-const ECHO_VALUE_WORDS: [&str; 249] = [
-    // quantifiers and comparatives
-    "all", "some", "most", "many", "few", "fewer", "several", "every", "more", "less",
-    "least", "much", "higher", "lower", "larger", "smaller", "bigger", "faster", "slower",
-    "increase", "increased", "decrease", "decreased", "better", "worse",
+/// Words that place a value in time or measure it. Like a quantity, a
+/// value that adds one or drops one is not an echo ("from Monday to
+/// Friday" to "Monday", "daily" to "weekly").
+#[rustfmt::skip]
+const ECHO_MEASURE_WORDS: [&str; 167] = [
     // months, weekdays and their abbreviations
     "january", "february", "march", "april", "may", "june", "july", "august", "september",
     "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug",
@@ -80,9 +81,6 @@ const ECHO_VALUE_WORDS: [&str; 249] = [
     "hourly", "daily", "nightly", "weekly", "fortnightly", "biweekly", "monthly",
     "quarterly", "yearly", "annually", "annual", "always", "often", "sometimes", "rarely",
     "usually", "occasionally", "seldom",
-    // order in time
-    "before", "after", "earlier", "later", "next", "last", "previous", "ago", "early",
-    "late",
     // measurement units and currencies
     "km", "kilometre", "kilometres", "kilometer", "kilometers", "metre", "metres", "meter",
     "meters", "cm", "mm", "mile", "miles", "foot", "feet", "inch", "inches", "kg",
@@ -91,6 +89,18 @@ const ECHO_VALUE_WORDS: [&str; 249] = [
     "kib", "mib", "gib", "tib", "hz", "khz", "mhz", "ghz", "percent", "degrees", "celsius",
     "fahrenheit", "dollar", "dollars", "cent", "cents", "euro", "euros", "yen", "usd",
     "aud", "eur", "gbp", "nzd", "cad",
+];
+/// Other words that carry a value: a value that adds one is not an echo,
+/// while dropping one only says less (the richer current value is kept).
+#[rustfmt::skip]
+const ECHO_VALUE_WORDS: [&str; 82] = [
+    // quantifiers and comparatives
+    "all", "some", "most", "many", "few", "fewer", "several", "every", "more", "less",
+    "least", "much", "higher", "lower", "larger", "smaller", "bigger", "faster", "slower",
+    "increase", "increased", "decrease", "decreased", "better", "worse",
+    // order in time
+    "before", "after", "earlier", "later", "next", "last", "previous", "ago", "early",
+    "late",
     // states and their opposites
     "true", "false", "yes", "on", "off", "enabled", "disabled", "enable", "disable", "open",
     "closed", "active", "inactive", "online", "offline", "up", "down", "allowed", "denied",
@@ -145,30 +155,76 @@ fn value_tokens(s: &str) -> std::collections::BTreeSet<&str> {
         .collect()
 }
 
-/// A token that states a quantity: digit-bearing, or a quantity word.
-fn is_quantity_token(t: &str) -> bool {
-    t.bytes().any(|b| b.is_ascii_digit()) || ECHO_QUANTITY_WORDS.contains(&t)
+/// A token that must match between the values, keyed so that a spelled
+/// cardinal and its digits agree ("six" and "6"): digit-bearing tokens,
+/// quantity words and measure words. None for any other token.
+fn measured_key(t: &str) -> Option<&str> {
+    if let Some((_, digits)) = crate::dream::gates::SPELLED_NUMBERS
+        .iter()
+        .find(|(w, _)| *w == t)
+    {
+        return Some(digits);
+    }
+    (t.bytes().any(|b| b.is_ascii_digit())
+        || ECHO_QUANTITY_WORDS.contains(&t)
+        || ECHO_MEASURE_WORDS.contains(&t))
+    .then_some(t)
 }
 
-/// The value's capitalised tokens of two or more characters after its first
-/// token, casefolded: names ("Perth", "AWS") a restatement must not add.
-fn named_tokens(value: &str) -> Vec<String> {
-    value
-        .split(|c: char| !c.is_ascii_alphanumeric())
+/// A negating contraction ("doesn't"): "n't", with either the ASCII or the
+/// typographic apostrophe, not followed by a letter or digit. Tokenising
+/// would leave a bare `t`, which an initial ("T. Rex") leaves too.
+fn has_negating_contraction(s: &str) -> bool {
+    ["n't", "n\u{2019}t"].iter().any(|pat| {
+        s.match_indices(pat)
+            .any(|(i, m)| !s[i + m.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()))
+    })
+}
+
+/// Whether `new` adds a name `cur` lacks: a capitalised token of two or
+/// more characters ("Perth", "AWS") absent from `cur`'s tokens. Sentence
+/// case capitalises the first token too, so it counts only when no token
+/// of `cur` shares its first four letters ("Plans" for "Planning"); an
+/// all-capitals initialism of consecutive words of `cur` ("AWS" for
+/// "Amazon Web Services") is not new.
+fn adds_name(new: &str, ct: &std::collections::BTreeSet<&str>, cur_words: &[&str]) -> bool {
+    new.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
-        .skip(1)
-        .filter(|t| t.len() >= 2 && t.starts_with(|c: char| c.is_ascii_uppercase()))
-        .map(str::to_ascii_lowercase)
-        .collect()
+        .enumerate()
+        .any(|(i, t)| {
+            if t.len() < 2 || !t.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return false;
+            }
+            let low = t.to_ascii_lowercase();
+            if ct.contains(low.as_str()) {
+                return false;
+            }
+            let initialism = t.bytes().all(|b| b.is_ascii_uppercase())
+                && cur_words.windows(t.len()).any(|w| {
+                    w.iter()
+                        .zip(low.bytes())
+                        .all(|(word, b)| word.as_bytes()[0] == b)
+                });
+            if initialism {
+                return false;
+            }
+            i > 0 || stem4(&low).is_none_or(|s| !ct.iter().any(|&c| stem4(c) == Some(s)))
+        })
+}
+
+/// A token's first four characters, when it has four.
+fn stem4(t: &str) -> Option<&str> {
+    t.get(..4)
 }
 
 /// `_is_compression_echo` (`cortex.py:97`): `new` is a strictly shorter
 /// restatement whose tokens (at least three) are nearly all in `cur`, with
-/// no negator on either side, and that changes no value: it adds no
-/// quantity, value word or name `cur` lacks and drops no quantity `cur`
-/// states. Python checked only for a novel digit-bearing token, so a
-/// correction that spelled its number ("six months" to "nine months") was
-/// confirmed and the old value kept (#1924).
+/// no negator on either side, and that changes no value: the two hold the
+/// same quantities and measure words (a spelled cardinal matching its
+/// digits), and `new` adds no other value word and no name. Python checked
+/// only for a novel digit-bearing token, so a correction that spelled its
+/// number ("six months" to "nine months") was confirmed and the old value
+/// kept (#1924).
 pub fn is_compression_echo(new: &str, cur: &str) -> bool {
     let (ns, cs) = (norm_value(new), norm_value(cur));
     if ns.is_empty() || ns.chars().count() >= cs.chars().count() {
@@ -183,14 +239,24 @@ pub fn is_compression_echo(new: &str, cur: &str) -> bool {
         .iter()
         .chain(ct.iter())
         .any(|t| ECHO_NEGATORS.contains(t))
+        || has_negating_contraction(&ns)
+        || has_negating_contraction(&cs)
     {
         return false;
     }
-    if nt
-        .difference(&ct)
-        .any(|t| is_quantity_token(t) || ECHO_VALUE_WORDS.contains(t))
-        || ct.difference(&nt).any(|t| is_quantity_token(t))
-        || named_tokens(new.trim()).iter().any(|t| !ct.contains(t.as_str()))
+    let keys = |ts: &std::collections::BTreeSet<&str>| -> std::collections::BTreeSet<String> {
+        ts.iter()
+            .filter_map(|t| measured_key(t))
+            .map(str::to_string)
+            .collect()
+    };
+    let cur_words: Vec<&str> = cs
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if keys(&nt) != keys(&ct)
+        || nt.difference(&ct).any(|t| ECHO_VALUE_WORDS.contains(t))
+        || adds_name(new.trim(), &ct, &cur_words)
     {
         return false;
     }
@@ -1266,10 +1332,24 @@ mod tests {
                 "Plans to sign up for a triathlon in the fall",
                 "Planning to sign up for a triathlon in the fall",
             ),
-            // A value word dropped, not changed: the richer value is kept.
+            // A state word dropped, not changed: the richer value is kept.
             (
-                "team meets on friday",
-                "the whole team meets on monday and friday",
+                "get a cobbler for the boots",
+                "get a cobbler online for the brown boots",
+            ),
+            // A spelled cardinal for its digits, an initialism for the words
+            // it abbreviates, an initial that is not a contraction.
+            (
+                "Parents have been living with user for six months",
+                "Parents have been living with user for 6 months while their house is renovated",
+            ),
+            (
+                "User manages storage in AWS",
+                "User manages storage in Amazon Web Services using encrypted buckets",
+            ),
+            (
+                "User listens to T. Rex on vinyl",
+                "User listens to T. Rex on vinyl through a restored turntable",
             ),
         ] {
             assert!(is_compression_echo(new, cur), "{new:?} vs {cur:?}");
@@ -1285,31 +1365,130 @@ mod tests {
         assert!(is_compression_echo("alpha beta gamma delta omega", cur));
         for word in [
             // cardinals, scale words and their plurals
-            "zero", "one", "nine", "eleven", "nineteen", "twenty", "ninety", "hundred",
-            "thousand", "million", "billion", "dozen", "hundreds", "dozens", "nineties",
+            "zero",
+            "one",
+            "nine",
+            "eleven",
+            "nineteen",
+            "twenty",
+            "ninety",
+            "hundred",
+            "thousand",
+            "million",
+            "billion",
+            "dozen",
+            "hundreds",
+            "dozens",
+            "nineties",
             // ordinals and fractions
-            "first", "second", "third", "twelfth", "twentieth", "hundredth", "thirds",
-            "half", "quarter",
+            "first",
+            "second",
+            "third",
+            "twelfth",
+            "twentieth",
+            "hundredth",
+            "thirds",
+            "half",
+            "quarter",
             // multipliers and quantifiers
-            "double", "twice", "thrice", "once", "triple", "couple", "several", "few",
-            "most", "all", "some", "more", "less",
+            "double",
+            "twice",
+            "thrice",
+            "once",
+            "triple",
+            "couple",
+            "several",
+            "few",
+            "most",
+            "all",
+            "some",
+            "more",
+            "less",
             // calendar names and relative days
-            "january", "may", "sept", "monday", "thurs", "weekend", "autumn", "fall",
-            "tomorrow", "tonight", "morning",
+            "january",
+            "may",
+            "sept",
+            "monday",
+            "thurs",
+            "weekend",
+            "autumn",
+            "fall",
+            "tomorrow",
+            "tonight",
+            "morning",
             // time units and frequencies
-            "seconds", "minutes", "hours", "days", "weeks", "fortnight", "years",
-            "decade", "daily", "weekly", "monthly", "annually", "always", "sometimes",
+            "seconds",
+            "minutes",
+            "hours",
+            "days",
+            "weeks",
+            "fortnight",
+            "years",
+            "decade",
+            "daily",
+            "weekly",
+            "monthly",
+            "annually",
+            "always",
+            "sometimes",
             // order in time
-            "before", "after", "next", "last", "previous", "ago", "later",
+            "before",
+            "after",
+            "next",
+            "last",
+            "previous",
+            "ago",
+            "later",
             // measurement units and currencies
-            "km", "miles", "kg", "pounds", "gb", "percent", "dollars", "euros", "usd",
+            "km",
+            "miles",
+            "kg",
+            "pounds",
+            "gb",
+            "percent",
+            "dollars",
+            "euros",
+            "usd",
             // states and opposites
-            "true", "false", "yes", "on", "off", "enabled", "disabled", "open", "closed",
-            "active", "inactive", "online", "offline", "up", "down", "passed", "failed",
-            "valid", "invalid", "required", "optional", "public", "private", "new", "old",
-            "higher", "lower", "increased", "decreased",
+            "true",
+            "false",
+            "yes",
+            "on",
+            "off",
+            "enabled",
+            "disabled",
+            "open",
+            "closed",
+            "active",
+            "inactive",
+            "online",
+            "offline",
+            "up",
+            "down",
+            "passed",
+            "failed",
+            "valid",
+            "invalid",
+            "required",
+            "optional",
+            "public",
+            "private",
+            "new",
+            "old",
+            "higher",
+            "lower",
+            "increased",
+            "decreased",
             // tense and modality
-            "was", "were", "had", "will", "would", "might", "could", "should", "must",
+            "was",
+            "were",
+            "had",
+            "will",
+            "would",
+            "might",
+            "could",
+            "should",
+            "must",
             "can",
         ] {
             assert!(
@@ -1322,7 +1501,8 @@ mod tests {
             "lease runs for twenty-two months",
             "the lease runs for about twenty months in total"
         ));
-        // A number shortened by dropping part of it changes it.
+        // A number shortened by dropping part of it changes it, and so does
+        // dropping a date, frequency or unit: the drop can be the correction.
         for (new, cur) in [
             (
                 "the lease runs for twenty months",
@@ -1340,34 +1520,79 @@ mod tests {
                 "visits on the day each month",
                 "visits on the second day each month",
             ),
+            (
+                "Meeting moved to Monday",
+                "Meeting moved from Monday to Friday",
+            ),
+            (
+                "team meets on friday",
+                "the whole team meets on monday and friday",
+            ),
+            (
+                "backup runs weekly",
+                "backup runs daily, it ran weekly before",
+            ),
+            (
+                "Parents have been living with user for nine months",
+                "Parents have been living with user for 6 months while their house is renovated",
+            ),
         ] {
             assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
         }
         let quantity = "alpha beta gamma delta";
-        assert!(is_compression_echo(quantity, "alpha beta gamma delta omega"));
-        for word in ["one", "seven", "fifteen", "sixty", "thousand", "fifth", "twice", "half"] {
+        assert!(is_compression_echo(
+            quantity,
+            "alpha beta gamma delta omega"
+        ));
+        for word in [
+            "one", "seven", "fifteen", "sixty", "thousand", "fifth", "twice", "half", "friday",
+            "june", "weekly", "hours", "km", "dollars",
+        ] {
             assert!(
                 !is_compression_echo(quantity, &format!("alpha beta gamma delta {word}")),
                 "{word}"
             );
         }
-        // A new name (a capitalised word after the first) is a new value.
-        assert!(!is_compression_echo(
-            "User lives in Perth near the city",
-            "User lives in Melbourne near the city centre"
-        ));
-        assert!(!is_compression_echo(
-            "deploy pipeline runs on AWS nightly",
-            "the deploy pipeline runs nightly on the bench box"
-        ));
+        // A new name is a new value, also as the first word unless it shares
+        // its first four letters with a word of the current value.
+        for (new, cur) in [
+            (
+                "User lives in Perth near the city",
+                "User lives in Melbourne near the city centre",
+            ),
+            (
+                "deploy pipeline runs on AWS nightly",
+                "the deploy pipeline runs nightly on the bench box",
+            ),
+            (
+                "User manages storage in GCP",
+                "User manages storage in Amazon Web Services using encrypted buckets",
+            ),
+            (
+                "Neovim with vim keybindings",
+                "Visual Studio Code with vim keybindings",
+            ),
+            (
+                "Perth, near the beach",
+                "Melbourne, near the beach in St Kilda",
+            ),
+        ] {
+            assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
         // Contracted negation flips the value like the spelled negators.
-        assert!(!is_compression_echo(
-            "User does like cats",
-            "User doesn't like cats at all"
-        ));
+        for (new, cur) in [
+            ("User does like cats", "User doesn't like cats at all"),
+            (
+                "User does like cats",
+                "User doesn\u{2019}t like cats at all",
+            ),
+            ("User doesnt like cats", "User does like cats a lot"),
+        ] {
+            assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
         let liked = "they like the new design a lot";
         assert!(is_compression_echo("we like the new design", liked));
-        for negator in ["nobody", "nothing", "neither", "cannot"] {
+        for negator in ["nobody", "nothing", "neither", "cannot", "dont", "wont"] {
             assert!(
                 !is_compression_echo(&format!("{negator} like the new design"), liked),
                 "{negator}"
@@ -1380,11 +1605,19 @@ mod tests {
         for (word, _) in crate::dream::gates::SPELLED_NUMBERS {
             assert!(ECHO_QUANTITY_WORDS.contains(&word), "{word}");
         }
-        for word in ECHO_QUANTITY_WORDS.iter().chain(ECHO_VALUE_WORDS.iter()) {
+        let lists = [
+            &ECHO_NEGATORS[..],
+            &ECHO_QUANTITY_WORDS[..],
+            &ECHO_MEASURE_WORDS[..],
+            &ECHO_VALUE_WORDS[..],
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for word in lists.iter().flat_map(|l| l.iter()) {
             assert!(
                 !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()),
                 "{word:?} can never equal a casefolded value token"
             );
+            assert!(seen.insert(*word), "{word:?} is in two echo lists");
         }
     }
 
@@ -1741,7 +1974,6 @@ mod tests {
         );
         assert!(stances >= 3);
     }
-
 
     #[test]
     fn write_sequences_match_python() {
