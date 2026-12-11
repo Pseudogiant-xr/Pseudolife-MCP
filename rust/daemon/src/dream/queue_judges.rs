@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{self, ExtractFailure, py_str, truthy as py_truthy};
+use super::extractor::{self, JudgeEffect, py_str, truthy as py_truthy};
 use super::judge::{
     JUDGE_ALIASES, JudgeEx, STOPPED, bump, check_stop, encodable, err_text, fixed2,
     judge_extractor, judge_second_extractor, model_name, or_stop, real, reject_locked,
@@ -163,6 +163,10 @@ pub(crate) fn parse_junk_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_junk verdict can do ([`JudgeEffect`]): a delete
+/// removes an entity.
+pub(crate) const JUNK_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 /// `ex.judge_junk(rows)`: one call; the endpoint's served model is updated
 /// as Python's `_judge_request` stores it. `Err` is `str(exc)`.
 async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, String> {
@@ -170,6 +174,11 @@ async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, 
         return Ok(Vec::new());
     }
     let user: Vec<String> = rows.iter().map(format_junk_proposal).collect();
+    let known: HashSet<usize> = rows
+        .iter()
+        .filter_map(|r| r.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -177,21 +186,14 @@ async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, 
             &user.join("\n\n"),
             rows.len(),
             "judge_junk",
+            JUNK_EFFECT,
+            |raw| parse_junk_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = rows
-        .iter()
-        .filter_map(|r| r.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_junk_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows)`: a row the model skipped is a
@@ -858,12 +860,21 @@ pub(crate) fn parse_link_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_links verdict can do ([`JudgeEffect`]): an accept
+/// adds or revives one edge, a reject closes the proposal.
+pub(crate) const LINK_EFFECT: JudgeEffect = JudgeEffect::Additive;
+
 /// `ex.judge_links(rows)`: one call, as `judge_junk`.
 async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>, String> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let user: Vec<String> = rows.iter().map(format_link_proposal).collect();
+    let known: HashSet<usize> = rows
+        .iter()
+        .filter_map(|r| r.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -871,21 +882,14 @@ async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>,
             &user.join("\n\n"),
             rows.len(),
             "judge_links",
+            LINK_EFFECT,
+            |raw| parse_link_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = rows
-        .iter()
-        .filter_map(|r| r.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_link_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows, relation=None)`.

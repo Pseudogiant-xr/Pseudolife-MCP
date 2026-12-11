@@ -606,21 +606,53 @@ function Get-TaskInstanceRoots([string]$taskName) {
 }
 function Select-InstanceRoots($snapshot, $roots, $task) {
     # The live processes Task Scheduler names for the task, each proven to
-    # be its action: PowerShell running the task's own encoded command. A
-    # named PID that runs anything else (reused, or not the action) refuses
-    # the restart; one that already ended is skipped.
+    # be its action: PowerShell running the task's own encoded command, or
+    # the exact wrapper a move onto the launcher replaced. A named PID that
+    # runs anything else (reused, or not the action) refuses the restart;
+    # one that already ended is skipped.
     if ("$($task.Actions[0].Arguments)" -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)$') {
         throw "task $name no longer runs an encoded command; nothing was stopped; inspect its action"
     }
-    $payload = '-EncodedCommand\s+' + [regex]::Escape($Matches[1]) + '(\s|$)'
+    $registered = $Matches[1]
+    $payload = '-EncodedCommand\s+' + [regex]::Escape($registered) + '(\s|$)'
+    # A move onto the launcher (update's repoint) changes the saved action,
+    # not the instance already running. That instance runs the generated
+    # wrapper for the numbered runtime the moved task records on its first
+    # line, with the task's own arguments, and nothing else is taken for it.
+    $moved = Get-NativeWrapper $registered
     foreach ($root in $roots) {
         $process = $snapshot | Where-Object { $_.ProcessId -eq $root } | Select-Object -First 1
         if (-not $process) { continue }
-        if ([IO.Path]::GetFileName([string]$process.ExecutablePath) -notin @('powershell.exe', 'pwsh.exe') -or "$($process.CommandLine)" -notmatch $payload) {
+        $shell = [IO.Path]::GetFileName([string]$process.ExecutablePath) -in @('powershell.exe', 'pwsh.exe')
+        $command = "$($process.CommandLine)"
+        if (-not $shell -or -not ($command -match $payload -or (Test-ReplacedWrapper $command $moved))) {
             throw "Task Scheduler names pid $root as the process of task $name, but that process does not run the task's action; nothing was stopped"
         }
         $process
     }
+}
+function Test-ReplacedWrapper([string]$command, $moved) {
+    # $command runs the wrapper $moved (the task's current one, which starts
+    # another program) replaced: the generated wrapper for the image on
+    # $moved's runtime line, with the same arguments.
+    if (-not $moved -or -not $moved.RuntimeExe -or (Test-SamePath $moved.Exe $moved.RuntimeExe)) { return $false }
+    if ($command -notmatch '-EncodedCommand\s+([A-Za-z0-9+/=]+)(\s|$)') { return $false }
+    $running = Get-NativeWrapper $Matches[1]
+    [bool]($running -and (Test-SamePath $running.Exe $moved.RuntimeExe) -and $running.Arguments -ceq $moved.Arguments)
+}
+function Get-NativeWrapper([string]$encoded) {
+    # The program, arguments and runtime line of an encoded command that is
+    # exactly the wrapper Get-NativeTaskCode generates; nothing for any
+    # other code. Parsed from its literals, never evaluated.
+    try { $code = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded)) } catch { return }
+    if ($code -notmatch '(?m)^\$psi\.FileName = ''((?:[^'']|'''')*)''\r?$') { return }
+    $exe = ConvertFrom-QuotedLiteralBody $Matches[1]
+    if ($code -notmatch '(?m)^\$psi\.Arguments = ''((?:[^'']|'''')*)''\r?$') { return }
+    $arguments = ConvertFrom-QuotedLiteralBody $Matches[1]
+    $runtimeExe = if ($code -match '^\$runtimeExe = ''((?:[^'']|'''')*)''\r?\n') { ConvertFrom-QuotedLiteralBody $Matches[1] } else { '' }
+    $expected = Get-NativeTaskCode $exe $arguments $runtimeExe
+    if ($code.Replace("`r`n", "`n").TrimEnd() -cne $expected.Replace("`r`n", "`n").TrimEnd()) { return }
+    [PSCustomObject]@{ Exe=$exe; Arguments=$arguments; RuntimeExe=$runtimeExe }
 }
 function Get-InstanceTree($snapshot, $seeds) {
     # The seed processes and every process they started, from $snapshot: a
@@ -817,6 +849,62 @@ if ($c.Restart) {
         if ($script:restartStopped) { [Console]::Error.WriteLine(($_.Exception.Message -replace '\s+', ' ').Trim()); exit 4 }
         throw
     }
+    return
+}
+if ($c.Repoint) {
+    # Move a task that runs a numbered runtime directly ($c.Pinned) onto the
+    # stable launcher ($native): only the program its wrapper starts changes.
+    # Its trigger, principal, settings and enabled state stay, its arguments
+    # are kept as registered, nothing is started or stopped and the settings
+    # file is not written; a running shim keeps its runtime until a restart
+    # moves it. The runtime line records the pinned image, so a restart
+    # recognises both the shim it started and the instance still running
+    # the replaced wrapper (Test-ReplacedWrapper).
+    $pinned = [string]$c.Pinned
+    $task = Get-TaskRegistration $name
+    if (-not $task) { throw "task $name is no longer registered; nothing was changed" }
+    $invocations = @(Get-RegisteredInvocation $task)
+    $wrapper = if (@($task.Actions).Count -eq 1) { [string]$task.Actions[0].Arguments } else { '' }
+    if ($invocations.Count -ne 1 -or -not $invocations[0].Exe -or
+        $wrapper -cnotmatch '^-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand [A-Za-z0-9+/=]+$' -or
+        $invocations[0].Kind -ne $kind -or -not (Test-SamePath $invocations[0].EnvFile $c.EnvFile) -or
+        -not (Test-SamePath $invocations[0].Exe $pinned)) {
+        throw "task $name no longer runs $pinned extractor-shim $kind with $($c.EnvFile); nothing was changed; inspect its action"
+    }
+    # The lock exit means an elevated shell can make this change, so the
+    # caller advises one; another account's task fails without that advice.
+    $lock = Get-TaskLock $name
+    if ($lock) {
+        if ($lock.Hidden -or $lock.OtherUser) {
+            throw "task $name belongs to another account ($($lock.Owner)), and an update never changes another account's task; nothing was changed"
+        }
+        # An account that does not resolve (a domain account offline) may
+        # still be this user's: an elevated shell can tell, so it gets the
+        # lock exit and its advice, never "another account".
+        $why = if ($lock.Unresolved) { "runs as '$($lock.Unresolved)', which does not resolve, so this shell cannot tell whether it is yours" }
+               elseif ($lock.Owner -eq 'Administrators') { 'was registered from an elevated PowerShell, so only an elevated shell can change it' }
+               else { "is owned by $($lock.Owner), so this unelevated shell cannot change it" }
+        Stop-TaskLocked "task $name $why; nothing was changed"
+    }
+    $null = $wrapper -match '-EncodedCommand ([A-Za-z0-9+/=]+)$'
+    $code = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+    if ($code -notmatch '(?m)^\$psi\.Arguments = ''((?:[^'']|'''')*)''\r?$') { throw "task $name has no arguments line; nothing was changed" }
+    $arguments = ConvertFrom-QuotedLiteralBody $Matches[1]
+    $inner = Get-NativeTaskCode $native $arguments $pinned
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+    $action = New-ScheduledTaskAction -Execute ([string]$task.Actions[0].Execute) -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
+    $again = Get-TaskRegistration $name
+    if (-not $again -or (Get-TaskOwnership $again) -ne (Get-TaskOwnership $task)) {
+        throw "task $name changed while this update read it; nothing was changed"
+    }
+    try { $null = Set-ScheduledTask -TaskPath '\' -TaskName $name -Action $action -ErrorAction Stop }
+    catch { throw "Task Scheduler refused to change task $name from this shell ($($_.Exception.Message)); nothing was changed" }
+    $after = Get-TaskRegistration $name
+    $moved = @(if ($after) { Get-RegisteredInvocation $after })
+    if ($moved.Count -ne 1 -or -not (Test-SamePath $moved[0].Exe $native) -or [string]$after.Principal.LogonType -ne [string]$task.Principal.LogonType) {
+        throw "task $name was changed but does not run $native as registered afterwards; inspect its action"
+    }
+    [Console]::Out.WriteLine('repointed')
     return
 }
 $registered = Get-TaskRegistration $name

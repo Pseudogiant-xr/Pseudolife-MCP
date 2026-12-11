@@ -33,7 +33,7 @@ mod test_login;
 mod transfer;
 pub(crate) mod tunnel;
 mod update;
-pub(crate) use update::tunnel_guard;
+pub(crate) use update::{stale_hook_approval_notice, tunnel_guard};
 mod version;
 pub mod wait_mail;
 

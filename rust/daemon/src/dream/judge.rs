@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{self, Compat, ExtractFailure, field, py_str, truthy as py_truthy};
+use super::extractor::{self, Compat, JudgeEffect, field, py_str, truthy as py_truthy};
 use super::prompts::{JUDGE_SYSTEM_PROMPT, RELATION_NAMES};
 use super::review_judgments::{self as rj, Review, Row, fnum, id_of, internal, now, vf, vi, vs};
 use crate::config::DeepDreamConfig;
@@ -363,6 +363,10 @@ pub(crate) fn parse_merge_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_merges verdict can do ([`JudgeEffect`]): an
+/// accept merges two entities.
+pub(crate) const MERGE_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 /// `ex.judge_merges(proposals)`: one call; the endpoint's served model is
 /// updated as Python's `_judge_request` stores it. `Err` is `str(exc)`.
 async fn judge_merges(ex: &mut JudgeEx, proposals: &[Row]) -> Result<Vec<Verdict>, String> {
@@ -370,6 +374,11 @@ async fn judge_merges(ex: &mut JudgeEx, proposals: &[Row]) -> Result<Vec<Verdict
         return Ok(Vec::new());
     }
     let user: Vec<String> = proposals.iter().map(format_judge_proposal).collect();
+    let known: HashSet<usize> = proposals
+        .iter()
+        .filter_map(|p| p.get("n").and_then(Value::as_u64))
+        .map(|n| n as usize)
+        .collect();
     let (served, result) = ex
         .compat
         .judge_request(
@@ -377,21 +386,14 @@ async fn judge_merges(ex: &mut JudgeEx, proposals: &[Row]) -> Result<Vec<Verdict
             &user.join("\n\n"),
             proposals.len(),
             "judge_merges",
+            MERGE_EFFECT,
+            |raw| parse_merge_verdicts(raw, &known),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    let known: HashSet<usize> = proposals
-        .iter()
-        .filter_map(|p| p.get("n").and_then(Value::as_u64))
-        .map(|n| n as usize)
-        .collect();
-    parse_merge_verdicts(&raw, &known)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows)`.

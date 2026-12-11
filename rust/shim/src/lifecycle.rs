@@ -64,6 +64,21 @@ impl std::fmt::Display for StartupError {
 }
 impl std::error::Error for StartupError {}
 
+/// The served-instructions line telling a Codex session that Codex is
+/// refusing the PseudoLife hooks it approved for an earlier plugin copy
+/// (issue #1875). Only a session Codex started (`PSEUDOLIFE_WRITER_ID=codex`)
+/// is checked; every other host, Claude Code included, never sees it.
+fn codex_hook_notice(session: &SessionIdentity) -> Option<String> {
+    session
+        .writer
+        .as_deref()
+        .is_some_and(|writer| writer.trim().eq_ignore_ascii_case("codex"))
+        .then(|| {
+            crate::cli::stale_hook_approval_notice(&crate::runtime::registrations::codex_home())
+        })
+        .flatten()
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionIdentity {
     pub uid: String,
@@ -1098,11 +1113,18 @@ impl Runtime {
         } else if let Some(warning) = credential_file_warning(&provider) {
             eprintln!("{warning}");
         }
+        let session = SessionIdentity::from_environment();
+        if let Some(notice) = codex_hook_notice(&session) {
+            if !instructions_note.is_empty() {
+                instructions_note.push_str("\n\n");
+            }
+            instructions_note.push_str(&notice);
+        }
         Ok(Self {
             cache: HandshakeCache::from_environment(&url),
             url,
             provider,
-            session: SessionIdentity::from_environment(),
+            session,
             health,
             instructions_note,
         })
@@ -1755,5 +1777,26 @@ mod probe_budget_tests {
             hook_probe_budget(),
             parse_probe_ms(std::env::var("PSEUDOLIFE_HOOK_PROBE_MS").ok().as_deref())
         );
+    }
+}
+
+#[cfg(test)]
+mod codex_hook_notice_tests {
+    use super::{SessionIdentity, codex_hook_notice};
+
+    #[test]
+    fn only_a_session_codex_started_is_checked() {
+        for writer in [
+            None,
+            Some("claude-code"),
+            Some("claude-desktop"),
+            Some("codexish"),
+        ] {
+            assert_eq!(
+                codex_hook_notice(&SessionIdentity::new(writer, None)),
+                None,
+                "{writer:?}"
+            );
+        }
     }
 }

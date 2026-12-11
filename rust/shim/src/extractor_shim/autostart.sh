@@ -12,6 +12,19 @@ if [[ $host == *:* && $host != \[* ]]; then url_host="[$host]"; fi
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 unit="$unit_dir/$name"
 wants="$unit_dir/default.target.wants/$name"
+unit_quote() {
+    local value="$1"
+    value="${value//\\/\\\\}"; value="${value//\"/\\\"}"
+    value="${value//%/%%}"; value="${value//$/\$\$}"
+    printf '"%s"' "$value"
+}
+# The ExecStart line this script writes for program $1 and the serve words.
+exec_line() {
+    local word
+    printf 'ExecStart='
+    unit_quote "$1"
+    for word in "${serve[@]}"; do printf ' '; unit_quote "$word"; done
+}
 if [ "$action" = remove ]; then
     [ -e "$unit" ] || [ -L "$unit" ] || exit 0
     if ! command -v systemctl >/dev/null; then
@@ -166,6 +179,68 @@ if [ "$action" = restart ] || [ "$action" = restart-check ]; then
     echo "restarted $answer"
     exit 0
 fi
+if [ "$action" = repoint ]; then
+    # Move a unit that runs a numbered runtime directly ($1) onto the stable
+    # launcher ($native): only the program on its ExecStart line changes,
+    # and only when that line is exactly the one this script writes for the
+    # serve words the update read. Nothing is enabled, started, stopped or
+    # restarted and no settings are written; a running shim keeps its
+    # runtime until a restart moves it.
+    pinned=$1
+    if [ -L "$unit" ] || [ ! -f "$unit" ]; then
+        echo "unit file $unit is missing or a link; nothing was changed" >&2
+        exit 1
+    fi
+    fragment="$(systemctl --user show "$name" --property FragmentPath --value 2>/dev/null || true)"
+    if [ "$fragment" != "$unit" ]; then
+        echo "systemd loads $name from ${fragment:-no file}, not $unit; nothing was changed" >&2
+        exit 1
+    fi
+    if [ "$(systemctl --user show "$name" --property NeedDaemonReload --value)" != no ]; then
+        echo "the unit file of $name changed since systemd loaded it; nothing was changed; run systemctl --user daemon-reload" >&2
+        exit 1
+    fi
+    old="$(exec_line "$pinned")"
+    new="$(exec_line "$native")"
+    umask 077
+    staged='' backup=''
+    trap 'rm -f -- ${staged:+"$staged"} ${backup:+"$backup"}' EXIT
+    # The checks, the rewrite and the comparison before the rename all read
+    # this one copy, so a unit replaced meanwhile (an install-autostart run
+    # by hand during the update) is left as it is, not overwritten.
+    backup="$(mktemp)"
+    cp -- "$unit" "$backup"
+    if [ "$(grep -c '^ExecStart=' "$backup" || true)" != 1 ] || [ "$(grep -cxF -- "$old" "$backup" || true)" != 1 ]; then
+        echo "unit $name does not run $pinned with exactly the arguments this update read; nothing was changed" >&2
+        exit 1
+    fi
+    rewrite() { OLD="$old" NEW="$new" awk '$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; next } { print }' "$backup"; }
+    staged="$(mktemp "$unit_dir/.$name.XXXXXX")"
+    rewrite > "$staged"
+    chmod --reference="$unit" -- "$staged"
+    if ! cmp -s -- "$backup" "$unit"; then
+        echo "unit file $unit changed while this update rewrote it; nothing was changed" >&2
+        exit 1
+    fi
+    mv -f -- "$staged" "$unit"
+    staged=''
+    if ! systemctl --user daemon-reload; then
+        # Put back only the unit this run wrote.
+        if ! rewrite | cmp -s - "$unit"; then
+            echo "systemctl --user daemon-reload failed after $unit was moved onto the launcher, and the file changed since, so it was not put back; inspect it and run systemctl --user daemon-reload" >&2
+            exit 1
+        fi
+        if ! cp -- "$backup" "$unit"; then
+            echo "systemctl --user daemon-reload failed after $unit was moved onto the launcher, and putting the old file back failed; inspect it and run systemctl --user daemon-reload" >&2
+            exit 1
+        fi
+        systemctl --user daemon-reload || true
+        echo "systemctl --user daemon-reload failed, so $unit was put back; nothing was changed" >&2
+        exit 1
+    fi
+    echo repointed
+    exit 0
+fi
 listeners="$(ss -H -ltnp "sport = :$port")"
 if [ -n "$listeners" ]; then
     pids="$(socket_pids "$listeners")"
@@ -222,16 +297,9 @@ finish() {
 }
 trap finish EXIT
 "$native" "$@" >/dev/null
-unit_quote() {
-    local value="$1"
-    value="${value//\\/\\\\}"; value="${value//\"/\\\"}"
-    value="${value//%/%%}"; value="${value//$/\$\$}"
-    printf '"%s"' "$value"
-}
 {
-    printf '[Unit]\nDescription=Native %s extractor CLI shim\nAfter=network-online.target\n\n[Service]\nExecStart=' "$kind"
-    unit_quote "$native"
-    for arg in "${serve[@]}"; do printf ' '; unit_quote "$arg"; done
+    printf '[Unit]\nDescription=Native %s extractor CLI shim\nAfter=network-online.target\n\n[Service]\n' "$kind"
+    exec_line "$native"
     printf '\nRestart=on-failure\nRestartSec=60\nStandardOutput=null\nStandardError=journal\n\n[Install]\nWantedBy=default.target\n'
 } > "$desired"
 unchanged=0

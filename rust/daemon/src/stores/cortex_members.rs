@@ -538,6 +538,73 @@ mod tests {
         assert_eq!(s.members("box", "tags").len(), 2);
     }
 
+    /// What the set hint's add does to a parked value (#2270): a new member
+    /// settles the contender; an add that only confirms a near-identical
+    /// member, or is capped, leaves it parked, which is why the hint and
+    /// the `slot_holds_set` refusal also offer the discard.
+    #[test]
+    fn an_add_of_the_parked_value_settles_it_unless_it_only_confirms_or_is_capped() {
+        let one_hot = |i: usize| {
+            let mut v = vec![0.0; MAX_CURRENT_MEMBERS + 2];
+            v[i] = 1.0;
+            v
+        };
+        let join = |m: &'static str, emb: Vec<f32>, t: f64| {
+            let mut w = add("box", "tags", m, emb, t);
+            w.support = Some("assistant".into());
+            w
+        };
+        let mut s = CortexStore::default();
+        assert_eq!(
+            s.add_member(&add("box", "tags", "alpha", one_hot(0), 1.0))
+                .action,
+            "member_added"
+        );
+        assert_eq!(
+            s.add_member(&join("beta", one_hot(1), 2.0)).action,
+            "contested"
+        );
+        let r = s.add_member(&add("box", "tags", "beta", one_hot(1), 3.0));
+        assert_eq!(r.action, "member_added");
+        assert!(s.contenders_for("box", "tags").is_empty());
+
+        // A later member near the parked value: the add only confirms it.
+        assert_eq!(
+            s.add_member(&join("gamma", one_hot(2), 4.0)).action,
+            "contested"
+        );
+        let mut near = one_hot(2);
+        near[3] = 0.1;
+        assert_eq!(
+            s.add_member(&add("box", "tags", "delta", near, 5.0)).action,
+            "member_added"
+        );
+        let r = s.add_member(&add("box", "tags", "gamma", one_hot(2), 6.0));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.contenders_for("box", "tags").len(), 1);
+        let got = s
+            .resolve("box", "tags", false, 7.0, "user", None, false, None)
+            .unwrap();
+        assert_eq!(got.action, "contested");
+        assert!(s.contenders_for("box", "tags").is_empty());
+
+        // A full set: the add is capped and the contender stays.
+        let mut full = CortexStore::default();
+        for i in 0..MAX_CURRENT_MEMBERS {
+            let m = format!("m{i}");
+            let r = full.add_member(&add("box", "tags", &m, one_hot(i), 1.0));
+            assert_eq!(r.action, "member_added");
+        }
+        let parked = one_hot(MAX_CURRENT_MEMBERS);
+        assert_eq!(
+            full.add_member(&join("late", parked.clone(), 2.0)).action,
+            "contested"
+        );
+        let r = full.add_member(&add("box", "tags", "late", parked, 3.0));
+        assert_eq!(r.action, "member_capped");
+        assert_eq!(full.contenders_for("box", "tags").len(), 1);
+    }
+
     #[test]
     fn invalid_and_not_found_touch_nothing() {
         let mut s = CortexStore::default();

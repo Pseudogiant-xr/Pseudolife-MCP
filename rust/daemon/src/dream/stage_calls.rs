@@ -17,7 +17,8 @@
 use serde_json::{Map, Value, json};
 
 use super::extractor::{
-    Cause, Compat, ExtractFailure, ExtractorError, Uncaught, confidence, field, loads, truthy,
+    Cause, Compat, ExtractFailure, ExtractorError, Raised, Uncaught, confidence, field, pass_reply,
+    truthy,
 };
 use super::prompts;
 use crate::storage::{py_repr, py_strip};
@@ -254,19 +255,18 @@ fn field_or(obj: &Map<String, Value>, key: &str, default: &str) -> String {
     }
 }
 
-/// `content[s:e + 1]` from the first `{` to the last `}`, or None when the
-/// reply has no such span.
-fn object_span(content: &str) -> Option<&str> {
-    match (content.find('{'), content.rfind('}')) {
-        (Some(s), Some(e)) if e > s => Some(&content[s..=e]),
-        _ => None,
-    }
+/// Whether the reply has a span from a first `{` to a later last `}`. A
+/// reply without one is malformed before any parse, as `content[s:e + 1]`
+/// would be empty; no reading of [`pass_reply`] can yield from it either,
+/// since every row is an object.
+fn has_object_span(content: &str) -> bool {
+    matches!((content.find('{'), content.rfind('}')), (Some(s), Some(e)) if e > s)
 }
 
-/// `json.loads` under `except ValueError`: None for a decode failure, the
+/// A reading under `except ValueError`: None for a decode failure, the
 /// escaping `RecursionError` as an uncaught exception.
-fn loads_value_error(text: &str) -> Result<Option<Value>, Uncaught> {
-    match loads(text) {
+fn value_error(read: Result<Value, Raised>) -> Result<Option<Value>, Uncaught> {
+    match read {
         Ok(v) => Ok(Some(v)),
         Err(r) if r.cause == Cause::Other("RecursionError".into()) => Err(Uncaught {
             type_name: "RecursionError",
@@ -278,7 +278,9 @@ fn loads_value_error(text: &str) -> Result<Option<Value>, Uncaught> {
 
 /// `_parse_outcome_claims(content, cap)`: None = malformed (retryable),
 /// an empty list = nothing found, else at most `cap` claims; enum
-/// violations dropped.
+/// violations dropped. The content is read by [`pass_reply`] under
+/// `outcomes`, a bare list or a chatty object taken only when it gives at
+/// least one claim.
 pub fn parse_outcome_claims(
     content: &str,
     cap: i64,
@@ -286,10 +288,14 @@ pub fn parse_outcome_claims(
     if cap <= 0 {
         return Ok(Some(Vec::new()));
     }
-    let Some(span) = object_span(content) else {
+    if !has_object_span(content) {
         return Ok(None);
-    };
-    let Some(parsed) = loads_value_error(span)? else {
+    }
+    let read = pass_reply(content, &["outcomes"], |v| match v.get("outcomes") {
+        Some(Value::Array(items)) => !outcome_rows(items, cap).is_empty(),
+        _ => false,
+    });
+    let Some(parsed) = value_error(read)? else {
         return Ok(None);
     };
     let Some(raw) = parsed.as_object().and_then(|m| m.get("outcomes")) else {
@@ -298,6 +304,12 @@ pub fn parse_outcome_claims(
     let Some(items) = raw.as_array() else {
         return Ok(None);
     };
+    Ok(Some(outcome_rows(items, cap)))
+}
+
+/// The claims `_parse_outcome_claims` keeps from an `outcomes` list: a
+/// stripped `task` and an outcome in the enum, at most `cap`.
+fn outcome_rows(items: &[Value], cap: i64) -> Vec<OutcomeClaim> {
     let mut out = Vec::new();
     for c in items {
         let Some(c) = c.as_object() else { continue };
@@ -316,7 +328,7 @@ pub fn parse_outcome_claims(
             break;
         }
     }
-    Ok(Some(out))
+    out
 }
 
 /// The phrases of the digest prompt itself (`_DIGEST_PROMPT_ECHO`).
@@ -349,12 +361,17 @@ fn collapse_ws(s: &str) -> String {
 
 /// `_parse_digest(content, context_text=...)`: None = malformed or blank
 /// (retryable), or a digest echoing the prompt's own phrases that the
-/// session record does not carry.
+/// session record does not carry. The content is read by [`pass_reply`]
+/// under `digest`, a chatty object taken only when its digest is a string
+/// (a blank one is refused below either way, so the gate need not check).
 pub fn parse_digest(content: &str, context: Option<&str>) -> Result<Option<String>, Uncaught> {
-    let Some(span) = object_span(content) else {
+    if !has_object_span(content) {
         return Ok(None);
-    };
-    let Some(parsed) = loads_value_error(span)? else {
+    }
+    let read = pass_reply(content, &["digest"], |v| {
+        matches!(v.get("digest"), Some(Value::String(_)))
+    });
+    let Some(parsed) = value_error(read)? else {
         return Ok(None);
     };
     let Some(Value::String(digest)) = parsed.as_object().and_then(|m| m.get("digest")) else {
@@ -446,6 +463,31 @@ pub fn lesson_claims(raw: &[Value], rule: bool) -> Result<Vec<LessonClaim>, Clai
     Ok(out)
 }
 
+/// A lesson call's reply content (`_lessons_completion`, then
+/// `_lesson_claims`): read by [`pass_reply`] under `lessons`, a bare list
+/// or a chatty object taken only when `_lesson_claims` keeps at least one
+/// claim from it without raising, its `lessons` list (empty for any other
+/// shape) read as lesson claims. A decode failure is `extract_lessons
+/// failed: <cause>`.
+pub(crate) fn lessons_reply(content: &str, rule: bool) -> Result<Vec<LessonClaim>, ExtractFailure> {
+    let read = pass_reply(content, &["lessons"], |v| match v.get("lessons") {
+        Some(Value::Array(items)) => lesson_claims(items, rule).is_ok_and(|c| !c.is_empty()),
+        _ => false,
+    });
+    let parsed = read.map_err(|r| {
+        r.reading(super::extractor::ReadPart::Content)
+            .label("extract_lessons", false)
+    })?;
+    let raw = match parsed.get("lessons") {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+    };
+    lesson_claims(raw, rule).map_err(|e| match e {
+        ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
+        ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // split_session_context
 // ---------------------------------------------------------------------------
@@ -512,21 +554,19 @@ impl Compat {
         Ok(parse_outcome_claims(&content, cap)?)
     }
 
-    /// `_lessons_completion(system, user)`: the reply's `lessons` list, or
-    /// an empty one for any other shape.
+    /// `_lessons_completion(system, user)` then `_lesson_claims`: the
+    /// reply's content read by [`lessons_reply`].
     async fn lessons_completion(
         &self,
         system: &str,
         user: &str,
-    ) -> Result<Vec<Value>, ExtractFailure> {
-        let parsed = self
-            .completion(self.body(system, user))
+        rule: bool,
+    ) -> Result<Vec<LessonClaim>, ExtractFailure> {
+        let content = self
+            .content(self.body(system, user))
             .await
             .map_err(|e| e.label("extract_lessons", false))?;
-        Ok(match parsed.as_object().and_then(|m| m.get("lessons")) {
-            Some(Value::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        })
+        lessons_reply(&content, rule)
     }
 
     /// The clustering request body (`extract_lessons`).
@@ -543,24 +583,18 @@ impl Compat {
         if signals.is_empty() {
             return Ok(Vec::new());
         }
-        let raw = self
-            .lessons_completion(prompts::LESSON_SYSTEM_PROMPT, &format_signals(signals))
-            .await?;
-        lesson_claims(&raw, false).map_err(|e| match e {
-            ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
-            ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
-        })
+        self.lessons_completion(
+            prompts::LESSON_SYSTEM_PROMPT,
+            &format_signals(signals),
+            false,
+        )
+        .await
     }
 
     /// One rule call under the rule prompt.
     async fn rule_call(&self, user: &str) -> Result<Vec<LessonClaim>, ExtractFailure> {
-        let raw = self
-            .lessons_completion(prompts::RULE_LESSON_SYSTEM_PROMPT, user)
-            .await?;
-        lesson_claims(&raw, true).map_err(|e| match e {
-            ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
-            ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
-        })
+        self.lessons_completion(prompts::RULE_LESSON_SYSTEM_PROMPT, user, true)
+            .await
     }
 
     /// `extract_rules(signals)`: one call per signal, a retry naming the
@@ -972,5 +1006,691 @@ mod tests {
             parse_digest("x {\"digest\": \" ok \"} y", None),
             Ok(Some("ok".into()))
         );
+    }
+
+    // ---- Replies that are a bare list or a chatty object (#2197) ----------
+    //
+    // The judge, lesson, outcome and digest calls once cut a reply from its
+    // first `{` to its last `}`. The shapes below are the ones #2197 records
+    // from those code paths; they are synthetic, not captured provider
+    // output. Each stage's reading of a reply's content is pure, so no
+    // server is needed.
+
+    use super::super::extractor::loads;
+    use super::super::{candidates, curation_judge, extractor, judge, queue_judges};
+    use crate::pyjson;
+    use std::collections::HashSet;
+
+    /// The five judges that share `judge_request`, by label.
+    const JUDGES: [&str; 5] = [
+        "judge_merges",
+        "judge_junk",
+        "judge_links",
+        "judge_slot_pairs",
+        "judge_candidates",
+    ];
+
+    /// Every stage under test: the five judges, the two lesson calls, the
+    /// outcome inference and the digest.
+    fn stages() -> Vec<&'static str> {
+        let mut out = JUDGES.to_vec();
+        out.extend(["lessons", "rules", "outcomes", "digest"]);
+        out
+    }
+
+    /// The key each stage asks for.
+    fn key_of(stage: &str) -> &'static str {
+        match stage {
+            "lessons" | "rules" => "lessons",
+            "outcomes" => "outcomes",
+            "digest" => "digest",
+            _ => "verdicts",
+        }
+    }
+
+    /// Two rows each stage's own parser reads (a digest has no rows).
+    fn rows_of(stage: &str) -> Value {
+        match stage {
+            "lessons" | "rules" => json!([
+                {"task": "deploy engine", "aspect": "approach", "lesson": "check disk first",
+                 "about": "deploys", "polarity": "+", "outcome": "success", "confidence": 0.8},
+                {"task": "run suite", "aspect": "pitfall", "lesson": "never pipe the run",
+                 "polarity": "-", "outcome": "failure", "confidence": 0.7}
+            ]),
+            "outcomes" => json!([
+                {"task": "deploy engine", "outcome": "success", "about": "deploys",
+                 "detail": "health green"},
+                {"task": "run suite", "outcome": "failure"}
+            ]),
+            // "leave" is the one verdict every judge accepts.
+            _ => json!([
+                {"id": 1, "verdict": "leave", "confidence": 0.9, "note": "inconclusive"},
+                {"id": 2, "verdict": "leave", "confidence": 0.4, "note": "unsure"}
+            ]),
+        }
+    }
+
+    /// The pairs the candidate judge was shown, numbered as the rows are.
+    fn candidate_rows() -> Vec<Map<String, Value>> {
+        [1, 2]
+            .iter()
+            .map(|n| {
+                let mut m = Map::new();
+                m.insert("n".into(), json!(n));
+                m.insert("src".into(), json!("a"));
+                m.insert("dst".into(), json!("b"));
+                m
+            })
+            .collect()
+    }
+
+    fn shown<T: std::fmt::Debug, E: std::fmt::Debug>(r: Result<T, E>) -> Result<String, String> {
+        r.map(|v| format!("{v:?}")).map_err(|e| format!("{e:?}"))
+    }
+
+    /// The judge's own row parser over a `verdicts` list, each row it
+    /// keeps as text, so an empty parse stays empty.
+    fn judge_rows(stage: &str, raw: &[Value]) -> Result<Vec<String>, String> {
+        fn each<T: std::fmt::Debug>(r: Result<Vec<T>, String>) -> Result<Vec<String>, String> {
+            r.map(|v| v.iter().map(|x| format!("{x:?}")).collect())
+        }
+        let known: HashSet<usize> = [1, 2].into();
+        match stage {
+            "judge_merges" => each(judge::parse_merge_verdicts(raw, &known)),
+            "judge_junk" => each(queue_judges::parse_junk_verdicts(raw, &known)),
+            "judge_links" => each(queue_judges::parse_link_verdicts(raw, &known)),
+            "judge_slot_pairs" => each(curation_judge::parse_slot_verdicts(raw, &known)),
+            _ => each(candidates::parse_candidate_verdicts(raw, &candidate_rows())),
+        }
+    }
+
+    /// The effect each judge's call declares, read from the constant the
+    /// call itself passes.
+    fn effect_of(stage: &str) -> extractor::JudgeEffect {
+        match stage {
+            "judge_merges" => judge::MERGE_EFFECT,
+            "judge_junk" => queue_judges::JUNK_EFFECT,
+            "judge_links" => queue_judges::LINK_EFFECT,
+            "judge_slot_pairs" => curation_judge::SLOT_EFFECT,
+            _ => candidates::CANDIDATE_EFFECT,
+        }
+    }
+
+    /// Whether `stage` is a judge whose accepted verdict can delete, fold,
+    /// merge or supersede data.
+    fn destructive(stage: &str) -> bool {
+        JUDGES.contains(&stage) && effect_of(stage) == extractor::JudgeEffect::Destructive
+    }
+
+    /// `stage`'s reading of a reply's content, as its call applies it once
+    /// the reply's envelope is read: its rows, or its failure, as text.
+    fn stage_at(stage: &str, content: &str) -> Result<String, String> {
+        match stage {
+            "lessons" => shown(lessons_reply(content, false)),
+            "rules" => shown(lessons_reply(content, true)),
+            "outcomes" => shown(parse_outcome_claims(content, 3)),
+            "digest" => shown(parse_digest(content, None)),
+            _ => shown(extractor::judge_reply(
+                content,
+                stage,
+                effect_of(stage),
+                |raw| judge_rows(stage, raw),
+            )),
+        }
+    }
+
+    /// Each stage's reading as it was before #2197: the content cut from
+    /// its first `{` to its last `}`, then the stage's own key and rows.
+    /// The oracle for every reply the fix must leave unchanged.
+    fn legacy_at(stage: &str, content: &str) -> Result<String, String> {
+        let span = match (content.find('{'), content.rfind('}')) {
+            (Some(s), Some(e)) if e > s => Some(&content[s..=e]),
+            _ => None,
+        };
+        let cut = span.unwrap_or(content);
+        let raw = |parsed: &Value, key: &str| match parsed.get(key) {
+            Some(Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        if JUDGES.contains(&stage) {
+            return match loads(cut) {
+                Err(e) => shown::<Vec<String>, _>(Err(e.label(stage, false).message)),
+                Ok(parsed) => shown(judge_rows(stage, &raw(&parsed, "verdicts"))),
+            };
+        }
+        match stage {
+            "lessons" | "rules" => {
+                let parsed = loads(cut).map_err(|r| {
+                    ExtractFailure::from(
+                        r.reading(extractor::ReadPart::Content)
+                            .label("extract_lessons", false),
+                    )
+                });
+                let parsed = match parsed {
+                    Ok(p) => p,
+                    Err(e) => return shown::<(), _>(Err(e)),
+                };
+                shown(
+                    lesson_claims(&raw(&parsed, "lessons"), stage == "rules").map_err(
+                        |e| match e {
+                            ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
+                            ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
+                        },
+                    ),
+                )
+            }
+            "outcomes" => {
+                let Some(span) = span else {
+                    return shown::<_, Uncaught>(Ok(None::<Vec<OutcomeClaim>>));
+                };
+                shown(value_error(loads(span)).map(|parsed| {
+                    let items = parsed?.get("outcomes")?.as_array()?.clone();
+                    Some(outcome_rows(&items, 3))
+                }))
+            }
+            _ => {
+                let Some(span) = span else {
+                    return shown::<_, Uncaught>(Ok(None::<String>));
+                };
+                shown(value_error(loads(span)).map(|parsed| {
+                    let digest = parsed?.get("digest")?.as_str()?.to_string();
+                    let digest = py_strip(&digest).to_string();
+                    (!digest.is_empty()).then_some(digest)
+                }))
+            }
+        }
+    }
+
+    /// `stage`'s answer object around `rows`, as the prompt asks for it.
+    fn object(stage: &str, rows: &Value) -> Value {
+        if stage == "digest" {
+            return json!({"digest": "In this session the user deployed the engine."});
+        }
+        json!({key_of(stage): rows})
+    }
+
+    /// Pretty-printed JSON as a model writes it: two-space indent.
+    fn pretty(v: &Value) -> String {
+        let mut out = Vec::new();
+        let fmt = serde_json::ser::PrettyFormatter::with_indent(b"  ");
+        let mut ser = serde_json::Serializer::with_formatter(&mut out, fmt);
+        serde::Serialize::serialize(v, &mut ser).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    /// What `stage` reads from its answer object around `rows`, checked
+    /// not to be empty, so no comparison against it passes vacuously.
+    fn want(stage: &str, rows: &Value) -> Result<String, String> {
+        let got = stage_at(stage, &pyjson::dumps(&object(stage, rows)));
+        let text = got.clone().unwrap_or_else(|e| panic!("{stage}: {e}"));
+        assert!(
+            !matches!(text.as_str(), "[]" | "None" | "Some([])"),
+            "{stage}: the answer object reads as nothing"
+        );
+        got
+    }
+
+    /// The stages whose reply to `render(rows)` did not read as the answer
+    /// object around the same rows, so one run names every miss. A reply
+    /// with text around its list (`whole` false) keeps the legacy cut's
+    /// result at a destructive judge.
+    fn bare_list_misses(
+        shape: &str,
+        one: bool,
+        whole: bool,
+        render: impl Fn(&Value) -> String,
+    ) -> Vec<String> {
+        let mut misses = Vec::new();
+        for stage in stages() {
+            if stage == "digest" {
+                continue;
+            }
+            let mut rows = rows_of(stage);
+            if one {
+                rows = json!([rows[0].clone()]);
+            }
+            let content = render(&rows);
+            let got = stage_at(stage, &content);
+            let expected = if !whole && destructive(stage) {
+                legacy_at(stage, &content)
+            } else {
+                want(stage, &rows)
+            };
+            if got != expected {
+                misses.push(format!("{stage} {shape}: {got:?}"));
+            }
+        }
+        misses
+    }
+
+    #[test]
+    fn a_bare_list_reply_is_each_stage_s_rows() {
+        let mut misses = bare_list_misses("pretty-printed", false, true, pretty);
+        misses.extend(bare_list_misses("one-line", false, true, pyjson::dumps));
+        misses.extend(bare_list_misses("fenced", false, true, |v| {
+            format!("```json\n{}\n```", pretty(v))
+        }));
+        misses.extend(bare_list_misses("fenced after prose", false, false, |v| {
+            format!("Here they are:\n```json\n{}\n```", pretty(v))
+        }));
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_one_item_bare_list_reply_is_that_row_not_a_skipped_row() {
+        // A judge that read nothing stamps every row a zero-confidence
+        // leave ("model returned no verdict"); lessons and outcomes that
+        // read nothing are lost. The one row must be read instead.
+        let mut misses = bare_list_misses("one item", true, true, pyjson::dumps);
+        misses.extend(bare_list_misses("one item pretty", true, true, pretty));
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    /// A fenced answer object, then prose that holds a `}`: for the list
+    /// stages a quoted empty example, for the digest placeholders (an empty
+    /// `{}` among them, which only the digest's gate tells from an answer).
+    fn chatty(stage: &str, rows: &Value) -> String {
+        let quoted = if stage == "digest" {
+            "kept it to one paragraph and left out the {session} and {} placeholders".to_string()
+        } else {
+            format!(
+                "would have answered `{{\"{}\": []}}` if nothing had qualified",
+                key_of(stage)
+            )
+        };
+        format!(
+            "```json\n{}\n```\n\nI {quoted}.",
+            pyjson::dumps(&object(stage, rows))
+        )
+    }
+
+    #[test]
+    fn a_fenced_object_followed_by_prose_with_a_brace_is_read() {
+        // Every stage but a destructive judge reads it; a destructive judge
+        // keeps the cut's error, as it did before.
+        let mut misses = Vec::new();
+        for stage in stages() {
+            let rows = json!([rows_of(stage)[0].clone()]);
+            let content = chatty(stage, &rows);
+            // The legacy cut ran into the prose and failed, or read nothing.
+            let old = legacy_at(stage, &content);
+            assert_ne!(old, want(stage, &rows), "{stage}");
+            let got = stage_at(stage, &content);
+            let expected = if destructive(stage) {
+                old
+            } else {
+                want(stage, &rows)
+            };
+            if got != expected {
+                misses.push(format!("{stage}: {got:?}"));
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn judge_effects_follow_what_an_accepted_verdict_can_do() {
+        use extractor::JudgeEffect::{Additive, Destructive};
+        // Merge (an accept merges two entities), junk (a delete removes an
+        // entity) and slot (a duplicate folds and supersedes a fact) are
+        // destructive; link (an accept adds or revives one edge) and
+        // candidate (a propose files a proposal for review) are not.
+        let effects: Vec<_> = JUDGES.iter().map(|j| (*j, effect_of(j))).collect();
+        assert_eq!(
+            effects,
+            vec![
+                ("judge_merges", Destructive),
+                ("judge_junk", Destructive),
+                ("judge_links", Additive),
+                ("judge_slot_pairs", Destructive),
+                ("judge_candidates", Additive),
+            ]
+        );
+    }
+
+    /// A verdict each judge acts on: the destructive one for a destructive
+    /// judge (merge, delete, fold), an applying one for the others.
+    fn acting_verdict(stage: &str) -> Value {
+        match stage {
+            "judge_merges" => json!({"id": 1, "verdict": "accept", "confidence": 0.95}),
+            "judge_junk" => json!({"id": 1, "verdict": "delete", "confidence": 0.95}),
+            "judge_slot_pairs" => {
+                json!({"id": 1, "verdict": "duplicate", "keep": "a", "confidence": 0.95})
+            }
+            "judge_links" => json!({"id": 1, "verdict": "accept", "confidence": 0.95}),
+            _ => json!({"id": 1, "verdict": "propose", "relation": "uses", "confidence": 0.95}),
+        }
+    }
+
+    #[test]
+    fn an_example_before_an_inline_empty_answer_never_acts_at_a_destructive_judge() {
+        // A line-start example verdict, then an empty answer quoted
+        // mid-sentence. Read, the example would merge, delete or fold; the
+        // cut failed with Extra data, and a destructive judge keeps that
+        // error (the tick answers judged 0 and tries again). A judge that
+        // only adds reads it as the tolerant reader does.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            let example = json!({"verdicts": [acting_verdict(stage)]});
+            let content = format!(
+                "Example:\n{}\nActual answer: {{\"verdicts\": []}}",
+                crate::pyjson::dumps(&example)
+            );
+            let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+            assert!(
+                old.as_ref().is_err_and(|e| e.contains("Extra data")),
+                "{stage}: {old:?}"
+            );
+            let read = stage_at(stage, &crate::pyjson::dumps(&example));
+            let expected = if destructive(stage) { old } else { read };
+            if got != expected {
+                misses.push(format!("{stage}: {got:?}"));
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    /// A list of `stage`'s acting verdict, pretty-printed when `wide`, in
+    /// `frame` (`{}` stands for the list).
+    fn listed(stage: &str, frame: &str, wide: bool) -> String {
+        let rows = json!([acting_verdict(stage)]);
+        let list = if wide {
+            pretty(&rows)
+        } else {
+            pyjson::dumps(&rows)
+        };
+        frame.replace("{}", &list)
+    }
+
+    /// What `stage` reads from its acting verdict in an answer object,
+    /// checked to act, so no comparison against it passes vacuously.
+    fn acted(stage: &str) -> Result<String, String> {
+        let object = pyjson::dumps(&json!({"verdicts": [acting_verdict(stage)]}));
+        let got = stage_at(stage, &object);
+        assert!(
+            got.as_ref().is_ok_and(|rows| rows != "[]"),
+            "{stage}: {got:?}"
+        );
+        got
+    }
+
+    /// Replies that are wholly a bare list: whitespace around it, or one
+    /// code fence with or without a language tag.
+    const WHOLE_LISTS: [&str; 7] = [
+        "{}",
+        "  \n{}\n\n",
+        "```json\n{}\n```",
+        "```\n{}\n```",
+        "\n```json\n{}\n```\n",
+        "```json  \r\n{}\r\n```\r\n",
+        "\t```rust\n{}\n```",
+    ];
+
+    /// Replies whose bare list is not the whole reply: prose, a mark or a
+    /// fence that is not one whole code fence before or after it.
+    const FRAMED_LISTS: [&str; 17] = [
+        "A delete would look like {} but none of these qualify.",
+        "Here they are:\n{}",
+        "Here they are:\n```json\n{}\n```",
+        "{}\nThose are my verdicts.",
+        "{}.",
+        "\u{feff}{}",
+        "```json\n{}",
+        "{}\n```",
+        "````json\n{}\n````",
+        "~~~json\n{}\n~~~",
+        "```json title\n{}\n```",
+        "```json {}\n```",
+        "```json\n{}```",
+        "```json\n{}\n```\n```",
+        "```json\n{}\n``` done",
+        "> {}",
+        "- {}",
+    ];
+
+    #[test]
+    fn a_bare_list_that_is_the_whole_reply_reads_at_every_judge() {
+        // Shape 1 stays read at destructive and additive judges alike when
+        // the list is the whole reply, so no prose can be quoting it.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            for frame in WHOLE_LISTS {
+                for wide in [false, true] {
+                    let got = stage_at(stage, &listed(stage, frame, wide));
+                    if got != acted(stage) {
+                        misses.push(format!("{stage} {frame:?} wide={wide}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_list_that_is_not_the_whole_reply_never_acts_at_a_destructive_judge() {
+        // A list quoted in a sentence may be an example the model gave of a
+        // verdict it did not mean. Read, it would merge, delete or fold; the
+        // cut reads its one item, which carries no `verdicts`, so every row
+        // is left (or fails as it did), and a destructive judge keeps that.
+        // A judge that only adds reads it as the tolerant reader does.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            for frame in FRAMED_LISTS {
+                for wide in [false, true] {
+                    let content = listed(stage, frame, wide);
+                    let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+                    assert_ne!(old, acted(stage), "{stage} {frame:?}: the cut acts");
+                    let expected = if destructive(stage) {
+                        old
+                    } else {
+                        acted(stage)
+                    };
+                    if got != expected {
+                        misses.push(format!("{stage} {frame:?} wide={wide}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    /// Replies the fix must leave reading exactly as the legacy cut read
+    /// them: each a near miss of a shape the fix reads.
+    fn near_misses(stage: &str) -> Vec<(&'static str, String)> {
+        let k = key_of(stage);
+        let rows = rows_of(stage);
+        let (a, b) = if stage == "digest" {
+            (json!("first answer"), json!("second answer"))
+        } else {
+            (rows[0].clone(), rows[1].clone())
+        };
+        let (a, b) = (pyjson::dumps(&a), pyjson::dumps(&b));
+        let wrap = |v: &str| {
+            if stage == "digest" {
+                format!("{{\"{k}\": {v}}}")
+            } else {
+                format!("{{\"{k}\": [{v}]}}")
+            }
+        };
+        let (wa, wb) = (wrap(&a), wrap(&b));
+        let cut_b = &b[..b.len() / 2];
+        let mut out = vec![
+            ("a list wrapping the answer object", format!("[{wa}]")),
+            (
+                "a list wrapping two answer objects",
+                format!("[{wa}, {wb}]"),
+            ),
+            ("a cited list before the answer object", format!("[1] {wa}")),
+            (
+                "another key holding the list",
+                format!("{{\"items\": [{a}]}}"),
+            ),
+            (
+                "two answer objects that both give rows",
+                format!("{wa}\n{wb}"),
+            ),
+            (
+                "an example, then an empty answer on its own line",
+                format!("Example:\n{wa}\n{{\"{k}\": []}}"),
+            ),
+            (
+                "an example, then a fenced empty answer",
+                format!("Example:\n```json\n{wa}\n```\nMine:\n```json\n{{\"{k}\": []}}\n```"),
+            ),
+            (
+                "a quoted empty example before the real answer",
+                format!("If nothing qualified I would answer {{\"{k}\": []}}. Mine:\n{wa}"),
+            ),
+            (
+                "a truncated answer object",
+                format!("{{\"{k}\": [{a}, {cut_b}"),
+            ),
+            (
+                "a bare list, then an answer cut off before it closes",
+                format!("[{a}]\nActual answer: [{cut_b}"),
+            ),
+            ("two bare lists", format!("[{a}] [{b}]")),
+            ("a decode error", format!("{{\"{k}\": [1 2]}}")),
+            (
+                "prose with no JSON",
+                "I could not find anything to report.".into(),
+            ),
+            (
+                "a list of the wrong row shape",
+                r#"[{"foo": 1}, {"bar": [2]}]"#.into(),
+            ),
+            ("one row of the wrong shape", r#"[{"foo": 1}]"#.into()),
+        ];
+        if JUDGES.contains(&stage) {
+            out.push((
+                "verdicts for rows the judge was not shown",
+                r#"[{"id": 8, "verdict": "leave"}, {"id": 9, "verdict": "leave"}]"#.into(),
+            ));
+            // The judge's parser fails the call on `int()` of an infinity:
+            // a reading it fails is never taken.
+            out.push((
+                "one verdict the judge's parser fails on",
+                r#"[{"id": 1e999, "verdict": "leave"}]"#.into(),
+            ));
+            out.push((
+                "verdicts the judge's parser fails on",
+                r#"[{"id": 1e999, "verdict": "leave"}, {"id": 2, "verdict": "leave"}]"#.into(),
+            ));
+            // The prompt's own template echoed before the answer: its
+            // placeholders never parse, so it never yields a verdict.
+            out.push((
+                "the prompt's template echoed, then the answer",
+                format!(
+                    "Return JSON only: {{\"verdicts\":[{{\"id\":<number>,\"verdict\":\
+                     \"delete\"}}]}}\n{wa}"
+                ),
+            ));
+        }
+        if stage == "rules" {
+            // A rule with an invalid outcome makes `_lesson_claims` raise:
+            // a reading it raises on is never taken.
+            let bad = r#"{"task": "a", "lesson": "b", "outcome": "bogus", "polarity": "+"}"#;
+            out.push(("one rule the parser raises on", format!("[{bad}]")));
+            out.push(("rules the parser raises on", format!("[{bad}, {a}]")));
+        }
+        if stage == "digest" {
+            out.push((
+                "a digest, then a quoted digest example",
+                format!("```json\n{wa}\n```\nA shorter one would be {{\"{k}\": \"\"}}."),
+            ));
+            out.push((
+                "a bare string",
+                "\"In this session the user deployed.\"".into(),
+            ));
+            out.push(("a bare list of strings", "[\"In this session.\"]".into()));
+        }
+        out
+    }
+
+    #[test]
+    fn near_misses_read_as_the_legacy_cut_read_them() {
+        let mut misses = Vec::new();
+        for stage in stages() {
+            for (shape, content) in near_misses(stage) {
+                let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+                if got != old {
+                    misses.push(format!("{stage} {shape}:\n  got {got:?}\n  old {old:?}"));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{}", misses.join("\n"));
+    }
+
+    #[test]
+    fn near_misses_keep_their_refusal() {
+        // The legacy oracle is checked against today's known results, so a
+        // matching but wrong oracle cannot pass the near misses vacuously.
+        let judge_two = format!(
+            "{}\n{}",
+            r#"{"verdicts": [{"id": 1, "verdict": "leave"}]}"#,
+            r#"{"verdicts": [{"id": 2, "verdict": "leave"}]}"#
+        );
+        let Err(e) = stage_at("judge_merges", &judge_two) else {
+            panic!("two judge answers were read");
+        };
+        assert!(
+            e.contains("judge_merges failed: Extra data: line 2 column 1 "),
+            "{e}"
+        );
+        let Err(e) = stage_at("judge_links", r#"{"verdicts": [1 2]}"#) else {
+            panic!("a decode error was read");
+        };
+        assert!(
+            e.contains("judge_links failed: Expecting ',' delimiter"),
+            "{e}"
+        );
+        let Err(e) = stage_at("lessons", r#"{"lessons": [{"task": "a", "lesson": "b"}"#) else {
+            panic!("a truncated lessons reply was read");
+        };
+        assert!(e.contains("extract_lessons failed: "), "{e}");
+        assert!(stage_at("lessons", "No lessons here.").is_err());
+        // Outcomes and digests: malformed is None, retried once.
+        for content in [
+            "{\"outcomes\": [{\"task\": \"a\", \"outcome\": \"success\"}]}\n\
+             {\"outcomes\": [{\"task\": \"b\", \"outcome\": \"failure\"}]}",
+            "[{\"what\": 1}]",
+            "nothing to report",
+        ] {
+            assert_eq!(parse_outcome_claims(content, 3), Ok(None), "{content}");
+        }
+        for content in [
+            "{\"digest\": \"a\"}\nOr shorter: {\"digest\": \"b\"}",
+            "```json\n{\"digest\": \"a\"}\n```\nA shorter one would be {\"digest\": \"\"}.",
+            "[\"a\"]",
+        ] {
+            assert_eq!(parse_digest(content, None), Ok(None), "{content}");
+        }
+    }
+
+    #[test]
+    fn a_deep_list_with_no_object_span_is_still_malformed_not_an_escape() {
+        // With no `{...}` span the outcome and digest readers return None
+        // before parsing, so a list too deep to parse never escapes as a
+        // RecursionError.
+        let deep = format!("{}1{}", "[".repeat(5000), "]".repeat(5000));
+        assert_eq!(parse_outcome_claims(&deep, 3), Ok(None));
+        assert_eq!(parse_digest(&deep, None), Ok(None));
+    }
+
+    #[test]
+    fn a_reply_too_deep_to_parse_inside_its_span_still_escapes() {
+        // `_parse_outcome_claims` and `_parse_digest` catch only
+        // `ValueError`: a reply nested past the parser's depth inside its
+        // `{...}` span escapes as a RecursionError, as it did before.
+        let nest = format!("{}1{}", "[".repeat(2000), "]".repeat(2000));
+        for (stage, key) in [("outcomes", "outcomes"), ("digest", "digest")] {
+            let content = format!("{{\"{key}\": {nest}}}");
+            let got = stage_at(stage, &content);
+            assert_eq!(got, legacy_at(stage, &content), "{stage}");
+            let Err(e) = got else {
+                panic!("{stage}: the deep reply was read");
+            };
+            assert!(e.contains("RecursionError"), "{stage}: {e}");
+        }
     }
 }

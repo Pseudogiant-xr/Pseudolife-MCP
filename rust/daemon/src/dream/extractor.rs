@@ -1727,19 +1727,9 @@ impl Compat {
         Some(self.body(&relations_prompt(relations), &texts.join("\n\n")))
     }
 
-    /// POST the body, then `data["choices"][0]["message"]["content"] or ""`,
-    /// cut from the first `{` to the last `}`, then `json.loads`. Every step
-    /// sits inside the method's `try`.
-    pub(super) async fn completion(&self, body: String) -> Result<Value, Raised> {
-        let content = self.content(body).await?;
-        let content = match (content.find('{'), content.rfind('}')) {
-            (Some(s), Some(e)) if e > s => &content[s..=e],
-            _ => content.as_str(),
-        };
-        loads(content).map_err(|r| r.reading(ReadPart::Content))
-    }
-
-    /// The reply's message content, as `completion` reads it.
+    /// POST the body, then `data["choices"][0]["message"]["content"] or ""`:
+    /// the reply's message content, which each pass then reads itself. Every
+    /// step sits inside the method's `try`.
     pub(super) async fn content(&self, body: String) -> Result<String, Raised> {
         let data = self
             .post_json(body)
@@ -1831,46 +1821,33 @@ impl Compat {
         pyjson::dumps(&Value::Object(m))
     }
 
-    /// `_judge_request`: one JSON-object judge call, returning the raw
-    /// `verdicts` list, and the served model the reply named when the reply
-    /// decoded (`Some(None)`: it named none), which Python stores on the
-    /// extractor before reading the content. A failure is the labelled
-    /// `ExtractorError`.
-    pub async fn judge_request(
+    /// `_judge_request`: one JSON-object judge call, its `verdicts` read by
+    /// the judge's own row parser `parse` as its `effect` allows
+    /// ([`judge_reply`]), and the served model the reply named when the
+    /// reply decoded (`Some(None)`: it named none), which Python stores on
+    /// the extractor before reading the content. A failure is the labelled
+    /// `ExtractorError`'s message, or the parser's own error.
+    pub async fn judge_request<T>(
         &self,
         system: &str,
         user: &str,
         n_rows: usize,
         label: &str,
-    ) -> (Option<Option<String>>, Result<Vec<Value>, ExtractFailure>) {
+        effect: JudgeEffect,
+        parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
+    ) -> (Option<Option<String>>, Result<Vec<T>, String>) {
         let body = self.judge_body(system, user, n_rows);
         let data = match self.post_json(body).await {
             Ok(d) => d,
-            Err(e) => return (None, Err(e.label(label, false).into())),
+            Err(e) => return (None, Err(e.label(label, false).message)),
         };
         let served = match &data {
             Value::Object(m) => m.get("model").filter(|v| truthy(v)).map(py_str),
             _ => None,
         };
-        let parsed = content_of(&data).and_then(|content| {
-            let content = match (content.find('{'), content.rfind('}')) {
-                (Some(s), Some(e)) if e > s => content[s..=e].to_string(),
-                _ => content,
-            };
-            loads(&content)
-        });
-        let result = match parsed {
-            Err(e) => Err(e.label(label, false).into()),
-            Ok(parsed) => {
-                let raw = match &parsed {
-                    Value::Object(m) => m.get("verdicts").cloned().unwrap_or(json!([])),
-                    _ => json!([]),
-                };
-                Ok(match raw {
-                    Value::Array(items) => items,
-                    _ => Vec::new(),
-                })
-            }
+        let result = match content_of(&data) {
+            Err(e) => Err(e.label(label, false).message),
+            Ok(content) => judge_reply(&content, label, effect, parse),
         };
         (Some(served), result)
     }
@@ -1926,6 +1903,74 @@ impl Compat {
     }
 }
 
+/// What an accepted verdict of a judge can do to the bank, which decides how
+/// much of a reply [`judge_reply`] may read. A verdict the model did not give
+/// must never delete, fold, merge or supersede data.
+///
+/// - Destructive: the merge judge (an accept merges two entities), the junk
+///   judge (a delete removes an entity) and the slot judge (a duplicate folds
+///   one fact into the other, superseding it), in any mode that applies.
+/// - Additive: the link judge (an accept adds or revives one edge, a reject
+///   closes the proposal) and the candidate judge (a propose files a link
+///   proposal for review, a dismiss closes the pair). Neither deletes, folds,
+///   merges or supersedes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JudgeEffect {
+    Destructive,
+    Additive,
+}
+
+/// How much of a reply [`read_reply`] may read beyond the cut: one value
+/// decides both of its further readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reading {
+    /// Both readings as [`pass_reply`] documents them, as every
+    /// non-destructive call takes them.
+    Tolerant,
+    /// Only a reply that is wholly its answer. The bare-list reading is
+    /// taken only when the list is the whole reply ([`whole_reply`]), and
+    /// the first-object reading never: a reply reaches that reading only
+    /// when its cut failed or carried no key, and the cut runs to the last
+    /// `}`, so the text after its first object always holds another brace
+    /// there, and an answer followed by more text is never wholly the
+    /// answer. Anything else keeps the cut's result or error.
+    Whole,
+}
+
+/// A judge reply's content as `judge_request` reads it ([`read_reply`]
+/// under `verdicts`, a reading taken only when the judge's own row parser
+/// `parse` keeps at least one verdict from it without failing; a
+/// destructive judge reads only a reply that is wholly its answer,
+/// [`Reading::Whole`]: never an answer followed by more text, and a bare
+/// list only when it is the whole reply), its `verdicts` list (empty for
+/// any other shape) read by `parse`. A decode failure is
+/// `<label> failed: <cause>`.
+///
+/// The cost of that refusal: a model that always follows its answer with a
+/// quoted example stalls destructive judging with a visible error (the tick
+/// answers judged 0 with it and tries again) instead of applying a verdict.
+pub(super) fn judge_reply<T>(
+    content: &str,
+    label: &str,
+    effect: JudgeEffect,
+    parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
+) -> Result<Vec<T>, String> {
+    let yields = |v: &Value| match v.get("verdicts") {
+        Some(Value::Array(items)) => parse(items).is_ok_and(|rows| !rows.is_empty()),
+        _ => false,
+    };
+    let reading = match effect {
+        JudgeEffect::Destructive => Reading::Whole,
+        JudgeEffect::Additive => Reading::Tolerant,
+    };
+    let parsed = read_reply(content, &["verdicts"], yields, reading)
+        .map_err(|e| e.label(label, false).message)?;
+    match parsed.get("verdicts") {
+        Some(Value::Array(items)) => parse(items),
+        _ => parse(&[]),
+    }
+}
+
 /// The claims pass's reading of a reply's content (`extract`'s `try`):
 /// claims, then the events the same reply carries.
 fn claims_reply(content: &str, n: usize) -> Result<Vec<Extracted>, ExtractFailure> {
@@ -1977,10 +2022,15 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
     Ok(parse_relations(&raw)?)
 }
 
-/// The reply of an extraction pass whose list sits under `keys[0]` (the
-/// claims pass also reads `events`): the content cut from the first `{` to
-/// the last `}` and parsed, exactly as [`Compat::completion`] reads it,
-/// unless that is not an object carrying one of `keys`. Then two more
+/// The one reader of a model reply's content for every dream call that asks
+/// for a JSON object: the extraction passes (claims, events, relations), the
+/// judges ([`judge_reply`]), the lesson calls, outcome inference and the
+/// digest (`stage_calls`). The pass's list sits under `keys[0]` (the claims
+/// pass also reads `events`; the digest's value is a string, so only the
+/// first-object reading below can yield for it): the content cut from the
+/// first `{` to the last `}` and parsed, exactly as every call read it
+/// before this reader, unless that is not an object carrying one of `keys`.
+/// Then two more
 /// readings are tried, each taken only when `yields` says the pass's own
 /// item parsing gets at least one item from it without failing:
 ///
@@ -2012,10 +2062,21 @@ fn relations_reply(content: &str) -> Result<Vec<RelationClaim>, ExtractFailure> 
 /// Anything else keeps the cut's own result or error, so a reply the pass
 /// gets nothing from fails the pass as before (the claims pass holding its
 /// batch for a retry) instead of succeeding with nothing.
-fn pass_reply(
+pub(super) fn pass_reply(
     content: &str,
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
+) -> Result<Value, Raised> {
+    read_reply(content, keys, yields, Reading::Tolerant)
+}
+
+/// [`pass_reply`] under [`Reading::Tolerant`]; under [`Reading::Whole`], the
+/// cut, or a bare list that is the whole reply.
+fn read_reply(
+    content: &str,
+    keys: &[&str],
+    yields: impl Fn(&Value) -> bool,
+    reading: Reading,
 ) -> Result<Value, Raised> {
     let cut = match (content.find('{'), content.rfind('}')) {
         (Some(s), Some(e)) if e > s => &content[s..=e],
@@ -2027,8 +2088,9 @@ fn pass_reply(
     {
         return parsed;
     }
-    if let Some((items, end)) = outermost_list(content, keys)
+    if let Some((items, start, end)) = outermost_list(content, keys)
         && !answer_may_follow(&content[end + 1..], keys, &yields)
+        && (reading == Reading::Tolerant || whole_reply(&content[..start], &content[end + 1..]))
     {
         let mut m = Map::new();
         m.insert(keys[0].to_string(), Value::Array(items));
@@ -2037,7 +2099,8 @@ fn pass_reply(
             return Ok(listed);
         }
     }
-    if let Some((first, rest)) = first_object(content)
+    if reading == Reading::Tolerant
+        && let Some((first, rest)) = first_object(content)
         && yields(&first)
         && !answer_may_follow(rest, keys, &yields)
     {
@@ -2194,9 +2257,45 @@ fn value_prefix(text: &str) -> Option<(Value, usize)> {
     crate::mcp::py_loads::loads_reply_prefix(text, lone)
 }
 
+/// Whether `before` and `after`, the text around a reply's outermost list,
+/// leave that list the whole reply. Recognised, and nothing else:
+///
+/// - nothing but JSON whitespace (spaces, tabs, line breaks) on both sides;
+/// - or one code fence around it: before the list, whitespace, three
+///   backticks, an optional language tag (ASCII letters, digits, `_`, `+`,
+///   `-`, `.`), spaces or tabs, then a line break and whitespace; after it,
+///   whitespace holding a line break, three backticks, then whitespace.
+///
+/// So prose or a mark on either side (a sentence, a full stop, a quote or
+/// list marker, a byte order mark), a fence on one side only, a fence of
+/// four backticks or tildes, a tag holding a space, the list on the fence
+/// line and a closing fence on the list's line are all refused.
+fn whole_reply(before: &str, after: &str) -> bool {
+    const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
+    let (before, after) = (
+        before.trim_start_matches(SPACE),
+        after.trim_end_matches(SPACE),
+    );
+    if before.trim_end_matches(SPACE).is_empty() && after.trim_start_matches(SPACE).is_empty() {
+        return true;
+    }
+    let opened = before.strip_prefix("```").is_some_and(|rest| {
+        rest.split_once('\n').is_some_and(|(tag, gap)| {
+            tag.trim_end_matches([' ', '\t', '\r'])
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.'))
+                && gap.trim_start_matches(SPACE).is_empty()
+        })
+    });
+    let closed = after
+        .strip_suffix("```")
+        .is_some_and(|gap| gap.contains('\n') && gap.trim_start_matches(SPACE).is_empty());
+    opened && closed
+}
+
 /// The items of `content`'s outermost list, as [`pass_reply`] reads it,
-/// and the index of its closing `]`.
-fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
+/// and the indexes of its opening `[` and closing `]`.
+fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize, usize)> {
     let (start, end) = (content.find('[')?, content.rfind(']')?);
     if end <= start
         || content.find('{').is_some_and(|i| i < start)
@@ -2210,7 +2309,7 @@ fn outermost_list(content: &str, keys: &[&str]) -> Option<(Vec<Value>, usize)> {
     let wrapped = items
         .iter()
         .any(|item| item.as_object().is_some_and(|m| carries(m, keys)));
-    (!wrapped).then_some((items, end))
+    (!wrapped).then_some((items, start, end))
 }
 
 fn type_name(v: &Value) -> &'static str {
