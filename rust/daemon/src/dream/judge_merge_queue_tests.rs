@@ -5,7 +5,10 @@
 //! names the fold, and a decided link row keeps its verdict. A re-pointed
 //! row takes a new id, so a caller still holding the old one (a batch, a
 //! stale listing) is refused instead of settling a pair it never saw, and
-//! an automatic rejection's record retires instead of reopening the row.
+//! an automatic rejection's record retires instead of reopening the row. A
+//! moved pending row carries none of the old pair's votes (they are kept in
+//! its `moved` row and never count), so the judge judges the new pair
+//! afresh.
 //! Checked through
 //! each fold the daemon makes on its own (the Console accept, the merge
 //! judge's accept, the deep dream's exact-duplicate merge), in both stored
@@ -156,6 +159,9 @@ struct Seed {
     /// A pending merge duplicating a rejected one once moved.
     decided_dup: i64,
     decided_dup_target: i64,
+    /// A decided analyzer link on the folded entity, and its other end.
+    analyzer_link: i64,
+    analyzer_peer: i64,
 }
 
 async fn sql_one(
@@ -324,6 +330,14 @@ async fn seed(c: &Client, tag: &str, flip: bool) -> Seed {
     )
     .await;
     s.decided_dup = entity_prop(c, "merge", lark, Some(f), true).await;
+    s.analyzer_peer = other;
+    s.analyzer_link = link_prop(c, f, "configures", other, "rejected", true).await;
+    sql_exec(
+        c,
+        "UPDATE edge_proposals SET source = 'analyzer' WHERE id = $1",
+        &[&s.analyzer_link],
+    )
+    .await;
     s.auto_rejected = link_prop(c, f, "configures", s.peer, "rejected", true).await;
     sql_exec(
         c,
@@ -412,6 +426,68 @@ fn refolded(row: &Value, keys: [&str; 2], folded: i64, survivor: i64) -> Value {
         }
     }
     want
+}
+
+/// `row` with no judge votes, as a moved pending row must be.
+fn unvoted(row: &Value) -> Value {
+    let mut row = row.clone();
+    for k in [
+        "judge_verdict",
+        "judge_confidence",
+        "judge_model",
+        "judge2_verdict",
+        "judge2_model",
+    ] {
+        row[k] = Value::Null;
+    }
+    row
+}
+
+/// The list answer's items of one finding type (`merges`, `links`).
+fn listed_items(listed: &Value, kind: &str, key: &str) -> Vec<Value> {
+    listed["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["type"] == kind)
+        .flat_map(|f| f[key].as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+/// One `moved` record: names the new id, the fold's cause and decider, and
+/// carries the moved row's votes.
+fn move_record(
+    errs: &mut Vec<String>,
+    what: &str,
+    rows: &[Value],
+    new: Option<i64>,
+    cause: &str,
+    decider: &str,
+) {
+    if rows.len() != 1 {
+        errs.push(format!(
+            "{what}: {} moved records, want 1: {rows:?}",
+            rows.len()
+        ));
+        return;
+    }
+    let d = &rows[0];
+    let reason = d["reason"].as_str().unwrap_or_default();
+    let to = new.map(|n| format!("moved to #{n} ")).unwrap_or_default();
+    if !reason.contains(&to) || !reason.contains(cause) {
+        errs.push(format!(
+            "{what}: moved reason {reason:?} does not say {to:?} and {cause:?}"
+        ));
+    }
+    if d["decided_by"] != decider {
+        errs.push(format!("{what}: moved decided_by {}", d["decided_by"]));
+    }
+    if d["votes"]["judge"]["verdict"] != "accept" {
+        errs.push(format!(
+            "{what}: moved record lost the votes: {}",
+            d["votes"]
+        ));
+    }
 }
 
 /// The proposal rows by id, as comparable JSON.
@@ -572,6 +648,10 @@ async fn check(
     }
     let (ents0, links0) = (entity_rows(c).await, link_rows(c).await);
     let decided0 = decisions(c).await.len();
+    let stats0 = call(app, "memory_graph_review", json!({"action": "list"})).await
+        ["merge_decision_stats"]["total"]
+        .as_i64()
+        .unwrap_or(0);
     fold(app, caller, &s).await;
     let at = format!("{caller:?} flip={flip}");
     let mut errs: Vec<String> = Vec::new();
@@ -597,6 +677,26 @@ async fn check(
             .iter()
             .filter(|d| {
                 d["status"] == "closed"
+                    && d["proposal_id"].is_null()
+                    && d["reason"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with(&link_tag(id)))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let moved_entity = |id: i64| {
+        new_decisions
+            .iter()
+            .filter(|d| d["status"] == "moved" && d["proposal_id"] == json!(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let moved_link = |id: i64| {
+        new_decisions
+            .iter()
+            .filter(|d| {
+                d["status"] == "moved"
                     && d["proposal_id"].is_null()
                     && d["reason"]
                         .as_str()
@@ -641,12 +741,21 @@ async fn check(
         }
     }
     // Re-pointed merge: a new id, survivor in the folded side's column,
-    // still pending, votes kept.
-    let mut want = ents0[&s.repoint_merge].clone();
+    // still pending, the old pair's votes off the row and in its `moved`
+    // record.
+    let mut want = unvoted(&ents0[&s.repoint_merge]);
     want["entity_id"] = json!(s.survivor);
-    if let Err(e) = moved(&ents, s.repoint_merge, &want) {
-        errs.push(format!("merge proposal not re-pointed: {e}"));
-    }
+    let merge_now = moved(&ents, s.repoint_merge, &want)
+        .map_err(|e| errs.push(format!("merge proposal not re-pointed: {e}")))
+        .ok();
+    move_record(
+        &mut errs,
+        "moved merge",
+        &moved_entity(s.repoint_merge),
+        merge_now,
+        &cause,
+        decider,
+    );
     // Duplicate merge: closed, naming the row it duplicates; that row kept.
     if ents.contains_key(&s.dup_merge) {
         errs.push(format!("duplicate merge #{} still queued", s.dup_merge));
@@ -680,13 +789,23 @@ async fn check(
         errs.push(format!("rejected merge #{} changed", s.decided_dup_target));
     }
     // The folded entity in the second column moves too.
-    let mut want = ents0[&s.repoint_merge_into].clone();
+    let mut want = unvoted(&ents0[&s.repoint_merge_into]);
     want["into_id"] = json!(s.survivor);
-    if let Err(e) = moved(&ents, s.repoint_merge_into, &want) {
-        errs.push(format!(
-            "merge proposal (folded as target) not re-pointed: {e}"
-        ));
-    }
+    let merge_into_now = moved(&ents, s.repoint_merge_into, &want)
+        .map_err(|e| {
+            errs.push(format!(
+                "merge proposal (folded as target) not re-pointed: {e}"
+            ))
+        })
+        .ok();
+    move_record(
+        &mut errs,
+        "moved merge (folded as target)",
+        &moved_entity(s.repoint_merge_into),
+        merge_into_now,
+        &cause,
+        decider,
+    );
     if ents.contains_key(&s.dismissed_merge) {
         errs.push(format!(
             "merge onto a dismissed pair #{} still queued",
@@ -711,17 +830,33 @@ async fn check(
         &["junk"],
         true,
     );
-    // Re-pointed link, votes kept.
-    let mut want = links0[&s.repoint_link].clone();
+    // Re-pointed pending link: no votes on the row, kept in its record.
+    let mut want = unvoted(&links0[&s.repoint_link]);
     want["src_id"] = json!(s.survivor);
-    if let Err(e) = moved(&links, s.repoint_link, &want) {
-        errs.push(format!("link not re-pointed: {e}"));
-    }
-    let mut want = links0[&s.repoint_link_dst].clone();
+    let link_now = moved(&links, s.repoint_link, &want)
+        .map_err(|e| errs.push(format!("link not re-pointed: {e}")))
+        .ok();
+    move_record(
+        &mut errs,
+        "moved link",
+        &moved_link(s.repoint_link),
+        link_now,
+        &cause,
+        decider,
+    );
+    let mut want = unvoted(&links0[&s.repoint_link_dst]);
     want["dst_id"] = json!(s.survivor);
-    if let Err(e) = moved(&links, s.repoint_link_dst, &want) {
-        errs.push(format!("link (folded as dst) not re-pointed: {e}"));
-    }
+    let link_dst_now = moved(&links, s.repoint_link_dst, &want)
+        .map_err(|e| errs.push(format!("link (folded as dst) not re-pointed: {e}")))
+        .ok();
+    move_record(
+        &mut errs,
+        "moved link (folded as dst)",
+        &moved_link(s.repoint_link_dst),
+        link_dst_now,
+        &cause,
+        decider,
+    );
     for (what, id, needles) in [
         (
             "duplicate pending link",
@@ -763,11 +898,43 @@ async fn check(
             ))
         })
         .ok();
+    move_record(
+        &mut errs,
+        "moved rejected link",
+        &moved_link(s.rejected_link),
+        rejected_now,
+        &cause,
+        decider,
+    );
     let mut want = links0[&s.auto_rejected].clone();
     want["src_id"] = json!(s.survivor);
     let auto_now = moved(&links, s.auto_rejected, &want)
         .map_err(|e| errs.push(format!("auto-rejected link not re-pointed: {e}")))
         .ok();
+    // A decided analyzer link dismisses its new pair at once, whatever the
+    // analyzer's reconcile cursor says.
+    let mut want = links0[&s.analyzer_link].clone();
+    want["src_id"] = json!(s.survivor);
+    if let Err(e) = moved(&links, s.analyzer_link, &want) {
+        errs.push(format!("analyzer link not re-pointed: {e}"));
+    }
+    let (sv, ap) = (s.survivor, s.analyzer_peer);
+    let dismissed = crate::txn::with_client(c, |c| async move {
+        c.query_opt(
+            "SELECT 1 FROM dismissed_pairs d, entities a, entities b \
+             WHERE a.id = $1 AND b.id = $2 \
+             AND d.a_norm = LEAST(a.canonical, b.canonical) \
+             AND d.b_norm = GREATEST(a.canonical, b.canonical)",
+            &[&sv, &ap],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .is_some();
+    if !dismissed {
+        errs.push("the moved analyzer link's new pair is not dismissed".into());
+    }
     // A decided row meeting the same verdict, or a decided self-pair, goes
     // without a record: the verdict stands on the survivor's row, or names
     // no pair.
@@ -827,11 +994,7 @@ async fn check(
             s.dup_merge
         ));
     }
-    let want_total = if caller == Caller::Deep {
-        0
-    } else {
-        1 + i64::from(flip)
-    };
+    let want_total = stats0 + i64::from(caller != Caller::Deep);
     if listed["merge_decision_stats"]["total"] != json!(want_total) {
         errs.push(format!(
             "merge_decision_stats {}, want total {want_total}",
@@ -852,6 +1015,87 @@ async fn check(
             "judge agreement lost the re-pointed rejected link (#{} now {rejected_now:?})",
             s.rejected_link
         ));
+    }
+    // The Console list shows a moved pending row with no votes.
+    for (kind, key, new) in [
+        ("merge_candidate", "merges", merge_now),
+        ("merge_candidate", "merges", merge_into_now),
+        ("proposed_link", "links", link_now),
+        ("proposed_link", "links", link_dst_now),
+    ] {
+        let Some(new) = new else { continue };
+        let items = listed_items(&listed, kind, key);
+        match items.iter().find(|i| i["id"] == json!(new)) {
+            None => errs.push(format!("moved {kind} #{new} is not listed")),
+            Some(i)
+                if ["judge", "judge2", "judge3"]
+                    .iter()
+                    .any(|k| i.get(*k).is_some()) =>
+            {
+                errs.push(format!("moved {kind} #{new} is listed with votes: {i}"))
+            }
+            Some(_) => {}
+        }
+    }
+    // `moved` rows count nowhere: judge agreement, the accept rate and the
+    // recent decisions read the same with and without them.
+    let readers = |listed: &Value, votes: &(Vec<Value>, Vec<Value>)| {
+        json!([
+            listed["merge_decision_stats"],
+            listed["recent_merges"],
+            votes.0,
+            votes.1
+        ])
+    };
+    let with_moved = readers(
+        &listed,
+        &crate::dream::judge_agreement::judge_vote_decisions(c, 0.0)
+            .await
+            .unwrap(),
+    );
+    if recent.iter().any(|m| m["status"] == "moved") {
+        errs.push(format!("recent_merges lists a moved row: {recent:?}"));
+    }
+    sql_exec(c, "DELETE FROM merge_decisions WHERE status = 'moved'", &[]).await;
+    let relisted = call(app, "memory_graph_review", json!({"action": "list"})).await;
+    let without_moved = readers(
+        &relisted,
+        &crate::dream::judge_agreement::judge_vote_decisions(c, 0.0)
+            .await
+            .unwrap(),
+    );
+    if with_moved != without_moved {
+        errs.push(format!(
+            "the readers count moved rows: {with_moved} vs {without_moved}"
+        ));
+    }
+    // The judge takes a moved pending row as unjudged and signs it as the
+    // new pair.
+    for (queue, new) in [(rj::Queue::Merge, merge_now), (rj::Queue::Link, link_now)] {
+        let Some(new) = new else { continue };
+        let rows = rj::pending_rows(c, queue).await.unwrap();
+        let ex = fixture_judge();
+        let mut review = Review::new(&app.service.config, &ex, queue, rows, None);
+        review.prepare(c, 10_000).await.unwrap();
+        review.sign().await.unwrap();
+        let row = review
+            .pending
+            .iter()
+            .find(|p| p.get("id") == Some(&json!(new)));
+        let judged = row
+            .and_then(|r| r.get("judge_verdict"))
+            .and_then(Value::as_str);
+        let names_survivor = review.enriched.get(&new.to_string()).is_some_and(|p| {
+            ["entity_id", "into_id", "src_id", "dst_id"]
+                .iter()
+                .any(|k| p.get(*k) == Some(&json!(s.survivor)))
+        });
+        if row.is_none() || judged.is_some_and(|v| !v.is_empty()) || !names_survivor {
+            errs.push(format!(
+                "{queue:?} #{new} is not judged afresh as the new pair: \
+                 row {row:?}, signed for the survivor {names_survivor}"
+            ));
+        }
     }
     // The judge's automatic rejection survives reconsideration: its record
     // retires with the old row, and the moved row stays rejected.
@@ -889,8 +1133,13 @@ async fn check(
         if row["status"] != "pending" || (caller != Caller::Deep && *id == s.accepted) {
             continue;
         }
-        let want = refolded(row, ["entity_id", "into_id"], s.folded, s.survivor);
-        let kept = ents.values().any(|r| *r == want);
+        let want = unvoted(&refolded(
+            row,
+            ["entity_id", "into_id"],
+            s.folded,
+            s.survivor,
+        ));
+        let kept = ents.values().any(|r| unvoted(r) == want);
         if !kept && closed_entity(*id).is_empty() {
             errs.push(format!(
                 "pending entity proposal #{id} vanished without a record: {row}"
@@ -901,11 +1150,30 @@ async fn check(
         if row["status"] != "pending" {
             continue;
         }
-        let want = refolded(row, ["src_id", "dst_id"], s.folded, s.survivor);
-        let kept = links.values().any(|r| *r == want);
+        let want = unvoted(&refolded(row, ["src_id", "dst_id"], s.folded, s.survivor));
+        let kept = links.values().any(|r| unvoted(r) == want);
         if !kept && closed_link(*id).is_empty() {
             errs.push(format!(
                 "pending link proposal #{id} vanished without a record: {row}"
+            ));
+        }
+    }
+    // Accepting the moved merge snapshots no vote cast on the old pair.
+    if let Some(new) = merge_now {
+        let out = call(
+            app,
+            "memory_graph_review",
+            json!({"action": "accept_merge", "proposal_id": new}),
+        )
+        .await;
+        let recs: Vec<Value> = decisions(c)
+            .await
+            .into_iter()
+            .filter(|d| d["status"] == "accepted" && d["proposal_id"] == json!(new))
+            .collect();
+        if out["accepted"] != json!(true) || recs.len() != 1 || !recs[0]["votes"].is_null() {
+            errs.push(format!(
+                "accepting moved merge #{new} recorded old votes: {out} {recs:?}"
             ));
         }
     }
@@ -961,6 +1229,86 @@ async fn run(caller: Caller, tag: &str) {
         )
         .await;
     }
+    assert!(
+        fails.is_empty(),
+        "{} failure(s):\n{}",
+        fails.len(),
+        fails.join("\n")
+    );
+}
+
+/// A pending link whose new endpoint breaks its relation's type
+/// constraints is closed, not moved; one with no constraint moves.
+async fn type_guard(app: &crate::http::App, caller: Caller, tag: &str, fails: &mut Vec<String>) {
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    // `windows ...` reads as a runtime, `... sidecar ...` as a service and
+    // `...-service` as a service: `runs-on` takes a runtime target.
+    let f = entity(c, &format!("windows {tag} box")).await;
+    let sv = entity(c, &format!("{tag} sidecar box")).await;
+    for hub in [format!("Wren {tag} meadow"), format!("Finch {tag} orchard")] {
+        let h = entity(c, &hub).await;
+        edge(c, sv, h).await;
+    }
+    let x = entity(c, &format!("billing {tag}-service")).await;
+    let y = entity(c, &format!("Puffin {tag} ledger")).await;
+    let accepted = entity_prop(c, "merge", f, Some(sv), true).await;
+    let typed = link_prop(c, x, "runs-on", f, "pending", true).await;
+    let plain = link_prop(c, y, "uses", f, "pending", true).await;
+    let s = Seed {
+        folded: f,
+        survivor: sv,
+        accepted,
+        ..Default::default()
+    };
+    let decided0 = decisions(c).await.len();
+    fold(app, caller, &s).await;
+    let at = format!("{caller:?} type guard");
+    let mut errs = Vec::new();
+    if entity_exists(c, f).await {
+        fails.push(format!("{at}: fixture: {f} not folded into {sv}"));
+        return;
+    }
+    let links = link_rows(c).await;
+    let new_decisions: Vec<Value> = decisions(c).await.into_iter().skip(decided0).collect();
+    if links.contains_key(&typed) {
+        errs.push(format!("link #{typed} breaking runs-on still queued"));
+    }
+    let closed: Vec<Value> = new_decisions
+        .iter()
+        .filter(|d| {
+            d["status"] == "closed"
+                && d["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.starts_with(&format!("link #{typed} ")))
+        })
+        .cloned()
+        .collect();
+    closure_record(
+        &mut errs,
+        "link breaking runs-on",
+        &closed,
+        &["type constraints"],
+        &format!("accepted merge proposal #{accepted}"),
+        caller.decided_by(),
+        true,
+    );
+    let plain_moved = links
+        .values()
+        .any(|r| r["src_id"] == json!(y) && r["dst_id"] == json!(sv) && r["relation"] == "uses");
+    if links.contains_key(&plain) || !plain_moved {
+        errs.push(format!("unconstrained link #{plain} did not move"));
+    }
+    fails.extend(errs.into_iter().map(|m| format!("{at}: {m}")));
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_fold_closes_a_link_its_new_endpoint_types_refuse() {
+    let app = fixture_app().await;
+    let mut fails = Vec::new();
+    type_guard(&app, Caller::Console, "tgc", &mut fails).await;
+    type_guard(&app, Caller::Judge, "tgj", &mut fails).await;
     assert!(
         fails.is_empty(),
         "{} failure(s):\n{}",
