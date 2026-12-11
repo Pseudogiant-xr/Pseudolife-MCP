@@ -102,6 +102,9 @@ def test_the_documented_signal_uses_a_plain_hyphen():
     assert hygiene.SIGNAL == "Changelog: none - <reason>"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason=(
+    "The step that prints this command runs only on ubuntu-latest, and on Windows `bash` "
+    "by name is the WSL launcher (no distribution on hosted windows-latest), not Git's bash"))
 def test_the_author_rewrite_leaves_noreply_authors_alone(tmp_path):
     # Run the suggested command's --exec body on two commits: a co-author's
     # noreply authorship stays, only the private address is replaced.
