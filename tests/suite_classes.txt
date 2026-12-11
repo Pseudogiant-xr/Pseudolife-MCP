@@ -171,4 +171,5 @@ live test_taubench_adapter.py
 live test_taubench_plugin.py
 live test_wall_clock_budgets.py
 live test_windowless_children.py
+live test_workflow_pins.py
 live test_wsl_suite_launcher.py

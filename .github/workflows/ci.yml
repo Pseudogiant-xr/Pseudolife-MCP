@@ -314,6 +314,8 @@ jobs:
         # package-free production-bank guard decides as the frozen
         # package's does; no other job collects rust/harness_support.
         # Catch Rust workflow/harness drift on the PR that introduces it.
+        # tests/test_workflow_pins.py keeps every action pinned by commit sha
+        # and every hashed pip install hash-checked, offline.
         run: >-
           python -m pytest -q
           tests/test_release_ux.py tests/test_eval_evidence.py tests/test_retained_evals.py
@@ -323,7 +325,7 @@ jobs:
           tests/test_schema_version.py
           tests/test_changelog_fragments.py tests/test_wall_clock_budgets.py
           "tests/test_disposable_database_guard.py::test_every_reap_and_full_bank_truncate_is_guarded_first"
-          tests/test_installer_bash32.py
+          tests/test_installer_bash32.py tests/test_workflow_pins.py
           rust/harness_support/test_database_guard.py
           tests/test_integrate_script.py::test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness
           tests/test_integrate_script.py::test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips
