@@ -786,7 +786,7 @@ jobs:
           tests/test_codex_hooks.py::test_native_probe_failure_makes_todays_request
           tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_accepts_late
           tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_answers_late
-          tests/test_codex_hooks.py::test_native_probe_is_one_silent_connect_before_the_request
+          tests/test_codex_hooks.py::test_native_probe_sends_nothing_and_the_request_follows
           tests/test_codex_hooks.py::test_native_other_hooks_are_not_probed
 
       - name: Upload test results
@@ -1089,7 +1089,7 @@ jobs:
           --deselect tests/test_codex_hooks.py::test_native_probe_failure_makes_todays_request
           --deselect tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_accepts_late
           --deselect tests/test_codex_hooks.py::test_native_tight_hooks_serve_a_daemon_that_answers_late
-          --deselect tests/test_codex_hooks.py::test_native_probe_is_one_silent_connect_before_the_request
+          --deselect tests/test_codex_hooks.py::test_native_probe_sends_nothing_and_the_request_follows
           --deselect tests/test_codex_hooks.py::test_native_other_hooks_are_not_probed
           tests/test_client_install_ux.py
           tests/test_client_install_ux_native.py

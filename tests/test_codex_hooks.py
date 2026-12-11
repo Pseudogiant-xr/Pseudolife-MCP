@@ -1287,18 +1287,21 @@ def _assert_served(event, result, daemon):
             ("POST", "/api/hook/session-end", {"session_id": PROBE_SESSION})]
 
 
-def test_native_probe_is_one_silent_connect_before_the_request(tmp_path):
-    """On Windows the probe adds one connection that sends no byte (no
-    request, no credential) and the request follows on its own connection;
-    elsewhere there is no probe."""
+def test_native_probe_sends_nothing_and_the_request_follows(tmp_path):
+    """Against a live daemon the request still goes, once, and any other
+    connection (the probe's, on Windows) sends no byte: no request, no
+    credential. A required-lane pick, so it does not insist the probe
+    connected inside its 250 ms window on a cold runner; the NO_PROXY and
+    localhost tests pin that a probe runs."""
     daemon = _HookDaemon()
     try:
         _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path)
     finally:
         daemon.close()
     assert _context(result.stdout) == PROBE_NOTE
-    expected = [b"GET /api/hook/memory-changes"]
-    assert sorted(daemon.first_lines) == ([b""] + expected if os.name == "nt" else expected)
+    requests = [line for line in daemon.first_lines if line]
+    assert requests == [b"GET /api/hook/memory-changes"]
+    assert daemon.first_lines.count(b"") <= (1 if os.name == "nt" else 0)
 
 
 def test_native_prompt_hook_skip_defers_the_note_to_the_next_prompt(tmp_path):
