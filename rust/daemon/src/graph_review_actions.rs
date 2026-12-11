@@ -48,7 +48,7 @@ const REVIEW_NOTES: &[(&str, &str)] = &[
     ),
     (
         "not_pending",
-        "Nothing settled: no pending proposal has this id (already decided or unknown); list again for current ids.",
+        "Nothing settled: no pending proposal has this id (already decided, moved to a new id by an entity merge, or unknown); list again for current ids.",
     ),
     (
         "stale_review",

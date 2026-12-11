@@ -228,7 +228,7 @@ fn noted_adds_only_listed_reasons_and_keeps_a_note() {
     let pid = Pid::new(json!(3));
     assert_eq!(
         dumps(&noted(not_pending("accepted", &pid))),
-        r#"{"accepted":false,"reason":"not_pending","id":3,"note":"Nothing settled: no pending proposal has this id (already decided or unknown); list again for current ids."}"#
+        r#"{"accepted":false,"reason":"not_pending","id":3,"note":"Nothing settled: no pending proposal has this id (already decided, moved to a new id by an entity merge, or unknown); list again for current ids."}"#
     );
     let stale = json!({"rejected": false, "id": 3});
     assert_eq!(noted(stale.clone()), stale);
