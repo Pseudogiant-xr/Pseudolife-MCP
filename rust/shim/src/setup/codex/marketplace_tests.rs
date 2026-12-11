@@ -94,7 +94,7 @@ fn table(source: &str, reference: Option<&str>) -> Value {
 
 /// [`decide`] over what Codex `release` reports for the user's own
 /// configuration `user`, with `extra` layers (strongest first) listed before
-/// it, after `tweak` changes the answer.
+/// it, after `tweak` changes the answer (the user layer is read first).
 fn decide_as(
     release: &str,
     user: &Value,
@@ -105,8 +105,9 @@ fn decide_as(
     let home = std::env::temp_dir().join("pseudolife-decide-no-such-home");
     let file = resolved_path(&home.join("config.toml")).unwrap();
     let mut read = real_codex::read_with(release, file.to_str().unwrap(), user, "sha256:0", extra);
-    tweak(&mut read);
+    // The user layer as `pin` read it, before `tweak` breaks the rest.
     let user = user_config(&read, &home).unwrap();
+    tweak(&mut read);
     decide(&read, &user, target)
 }
 
