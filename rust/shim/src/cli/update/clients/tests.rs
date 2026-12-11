@@ -180,6 +180,161 @@ fn codex_reports_missing_approval_and_preserves_disabled_handler() {
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
+/// Codex 0.164.0 and later bind a plugin hook's approval to the plugin
+/// bundle it approved (issue #1875): an approval for an earlier copy is
+/// never "current", and a form this check cannot read is never "current".
+#[test]
+fn codex_never_calls_an_approval_for_an_earlier_plugin_copy_current() {
+    use crate::setup::codex_hook_trust::{bundle_hash, legacy_baseline};
+    let f = Fixture::new();
+    let home = f.path.join("codex");
+    let repo = f.path.join("repo");
+    let root = home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local");
+    f.hooks(&repo.join("plugin/hooks"), "same scripts\n");
+    f.hooks(&root.join("hooks"), "same scripts\n");
+    let path = home.join("config.toml");
+    let key = "pseudolife-memory@pseudolife-mcp:hooks/hooks.json:session_end:0:0";
+    let declaration = format!("sha256:{}", "a".repeat(64));
+    let approve = |content: Option<&str>| {
+        let content = content
+            .map(|c| format!("trusted_content_hash = \"{c}\"\n"))
+            .unwrap_or_default();
+        fs::write(&path, format!("[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n[hooks.state.\"{key}\"]\ntrusted_hash = \"{declaration}\"\n{content}")).unwrap();
+    };
+    let runner =
+        Fake::new(|_: &[&str], _: Option<&Path>| panic!("approval checks must not spawn a client"));
+    let check = || codex::check_with(&home, Some(&repo), None, false, &runner);
+    let approved = bundle_hash(&root).unwrap();
+    approve(Some(&approved));
+    assert_eq!(check()["state"], "current");
+    // A file outside hooks/ changes the bundle, as a marketplace refresh does.
+    fs::write(root.join("release.json"), "{}").unwrap();
+    let report = check();
+    assert_eq!(report["state"], "needs-approval", "{report}");
+    assert_eq!(report["cause"], "plugin-contents");
+    let text = codex_reapproval_text(Some(&report));
+    assert_eq!(report["stale_events"], json!(["SessionEnd"]));
+    // The port infers; the detail names the step that asks Codex itself.
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("doctor asks Codex and confirms"),
+        "{report}"
+    );
+    assert!(
+        text.contains("SessionEnd hooks") && text.contains("disabled if you switched"),
+        "{text}"
+    );
+    assert!(
+        text.contains("earlier copy")
+            && text.contains("new Codex session")
+            && text.contains("doctor asks Codex and confirms"),
+        "{text}"
+    );
+    // An approval from before content binding follows Codex's baseline: none
+    // pinned yet means Codex pins this copy; another copy's is stale.
+    approve(None);
+    assert_eq!(check()["state"], "current");
+    let baseline = legacy_baseline(&path, "pseudolife-memory@pseudolife-mcp").unwrap();
+    fs::create_dir_all(baseline.parent().unwrap()).unwrap();
+    fs::write(&baseline, &approved).unwrap();
+    assert_eq!(check()["cause"], "plugin-contents");
+    fs::write(&baseline, bundle_hash(&root).unwrap()).unwrap();
+    assert_eq!(check()["state"], "current");
+    // What this check cannot read is never reported current.
+    approve(Some("not-a-hash"));
+    assert_eq!(check()["state"], "unknown");
+    fs::write(&baseline, "garbage").unwrap();
+    approve(None);
+    assert_eq!(check()["state"], "unknown");
+}
+/// The served-instructions notice speaks only on a positively recognised
+/// stale approval and is silent on everything it cannot read.
+#[test]
+fn the_codex_session_notice_speaks_only_on_a_recognised_stale_approval() {
+    use crate::setup::codex_hook_trust::bundle_hash;
+    let f = Fixture::new();
+    let home = f.path.join("codex");
+    let root = home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local");
+    // No Codex home at all.
+    assert_eq!(stale_hook_approval_notice(&home), None);
+    f.hooks(&root.join("hooks"), "same scripts\n");
+    let key = "pseudolife-memory@pseudolife-mcp:hooks/hooks.json:session_end:0:0";
+    let approved = bundle_hash(&root).unwrap();
+    let write = |head: &str, content: &str| {
+        fs::write(home.join("config.toml"), format!("{head}[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n[hooks.state.\"{key}\"]\ntrusted_hash = \"sha256:{}\"\ntrusted_content_hash = \"{content}\"\n", "a".repeat(64))).unwrap();
+    };
+    write("", &approved);
+    assert_eq!(stale_hook_approval_notice(&home), None, "current approval");
+    fs::write(root.join("release.json"), "{}").unwrap();
+    let notice = stale_hook_approval_notice(&home).expect("stale approval");
+    // Only the stale handlers' events are named; no consequence of a
+    // SessionStart handler that is not among them is claimed.
+    assert!(
+        notice.contains("SessionEnd hooks")
+            && !notice.contains("briefing")
+            && notice.contains("`pseudolife-mcp doctor` asks Codex and confirms"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("/hooks") && notice.contains("new session"),
+        "{notice}"
+    );
+    write("[features]\nhooks = false\n", &approved);
+    assert_eq!(
+        stale_hook_approval_notice(&home),
+        None,
+        "hooks switched off"
+    );
+    write("", "sha256:short");
+    assert_eq!(stale_hook_approval_notice(&home), None, "unknown hash form");
+    fs::write(home.join("config.toml"), format!("[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = false\n[hooks.state.\"{key}\"]\ntrusted_hash = \"sha256:{}\"\ntrusted_content_hash = \"{approved}\"\n", "a".repeat(64))).unwrap();
+    assert_eq!(stale_hook_approval_notice(&home), None, "plugin disabled");
+    fs::write(
+        home.join("config.toml"),
+        "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n",
+    )
+    .unwrap();
+    assert_eq!(stale_hook_approval_notice(&home), None, "no approval keys");
+    fs::write(home.join("config.toml"), "not toml [").unwrap();
+    assert_eq!(stale_hook_approval_notice(&home), None, "unreadable config");
+}
+/// Doctor asks Codex about every approval verdict, the content ones
+/// included, and prints the file verdict only when Codex cannot answer; an
+/// `unknown` that is not about approval keeps its own next step.
+#[test]
+fn doctor_asks_codex_about_content_approvals_and_keeps_other_details() {
+    let stale = json!({"state":"needs-approval","cause":"plugin-contents","detail":"approved for an earlier copy"});
+    let fallback = codex_hooks_doctor_fallback(&stale).unwrap();
+    assert_eq!(fallback, "needs-approval: approved for an earlier copy");
+    // Codex says the hooks run: that wins over the port.
+    assert_eq!(runtime_hook_line("current", &fallback), "current");
+    // Codex cannot be asked: the file verdict, with its steps.
+    assert_eq!(runtime_hook_line("unknown", &fallback), fallback);
+    let unreadable =
+        json!({"state":"unknown","cause":"approval-unreadable","detail":"could not be checked"});
+    assert_eq!(
+        codex_hooks_doctor_fallback(&unreadable).as_deref(),
+        Some("unknown: could not be checked")
+    );
+    assert_eq!(
+        codex_hooks_doctor_fallback(&json!({"state":"current"})).as_deref(),
+        Some("current")
+    );
+    assert_eq!(
+        codex_hooks_doctor_fallback(&json!({"state":"needs-approval","detail":"x"})).as_deref(),
+        Some("needs-approval")
+    );
+    // Script currency never compared, or a missing copy: not asked.
+    for other in ["unknown", "behind", "stale", "plugin-managed"] {
+        assert_eq!(
+            codex_hooks_doctor_fallback(&json!({"state":other,"detail":"d"})),
+            None,
+            "{other}"
+        );
+    }
+}
 #[test]
 fn codex_ignores_the_claude_only_stop_failure_handler_codex_never_loads() {
     // Codex skips StopFailure (CODEX_SKIPPED_HOOK_EVENTS in the Python
@@ -195,7 +350,7 @@ fn codex_ignores_the_claude_only_stop_failure_handler_codex_never_loads() {
         "SessionEnd":[{"hooks":[{"type":"command","command":"fixture-command","timeout":3}]}],
         "StopFailure":[handler]}});
     f.write(&repo.join("plugin/hooks/hooks.json"), &with_stop_failure);
-    fs::write(home.join("config.toml"),"[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n[hooks.state.\"pseudolife-memory@pseudolife-mcp:hooks/hooks.json:session_end:0:0\"]\ntrusted_hash = \"fixture\"\n").unwrap();
+    fs::write(home.join("config.toml"),"[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n[hooks.state.\"pseudolife-memory@pseudolife-mcp:hooks/hooks.json:session_end:0:0\"]\ntrusted_hash = \"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"\n").unwrap();
     let runner =
         Fake::new(|_: &[&str], _: Option<&Path>| panic!("approval checks must not spawn a client"));
     // The installed copy lacks StopFailure, the reference has it: the same

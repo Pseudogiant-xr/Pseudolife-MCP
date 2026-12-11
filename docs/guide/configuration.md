@@ -6130,11 +6130,30 @@ editing the command asked again. Codex bounds SessionEnd and Interrupt
 timeouts to 1..3 seconds before hashing the definition; on builds with that
 normalization, the 10-to-3-second SessionEnd change retains approval. Approve
 only if Codex asks ([verified source and updater behavior](providers.md)).
-So an update whose normalized definitions remain equivalent needs no approval:
+
+That holds for manual copies. For the plugin, Codex 0.164.0 and later also
+bind each approval to a hash of the whole installed plugin copy (Codex's
+`hooks/list` shows `currentHash` as `<definition>/<plugin copy>`), and refuse
+a plugin handler approved for an earlier copy before it runs: a session then
+gets no briefing or episode handle, and Codex prints only `hook: SessionStart
+Failed`. Any change to the plugin's files, such as a marketplace refresh,
+needs one approval in `/hooks` again. Doctor and update report that state as
+`needs-approval` with the steps (doctor asks Codex itself where it can), and
+a Codex session started while it holds sees one line saying so in the
+memory server's instructions (judged from the plugin's files; `pseudolife-mcp
+doctor` asks Codex itself and confirms). The installer's `--codex-hook-trust yes`
+approves both hashes, only when the plugin copy on disk hashes to exactly
+what Codex reported.
+
+So an update whose normalized definitions remain equivalent needs no
+definition approval (on Codex 0.164.0 and later, a refreshed plugin copy
+still needs the plugin approval above):
 
 - A plugin copy with older scripts is refreshed by the update itself,
   through Codex's own `codex plugin marketplace upgrade pseudolife-mcp`
-  (state `refreshed`), and its approvals carry over. It first checks that
+  (state `refreshed` when Codex's existing approvals still match the
+  refreshed copy, as on Codex before 0.164.0; otherwise `needs-approval`
+  with the steps). It first checks that
   the marketplace's normalized definitions match the installed ones. The
   same comparison governs initial eligibility and read-back; raw
   clamp-only file changes still trigger a refresh. Every other field, JSON
@@ -6159,7 +6178,9 @@ So an update whose normalized definitions remain equivalent needs no approval:
 An approval is due only when:
 
 - a normalized hook definition changed;
-- a new handler position appears; or
+- a new handler position appears;
+- on Codex 0.164.0 and later, the installed plugin copy is not the one its
+  handlers were approved for; or
 - a manual copy from before 2026-09-30 still names a script bundle in its
   commands (one last approval moves it to the launcher).
 
