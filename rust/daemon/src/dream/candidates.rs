@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{ExtractFailure, py_str, truthy as py_truthy};
+use super::extractor::{JudgeEffect, py_str, truthy as py_truthy};
 use super::judge::{JudgeEx, STOPPED, check_stop, err_text, judge_extractor, model_name, or_stop};
 use super::prompts::CANDIDATE_JUDGE_SYSTEM_PROMPT;
 use super::queue_judges::{snips, text_field, verdict_head};
@@ -682,6 +682,10 @@ pub(crate) fn parse_candidate_verdicts(raw: &[Value], rows: &[Row]) -> Result<Ve
     Ok(out)
 }
 
+/// What an accepted judge_candidates verdict can do ([`JudgeEffect`]): a
+/// propose files a link proposal for review, a dismiss closes the pair.
+pub(crate) const CANDIDATE_EFFECT: JudgeEffect = JudgeEffect::Additive;
+
 /// `ex.judge_candidates(rows)`.
 async fn judge_candidates(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, String> {
     if rows.is_empty() {
@@ -695,16 +699,14 @@ async fn judge_candidates(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, St
             &user.join("\n\n"),
             rows.len(),
             "judge_candidates",
+            CANDIDATE_EFFECT,
+            |raw| parse_candidate_verdicts(raw, rows),
         )
         .await;
     if let Some(s) = served {
         ex.served = s;
     }
-    let raw = result.map_err(|e| match e {
-        ExtractFailure::Extractor(x) => x.message,
-        ExtractFailure::Uncaught(u) => u.message,
-    })?;
-    parse_candidate_verdicts(&raw, rows)
+    result
 }
 
 /// `_stamp_skipped(verdicts, rows, relation=None, src=None, dst=None,
