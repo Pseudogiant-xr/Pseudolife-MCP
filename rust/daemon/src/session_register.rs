@@ -37,6 +37,10 @@ pub struct Registration<'a> {
     /// `request_principal()`: the caller's principal name inside a request.
     pub principal: Option<&'a str>,
     pub policy_variant: Option<&'a str>,
+    /// The session's project as the briefing stores it
+    /// (`briefing::stored_project`): a case-folded name, never a path; None
+    /// when the client sent none (issue #2269).
+    pub project: Option<&'a str>,
 }
 
 /// `episode_start_session`: the key's open leaf when one is open (a resume
@@ -80,8 +84,8 @@ pub async fn episode_start_session(
 /// re-fire hands back an open sub-episode). The first registration sets
 /// `started_at`; a later one keeps it, clears the last close, appends the
 /// root when it is new and its own time to `start_times`, and fills
-/// `principal` and `policy_variant` only where they are still null. Best
-/// effort; nothing for a keyless start.
+/// `principal`, `policy_variant` and `project` only where they are still
+/// null. Best effort; nothing for a keyless start.
 async fn register_client_session(
     ready: &Ready,
     ws: &WriteState,
@@ -101,23 +105,27 @@ async fn register_client_session(
     let ids = json!([log.episodes[root].id]);
     let times = json!([now]);
     let via = reg.via.as_str();
-    let (principal, variant) = (reg.principal, reg.policy_variant);
+    let (principal, variant, project) = (reg.principal, reg.policy_variant, reg.project);
     let res = crate::txn::run(ready.storage.client(), |c| async move {
         c.execute(
             "INSERT INTO client_sessions (session_key, registered_via, principal, started_at, \
-             policy_variant, episode_ids, start_times) VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             policy_variant, episode_ids, start_times, project) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (session_key) DO UPDATE SET \
                ended_at = NULL, \
                end_reason = NULL, \
                principal = COALESCE(client_sessions.principal, EXCLUDED.principal), \
                policy_variant = COALESCE(client_sessions.policy_variant, EXCLUDED.policy_variant), \
+               project = COALESCE(client_sessions.project, EXCLUDED.project), \
                episode_ids = CASE \
                  WHEN client_sessions.episode_ids @> EXCLUDED.episode_ids \
                    THEN client_sessions.episode_ids \
                  ELSE client_sessions.episode_ids || EXCLUDED.episode_ids \
                END, \
                start_times = client_sessions.start_times || EXCLUDED.start_times",
-            &[&key, &via, &principal, &now, &variant, &ids, &times],
+            &[
+                &key, &via, &principal, &now, &variant, &ids, &times, &project,
+            ],
         )
         .await
         .map(|_| ())

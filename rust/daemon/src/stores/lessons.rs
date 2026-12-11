@@ -148,6 +148,18 @@ pub struct SlotUndo {
     was_dirty: bool,
 }
 
+/// The provenance token of a plain dream claim: it names every outcome of
+/// its batch, not only the one it came from (`synthesize_lessons.lineage`).
+pub const BATCH_LINEAGE: &str = "lineage:batch";
+
+/// Issue #2269: every outcome of a batch lesson named its episode, so the
+/// briefing can tell which project the whole batch came from. A batch
+/// lesson without it (one written before the token existed included) is
+/// no project's own. A confirming write keeps it only when the stored
+/// record and the write both carry it, since one source of unknown
+/// project on either side makes the merged batch unknown in part.
+pub const ATTRIBUTED_LINEAGE: &str = "lineage:attributed";
+
 /// A set's union, kept as a sorted list (the store keeps sets).
 fn union(into: &mut Vec<String>, more: &[String]) {
     into.extend(more.iter().cloned());
@@ -227,7 +239,12 @@ impl LessonStore {
                 cur.confidence
             };
             cur.confidence = if m < 1.0 { m } else { 1.0 };
+            let has = |p: &[String]| p.iter().any(|t| t == ATTRIBUTED_LINEAGE);
+            let attributed = has(&cur.provenance) && has(w.provenance);
             union(&mut cur.provenance, w.provenance);
+            if !attributed {
+                cur.provenance.retain(|t| t != ATTRIBUTED_LINEAGE);
+            }
             union(&mut cur.support, w.support);
             cur.outcome = outcome.to_string();
             cur.polarity = w.polarity.to_string();
@@ -960,6 +977,79 @@ mod tests {
         assert_eq!(
             (r.about.as_deref(), r.hlc_logical),
             (Some("pipeline"), Some(1))
+        );
+    }
+
+    /// Issue #2269: `lineage:attributed` says every source of a batch
+    /// lesson named its episode. A confirming write keeps it only when both
+    /// the stored record and the write carry it, so a lesson written before
+    /// the marker existed, a non-batch lesson, or a batch with a source of
+    /// unknown project never gains it from a later attributed batch.
+    #[test]
+    fn a_confirming_write_keeps_the_attribution_only_when_both_sides_have_it() {
+        let toks = |t: &[&str]| -> Vec<String> { t.iter().map(|x| x.to_string()).collect() };
+        let attributed = toks(&[
+            "episode:a",
+            "lineage:attributed",
+            "lineage:batch",
+            "signal:1",
+        ]);
+        let unattributed = toks(&["episode:a", "lineage:batch", "signal:2", "signal:3"]);
+        let single = toks(&["signal:4"]);
+        fn write(prov: &[String], now: f64) -> LessonWrite<'_> {
+            LessonWrite {
+                about: None,
+                outcome: "success",
+                polarity: "+",
+                confidence: 0.6,
+                origin: Some("agent"),
+                provenance: prov,
+                support: &[],
+                now,
+                hlc: Some((now as i64, 0)),
+                valid_time: None,
+                writer_id: None,
+                session_id: None,
+            }
+        }
+        let merged = |first: &[String], second: &[String]| -> Vec<String> {
+            let mut s = LessonStore::default();
+            s.write_fact(
+                "Deploy",
+                "approach",
+                "Use the pipeline.",
+                None,
+                &write(first, 1.0),
+            );
+            let (action, i) = s.write_fact(
+                "Deploy",
+                "approach",
+                "Use the pipeline.",
+                None,
+                &write(second, 2.0),
+            );
+            assert_eq!(action, "confirmed");
+            s.records[i].provenance.clone()
+        };
+        let has = |p: &[String]| p.iter().any(|t| t == "lineage:attributed");
+        assert!(has(&merged(&attributed, &attributed)));
+        // A stored lesson from before the marker (or a batch with a source
+        // of unknown project), confirmed by an attributed batch.
+        assert!(!has(&merged(&unattributed, &attributed)));
+        assert!(!has(&merged(&attributed, &unattributed)));
+        // A non-batch lesson either way round.
+        assert!(!has(&merged(&single, &attributed)));
+        assert!(!has(&merged(&attributed, &single)));
+        // The rest of the provenance still merges.
+        assert_eq!(
+            merged(&unattributed, &attributed),
+            toks(&[
+                "episode:a",
+                "lineage:batch",
+                "signal:1",
+                "signal:2",
+                "signal:3"
+            ])
         );
     }
 }

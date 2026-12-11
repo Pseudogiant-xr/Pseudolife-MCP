@@ -505,6 +505,7 @@ async fn episode_advertisement(
     ready: &Arc<Ready>,
     session_id: &str,
     principal: Option<&str>,
+    project: Option<String>,
 ) -> (String, Option<String>) {
     let variant = memory_policy_variant(&app.service.config.memory_policy, Some(session_id));
     let (r2, id, principal) = (
@@ -517,6 +518,7 @@ async fn episode_advertisement(
             via: crate::session_register::RegisteredVia::Hook,
             principal: principal.as_deref(),
             policy_variant: Some(&variant),
+            project: project.as_deref(),
         };
         let ep = crate::session_register::episode_start_session(
             &r2,
@@ -602,7 +604,9 @@ pub struct SessionStartQuery<'a> {
     pub plugin_hooks_digest: Option<&'a str>,
     pub launcher: Option<&'a str>,
     /// The session's project name, as the plugin's hook sends it (a name,
-    /// never a path); it ranks the briefing's lessons and is not stored.
+    /// never a path): it ranks the briefing's lessons, and an authorized
+    /// session's registration stores it case-folded (issue #2269), so its
+    /// lessons are shown in that project's later sessions. Never logged.
     pub project: Option<&'a str>,
     /// The caller presented a bearer the daemon matched to no principal.
     pub token_rejected: bool,
@@ -690,7 +694,10 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
     let mut has_handle = false;
     let mut handoff: Option<HandoffState> = None;
     if let (Some(id), Some(ready)) = (q.session_id.filter(|s| !s.is_empty()), &ready) {
-        let (ad, root) = episode_advertisement(app, ready, id, q.principal).await;
+        // `ready` exists only for an authorized caller, so an unauthorized
+        // call never stores a project.
+        let project = crate::briefing::stored_project(q.project.filter(|_| authorized));
+        let (ad, root) = episode_advertisement(app, ready, id, q.principal, project).await;
         if let Some(root) = root.filter(|_| authorized && is_continued(q.source)) {
             handoff = Some(handoff_state(ready, id, root).await);
         }
