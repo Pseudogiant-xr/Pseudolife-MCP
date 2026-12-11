@@ -340,7 +340,7 @@ pub(crate) async fn delete_entity_body(client: &Client, id: i64) -> anyhow::Resu
     Ok(deleted)
 }
 
-pub use super::merge_queue::MergeCause;
+pub use super::merge_queue::{Guards, MergeCause};
 
 /// Fold `from` into `into`: its edges, facts, lessons, aliases, sources and
 /// review proposals move to `into` (proposals that cannot move are closed
@@ -557,9 +557,9 @@ pub async fn dispatch(client: &Client, r: &Value) -> anyhow::Result<Value> {
                 id("from_id")?,
                 id("into_id")?,
                 // Reached only from the graph contract harness, whose crate has no
-                // relation type table; every daemon fold passes
-                // `is_hard_type_violation`.
-                MergeCause::unproposed("merge_entity operation", "agent", |_, _, _| false),
+                // relation type table or name veto; every daemon fold passes
+                // `FILING_GUARDS`.
+                MergeCause::unproposed("merge_entity operation", "agent", Guards::NONE),
             )
             .await?
         )),

@@ -328,7 +328,7 @@ async fn write(
             graph::MergeCause::unproposed(
                 "manual merge",
                 actor,
-                crate::graph_review_tools::actions::is_hard_type_violation,
+                crate::graph_review_tools::actions::FILING_GUARDS,
             ),
         )
         .await

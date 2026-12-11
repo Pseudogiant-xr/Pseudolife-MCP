@@ -8,15 +8,17 @@
 //! (status `moved` or `closed`) that says which fold did it and why:
 //!
 //! - a pending merge proposal moves, unless it would become a self-pair,
-//!   duplicate another merge proposal on the same pair (any status), or
-//!   name a dismissed pair, when it is closed;
+//!   duplicate another merge proposal on the same pair (any status), be
+//!   refused by the names check filing applies (the name veto, a variant
+//!   conflict) or name a dismissed pair, when it is closed;
 //! - a pending junk proposal is closed: it judged the folded entity's name,
 //!   and moved onto the survivor it would propose deleting an entity that
 //!   now carries both entities' facts;
 //! - a link proposal of any status moves, unless it would become a
 //!   self-pair or duplicate a link proposal already on the survivor's pair,
 //!   or (pending only) its new endpoints break its relation's type
-//!   constraints. A pending one is then closed. A decided one is dropped
+//!   constraints or the survivor already holds it as an active edge. A
+//!   pending one is then closed. A decided one is dropped
 //!   without a record only when it becomes a self-pair or the survivor's
 //!   row holds the same status, since its verdict then names no pair or
 //!   already stands; otherwise it is closed, so a differing verdict is
@@ -38,6 +40,9 @@
 //! with it, and a decided analyzer link dismisses its new pair at once
 //! instead of leaving that to the analyzer's reconcile cursor.
 //!
+//! Links go first: a moved decided analyzer link's dismissal must be in
+//! place before a merge proposal onto the same pair is checked.
+//!
 //! A link's `merge_decisions` row has no proposal id (link and entity
 //! proposal ids are separate sequences); its reason starts `link #<id> `.
 //! Every function runs in the caller's transaction.
@@ -47,10 +52,35 @@ use tokio_postgres::{Client, Row};
 
 use super::py_repr;
 
-/// A relation's type check on a link's endpoint names: true when the link
-/// breaks the relation's type constraints
-/// (`relation_quality.is_hard_type_violation`).
-pub type LinkGuard = fn(&str, &str, &str) -> bool;
+/// The refusals filing applies to a pair, which a moved pending proposal
+/// must still pass on its new pair. They live outside `storage` (the graph
+/// contract harness compiles without them), so each fold passes them.
+#[derive(Clone, Copy, Debug)]
+pub struct Guards {
+    /// A relation's type check on a link's endpoint names: true when the
+    /// link breaks the relation's type constraints
+    /// (`relation_quality.is_hard_type_violation`).
+    pub link: fn(&str, &str, &str) -> bool,
+    /// Why filing refuses to propose merging two names (the name veto, a
+    /// variant conflict), or None.
+    pub merge: fn(&str, &str) -> Option<&'static str>,
+}
+
+impl Guards {
+    /// No refusal: for the graph contract harness only.
+    pub const NONE: Guards = Guards {
+        link: no_link_refusal,
+        merge: no_merge_refusal,
+    };
+}
+
+fn no_link_refusal(_: &str, _: &str, _: &str) -> bool {
+    false
+}
+
+fn no_merge_refusal(_: &str, _: &str) -> Option<&'static str> {
+    None
+}
 
 /// Why one entity is folded into another, for the decision rows of the
 /// proposals the fold moves or closes.
@@ -63,29 +93,29 @@ pub struct MergeCause<'a> {
     pub what: &'a str,
     /// Who decided the fold: the written rows' `decided_by`.
     pub decided_by: &'a str,
-    /// The type check a pending link must still pass on its new endpoints,
-    /// as filing a link does.
-    pub link_guard: LinkGuard,
+    /// The refusals a moved pending proposal must still pass, as filing
+    /// does.
+    pub guards: Guards,
 }
 
 impl<'a> MergeCause<'a> {
     /// The fold of an accepted merge proposal.
-    pub fn accepted(proposal_id: i64, decided_by: &'a str, link_guard: LinkGuard) -> Self {
+    pub fn accepted(proposal_id: i64, decided_by: &'a str, guards: Guards) -> Self {
         MergeCause {
             proposal_id: Some(proposal_id),
             what: "accepted merge proposal",
             decided_by,
-            link_guard,
+            guards,
         }
     }
 
     /// A fold no proposal asked for.
-    pub fn unproposed(what: &'a str, decided_by: &'a str, link_guard: LinkGuard) -> Self {
+    pub fn unproposed(what: &'a str, decided_by: &'a str, guards: Guards) -> Self {
         MergeCause {
             proposal_id: None,
             what,
             decided_by,
-            link_guard,
+            guards,
         }
     }
 
@@ -140,7 +170,7 @@ struct Fold<'c> {
     label: String,
     decided_by: String,
     decided_at: f64,
-    link_guard: LinkGuard,
+    guards: Guards,
 }
 
 /// Move or close every proposal row naming `from` before `from` is folded
@@ -164,7 +194,7 @@ pub(crate) async fn rehome(
         label,
         decided_by: cause.decided_by.to_string(),
         decided_at: now(),
-        link_guard: cause.link_guard,
+        guards: cause.guards,
     };
     if let Some(id) = cause.proposal_id {
         c.execute(
@@ -174,8 +204,8 @@ pub(crate) async fn rehome(
         )
         .await?;
     }
-    rehome_entity_proposals(&fold).await?;
-    rehome_link_proposals(&fold).await
+    rehome_link_proposals(&fold).await?;
+    rehome_entity_proposals(&fold).await
 }
 
 /// One `merge_decisions` row the fold writes for a proposal it moves or
@@ -291,6 +321,17 @@ async fn merge_conflict(f: &Fold<'_>, id: i64, other: i64) -> anyhow::Result<Opt
             "it duplicates merge proposal #{dup_id} ({status})"
         )));
     }
+    let (a, b) = (
+        display(f.c, Some(f.into)).await?.unwrap_or_default(),
+        display(f.c, Some(other)).await?.unwrap_or_default(),
+    );
+    if let Some(why) = (f.guards.merge)(&a, &b) {
+        return Ok(Some(format!(
+            "filing refuses the pair {} / {} ({why})",
+            py_repr(&a),
+            py_repr(&b)
+        )));
+    }
     let (Some(a), Some(b)) = (canonical(f.c, f.into).await?, canonical(f.c, other).await?) else {
         return Ok(None);
     };
@@ -370,11 +411,28 @@ async fn rehome_link_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
                 display(f.c, Some(new_src)).await?.unwrap_or_default(),
                 display(f.c, Some(new_dst)).await?.unwrap_or_default(),
             );
-            if (f.link_guard)(&s, &relation, &d) {
+            if (f.guards.link)(&s, &relation, &d) {
                 let why = format!(
                     "{} -[{relation}]-> {} breaks the relation's type constraints",
                     py_repr(&s),
                     py_repr(&d)
+                );
+                close_link_proposal(f, r, &why).await?;
+                continue;
+            }
+            // The fold has not moved the edges yet, so an active edge on the
+            // new triple is the survivor's own.
+            let held =
+                f.c.query_opt(
+                    "SELECT id FROM edges WHERE src_id = $1 AND relation = $2 AND dst_id = $3 \
+                     AND superseded_at IS NULL",
+                    &[&new_src, &relation, &new_dst],
+                )
+                .await?;
+            if let Some(e) = held {
+                let why = format!(
+                    "the survivor already holds it as edge #{}",
+                    e.get::<_, i64>(0)
                 );
                 close_link_proposal(f, r, &why).await?;
                 continue;

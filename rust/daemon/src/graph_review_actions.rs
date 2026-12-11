@@ -411,6 +411,23 @@ fn type_constraint(relation: &str) -> Option<(&'static [&'static str], &'static 
     })
 }
 
+/// The refusals filing applies, which a fold's moved pending proposals
+/// must still pass on their new pair (`storage/merge_queue.rs`).
+pub(crate) const FILING_GUARDS: graph::Guards = graph::Guards {
+    link: is_hard_type_violation,
+    merge: merge_refusal,
+};
+
+/// Why filing refuses to propose merging `a` and `b`: the name veto
+/// (`event-slug`, `numeric-substitution`) or a variant conflict, which every
+/// merge filer that checks names applies and the judge's auto-accept
+/// refuses; None otherwise.
+pub(crate) fn merge_refusal(a: &str, b: &str) -> Option<&'static str> {
+    crate::graph_review::merge_veto(a, b).or_else(|| {
+        crate::graph_consolidation::variant_conflict(a, b).then_some("variant-conflict")
+    })
+}
+
 /// `relation_quality.is_hard_type_violation`.
 pub(crate) fn is_hard_type_violation(src: &str, relation: &str, dst: &str) -> bool {
     let Some((src_ok, dst_ok)) = type_constraint(relation) else {
@@ -1573,7 +1590,7 @@ async fn accept_merge(ready: &Ready, pid: &Pid, decided_by: &str) -> Result<Valu
             client,
             f,
             i,
-            graph::MergeCause::accepted(id, decided_by, is_hard_type_violation),
+            graph::MergeCause::accepted(id, decided_by, FILING_GUARDS),
         )
         .await
         .map_err(internal)?,
