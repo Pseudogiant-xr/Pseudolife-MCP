@@ -343,7 +343,9 @@ host where the plugin is already set up, and a release update
 (`pseudolife-mcp update`, the unattended run included) whose shim step
 reports the release it installed pin the marketplace to that release:
 `ref = "vX.Y.Z"`. Codex's own refresh then finds the tag unchanged (one
-`git ls-remote` per start) and leaves the copy alone. The copy, and with it
+`git ls-remote` per start) and leaves the copy alone; that holds while
+release tags stay lightweight, because on Codex 0.175.0 a marketplace
+pinned to an annotated tag was cloned again on every start. The copy, and with it
 the approval, changes only when an update moves it to the next release. To
 pin, the update:
 
@@ -367,8 +369,9 @@ When the ref already names the release but Codex did not replace a file it
 had open, the line says so: with Codex closed, reinstall the plugin
 (`codex plugin add pseudolife-memory@pseudolife-mcp`), then rerun.
 
-It pins only what is ours: this repository's marketplace, in any spelling
-of its GitHub URL, with no `ref` or a release tag. A branch, a commit, a
+It pins only what is ours: this repository's marketplace as Codex writes
+it (`source_type = "git"`, any spelling of its GitHub URL, no sparse
+checkout, no key Codex does not define), with no `ref` or a release tag. A branch, a commit, a
 fork or a local folder you set is left alone, with one line saying so; to
 follow a branch, set `ref` to it and every update keeps it. A checkout-mode
 update never moves the ref, and neither does a release update whose shim

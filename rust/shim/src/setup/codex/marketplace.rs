@@ -122,14 +122,57 @@ pub enum Decision {
     Pin { from: Option<String>, to: String },
 }
 
+/// The keys Codex 0.175.0 gives a marketplace table (`MarketplaceConfig`
+/// in codex-rs/config/src/types.rs, which denies unknown fields), apart
+/// from `sparse_paths`, which [`leave_reason`] reads itself.
+const KNOWN_KEYS: [&str; 6] = [
+    "auto_update",
+    "last_updated",
+    "last_revision",
+    "source_type",
+    "source",
+    "ref",
+];
+
+/// The keys Codex writes as its own bookkeeping, which a restore does not
+/// count as a change by someone else.
+const BOOKKEEPING: [&str; 2] = ["last_updated", "last_revision"];
+
 /// Why the user's own marketplace `table` is theirs to keep, or `None` when
-/// it is ours to pin: this repository with no ref, a release tag or `target`.
+/// it is ours to pin: this repository as a git source (Codex's `marketplace
+/// add` always writes `source_type = "git"` for one), with no sparse
+/// checkout, no key Codex does not define, and no ref, a release tag or
+/// `target`.
 fn leave_reason(table: &Value, target: &str) -> Option<String> {
-    if table
-        .get("source_type")
-        .is_some_and(|kind| kind.as_str() != Some("git"))
-    {
-        return Some("it is a local folder you chose, so it is left as it is".into());
+    match table.get("source_type").map(Value::as_str) {
+        Some(Some("git")) => {}
+        Some(Some("local")) => {
+            return Some("it is a local folder you chose, so it is left as it is".into());
+        }
+        Some(_) => {
+            return Some("its source_type is not git, so it is left as it is".into());
+        }
+        None => {
+            return Some(
+                "it names no source_type (Codex writes git for this repository), so it is left as it is"
+                    .into(),
+            );
+        }
+    }
+    if let Some(key) = table.as_object().and_then(|keys| {
+        keys.keys()
+            .find(|key| key.as_str() != "sparse_paths" && !KNOWN_KEYS.contains(&key.as_str()))
+    }) {
+        return Some(format!(
+            "it carries {key}, which this update does not recognise, so it is left as it is"
+        ));
+    }
+    match table.get("sparse_paths") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(paths)) if paths.is_empty() => {}
+        Some(_) => {
+            return Some("it uses a sparse checkout you set, so it is left as it is".into());
+        }
     }
     if !table
         .get("source")
@@ -333,6 +376,31 @@ fn verify(home: &Path, target: &str, version: &str) -> Result<(), String> {
     }
 }
 
+/// A private backup of `path` holding `bytes`: an earlier backup beside it
+/// with exactly these bytes when there is one, otherwise a new one. A pin
+/// that fails and is put back leaves config.toml as it was, so a pin that
+/// keeps failing on every update would otherwise add an identical backup
+/// each time; nothing is ever deleted here.
+fn backup_once(path: &Path, bytes: &[u8]) -> Result<PathBuf, SetupError> {
+    let prefix = path
+        .file_name()
+        .map(|name| format!("{}.bak-pseudolife-", name.to_string_lossy()));
+    let earlier = prefix.zip(path.parent()).and_then(|(prefix, parent)| {
+        std::fs::read_dir(parent).ok()?.flatten().find_map(|entry| {
+            let candidate = entry.path();
+            let named = entry.file_name().to_string_lossy().starts_with(&prefix);
+            let regular = std::fs::symlink_metadata(&candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64);
+            (named && regular && std::fs::read(&candidate).ok().as_deref() == Some(bytes))
+                .then_some(candidate)
+        })
+    });
+    match earlier {
+        Some(earlier) => Ok(earlier),
+        None => files::backup(path, bytes),
+    }
+}
+
 /// Codex refreshes the marketplace and its installed plugin copy; the copy
 /// must then verify as release `version` from tag `target` ([`verify`]).
 async fn refresh(
@@ -435,7 +503,7 @@ async fn after_error(
 
 /// Put `before` (the user's marketplace table before the pin) back if the
 /// table is still exactly what the pin made of it (`before` with ref
-/// `target`); says what happened.
+/// `target`, apart from Codex's own [`BOOKKEEPING`]); says what happened.
 async fn restore(
     client: &mut impl Rpc,
     home: &Path,
@@ -452,31 +520,45 @@ async fn restore(
     let Ok(user) = user_config(&read, home) else {
         return "the previous ref could not be put back (no versioned user configuration); a private backup of config.toml is beside it";
     };
-    let mut pinned = before.clone();
+    let without_bookkeeping = |table: &Value| {
+        let mut table = table.clone();
+        if let Some(keys) = table.as_object_mut() {
+            for key in BOOKKEEPING {
+                keys.remove(key);
+            }
+        }
+        table
+    };
+    let mut pinned = without_bookkeeping(before);
     pinned["ref"] = json!(target);
-    if user.config["marketplaces"][MARKETPLACE] != pinned {
+    if without_bookkeeping(&user.config["marketplaces"][MARKETPLACE]) != pinned {
         return "the marketplace was changed by someone else meanwhile, so it was left as it is";
     }
     let previous = before.get("ref").and_then(Value::as_str);
-    if write_ref(client, &user.path, &user.version, previous)
+    let written = write_ref(client, &user.path, &user.version, previous)
         .await
-        .is_ok()
-    {
-        return "the previous ref was put back";
-    }
-    // The reply may be lost while the write landed: read it back.
-    let landed = match client
+        .is_ok();
+    // Whether or not Codex acknowledged it, only the table read back and
+    // equal to the one from before the pin is put back: a lost reply may
+    // hide a write that landed, and someone may change the table meanwhile.
+    let after = match client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
         .await
     {
         Ok(read) => user_config(&read, home)
-            .is_ok_and(|user| user.config["marketplaces"][MARKETPLACE]["ref"].as_str() == previous),
-        Err(_) => false,
+            .ok()
+            .map(|user| without_bookkeeping(&user.config["marketplaces"][MARKETPLACE])),
+        Err(_) => None,
     };
-    if landed {
-        "the previous ref was put back"
-    } else {
-        "the previous ref could not be put back; a private backup of config.toml is beside it"
+    match after {
+        Some(table) if table == without_bookkeeping(before) => "the previous ref was put back",
+        Some(_) if written => {
+            "the previous ref was written back, but the marketplace now differs from before the pin (it was changed meanwhile), so check it; a private backup of config.toml is beside it"
+        }
+        None if written => {
+            "the previous ref was written back, but Codex's configuration could not be read again to confirm it; a private backup of config.toml is beside it"
+        }
+        _ => "the previous ref could not be put back; a private backup of config.toml is beside it",
     }
 }
 
@@ -534,7 +616,7 @@ pub async fn pin(
     };
     let before = user.config["marketplaces"][MARKETPLACE].clone();
     let backup = match files::read_config(&user.path) {
-        Ok(Some(bytes)) => files::backup(&user.path, &bytes).map(Some),
+        Ok(Some(bytes)) => backup_once(&user.path, &bytes).map(Some),
         Ok(None) => Ok(None),
         Err(error) => Err(error),
     };

@@ -624,6 +624,29 @@ pub(super) fn step_around(
             "Codex's plugin copy is release {reference}, which its marketplace now follows, but the daemon serves other hooks; update the daemon and the clients to one release (pseudolife-mcp update), then review Codex /hooks"
         ));
     }
+    let failed = pinned
+        .as_ref()
+        .is_some_and(|p| p["state"] == marketplace::FAILED);
+    if failed && report["source"] == "plugin" {
+        // The advice of the check would refresh through the marketplace,
+        // which after a failed pin follows its previous ref (the default
+        // branch included): the next step is the pin again.
+        let detail = match report["state"].as_str() {
+            Some("plugin-managed") => Some(
+                "Codex runs the plugin's hooks but its copy is missing, and its marketplace was not pinned to the release (the line above says why); rerun the update, and if the copy is still missing, reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp), then inspect /hooks",
+            ),
+            Some("behind") => Some(
+                "Codex's plugin scripts are behind, and its marketplace was not pinned to the release (the line above says why); rerun the update, which pins the marketplace and refreshes the copy",
+            ),
+            Some("stale") => Some(
+                "Codex's hook definition changed or could not be verified, and its marketplace was not pinned to the release (the line above says why); rerun the update, which pins the marketplace and refreshes the copy, then review /hooks before approving",
+            ),
+            _ => None,
+        };
+        if let Some(detail) = detail {
+            report["detail"] = json!(detail);
+        }
+    }
     if let Some(pinned) = pinned {
         report["marketplace"] = pinned;
     }
@@ -776,6 +799,26 @@ pub(super) fn fetch_release(
         return Err(format!("git sparse-checkout exited with {}", sparse.code));
     }
     Ok(())
+}
+
+/// The step that brings Codex's plugin copy to the hooks to approve, by the
+/// pin's outcome in the Codex step's `report["marketplace"]`: none when the
+/// copy is the release (pinned or current); the update again after a failed
+/// pin, since a marketplace refresh then follows the previous ref; Codex's
+/// own refresh for a marketplace the pin left as the user set it (a branch
+/// or fork they follow) or never tried (checkout mode, a home without the
+/// marketplace in its configuration).
+pub(super) fn refresh_step(report: &Value) -> Option<&'static str> {
+    use crate::setup::codex::marketplace;
+    match report["marketplace"]["state"].as_str() {
+        Some(marketplace::PINNED | marketplace::CURRENT) => None,
+        Some(marketplace::FAILED) => Some(
+            "Rerun the update (pseudolife-mcp update), which pins Codex's marketplace to the release and refreshes its copy; the marketplace line above says why this run's pin did not land.",
+        ),
+        _ => Some(
+            "Update the plugin in Codex's plugin manager, or run codex plugin marketplace upgrade pseudolife-mcp.",
+        ),
+    }
 }
 
 /// Whether the hook check may refresh through `codex plugin marketplace
@@ -1366,8 +1409,20 @@ fn refused_hooks_text(report: Option<&Value>) -> String {
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "new or changed hook handlers".into());
+    let steps: Vec<&str> = refresh_step(report)
+        .into_iter()
+        .chain([
+            "In Codex run /hooks and approve the PseudoLife handlers.",
+            "Verify: pseudolife-mcp doctor reports codex_hooks = current.",
+        ])
+        .collect();
+    let steps: String = steps
+        .iter()
+        .enumerate()
+        .map(|(n, step)| format!("\n  {}. {step}", n + 1))
+        .collect();
     format!(
-        "Codex: its hook copy needs approval ({changed}); until then unapproved memory and coordination handlers do not run.\n  1. Update the plugin in Codex's plugin manager, or run codex plugin marketplace upgrade pseudolife-mcp.\n  2. In Codex run /hooks and approve the PseudoLife handlers.\n  3. Verify: pseudolife-mcp doctor reports codex_hooks = current."
+        "Codex: its hook copy needs approval ({changed}); until then unapproved memory and coordination handlers do not run.{steps}"
     )
 }
 

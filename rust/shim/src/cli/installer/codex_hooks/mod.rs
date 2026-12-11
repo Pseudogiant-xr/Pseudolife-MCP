@@ -778,32 +778,91 @@ impl Host for RealHost {
         std::env::var(key).ok()
     }
     fn release_checkout(&self, checkout: &Path, version: &str) -> Result<(), String> {
-        use crate::cli::update::clients::{NativeRunner, Runner};
         let git = crate::runtime::registrations::absolute_command("git").ok_or(
             "git was not found on an absolute PATH entry to compare this checkout with the release",
         )?;
-        let checkout = checkout
-            .to_str()
-            .ok_or("this checkout's path is not Unicode")?;
-        let tag = format!("refs/tags/v{version}");
-        // The working tree's plugin folder against the release tag: 0 equal,
-        // 1 different, anything else no such tag or no repository.
-        let output = NativeRunner.run(
+        release_checkout_with(
+            &crate::cli::update::clients::NativeRunner,
             &git,
-            &["-C", checkout, "diff", "--quiet", &tag, "--", "plugin"],
-            None,
-            std::time::Duration::from_secs(30),
-            &[],
-        );
-        match output.code {
-            0 => Ok(()),
-            1 => Err(format!(
-                "this checkout's plugin folder differs from release v{version}"
-            )),
-            _ => Err(format!(
-                "this checkout has no release tag v{version} to compare its plugin folder with"
-            )),
+            checkout,
+            version,
+        )
+    }
+}
+
+/// Whether the working tree's `plugin/` folder in `checkout` equals release
+/// tag `v<version>`, by `git` through `runner`; the error names what
+/// happened. Exit codes alone cannot say it: the runner also returns 1 for
+/// a failed spawn and 124 for a timeout, so a difference is read from git's
+/// own list of files and a failure from git's own message.
+pub(super) fn release_checkout_with(
+    runner: &impl crate::cli::update::clients::Runner,
+    git: &Path,
+    checkout: &Path,
+    version: &str,
+) -> Result<(), String> {
+    use crate::cli::update::clients::Output;
+    let checkout = checkout
+        .to_str()
+        .ok_or("this checkout's path is not Unicode")?;
+    let tag = format!("refs/tags/v{version}");
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C", checkout];
+        all.extend_from_slice(args);
+        runner.run(git, &all, None, std::time::Duration::from_secs(30), &[])
+    };
+    let failure = |output: &Output, doing: &str| -> String {
+        let said = output.text();
+        let said = said.lines().map(str::trim).find(|line| !line.is_empty());
+        match (output.code, said) {
+            (124, _) => format!("git did not finish {doing} within 30 s"),
+            (_, Some(message)) => {
+                let message: String = message.chars().take(200).collect();
+                format!("git could not {doing} ({message})")
+            }
+            (code, None) => format!("git could not be run to {doing} (exit {code})"),
         }
+    };
+    let found = run(&["rev-parse", "--verify", &format!("{tag}^{{commit}}")]);
+    if found.code != 0 {
+        return Err(failure(
+            &found,
+            &format!("find release tag v{version} in this checkout"),
+        ));
+    }
+    let diff = run(&["diff", "-z", "--name-only", &tag, "--", "plugin"]);
+    if diff.code != 0 {
+        return Err(failure(
+            &diff,
+            &format!("compare this checkout's plugin folder with release v{version}"),
+        ));
+    }
+    // Only what the diff lists is a changed file. With `-z` git ends every
+    // listed path with a NUL and never quotes it, and the runner appends
+    // git's error stream after the listing, so whatever follows the last
+    // NUL is a warning (a line-ending notice, an unreadable configuration
+    // file), never a path; the pathspec puts every listed path under
+    // plugin/.
+    let listed = diff
+        .bytes
+        .iter()
+        .rposition(|byte| *byte == 0)
+        .map_or(&[][..], |end| &diff.bytes[..end]);
+    let changed: Vec<String> = listed
+        .split(|byte| *byte == 0)
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|path| path.starts_with("plugin/"))
+        .collect();
+    match changed.as_slice() {
+        [] => Ok(()),
+        [first, rest @ ..] => Err(format!(
+            "this checkout's plugin folder differs from release v{version} ({first}{})",
+            if rest.is_empty() {
+                String::new()
+            } else {
+                format!(" and {} more", rest.len())
+            }
+        )),
     }
 }
 

@@ -6225,8 +6225,13 @@ the complete steps:
 1. which files changed (read from Codex's installed plugin copy, or its
    marketplace clone when there is none, against the checkout, or against
    the Claude plugin cache when that holds the daemon's scripts);
-2. the refresh, when the copy is not yet the release (rerun the update,
-   which pins Codex's marketplace to the release and refreshes its copy);
+2. the refresh, by what the update did with Codex's marketplace: none
+   after it pinned the copy to the release (or found it there); after a
+   pin that failed, rerun the update, which pins it and refreshes the copy
+   (Codex's own marketplace refresh would follow the previous ref, the
+   default branch included); for a marketplace you set to a branch or fork,
+   or one the update does not pin (checkout mode), Codex's plugin manager or
+   `codex plugin marketplace upgrade pseudolife-mcp`;
 3. the approval (`/hooks` in a Codex session, or a rerun of the installer
    with `--codex-hook-trust yes` for an unattended install);
 4. what is off until then (the handlers Codex has not approved);
