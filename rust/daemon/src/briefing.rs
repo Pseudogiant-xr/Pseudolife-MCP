@@ -1264,6 +1264,75 @@ mod tests {
         assert!(own_lessons(&records, &log, &HashSet::new()).is_empty());
     }
 
+    /// A plain dream claim carries the episodes of its whole batch
+    /// (`lineage:batch`), so it is the project's own only when every one of
+    /// them is the project's: a batch that mixed projects, or named an
+    /// episode no recorded project holds, falls back to the floor. A lesson
+    /// from one outcome (no batch lineage) reinforced in two projects stays
+    /// own in both.
+    #[test]
+    fn a_batch_lesson_is_own_only_when_its_whole_batch_was_the_projects() {
+        let log = crate::episodes::EpisodeLog {
+            episodes: vec![
+                episode("root-a", None),
+                episode("child-a", Some("root-a")),
+                episode("root-b", None),
+            ],
+            ..Default::default()
+        };
+        let roots: HashSet<String> = ["root-a".to_string()].into();
+        let with = |task: &str, prov: &[&str]| {
+            let mut r = lesson(task, "+", "success", 1.0, None);
+            r.provenance = prov.iter().map(|t| t.to_string()).collect();
+            r
+        };
+        let records = vec![
+            with(
+                "mixed batch",
+                &["lineage:batch", "episode:child-a", "episode:root-b"],
+            ),
+            with(
+                "single-project batch",
+                &["lineage:batch", "episode:root-a", "episode:child-a"],
+            ),
+            with(
+                "two projects, no batch",
+                &["episode:root-a", "episode:root-b"],
+            ),
+            with(
+                "batch with an unrecorded episode",
+                &["lineage:batch", "episode:root-a", "episode:unrecorded"],
+            ),
+            with("batch with no episode", &["lineage:batch", "signal:4"]),
+        ];
+        let mut own: Vec<String> = own_lessons(&records, &log, &roots)
+            .into_iter()
+            .map(|i| records[i].entity.clone())
+            .collect();
+        own.sort();
+        assert_eq!(own, ["single-project batch", "two projects, no batch"]);
+    }
+
+    /// A NaN score (a corrupt stored vector) is no score: an own lesson
+    /// carrying one ranks below every scored lesson, never first.
+    #[test]
+    fn an_own_lesson_with_a_nan_vector_ranks_last() {
+        let query = [1.0f32, 0.0];
+        let fit = SessionFit {
+            query: &query,
+            floor: 0.45,
+        };
+        let records = vec![
+            lesson("nan", "+", "success", 10.0, Some(vec![f32::NAN, 0.0])),
+            lesson("scored", "+", "success", 1.0, Some(vec![0.1, 0.995])),
+        ];
+        let own: HashSet<usize> = [0, 1].into();
+        assert_eq!(
+            tasks(&records, &choose_lessons(&records, Some(&fit), &own, 3)),
+            ["scored", "nan"]
+        );
+    }
+
     #[test]
     fn a_stored_project_is_the_case_folded_name() {
         assert_eq!(

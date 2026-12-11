@@ -2272,8 +2272,14 @@ mod tests {
             ],
             "{body}"
         );
+        // A registration again under the same key keeps the first name a
+        // session recorded (another name, or none, changes nothing), and
+        // fills it in for a session that recorded none before.
+        hook("?session_id=learn-alpha&source=resume&project=cursor%20query".into()).await;
+        hook("?session_id=learn-alpha&source=resume".into()).await;
+        hook("?session_id=learn-none&source=resume&project=cursor%20query".into()).await;
         // What was recorded: the case-folded name for a session that sent
-        // one, nothing for one that did not.
+        // one, nothing for one that never did.
         let mut side = crate::board::db::Conn::new(dsn.clone());
         let side = side.client().await.unwrap();
         for (key, want) in [
@@ -2281,7 +2287,7 @@ mod tests {
             ("learn-beta", Some("cursor query")),
             ("later-alpha", Some("memory cache")),
             ("later-alpha-cased", Some("memory cache")),
-            ("learn-none", None),
+            ("learn-none", Some("cursor query")),
             ("older-client", None),
         ] {
             let got: Option<String> = side
