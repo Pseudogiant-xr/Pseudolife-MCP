@@ -320,6 +320,11 @@ unzip() {
 }
 powershell.exe() {
     [ -f "$PSEUDOLIFE_NATIVE_PROBE_EXE" ] || return 1
+    # Its own modules only, before anything can format an error.
+    case "$*" in
+        *'$ErrorActionPreference = "Stop"'*'$env:PSModulePath = $PSHOME + "\\Modules"'*'ProcessStartInfo'*) ;;
+        *) printf '%s\\n' 'the probe searched every installed module' >&2; return 1 ;;
+    esac
     case "$STUB_VERSION_CODE" in
         29) printf '%s\\n' 'Method invocation is not permitted in this language mode' >&2; return 1 ;;
         124) return 124 ;;
