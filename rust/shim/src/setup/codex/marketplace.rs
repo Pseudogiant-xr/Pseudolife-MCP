@@ -39,8 +39,12 @@
 //! old copy in place, and the clone was left half-written after close); with
 //! plugins off, three of three pinned and installed the release, unchanged
 //! 25 s after close. Codex's own start afterwards sees the pinned ref and its
-//! recorded revision agree and skips the clone.
-use super::{Rpc, SetupError, dotted, files, user_config};
+//! recorded revision agree and skips the clone. How the ref was written in
+//! those rounds is not recorded (#2308), and the decision as merged could not
+//! have written it: it left the marketplace on any Codex that fills in its
+//! defaults, as 0.175.0 does (issue #2322; checked on a Linux dev box,
+//! 12 December 2026). What the rounds measured is the refresh and its race.
+use super::{Rpc, SetupError, UserConfig, dotted, files, user_config};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -164,7 +168,7 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
             .find(|key| key.as_str() != "sparse_paths" && !KNOWN_KEYS.contains(&key.as_str()))
     }) {
         return Some(format!(
-            "it carries {key}, which this update does not recognise, so it is left as it is"
+            "it carries {key}, which the pin does not recognise, so it is left as it is"
         ));
     }
     match table.get("sparse_paths") {
@@ -173,6 +177,9 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
         Some(_) => {
             return Some("it uses a sparse checkout you set, so it is left as it is".into());
         }
+    }
+    if table.get("source").is_none_or(Value::is_null) {
+        return Some("it names no source, so it is left as it is".into());
     }
     if !table
         .get("source")
@@ -194,25 +201,190 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
     }
 }
 
-/// The decision for `effective` (Codex's merged configuration) and `user`
-/// (the user layer's own values), pinning to `target`.
-pub fn decide(effective: &Value, user: &Value, target: &str) -> Decision {
-    let Some(table) = effective
-        .get("marketplaces")
-        .and_then(|m| m.get(MARKETPLACE))
-    else {
-        return Decision::Absent;
-    };
-    if user.get("marketplaces").and_then(|m| m.get(MARKETPLACE)) != Some(table) {
-        return Decision::Leave(
-            "it is set outside your user configuration (config.toml), so it is left as it is"
-                .into(),
-        );
+/// The configuration layer kinds the pin recognises: the ones a real Codex
+/// reported to the pin's own app-server (`config/read` with `includeLayers`,
+/// Codex 0.164.0 and 0.177.1 on Linux, 0.177.1 on Windows, 12 December 2026):
+/// the `sessionFlags` layer of the pin's own `-c` overrides ([`overrides`]),
+/// the user layer, the system layer, and a project's `.codex` folder, which
+/// Codex reports, trusted or not, for each `.codex` between the pin's scratch
+/// folder and the root of a git repository holding it (the temporary folder
+/// inside a repository). Codex's protocol defines more (managed, MDM,
+/// enterprise, packaged defaults); a layer of any kind not listed here leaves
+/// the marketplace as it is.
+const LAYER_KINDS: [&str; 4] = ["sessionFlags", "user", "system", "project"];
+
+/// The marketplace keys the pin acts on that a user table may leave out.
+/// Codex reports them as null in its effective table when no layer sets
+/// them; a value that means anything else there came from somewhere the
+/// user did not write.
+const ACTED_ON: [&str; 2] = ["ref", "sparse_paths"];
+
+/// Whether `value`, Codex's effective value of an [`ACTED_ON`] key the user
+/// did not write, means the key is unset: null, or for `sparse_paths` no
+/// paths, as [`leave_reason`] reads them.
+fn unset(key: &str, value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(paths)) => key == "sparse_paths" && paths.is_empty(),
+        Some(_) => false,
     }
-    if let Some(reason) = leave_reason(table, target) {
+}
+
+/// Whether `layer` is the user layer [`user_config`] read: the user's own
+/// `config.toml` at `file`, with no profile. Codex's protocol can name a
+/// profile on a user layer, but none reaches the pin's app-server (Codex
+/// 0.164.0 and 0.177.1 refuse `--profile` there and fail `config/read` on a
+/// `profile` key); one that did would not be taken for the user's own.
+fn is_users(layer: &Value, file: &Path) -> bool {
+    layer["name"]["type"] == "user"
+        && layer["name"]
+            .get("profile")
+            .is_none_or(|p| p.is_null() || p == "")
+        && layer["name"]["file"]
+            .as_str()
+            .and_then(|path| super::resolved_path(Path::new(path)).ok())
+            .is_some_and(|path| path == file)
+}
+
+/// The layer `layer`, as a refusal names it.
+fn layer_name(layer: &Value) -> String {
+    let name = &layer["name"];
+    let text = |key: &str| name[key].as_str().unwrap_or("an unnamed file").to_owned();
+    match name["type"].as_str() {
+        Some("sessionFlags") => "a command-line override (-c) Codex was started with".into(),
+        Some("project") => format!("the project configuration in {}", text("dotCodexFolder")),
+        Some("system") => format!("the system configuration ({})", text("file")),
+        Some("user") => match name["profile"].as_str().filter(|p| !p.is_empty()) {
+            Some(profile) => format!("the Codex profile {profile} ({})", text("file")),
+            None => format!("another user configuration ({})", text("file")),
+        },
+        _ => "another configuration layer".into(),
+    }
+}
+
+/// Why a configuration layer other than the user's own keeps the pin away,
+/// or `None` when none does: every such layer is of a kind the pin
+/// recognises ([`LAYER_KINDS`]), readable, and sets no key of the
+/// marketplace. A layer Codex lists but does not load (an untrusted
+/// project's) counts too, since its file names the marketplace.
+fn other_layer(read: &Value, file: &Path) -> Option<String> {
+    let Some(layers) = read.get("layers").and_then(Value::as_array) else {
+        return Some(
+            "Codex did not report its configuration layers, so it is left as it is".into(),
+        );
+    };
+    for layer in layers.iter().filter(|layer| !is_users(layer, file)) {
+        let kind = layer["name"]["type"].as_str();
+        if !kind.is_some_and(|kind| LAYER_KINDS.contains(&kind)) {
+            return Some(format!(
+                "Codex reports a configuration layer of a kind the pin does not recognise ({}), so it is left as it is",
+                kind.unwrap_or("no kind")
+            ));
+        }
+        // Every layer a real Codex lists carries its values, empty or not;
+        // one without them cannot be shown to leave the marketplace alone.
+        let sets = match layer.get("config") {
+            Some(Value::Object(config)) => match config.get("marketplaces") {
+                None | Some(Value::Null) => Some(false),
+                Some(Value::Object(marketplaces)) => Some(marketplaces.contains_key(MARKETPLACE)),
+                Some(_) => None,
+            },
+            _ => None,
+        };
+        match sets {
+            Some(false) => {}
+            Some(true) => {
+                let loaded = if layer.get("disabledReason").is_none_or(Value::is_null) {
+                    ""
+                } else {
+                    ", which Codex does not load at the moment"
+                };
+                // Every layer but the user's own is outside its config.toml;
+                // a Codex profile has a file of its own (`<name>.config.toml`).
+                return Some(format!(
+                    "it is set in {}{loaded}, outside your user configuration (config.toml), so it is left as it is",
+                    layer_name(layer)
+                ));
+            }
+            None => {
+                return Some(format!(
+                    "{} could not be read, so it is left as it is",
+                    layer_name(layer)
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The PseudoLife marketplace table in `config` (a configuration's values),
+/// or `Err` when its `marketplaces` is not a table.
+fn marketplace_table(config: &Value) -> Result<Option<&Value>, ()> {
+    match config.get("marketplaces") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(marketplaces)) => Ok(marketplaces.get(MARKETPLACE)),
+        Some(_) => Err(()),
+    }
+}
+
+/// The decision for `read` (Codex's `config/read` answer with its layers)
+/// and `user` (the user layer in it), pinning to `target`.
+///
+/// The marketplace is the user's own to pin only when no other layer sets
+/// any key of it ([`other_layer`]) and Codex reads each key the user wrote
+/// as written. Codex fills keys the user did not write with its defaults
+/// (0.164.0: `last_updated`, `last_revision`, `ref` and `sparse_paths` as
+/// null; 0.177.1 adds `auto_update = false`), and with no other layer
+/// setting the table those are Codex's own; a key the pin acts on
+/// ([`ACTED_ON`]) must still read as unset. What the user wrote is judged
+/// by [`leave_reason`], so a default a later Codex adds cannot stop the pin.
+pub fn decide(read: &Value, user: &UserConfig, target: &str) -> Decision {
+    let unreadable =
+        |what: &str| Decision::Leave(format!("{what} could not be read, so it is left as it is"));
+    let Ok(effective) = marketplace_table(&read["config"]) else {
+        return unreadable("Codex's marketplaces");
+    };
+    let Ok(own) = marketplace_table(&user.config) else {
+        return unreadable("the marketplaces in your config.toml");
+    };
+    if effective.is_none() && own.is_none() {
+        return Decision::Absent;
+    }
+    if let Some(reason) = other_layer(read, &user.path) {
         return Decision::Leave(reason);
     }
-    match table.get("ref").and_then(Value::as_str) {
+    let (Some(effective), Some(own)) = (effective, own) else {
+        return Decision::Leave(if own.is_none() {
+            "Codex reports it, but no configuration layer sets it, so it is left as it is".into()
+        } else {
+            "Codex does not report the one in your config.toml, so it is left as it is".into()
+        });
+    };
+    let (Some(effective), Some(own)) = (effective.as_object(), own.as_object()) else {
+        return unreadable("its table");
+    };
+    if let Some(key) = own
+        .iter()
+        .find(|(key, value)| effective.get(key.as_str()) != Some(*value))
+        .map(|(key, _)| key)
+    {
+        return Decision::Leave(format!(
+            "Codex reads its {key} differently from your config.toml, so it is left as it is"
+        ));
+    }
+    if let Some(key) = ACTED_ON
+        .iter()
+        .find(|key| !own.contains_key(**key) && !unset(key, effective.get(**key)))
+    {
+        return Decision::Leave(format!(
+            "Codex reads a {key} that your config.toml does not set, so it is left as it is"
+        ));
+    }
+    let own = Value::Object(own.clone());
+    if let Some(reason) = leave_reason(&own, target) {
+        return Decision::Leave(reason);
+    }
+    match own.get("ref").and_then(Value::as_str) {
         Some(reference) if reference == target => Decision::Current,
         reference => Decision::Pin {
             from: reference.map(str::to_owned),
@@ -596,7 +768,7 @@ pub async fn pin(
         Ok(user) => user,
         Err(error) => return report(FAILED, format!("{error}")),
     };
-    let (from, to) = match decide(&read["config"], &user.config, &target) {
+    let (from, to) = match decide(&read, &user, &target) {
         Decision::Absent => {
             return report(ABSENT, "no PseudoLife marketplace is configured in Codex");
         }
@@ -727,6 +899,11 @@ pub(crate) fn fake_install(home: &Path, reference: Option<&str>, version: &str) 
     )
     .unwrap();
 }
+
+/// A real Codex's `config/read`, for this pin's stand-in app-servers.
+#[cfg(test)]
+#[path = "real_codex.rs"]
+pub(crate) mod real_codex;
 
 #[cfg(test)]
 #[path = "marketplace_tests.rs"]

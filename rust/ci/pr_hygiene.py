@@ -1,5 +1,6 @@
-"""Pull request checks for ci.yml's guards job: a changelog fragment, or a
-stated reason for none, and GitHub noreply commit addresses.
+"""Pull request checks for ci.yml's guards job and `ops/integrate.py build`:
+a changelog fragment, or a stated reason for none, and GitHub noreply commit
+addresses.
 
 Two written rules had no mechanical check: a behaviour change adds a
 `changelog.d/` fragment (CLAUDE.md "Shipping checklist" item 1;
@@ -30,13 +31,17 @@ skips the Python lanes. That is every ordinary pull request with a
 readable, non-empty diff. A pull request whose head ref is `integrate/*`
 (a fork's included) or that has no head ref is classified by its diff, so
 the step runs there only when that diff is Rust-only or docs-only; an
-unreadable or empty diff runs the full lanes and not this step. When it
-runs on an integration batch (an `integrate/*` branch of this repository)
-it skips both checks: the members carry the fragments and passed these
-checks on their own pull requests. A fork pull request is otherwise
-checked like any other, an `integrate/*` branch on a fork included; the
-job's read-only token is enough. Standard library only: the step runs
-whatever the job installed.
+unreadable or empty diff runs the full lanes and not this step. So a pull
+request can reach a batch without this step having passed on its head.
+`python ops/integrate.py build` therefore runs the same checks (`evaluate`,
+with the commits of `pull_request_commits` and the changes of
+`net_changes`) on every member before it merges it, against the member's
+merge with the batch base, and leaves out a member that fails. When the
+step runs on an integration batch (an `integrate/*` branch of this
+repository) it skips both checks, because `build` checked each member. A
+fork pull request is otherwise checked like any other, an `integrate/*`
+branch on a fork included; the job's read-only token is enough. Standard
+library only: the step runs whatever the job installed.
 """
 from __future__ import annotations
 
@@ -89,33 +94,60 @@ def noreply(email: str) -> bool:
     return email.lower() == GITHUB_ITSELF or NOREPLY.fullmatch(email) is not None
 
 
-def author_problems(commits: Iterable[Mapping]) -> list[str]:
-    problems = []
+def offenders(commits: Iterable[Mapping]) -> list[tuple[str, dict[str, str]]]:
+    """(short sha, {role: address}) of each commit whose author or committer
+    address is not a GitHub noreply address."""
+    found = []
     for item in commits:
-        sha = str(item.get("sha", ""))[:12]
         bad = {}
         for role in ("author", "committer"):
             email = str(((item.get("commit") or {}).get(role) or {}).get("email") or "")
             if not noreply(email):
                 bad[role] = email
-        if not bad:
-            continue
+        if bad:
+            found.append((str(item.get("sha", ""))[:12], bad))
+    return found
+
+
+def rewrite_command(author: bool) -> str:
+    if author:
+        # Only commits whose author is not noreply: another contributor's
+        # correct authorship stays.
+        return ("git rebase -r --exec 'case \"$(git log -1 --format=%ae)\" in "
+                "*@users.noreply.github.com) ;; *) git commit --amend --no-edit --reset-author ;; esac' <base>")
+    # Rebasing rewrites only the committer, keeping a correct author.
+    return "git rebase -r -f <base>"
+
+
+SET_ADDRESS = ("set `git config user.email <id>+<login>@users.noreply.github.com` "
+               "(GitHub's Settings > Emails shows yours)")
+
+
+def author_problems(commits: Iterable[Mapping]) -> list[str]:
+    problems = []
+    for sha, bad in offenders(commits):
         what = " and ".join(f"{role} address {mask(email)}" for role, email in bad.items())
-        if "author" in bad:
-            # Only commits whose author is not noreply: another contributor's
-            # correct authorship stays.
-            rewrite = ("git rebase -r --exec 'case \"$(git log -1 --format=%ae)\" in "
-                       "*@users.noreply.github.com) ;; *) git commit --amend --no-edit --reset-author ;; esac' <base>")
-        else:
-            # Rebasing rewrites only the committer, keeping a correct author.
-            rewrite = "git rebase -r -f <base>"
         problems.append(
             f"Commit {sha}: the {what} {'is' if len(bad) == 1 else 'are'} not a GitHub noreply address. "
-            "Fix: set `git config user.email <id>+<login>@users.noreply.github.com` "
-            f"(GitHub's Settings > Emails shows yours), rewrite the pull request's commits with `{rewrite}`, "
+            f"Fix: {SET_ADDRESS}, rewrite the pull request's commits with `{rewrite_command('author' in bad)}`, "
             "and push with `--force-with-lease`. The old commit stays readable through this pull request's refs, so a "
             "private address that was pushed is already public.")
     return problems
+
+
+def address_summary(commits: Iterable[Mapping]) -> str | None:
+    """`author_problems` in one line, for `ops/integrate.py build`: every
+    offending commit and one fix, or None when there is none."""
+    found = offenders(commits)
+    if not found:
+        return None
+    named = [f"{sha} ({' and '.join(bad)})" for sha, bad in found]
+    shown = ", ".join(named[:SHOWN]) + (f" and {len(named) - SHOWN} more" if len(named) > SHOWN else "")
+    rewrite = rewrite_command(any("author" in bad for _, bad in found))
+    return (f"Noreply addresses: commit{'s' if len(found) > 1 else ''} {shown} "
+            f"{'carry an address that is' if len(found) > 1 else 'carries an address that is'} not a GitHub "
+            f"noreply address. Fix: {SET_ADDRESS}, rewrite the pull request's commits with `{rewrite}`, "
+            "and push with `--force-with-lease`.")
 
 
 def exempt(path: str) -> bool:
@@ -178,7 +210,7 @@ def skip_reason(event: Mapping) -> str | None:
         return "not a pull request"
     ref = str((pull.get("head") or {}).get("ref") or "")
     if ref.startswith(BATCH_PREFIX) and not from_fork(event):
-        return f"{ref} is an integration batch; its members were checked on their own pull requests"
+        return f"{ref} is an integration batch; `ops/integrate.py build` checked each member before merging it"
     return None
 
 
@@ -186,10 +218,28 @@ def opened_by_bot(event: Mapping) -> bool:
     return ((event.get("pull_request") or {}).get("user") or {}).get("type") == "Bot"
 
 
+COMMIT_FIELDS = (("commit", "author", "email"), ("commit", "committer", "email"), ("commit", "message"))
+
+
+def unreadable(item: object) -> str | None:
+    """Why a listed commit cannot be checked: a field the checks read that is
+    absent or not text is unknown, never an empty address or message (which
+    would fail the commit with a false cause), or None."""
+    if not isinstance(item, Mapping) or not isinstance(item.get("sha"), str) or not item["sha"]:
+        return f"a listed commit has no readable `sha` ({item!r:.80})"
+    for path in COMMIT_FIELDS:
+        value: object = item
+        for key in path:
+            value = value.get(key) if isinstance(value, Mapping) else None
+        if not isinstance(value, str):
+            return f"commit {item['sha'][:12]} has no readable `{'.'.join(path)}`"
+    return None
+
+
 def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapping]:
     """Every commit `head` adds to `base`, read page by page; a listing that
-    stops short of the stated total, or repeats a commit, fails rather than
-    checking part."""
+    stops short of the stated total, or repeats a commit, or lists a commit
+    missing a field the checks read, fails rather than checking part."""
     commits: dict[str, Mapping] = {}
     total = None
     page = 1
@@ -202,20 +252,38 @@ def pull_request_commits(get: Get, repo: str, base: str, head: str) -> list[Mapp
         if not isinstance(listed, list) or not listed:
             break
         for item in listed:
-            commits[str(item.get("sha"))] = item
+            if problem := unreadable(item):
+                raise ApiError(f"{problem} in {base[:12]}...{head[:12]}")
+            commits[item["sha"]] = item
         page += 1
     if len(commits) != total:
         raise ApiError(f"listed {len(commits)} distinct of {total} commits in {base[:12]}...{head[:12]}")
     return list(commits.values())
 
 
+def evaluate(changes: Iterable[tuple[str, str]], commits: Iterable[Mapping], *,
+             fork: bool, bot: bool) -> tuple[list[str], list[str]]:
+    """(problems, warnings) of one pull request: the one verdict the guards
+    step and `ops/integrate.py build` both act on. A fork's address problems
+    are warnings; a bot's pull request skips the changelog check."""
+    commits = list(commits)
+    problems = author_problems(commits)
+    warnings: list[str] = []
+    if fork:
+        warnings, problems = problems, []
+    if not bot:
+        problems += changelog_problems(changes, commits)
+    return problems, warnings
+
+
 def git(*args: str, cwd: Path = ROOT) -> str:
     return subprocess.check_output(["git", *args], cwd=cwd, timeout=45).decode("utf-8", "replace")
 
 
-def net_changes(cwd: Path = ROOT) -> list[tuple[str, str]]:
-    """(status, path) of the merge commit against its base parent."""
-    raw = git("diff", "--name-status", "-z", "--no-renames", "HEAD^1", "HEAD", "--", cwd=cwd)
+def net_changes(cwd: Path = ROOT, old: str = "HEAD^1", new: str = "HEAD") -> list[tuple[str, str]]:
+    """(status, path) of `new` against `old`: by default the merge commit
+    against its base parent; `build` passes the member's merge tree."""
+    raw = git("diff", "--name-status", "-z", "--no-renames", old, new, "--", cwd=cwd)
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) % 2:
         raise ValueError("malformed git diff --name-status output")
@@ -241,23 +309,22 @@ def main(env: Mapping[str, str] = os.environ, get: Get | None = None, cwd: Path 
         commits = pull_request_commits(get, env["GITHUB_REPOSITORY"], base, head)
     except (ApiError, OSError, ValueError) as error:
         print(f"Could not read this pull request's commits ({error}). Fix: rerun the job if GitHub "
-              "had an outage or a timeout; an HTTP 4xx or a short listing repeats on a rerun and needs "
+              "had an outage or a timeout; an HTTP 4xx, a short listing or a commit missing a field "
+              "repeats on a rerun and needs "
               "the maintainer to look at the comparison of the base and head commits.", file=sys.stderr)
         return 1
-    problems = author_problems(commits)
-    warned = len(problems) if from_fork(event) else 0
+    bot = opened_by_bot(event)
+    problems, warnings = evaluate(changes, commits, fork=from_fork(event), bot=bot)
+    warned = len(warnings)
     if warned:
-        for index, problem in enumerate(problems):
+        for index, problem in enumerate(warnings):
             text = FORK_WARNING + problem
             print(annotation("warning", text) if index < ANNOTATED else text)
         if warned > ANNOTATED:
             print(annotation("warning", f"{FORK_WARNING}{warned - ANNOTATED} more commits have an address that "
                              "is not a GitHub noreply address; the step log lists each one."))
-        problems = []
-    if opened_by_bot(event):
+    if bot:
         print("changelog check skipped: a bot opened this pull request and cannot add a fragment")
-    else:
-        problems += changelog_problems(changes, commits)
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:

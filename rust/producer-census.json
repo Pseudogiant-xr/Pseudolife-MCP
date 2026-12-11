@@ -15,7 +15,7 @@
     "docs/dev/glossary.md": "23d7e082465bdbb994f976a56e680da4e30aa49de87848b0fac41567254f1341",
     "docs/dev/hosted-acceptance.md": "fc9a67683640296cabbea3f4a89a60bad2660981b82140b96a50399e732676ba",
     "docs/dev/install-ux.md": "167dcf4b0b275720370b785f67726d6f499a7e7df06327ff097dfee1846fe590",
-    "docs/dev/merge-batches.md": "ac74db8c9d711f2dff32287c2a2a7990f5da1696f580974b52edac1ae8c339c4",
+    "docs/dev/merge-batches.md": "b37e09a7032b7c7cda839c2a7fdccd20cf2a53efc3829ed1e135dc8586a12742",
     "docs/dev/native-client-updates.md": "bf67774de2c7e33f9910cb5475f5b266d63265a96d47fa252c927fece052af68",
     "docs/dev/native-runtimes.md": "5ecebf4f4496e960e633b3eeddff0c93e2805b5e94f0babf94bee9d52ed1cc4f",
     "docs/dev/python-retirement.md": "90ad3be14c5e8cec656e1dfcaa3b95729e4ee99eab983e448904858f43ce8de8",
@@ -277,7 +277,7 @@
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
     "ops/install.ps1": "6c6d5da9f63a93ef99e49f7c9c2c2660f2756c7e396df7f9012294e29c3484f1",
     "ops/install.sh": "d908da2afb70d9103ff5a658308acb1b0dc44ea5a798abf9fea36c0a2517229d",
-    "ops/integrate.py": "a5b761eed9a80acaa5c8f8fbc264b62c86f86294efeb7c87db4312ddb4fbb87b",
+    "ops/integrate.py": "e7f69fc350e6066ecbc6a6b5907c0fa8617fbc03f11272bedb8e19739672a627",
     "ops/measure_reverify_population.py": "413ff8baa0e0b25b8a727b6bead248df753d4d26e7c697aa6a0542b68715cfa5",
     "ops/migrate-pg18.ps1": "a2a8bd96ab754249395a9d42b26bfd8e6b5ecf8d6da1cd72383ebf745c0acde8",
     "ops/pg-image-identity.json": "589fc63f03a5de31d89095edb0289f0905c92f5648ed64d23532258ee68df940",
@@ -454,7 +454,7 @@
     "rust/shim/src/cli/installer/codex_token_copy.rs": "a190625752039b5bcb47f99c9e4b432965f20414a8caf31ad16d9cf7f5a9c548",
     "rust/shim/src/cli/installer/credentials.rs": "f72d06e620a3e5527b7a70aab385524c0b9c65b3848b91754deba4f10b8c7bb7",
     "rust/shim/src/cli/installer/engine.rs": "b2e0a6809dc9a009bfd9cf126a8d4faacbc48d1f4e63ab7fb528c3fa76a21826",
-    "rust/shim/src/cli/installer/fake_codex.rs": "2e1f81a0120f40ff168053ba2170866b7811a910eeaa6e0368dd59f130d6b797",
+    "rust/shim/src/cli/installer/fake_codex.rs": "c0577aac2fe75cd3cf5e20321542c5e1065ef44e9eb5befddf945dc75a905ff5",
     "rust/shim/src/cli/installer/helpers.rs": "c2f27418996e068371f380284cd68a13afa5c3097a7956a3a5f8c1255552860b",
     "rust/shim/src/cli/installer/hook_settings.rs": "046e7cb819076f0149fa1de845ff4827e4061887b3a5c4773d0f429ffc4d672b",
     "rust/shim/src/cli/installer/mod.rs": "537289c93db3e8b39024550c4371cd403a3a22071a7f8827fb7e815715628029",
@@ -647,8 +647,13 @@
     "rust/shim/src/sent_serve.rs": "335fd96af4c5eac802e5102f09154552e32705899bc81f990ae95ddba0dd0234",
     "rust/shim/src/setup/codex.rs": "9176b5e28b2e718d97f8142d26f779c03a1a6986ec416f15d1b67c5d7e275aba",
     "rust/shim/src/setup/codex/credentials.rs": "7a665ee9d0251c0a9a2d85f80ab7e56aaac37b9355ca0416a78b959092cfe377",
-    "rust/shim/src/setup/codex/marketplace.rs": "61aa8f1f241ba6b133d99544359e28cb5e2ceede7cc0524f648c1e735f3b2558",
+    "rust/shim/src/setup/codex/fixtures/codex-0.164.0-config-read.json": "b4fdf18c51c70fc15c19a4bc63f2e39af21e315279ee61e4d82134601169703c",
+    "rust/shim/src/setup/codex/fixtures/codex-0.164.0-project-layer.json": "0d06b85f9d1de4a95fd3ca177622304bfca714436dfaefdef0c473913a2ba5a1",
+    "rust/shim/src/setup/codex/fixtures/codex-0.177.1-config-read.json": "729d5aa65b2f5f59b1471bbf7e1346e578ae984d20f82481d8393df120772c1b",
+    "rust/shim/src/setup/codex/fixtures/codex-0.177.1-project-layer.json": "0d06b85f9d1de4a95fd3ca177622304bfca714436dfaefdef0c473913a2ba5a1",
+    "rust/shim/src/setup/codex/marketplace.rs": "de78ceb1151f8c329deda921d1b1abbb4d93ebacc4b97ad747a4cc0ffb4a1d99",
     "rust/shim/src/setup/codex/outcome.rs": "90e02f436771a9a98126c961794aa073a679e8f6761d0aeb97f7bbda7f9bce04",
+    "rust/shim/src/setup/codex/real_codex.rs": "1284f18efceb4301539c282a3f8e9aec94c409533ccbbfdbda5ace20ec1f777c",
     "rust/shim/src/setup/codex/rpc.rs": "c339d70940f1b3214b29318309d95957632f336fa5031e3b03966c308f7f8716",
     "rust/shim/src/setup/codex/token_copy.rs": "04c34c3dc38747ea71ae6036071ba8f6811a18b682e3ffd18a1e07f44c1110a0",
     "rust/shim/src/setup/codex_hook_trust.rs": "6673365231492342b43874d49e9bec0022ce76df611707364df7cd7bf47bb610",
@@ -53940,7 +53945,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:765",
+          "location": "docs/dev/merge-batches.md:799",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -54100,7 +54105,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:728",
+          "location": "docs/dev/merge-batches.md:762",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54115,7 +54120,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/dev/merge-batches.md:737",
+          "location": "docs/dev/merge-batches.md:771",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54205,7 +54210,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5160",
+          "location": "ops/integrate.py:5356",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54220,7 +54225,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/integrate.py:5401",
+          "location": "ops/integrate.py:5597",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54625,7 +54630,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/integrate.py:6366",
+          "location": "ops/integrate.py:6562",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -73051,7 +73056,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:741",
+      "location": "docs/dev/merge-batches.md:775",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -73065,7 +73070,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:757",
+      "location": "docs/dev/merge-batches.md:791",
       "name": "PSEUDOLIFE_SUITE_CARGO_TARGET_DIR",
       "shape": {
         "channel": "environment",
@@ -73079,7 +73084,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:807",
+      "location": "docs/dev/merge-batches.md:841",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -79164,7 +79169,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:186",
+      "location": "ops/integrate.py:189",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -79178,7 +79183,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5311",
+      "location": "ops/integrate.py:5507",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY",
       "shape": {
         "channel": "environment",
@@ -87985,7 +87990,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:652",
+      "location": "docs/dev/merge-batches.md:686",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -88001,7 +88006,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:654",
+      "location": "docs/dev/merge-batches.md:688",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -88017,7 +88022,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:742",
+      "location": "docs/dev/merge-batches.md:776",
       "name": "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED",
       "shape": {
         "channel": "environment",
@@ -88033,7 +88038,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/dev/merge-batches.md:747",
+      "location": "docs/dev/merge-batches.md:781",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -88817,7 +88822,7 @@
     {
       "evidence": "documented",
       "kind": "environment",
-      "location": "ops/integrate.py:182",
+      "location": "ops/integrate.py:185",
       "name": "PSEUDOLIFE_RUST_CHECK_WHERE",
       "shape": {
         "channel": "environment",
@@ -91016,7 +91021,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5390",
+      "location": "ops/integrate.py:5586",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -91032,7 +91037,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/integrate.py:5402",
+      "location": "ops/integrate.py:5598",
       "name": "PSEUDOLIFE_SUITE_NATIVE_CLIENT",
       "shape": {
         "channel": "environment",
@@ -92813,7 +92818,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:1116",
+      "location": "docs/dev/merge-batches.md:1150",
       "reason": "forwarded parameters"
     },
     {
@@ -92823,21 +92828,14 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:741",
+      "location": "docs/dev/merge-batches.md:474",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/dev/merge-batches.md:775",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:757",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:765",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
     },
     {
       "dynamic": "unresolved",
@@ -92846,7 +92844,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/dev/merge-batches.md:807",
+      "location": "docs/dev/merge-batches.md:791",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_SUITE_CARGO_TARGET_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/dev/merge-batches.md:799",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_SUITE_SLOTS"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/dev/merge-batches.md:841",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
@@ -112365,19 +112375,19 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:186",
+      "location": "ops/integrate.py:189",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_RUST_CHECK_WHERE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:5311",
+      "location": "ops/integrate.py:5507",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_NATIVE_TEST_BINARY"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/integrate.py:6366",
+      "location": "ops/integrate.py:6562",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
