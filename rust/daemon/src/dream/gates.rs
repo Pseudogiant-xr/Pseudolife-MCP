@@ -158,7 +158,7 @@ const MONTHS: &str = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
 const STRIP_PUNCT: &[char] = &[
     '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`', '#', '*',
 ];
-const SPELLED_NUMBERS: [(&str, &str); 30] = [
+pub(crate) const SPELLED_NUMBERS: [(&str, &str); 30] = [
     ("zero", "0"),
     ("one", "1"),
     ("two", "2"),
