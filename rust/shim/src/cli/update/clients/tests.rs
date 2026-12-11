@@ -969,3 +969,406 @@ fn a_leftover_tunnel_store_is_a_retired_pointer_that_passes_the_ladder() {
         &json!({"shim": {"state": "current"}, "tunnel": step})
     ));
 }
+
+// -- the Codex marketplace pin (#2290) ---------------------------------------
+
+/// A Codex home whose user configuration names the PseudoLife plugin and an
+/// unpinned PseudoLife marketplace, with an installed plugin copy whose
+/// scripts say `body`.
+fn pinnable(f: &Fixture, body: &str) -> PathBuf {
+    let home = f.path.join("codex");
+    f.hooks(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"),
+        body,
+    );
+    fs::write(
+        home.join("config.toml"),
+        "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"https://github.com/Pseudogiant-xr/Pseudolife-MCP.git\"\n",
+    )
+    .unwrap();
+    home
+}
+
+/// A Claude Code plugin root whose installed PseudoLife plugin holds the
+/// hooks in `released`, as after the update's plugin step: where a release
+/// update finds the daemon's scripts to compare Codex's copy with.
+fn claude_plugins(f: &Fixture, released: &Path) -> PathBuf {
+    let root = f.path.join("claude-plugins");
+    let install = f.path.join("claude-plugin-copy");
+    copy_tree(released, &install.join("hooks"));
+    f.write(
+        &root.join("installed_plugins.json"),
+        &json!({"plugins":{(plugin::PLUGIN):[{"version":"0.29.0","installPath":install,"scope":"user"}]}}),
+    );
+    root
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    crate::board::state::private_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+}
+
+/// Some Codex CLI the update can find, so a refresh would reach git.
+fn some_codex(home: &Path) {
+    let bin = home.join("packages/standalone/current/bin");
+    crate::board::state::private_dir(&bin).unwrap();
+    fs::write(
+        bin.join(if cfg!(windows) { "codex.exe" } else { "codex" }),
+        b"",
+    )
+    .unwrap();
+}
+
+fn never_spawns() -> Fake<impl Fn(&[&str], Option<&Path>) -> Output> {
+    Fake::new(|args: &[&str], _: Option<&Path>| panic!("unexpected spawn: {args:?}"))
+}
+
+fn installed_release() -> Value {
+    json!({"state": "installed:0.29.0"})
+}
+
+#[test]
+fn the_codex_step_pins_to_the_release_the_shim_step_reported() {
+    for (state, release) in [
+        ("installed:0.29.0", Some("0.29.0")),
+        ("current:0.30.1", Some("0.30.1")),
+        ("current:v0.30.1", Some("0.30.1")),
+        ("failed", None),
+        ("not-registered", None),
+    ] {
+        assert_eq!(
+            codex::shim_release(&json!({"state": state})).as_deref(),
+            release,
+            "{state}"
+        );
+    }
+    assert_eq!(codex::shim_release(&Value::Null), None);
+}
+
+/// R2: the pin moves Codex's copy to the release even when the release
+/// changed a hook definition, and the step then reports the approval Codex
+/// needs. The old refusal ("the marketplace changes the approved hook
+/// definition; automatic refresh skipped") is never reached, and neither git
+/// nor the Codex CLI runs.
+#[test]
+fn a_release_update_moves_the_copy_even_when_a_definition_changed() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    some_codex(&home);
+    let released = f.path.join("released");
+    f.hooks(&released, "new\n");
+    f.write(&released.join("hooks.json"), &json!({"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"changed","timeout":3}]}]}}));
+    let plugins = claude_plugins(&f, &released);
+    let daemon = codex::digest(&released, codex::SCRIPTS).unwrap();
+    let installed = home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks");
+    let pin = |home: &Path, version: &str| {
+        assert_eq!(version, "0.29.0");
+        assert!(home.join("config.toml").is_file());
+        // What Codex's refresh does: the release's copy replaces the old one.
+        copy_tree(&released, &installed);
+        json!({"state": "pinned", "ref": "v0.29.0", "detail": "pinned to v0.29.0"})
+    };
+    let report = codex::step_with(
+        &home,
+        None,
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &never_spawns(),
+        &pin,
+    );
+    assert_eq!(report["marketplace"]["state"], "pinned");
+    assert_eq!(report["state"], "needs-approval", "{report}");
+    assert!(
+        !report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("automatic refresh skipped")
+    );
+    let text = codex_reapproval_text(Some(&report));
+    assert!(text.contains("\n  1. In Codex run /hooks"), "{text}");
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    assert!(!text.contains("plugin manager"), "{text}");
+}
+
+/// A failed pin put the old ref back; the step must not then run Codex's
+/// CLI upgrade, which would follow that ref, the default branch included.
+/// Here only the scripts are behind, so before the pin existed the check
+/// went straight to that upgrade (a git clone of the marketplace first).
+#[test]
+fn a_failed_pin_never_falls_back_to_codexs_branch_upgrade() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    some_codex(&home);
+    let released = f.path.join("released");
+    f.hooks(&released, "new\n");
+    let plugins = claude_plugins(&f, &released);
+    let daemon = codex::digest(&released, codex::SCRIPTS).unwrap();
+    let pin =
+        |_: &Path, _: &str| json!({"state": "failed", "detail": "the previous ref was put back"});
+    let report = codex::step_with(
+        &home,
+        None,
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &never_spawns(),
+        &pin,
+    );
+    assert_eq!(report["marketplace"]["state"], "failed");
+    assert_eq!(report["state"], "behind", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
+    assert!(!detail.contains("marketplace upgrade"), "{detail}");
+    assert!(
+        ladder_ok(&json!({"codex": report})),
+        "a failed pin never fails the update"
+    );
+
+    // A changed definition (stale) and a missing copy (plugin-managed) after
+    // a failed pin name the pin again, never Codex's marketplace refresh.
+    f.write(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks/hooks.json"),
+        &json!({"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"changed","timeout":3}]}]}}),
+    );
+    let step = || {
+        codex::step_with(
+            &home,
+            None,
+            Some(&daemon),
+            &installed_release(),
+            &plugins,
+            &never_spawns(),
+            &pin,
+        )
+    };
+    let report = step();
+    assert_eq!(report["state"], "stale", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
+    assert!(!detail.contains("plugin manager"), "{detail}");
+    let text = codex_reapproval_text(Some(&report));
+    assert!(
+        text.contains("\n  1. Rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{text}"
+    );
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    fs::remove_dir_all(home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"))
+        .unwrap();
+    let report = step();
+    assert_eq!(report["state"], "plugin-managed", "{report}");
+    let detail = report["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{detail}"
+    );
+    assert!(detail.contains("codex plugin add"), "{detail}");
+    assert!(!detail.contains("plugin manager"), "{detail}");
+}
+
+/// The printed steps name the refresh that fits the pin's outcome: none when
+/// the copy is the release, the update again after a failed pin, and Codex's
+/// own refresh for a marketplace left as the user set it or never pinned.
+#[test]
+fn the_printed_steps_follow_the_pin_outcome() {
+    let steps = |marketplace: Option<&str>| {
+        let mut report = json!({"state": "needs-approval", "source": "plugin",
+                                "changed_files": ["hooks/session-start.sh"], "detail": "x"});
+        if let Some(state) = marketplace {
+            report["marketplace"] = json!({"state": state, "detail": "y"});
+        }
+        codex_reapproval_text(Some(&report))
+    };
+    for at_release in ["pinned", "current"] {
+        let text = steps(Some(at_release));
+        assert!(
+            text.contains("\n  1. In Codex run /hooks"),
+            "{at_release}: {text}"
+        );
+        assert!(text.contains("\n  2. Verify"), "{at_release}: {text}");
+        assert!(
+            !text.contains("marketplace upgrade"),
+            "{at_release}: {text}"
+        );
+        assert!(!text.contains("plugin manager"), "{at_release}: {text}");
+    }
+    let text = steps(Some("failed"));
+    assert!(
+        text.contains("\n  1. Rerun the clients' update (pseudolife-mcp update --clients-only)"),
+        "{text}"
+    );
+    assert!(text.contains("\n  2. In Codex run /hooks"), "{text}");
+    assert!(!text.contains("marketplace upgrade"), "{text}");
+    for followed in [Some("left"), Some("absent"), None] {
+        let text = steps(followed);
+        assert!(
+            text.contains("\n  1. Update the plugin in Codex's plugin manager, or run codex plugin marketplace upgrade pseudolife-mcp."),
+            "{followed:?}: {text}"
+        );
+        assert!(text.contains("\n  3. Verify"), "{followed:?}: {text}");
+    }
+}
+
+/// A marketplace the pin left as the user set it keeps the guarded upgrade,
+/// which reads the branch's definition (a git clone) before anything moves.
+#[test]
+fn a_marketplace_left_alone_keeps_the_guarded_upgrade() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    some_codex(&home);
+    let released = f.path.join("released");
+    f.hooks(&released, "new\n");
+    let plugins = claude_plugins(&f, &released);
+    let daemon = codex::digest(&released, codex::SCRIPTS).unwrap();
+    let runner = Fake::new(|_: &[&str], _: Option<&Path>| output(1, "fixture: no network"));
+    let pin =
+        |_: &Path, _: &str| json!({"state": "left", "detail": "it follows main, which you chose"});
+    let report = codex::step_with(
+        &home,
+        None,
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &runner,
+        &pin,
+    );
+    assert_eq!(report["marketplace"]["state"], "left");
+    assert_eq!(report["state"], "behind", "{report}");
+    assert!(
+        runner
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.first().map(String::as_str) == Some("clone")),
+        "{:?}",
+        runner.calls.borrow()
+    );
+}
+
+/// Only a marketplace left alone, or none, keeps the guarded upgrade; one
+/// the pin moved, verified or put back does not.
+#[test]
+fn only_a_marketplace_left_alone_keeps_the_guarded_upgrade() {
+    for (pinned, refresh) in [
+        (None, true),
+        (Some(json!({"state": "left"})), true),
+        (Some(json!({"state": "absent"})), true),
+        (Some(json!({"state": "pinned"})), false),
+        (Some(json!({"state": "current"})), false),
+        (Some(json!({"state": "failed"})), false),
+    ] {
+        assert_eq!(
+            codex::refreshes_after(pinned.as_ref()),
+            refresh,
+            "{pinned:?}"
+        );
+    }
+}
+
+/// The pin is never tried in checkout mode, over manual hook copies, or
+/// without the plugin and marketplace in the user's configuration; without
+/// a release from the shim step it says so; and Codex is not started when
+/// the files decide (a pinned host with the release installed, a branch the
+/// user chose).
+#[test]
+fn the_pin_runs_only_where_it_has_a_release_marketplace_to_move() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "same\n");
+    let plugins = f.path.join("no-claude-plugins");
+    let daemon = codex::digest(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"),
+        codex::SCRIPTS,
+    )
+    .unwrap();
+    let refuses = |_: &Path, _: &str| -> Value { panic!("the pin must not run") };
+    let step = |shim: &Value| {
+        codex::step_with(
+            &home,
+            None,
+            Some(&daemon),
+            shim,
+            &plugins,
+            &never_spawns(),
+            &refuses,
+        )
+    };
+    let repo = f.path.join("repo");
+    f.hooks(&repo.join("plugin/hooks"), "same\n");
+    let report = codex::step_with(
+        &home,
+        Some(&repo),
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &never_spawns(),
+        &refuses,
+    );
+    assert!(
+        report.get("marketplace").is_none(),
+        "checkout mode: {report}"
+    );
+    let report = step(&json!({"state": "not-registered"}));
+    assert_eq!(report["marketplace"]["state"], "left", "{report}");
+    assert!(
+        report["marketplace"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no installed release (not-registered)")
+    );
+
+    let config = home.join("config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    crate::setup::codex::marketplace::fake_install(&home, Some("v0.29.0"), "0.29.0");
+    fs::write(
+        &config,
+        text.replace(".git\"\n", ".git\"\nref = \"v0.29.0\"\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        step(&installed_release())["marketplace"]["state"],
+        "current"
+    );
+    fs::write(
+        &config,
+        text.replace(".git\"\n", ".git\"\nref = \"main\"\n"),
+    )
+    .unwrap();
+    let report = step(&installed_release());
+    assert_eq!(report["marketplace"]["state"], "left", "{report}");
+    assert!(
+        report["marketplace"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("follows main, which you chose")
+    );
+    fs::write(
+        &config,
+        "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n",
+    )
+    .unwrap();
+    assert!(step(&installed_release()).get("marketplace").is_none());
+    fs::write(&config, &text).unwrap();
+    crate::board::state::private_dir(&home.join("pseudolife/hooks")).unwrap();
+    let report = codex::step_with(
+        &home,
+        None,
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &Fake::new(|_: &[&str], _: Option<&Path>| output(1, "")),
+        &refuses,
+    );
+    assert!(
+        report.get("marketplace").is_none(),
+        "manual hooks: {report}"
+    );
+}

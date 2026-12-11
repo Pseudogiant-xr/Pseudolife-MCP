@@ -7,7 +7,17 @@ use super::{Fail, Hook};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
-const DIFFERS: &str = "Installed PseudoLife hooks differ from this installer. Update the plugin and the installer together (codex plugin marketplace upgrade pseudolife-mcp), or review them in Codex /hooks.";
+/// Codex's copy follows its marketplace's ref, which setup pins to this
+/// installer's release before vetting (issue #2290); `codex plugin
+/// marketplace upgrade` only refreshes that ref, so it is no advice here.
+const DIFFERS: &str = concat!(
+    "Codex's PseudoLife plugin copy differs from this checkout's hooks. Setup pins Codex's PseudoLife marketplace to this installer's release, v",
+    env!("CARGO_PKG_VERSION"),
+    ", so run the installer from that release's checkout (git checkout v",
+    env!("CARGO_PKG_VERSION"),
+    ") and retry; if you set the marketplace's ref to a branch in Codex's config.toml, check out that branch instead. Review the hooks in Codex /hooks."
+);
+const INCOMPLETE: &str = "The enabled PseudoLife plugin is missing or has unexpected hooks; reinstall it (codex plugin add pseudolife-memory@pseudolife-mcp), then rerun this installer.";
 
 fn manifest(path: &Path) -> Option<Value> {
     let bytes = std::fs::read(path).ok()?;
@@ -20,9 +30,7 @@ fn manifest(path: &Path) -> Option<Value> {
 
 pub fn vet(hooks: &[&Hook], checkout: &Path) -> Result<(), Fail> {
     if !complete_set(hooks, "plugin") {
-        return Err(Fail::new(
-            "The enabled PseudoLife plugin is missing or has unexpected hooks; update it (codex plugin marketplace upgrade pseudolife-mcp) and retry.",
-        ));
+        return Err(Fail::new(INCOMPLETE));
     }
     let reference = checkout.join("plugin").join("hooks");
     let expected = manifest(&reference.join("hooks.json")).ok_or_else(|| {
@@ -109,4 +117,23 @@ pub fn vet(hooks: &[&Hook], checkout: &Path) -> Result<(), Fail> {
         return Err(Fail::new(DIFFERS));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The installer's advice can no longer lead to master: `codex plugin
+    /// marketplace upgrade` refreshes whatever ref the marketplace names, and
+    /// a marketplace that names none follows the default branch (#2290).
+    #[test]
+    fn the_advice_names_the_release_checkout_never_a_marketplace_upgrade() {
+        for advice in [DIFFERS, INCOMPLETE] {
+            assert!(!advice.contains("marketplace upgrade"), "{advice}");
+        }
+        let release = format!("git checkout v{}", env!("CARGO_PKG_VERSION"));
+        assert!(DIFFERS.contains(&release), "{DIFFERS}");
+        assert!(DIFFERS.contains("ref to a branch"), "{DIFFERS}");
+        assert!(INCOMPLETE.contains("codex plugin add pseudolife-memory@pseudolife-mcp"));
+    }
 }

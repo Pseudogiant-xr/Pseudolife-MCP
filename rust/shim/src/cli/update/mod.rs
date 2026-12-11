@@ -1181,6 +1181,9 @@ impl Update {
                 }
                 if let Some(step) = report.get(name) {
                     print_row(name, step);
+                    if name == "codex" {
+                        print_marketplace(step);
+                    }
                 }
             }
         }
@@ -1405,6 +1408,17 @@ fn print_row(name: &str, step: &Value) {
         ),
         false,
     );
+}
+
+/// The Codex marketplace pin's line under the codex row (#2290), only when
+/// it pinned, left the user's choice or failed; a pinned host prints none.
+fn print_marketplace(codex: &Value) {
+    let pin = &codex["marketplace"];
+    if matches!(pin["state"].as_str(), Some("pinned" | "left" | "failed"))
+        && let Some(detail) = pin["detail"].as_str().filter(|d| !d.trim().is_empty())
+    {
+        let _ = output(&format!("    {detail}\n"), false);
+    }
 }
 
 fn ask(question: &str) -> bool {

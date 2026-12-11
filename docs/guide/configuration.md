@@ -5548,11 +5548,13 @@ one pulled fails the update with that rollback and moves no client.
 - `PSEUDOLIFE_DOCKER` names the docker command (the tests use it);
   `PSEUDOLIFE_MCP_DAEMON_URL` or `--daemon-url` names the daemon.
 - Release mode moves no manual Codex hook copy (a checkout's client step
-  refreshes those). It does refresh Codex's plugin copy through
-  `codex plugin marketplace upgrade` when only its scripts are behind. It
-  prints approval steps only when Codex would ask again, and the check
-  compares Codex's installed copy with the daemon just deployed, never
-  with a checkout at some other commit.
+  refreshes those). It pins Codex's PseudoLife marketplace to the release
+  its shim step installed (`ref = "vX.Y.Z"`), which moves Codex's plugin
+  copy to that release, and leaves a branch, fork or local marketplace you
+  set alone ([the pin](providers.md#plugin-hooks-what-an-update-refreshes)).
+  Checkout mode never moves the ref. It prints approval steps only when
+  Codex would ask again, and the check compares Codex's installed copy with
+  the daemon just deployed, never with a checkout at some other commit.
 
 ### Checkout deploys on a Python daemon host
 
@@ -6180,28 +6182,31 @@ So an update whose normalized definitions remain equivalent needs no
 definition approval (on Codex 0.164.0 and later, a refreshed plugin copy
 still needs the plugin approval above):
 
-- A plugin copy with older scripts is refreshed by the update itself,
-  through Codex's own `codex plugin marketplace upgrade pseudolife-mcp`
-  (state `refreshed` when Codex's existing approvals still match the
-  refreshed copy, as on Codex before 0.164.0; otherwise `needs-approval`
-  with the steps). It first checks that
-  the marketplace's normalized definitions match the installed ones. The
-  same comparison governs initial eligibility and read-back; raw
-  clamp-only file changes still trigger a refresh. Every other field, JSON
-  type and event's timeout stays compared, and malformed or unsupported
-  definitions are not refreshed automatically.
+- A release update pins Codex's PseudoLife marketplace to its release and
+  moves the plugin copy there, even when the release changed a hook
+  definition; Codex then asks for the approvals below, and the update says
+  so ([the pin](providers.md#plugin-hooks-what-an-update-refreshes)). A
+  failed pin puts the previous ref back, says so in one line and never
+  fails the update.
+- A marketplace you set to a branch or fork is left alone. Its plugin copy
+  with older scripts is refreshed through Codex's own `codex plugin
+  marketplace upgrade pseudolife-mcp` (state `refreshed` when Codex's
+  existing approvals still match the refreshed copy, as on Codex before
+  0.164.0; otherwise `needs-approval` with the steps). It first checks that
+  the branch's normalized definitions match the installed ones. The same
+  comparison governs initial eligibility and read-back; raw clamp-only file
+  changes still trigger a refresh. Every other field, JSON type and event's
+  timeout stays compared, and malformed or unsupported definitions are not
+  refreshed automatically.
 
   When that cannot run (no Codex CLI or git found, a failed fetch, a
   branch that changes an approved definition, nothing newer on the branch)
-  the copy is reported as `behind` with the reason; updating the plugin in
-  Codex's plugin manager does the same
-  ([the plugin copy](providers.md)).
+  the copy is reported as `behind` with the reason
+  ([the plugin copy](providers.md#plugin-hooks-what-an-update-refreshes)).
 
   A changed approved definition is not knowingly upgraded automatically;
   if the branch moves between inspection and Codex's fetch and a changed
-  definition lands, the read-back reports `stale` with approval steps. A
-  manual upgrade may change `hooks.json` and need approval when the branch
-  has not been inspected.
+  definition lands, the read-back reports `stale` with approval steps.
 - Manual copies (the installer's `--codex-hooks manual`) run through a
   launcher whose commands never change, and the update refreshes them
   itself ([the launcher](providers.md)).
@@ -6226,9 +6231,15 @@ the complete steps:
 1. which files changed (read from Codex's installed plugin copy, or its
    marketplace clone when there is none, against the checkout, or against
    the Claude plugin cache when that holds the daemon's scripts);
-2. the refresh (update the plugin in Codex's plugin manager, or
-   `codex plugin marketplace upgrade pseudolife-mcp`, so its copy holds
-   the new scripts);
+2. the refresh, by what the update did with Codex's marketplace: none
+   after it pinned the copy to the release (or found it there); after a
+   pin that failed, rerun the clients' update (`pseudolife-mcp update --clients-only`; a plain
+   update stops at "nothing to do" once the daemon runs the release), which
+   pins it and refreshes the copy
+   (Codex's own marketplace refresh would follow the previous ref, the
+   default branch included); for a marketplace you set to a branch or fork,
+   or one the update does not pin (checkout mode), Codex's plugin manager or
+   `codex plugin marketplace upgrade pseudolife-mcp`;
 3. the approval (`/hooks` in a Codex session, or a rerun of the installer
    with `--codex-hook-trust yes` for an unattended install);
 4. what is off until then (the handlers Codex has not approved);
