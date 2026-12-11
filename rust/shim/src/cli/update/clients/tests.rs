@@ -1277,3 +1277,183 @@ fn the_pin_runs_only_where_it_has_a_release_marketplace_to_move() {
         "manual hooks: {report}"
     );
 }
+
+/// The hook re-approval runs in place of the pin: its checks before the
+/// pin, its write after it, both before the hook check, whose report then
+/// carries its outcome; it gets the pin's own decision from the files.
+#[test]
+fn the_reapproval_wraps_the_pin_and_comes_before_the_hook_check() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "same\n");
+    let plugins = f.path.join("no-claude-plugins");
+    let daemon = codex::digest(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"),
+        codex::SCRIPTS,
+    )
+    .unwrap();
+    let log = RefCell::new(Vec::<String>::new());
+    let pin = |_: &Path, version: &str| {
+        log.borrow_mut().push(format!("pin {version}"));
+        json!({"state": "pinned", "ref": "v0.29.0", "detail": "pinned"})
+    };
+    let around =
+        |home: &Path, version: &str, settled: Option<Value>, pin: &dyn Fn(&Path, &str) -> Value| {
+            assert!(settled.is_none(), "an unpinned marketplace is not settled");
+            log.borrow_mut().push("before".into());
+            let pinned = pin(home, version);
+            log.borrow_mut().push("after".into());
+            (
+                pinned,
+                Some(json!({"state": "reapproved", "detail": "re-approved 2 handlers"})),
+            )
+        };
+    let report = codex::step_around(
+        &home,
+        None,
+        Some(&daemon),
+        &installed_release(),
+        &plugins,
+        &never_spawns(),
+        &pin,
+        &around,
+    );
+    assert_eq!(*log.borrow(), ["before", "pin 0.29.0", "after"]);
+    assert_eq!(report["marketplace"]["state"], "pinned");
+    assert_eq!(report["reapproval"]["state"], "reapproved", "{report}");
+    assert!(report.get("state").is_some(), "the hook check still ran");
+}
+
+/// Wherever the pin does not run (checkout mode, no release from the shim
+/// step, manual hook copies), the re-approval does not either.
+#[test]
+fn the_reapproval_runs_only_where_the_pin_does() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "same\n");
+    let plugins = f.path.join("no-claude-plugins");
+    let daemon = codex::digest(
+        &home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks"),
+        codex::SCRIPTS,
+    )
+    .unwrap();
+    let refuses = |_: &Path, _: &str| -> Value { panic!("the pin must not run") };
+    let never = |_: &Path,
+                 _: &str,
+                 _: Option<Value>,
+                 _: &dyn Fn(&Path, &str) -> Value|
+     -> (Value, Option<Value>) { panic!("the re-approval must not run") };
+    let repo = f.path.join("repo");
+    f.hooks(&repo.join("plugin/hooks"), "same\n");
+    for (repo, shim) in [
+        (Some(repo.as_path()), installed_release()),
+        (None, json!({"state": "not-registered"})),
+    ] {
+        let report = codex::step_around(
+            &home,
+            repo,
+            Some(&daemon),
+            &shim,
+            &plugins,
+            &never_spawns(),
+            &refuses,
+            &never,
+        );
+        assert!(report.get("reapproval").is_none(), "{report}");
+    }
+}
+
+/// Without a recorded yes, or for a marketplace the user set to a branch or
+/// fork, the real re-approval starts no Codex and fetches nothing; the pin
+/// still runs as before.
+#[test]
+fn without_a_yes_the_reapproval_starts_nothing() {
+    use crate::setup::codex::reapproval::{NO_CONSENT, OFF};
+    use crate::setup::codex_hook_consent::{self as consent, Consent};
+    let f = Fixture::new();
+    let home = pinnable(&f, "same\n");
+    // No Codex CLI under this home either: reaching for one would refuse
+    // with "not found", which these cases must never print.
+    let pinned = RefCell::new(0);
+    let pin = |_: &Path, _: &str| {
+        *pinned.borrow_mut() += 1;
+        json!({"state": "pinned", "ref": "v0.29.0"})
+    };
+    let (pin_report, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin);
+    assert_eq!(pin_report["state"], "pinned");
+    assert_eq!(again.unwrap()["state"], NO_CONSENT);
+    consent::write(&home, Consent::No).unwrap();
+    let (_, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin);
+    assert_eq!(again.unwrap()["state"], OFF);
+    assert_eq!(*pinned.borrow(), 2);
+    // A marketplace the pin leaves alone: no re-approval report at all, even
+    // with a yes recorded.
+    consent::write(&home, Consent::Yes).unwrap();
+    let left = json!({"state": "left", "detail": "it follows main, which you chose"});
+    let (pin_report, again) =
+        codex::reapprove_around_pin(&home, "0.29.0", Some(left.clone()), &pin);
+    assert_eq!(pin_report, left);
+    assert!(again.is_none());
+    assert_eq!(*pinned.borrow(), 2, "a settled outcome is not pinned again");
+}
+
+/// The release clone: the tag only, shallow, `plugin/` alone checked out,
+/// never prompting; a failed step is the reason, not a panic.
+#[test]
+fn the_release_fetch_clones_only_the_tags_plugin_folder() {
+    let runner = Fake::new(|_: &[&str], _: Option<&Path>| output(0, ""));
+    let dest = Path::new("scratch-dest");
+    codex::fetch_release(
+        &runner,
+        "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git",
+        "v0.30.0",
+        dest,
+    )
+    .unwrap();
+    let calls = runner.calls.borrow();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let clone = &calls[0];
+    assert_eq!(clone[0], "clone");
+    let at = |flag: &str| clone.iter().position(|a| a == flag);
+    assert_eq!(clone[at("--branch").unwrap() + 1], "v0.30.0");
+    for flag in [
+        "--depth",
+        "--sparse",
+        "--no-tags",
+        "--filter=blob:none",
+        "--",
+    ] {
+        assert!(at(flag).is_some(), "{flag}: {clone:?}");
+    }
+    assert_eq!(clone[clone.len() - 1], "scratch-dest");
+    assert_eq!(
+        calls[1],
+        ["-C", "scratch-dest", "sparse-checkout", "set", "plugin"]
+    );
+    let failing = Fake::new(|_: &[&str], _: Option<&Path>| output(128, "fatal"));
+    let error =
+        codex::fetch_release(&failing, "https://x.invalid/r.git", "v0.30.0", dest).unwrap_err();
+    assert!(error.contains("git clone exited with 128"), "{error}");
+    assert_eq!(failing.calls.borrow().len(), 1);
+}
+
+/// A refused-hooks notice on a host with no answer recorded names both
+/// ways to say yes and what yes means; with any other outcome it does not.
+#[test]
+fn the_refused_hooks_notice_says_how_to_say_yes_only_without_an_answer() {
+    use crate::setup::codex::reapproval::HOW_TO_SAY_YES;
+    let mut report = json!({"state": "needs-approval", "source": "plugin", "changed_files": []});
+    assert!(!codex_reapproval_text(Some(&report)).contains(HOW_TO_SAY_YES));
+    for (state, says) in [
+        ("no-consent", true),
+        ("off", false),
+        ("refused", false),
+        ("nothing-approved", false),
+    ] {
+        report["reapproval"] = json!({"state": state, "detail": "x"});
+        let text = codex_reapproval_text(Some(&report));
+        assert!(text.contains("/hooks"), "{state}");
+        assert_eq!(text.contains(HOW_TO_SAY_YES), says, "{state}");
+    }
+    // Hooks that run need no notice, answer or not.
+    let current = json!({"state": "current", "reapproval": {"state": "no-consent"}});
+    assert!(codex_reapproval_text(Some(&current)).is_empty());
+}

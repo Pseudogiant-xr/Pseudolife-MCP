@@ -73,14 +73,14 @@ pub fn installed_root(home: &Path) -> PathBuf {
 }
 
 /// The fix named when the approval needs the user once.
-const APPROVE_ONCE: &str = "approve the PseudoLife handlers once in Codex (/hooks in the CLI, Settings > Hooks in the app), or rerun the installer with --codex-hook-trust yes (install.ps1: -CodexHookTrust yes)";
+pub const APPROVE_ONCE: &str = "approve the PseudoLife handlers once in Codex (/hooks in the CLI, Settings > Hooks in the app), or rerun the installer with --codex-hook-trust yes (install.ps1: -CodexHookTrust yes)";
 
 /// The report for state `state`.
 pub fn report(state: &str, detail: impl Into<String>) -> Value {
     json!({"state": state, "detail": detail.into()})
 }
 
-fn refused(cause: impl std::fmt::Display, fix: &str) -> Value {
+pub fn refused(cause: impl std::fmt::Display, fix: &str) -> Value {
     report(
         REFUSED,
         format!("the update did not approve PseudoLife's Codex hooks again: {cause}; {fix}"),
@@ -130,7 +130,7 @@ pub enum Before {
 /// Clones release tag `tag` of the git repository `source` into `dest`
 /// (a folder that does not exist yet) with `plugin/` checked out, the way
 /// Codex's own git would, bounded in time. The caller removes `dest`.
-pub type Fetch<'a> = dyn Fn(&str, &str, &Path) -> Result<(), String> + 'a;
+pub type Fetch<'a> = dyn Fn(&str, &str, &Path) -> Result<(), String> + Sync + 'a;
 
 /// The hook state of the plugin's handlers in the user layer `user`, each
 /// entry checked to be exactly a shape this code knows. `Err` names the
@@ -206,8 +206,31 @@ impl Entry {
     }
 }
 
+/// The report when the user's recorded answer is not yes (T1), so nothing
+/// else runs and Codex need not start; `None` when it is yes.
+pub fn gate(home: &Path) -> Option<Value> {
+    match consent::read(home) {
+        Recorded::Answer(consent::Consent::Yes) => None,
+        Recorded::Answer(consent::Consent::No) => Some(report(
+            OFF,
+            "you chose not to let updates approve PseudoLife's Codex hooks (--codex-hook-trust no), so none were approved",
+        )),
+        Recorded::Absent => Some(report(NO_CONSENT, HOW_TO_SAY_YES)),
+        Recorded::Unrecognised(why) => Some(report(
+            NO_CONSENT,
+            format!(
+                "the recorded answer was not recognised ({why}), so it counts as no. {HOW_TO_SAY_YES}"
+            ),
+        )),
+    }
+}
+
 /// Before the pin: every check that reads, the release clone, and the retry
 /// entry. `user_agent` is what the app-server reported at `initialize`.
+/// `settled`: the marketplace already follows the release's tag and Codex's
+/// copy is that release, so the pin will not move it, and handlers approved
+/// for that copy need nothing.
+#[allow(clippy::too_many_arguments)]
 pub async fn prepare(
     client: &mut impl Rpc,
     home: &Path,
@@ -216,24 +239,10 @@ pub async fn prepare(
     user_agent: Option<&str>,
     scratch: &Path,
     fetch: &Fetch<'_>,
+    settled: bool,
 ) -> Before {
-    match consent::read(home) {
-        Recorded::Answer(consent::Consent::Yes) => {}
-        Recorded::Answer(consent::Consent::No) => {
-            return Before::Done(report(
-                OFF,
-                "you chose not to let updates approve PseudoLife's Codex hooks (--codex-hook-trust no), so none were approved",
-            ));
-        }
-        Recorded::Absent => return Before::Done(report(NO_CONSENT, HOW_TO_SAY_YES)),
-        Recorded::Unrecognised(why) => {
-            return Before::Done(report(
-                NO_CONSENT,
-                format!(
-                    "the recorded answer was not recognised ({why}), so it counts as no. {HOW_TO_SAY_YES}"
-                ),
-            ));
-        }
+    if let Some(done) = gate(home) {
+        return Before::Done(done);
     }
     let Some(tag) = marketplace::release_ref(release) else {
         return Before::Done(refused(
@@ -302,6 +311,13 @@ pub async fn prepare(
             .collect()
     };
     let mut keys = approved_for(&old_bundle);
+    if settled && !keys.is_empty() {
+        consent::clear_pending(home);
+        return Before::Done(report(
+            CURRENT,
+            format!("PseudoLife's Codex hook approvals already cover release {tag}"),
+        ));
+    }
     let mut recorded_bundle = old_bundle;
     // A run for this release that moved the copy but could not finish left
     // the handlers it had found approved; they still count if their stored

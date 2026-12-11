@@ -535,6 +535,92 @@ fn consent_never_reads_input_off_a_terminal_and_eof_is_not_approval() {
     );
 }
 
+/// The answer recorded for later updates is the one the user gave: the
+/// flag, a typed y or n, the menu's 1 (or Enter, its default), 2 or 3.
+/// Not being asked (no terminal, unattended, end of input) or typing
+/// anything else records nothing, so it never counts as a yes or a no.
+#[test]
+fn only_an_answer_the_user_gave_is_recorded() {
+    let base = Options {
+        source: "auto".into(),
+        trust: "ask".into(),
+        instructions: "auto".into(),
+        non_interactive: false,
+        checkout: checkout(),
+    };
+    let with = |trust: &str, instructions: &str, non_interactive: bool| Options {
+        trust: trust.into(),
+        instructions: instructions.into(),
+        non_interactive,
+        ..base.clone()
+    };
+    let cases: [(Options, bool, &[u8], Option<Consent>); 13] = [
+        (with("yes", "auto", true), false, b"", Some(Consent::Yes)),
+        (with("no", "auto", true), false, b"", Some(Consent::No)),
+        (with("ask", "auto", true), true, b"1\n", None),
+        (with("ask", "auto", false), false, b"1\n", None),
+        (with("ask", "auto", false), true, b"", None),
+        (with("ask", "auto", false), true, b"\n", Some(Consent::Yes)),
+        (with("ask", "auto", false), true, b"1\n", Some(Consent::Yes)),
+        (with("ask", "auto", false), true, b"2\n", Some(Consent::No)),
+        (with("ask", "auto", false), true, b"3\n", Some(Consent::No)),
+        (with("ask", "auto", false), true, b"maybe\n", None),
+        (
+            with("ask", "append", false),
+            true,
+            b"y\n",
+            Some(Consent::Yes),
+        ),
+        (
+            with("ask", "append", false),
+            true,
+            b"n\n",
+            Some(Consent::No),
+        ),
+        (with("ask", "append", false), true, b"\n", None),
+    ];
+    for (mut options, terminal, input, expected) in cases {
+        let label = format!(
+            "{} {} {} {:?}",
+            options.trust,
+            options.instructions,
+            terminal,
+            String::from_utf8_lossy(input)
+        );
+        let (_, _, answer) =
+            consent_answer(&mut options, terminal, &mut &input[..], &mut Vec::new());
+        assert_eq!(answer, expected, "{label}");
+    }
+}
+
+/// Both prompts say what a yes lets later updates do.
+#[test]
+fn the_consent_text_says_updates_approve_the_hooks_again() {
+    for prompt in [HOOKS_PROMPT, MENU_PROMPT] {
+        let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains("update approve the hooks again for the release it installs"),
+            "{flat}"
+        );
+    }
+    assert_eq!(MENU_DEFAULT, "1");
+}
+
+#[test]
+fn a_recorded_answer_is_what_later_updates_read() {
+    use crate::setup::codex_hook_consent::{Recorded, read};
+    let raw = std::env::temp_dir().join(format!(
+        "pseudolife-answer-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    fs::create_dir_all(&raw).unwrap();
+    assert_eq!(record_answer(&raw, Consent::Yes), None);
+    assert!(matches!(read(&raw), Recorded::Answer(Consent::Yes)));
+    assert_eq!(record_answer(&raw, Consent::No), None);
+    assert!(matches!(read(&raw), Recorded::Answer(Consent::No)));
+    let _ = fs::remove_dir_all(&raw);
+}
+
 #[test]
 fn options_need_a_checkout_and_known_choices() {
     let strings =

@@ -500,10 +500,11 @@ pub(super) fn shim_release(shim: &Value) -> Option<String> {
 
 /// The update's Codex step. A release update first pins Codex's PseudoLife
 /// marketplace to `release`, the version the shim step reported (#2290;
-/// `setup::codex::marketplace`), then checks the hooks against what Codex
-/// installed. Checkout mode never moves the ref.
+/// `setup::codex::marketplace`), approving the hooks again around that pin
+/// when the user said yes (`setup::codex::reapproval`), then checks the
+/// hooks against what Codex installed. Checkout mode never moves the ref.
 pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value) -> Value {
-    step_with(
+    step_around(
         &registrations::codex_home(),
         repo,
         daemon_digest,
@@ -511,7 +512,24 @@ pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value
         &plugins_root(),
         &NativeRunner,
         &pin_in_codex,
+        &reapprove_around_pin,
     )
+}
+
+/// What runs in place of the pin: given the Codex home, the release, what
+/// `marketplace::settled` decided from the files and the pin itself, it
+/// returns the pin's report and the re-approval's, if one ran.
+pub(super) type Around<'a> = dyn Fn(&Path, &str, Option<Value>, &dyn Fn(&Path, &str) -> Value) -> (Value, Option<Value>)
+    + 'a;
+
+/// The pin alone, with no re-approval around it.
+pub(super) fn pin_only(
+    home: &Path,
+    version: &str,
+    settled: Option<Value>,
+    pin: &dyn Fn(&Path, &str) -> Value,
+) -> (Value, Option<Value>) {
+    (settled.unwrap_or_else(|| pin(home, version)), None)
 }
 
 /// [`codex_step`] over the Codex home `home` and Claude Code's plugin root
@@ -536,12 +554,42 @@ pub(super) fn step_with(
     runner: &impl Runner,
     pin: &dyn Fn(&Path, &str) -> Value,
 ) -> Value {
+    step_around(
+        home,
+        repo,
+        daemon_digest,
+        shim,
+        plugins,
+        runner,
+        pin,
+        &pin_only,
+    )
+}
+
+/// [`step_with`] with `around` running in place of the pin, so the
+/// re-approval's checks come before it and its write after; its report is
+/// the step's `reapproval`. It runs exactly where the pin does.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_around(
+    home: &Path,
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    shim: &Value,
+    plugins: &Path,
+    runner: &impl Runner,
+    pin: &dyn Fn(&Path, &str) -> Value,
+    around: &Around<'_>,
+) -> Value {
     use crate::setup::codex::marketplace;
     let applies =
         repo.is_none() && !home.join("pseudolife/hooks").is_dir() && marketplace::wanted(home);
+    let mut reapproval = None;
     let pinned = applies.then(|| match shim_release(shim) {
         Some(version) => {
-            marketplace::settled(home, &version).unwrap_or_else(|| pin(home, &version))
+            let (pinned, again) =
+                around(home, &version, marketplace::settled(home, &version), pin);
+            reapproval = again;
+            pinned
         }
         None => marketplace::report(
             marketplace::LEFT,
@@ -576,7 +624,155 @@ pub(super) fn step_with(
     if let Some(pinned) = pinned {
         report["marketplace"] = pinned;
     }
+    if let Some(reapproval) = reapproval {
+        report["reapproval"] = reapproval;
+    }
     report
+}
+
+/// The re-approval around the real pin: its read-only checks and the
+/// release clone in a plugins-off Codex before the pin (a plugins-on one
+/// would start Codex's own marketplace refresh), the pin, then the
+/// verification and write in a Codex with plugins on, which lists the
+/// plugin's hooks. Codex is not started without a recorded yes, nor for a
+/// marketplace the pin leaves as the user set it. Best effort: every
+/// outcome is a report and the scratch folder goes on every path.
+pub(super) fn reapprove_around_pin(
+    home: &Path,
+    version: &str,
+    settled: Option<Value>,
+    pin: &dyn Fn(&Path, &str) -> Value,
+) -> (Value, Option<Value>) {
+    use crate::setup::codex::reapproval::{self, Before};
+    use crate::setup::codex::{Client, marketplace};
+    let left = settled
+        .as_ref()
+        .is_some_and(|s| s["state"] == marketplace::LEFT);
+    if left {
+        return pin_only(home, version, settled, pin);
+    }
+    if let Some(done) = reapproval::gate(home) {
+        return (pin_only(home, version, settled, pin).0, Some(done));
+    }
+    let is_settled = settled.is_some();
+    let Some(executable) = codex_executable(home) else {
+        let refused = reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE);
+        return (pin_only(home, version, settled, pin).0, Some(refused));
+    };
+    let scratch = match super::super::seams::private_scratch("pseudolife-native-codex-hooks") {
+        Ok(scratch) => scratch,
+        Err(error) => {
+            let refused = reapproval::refused(
+                format!("no private folder to work in ({error})"),
+                "rerun pseudolife-mcp update",
+            );
+            return (pin_only(home, version, settled, pin).0, Some(refused));
+        }
+    };
+    let fetch =
+        |source: &str, tag: &str, dest: &Path| fetch_release(&NativeRunner, source, tag, dest);
+    let unstarted = |error: &dyn std::fmt::Display| {
+        reapproval::refused(
+            format!("Codex could not be started ({error})"),
+            "rerun pseudolife-mcp update",
+        )
+    };
+    let before = super::super::seams::block_on(async {
+        match Client::open_with_overrides(&executable, home, &scratch, &marketplace::overrides())
+            .await
+        {
+            Ok(mut client) => {
+                let agent = client.user_agent().map(str::to_owned);
+                let before = reapproval::prepare(
+                    &mut client,
+                    home,
+                    &scratch,
+                    version,
+                    agent.as_deref(),
+                    &scratch,
+                    &fetch,
+                    is_settled,
+                )
+                .await;
+                client.close().await;
+                before
+            }
+            Err(error) => Before::Done(unstarted(&error)),
+        }
+    });
+    let pinned = pin_only(home, version, settled, pin).0;
+    let again = match before {
+        Before::Done(report) => report,
+        Before::Ready(prepared) => super::super::seams::block_on(async {
+            match Client::open(&executable, home, &scratch).await {
+                Ok(mut client) => {
+                    let again =
+                        reapproval::finish(&mut client, home, &scratch, prepared, &pinned).await;
+                    client.close().await;
+                    again
+                }
+                Err(error) => unstarted(&error),
+            }
+        }),
+    };
+    let _ = fs::remove_dir_all(&scratch);
+    (pinned, Some(again))
+}
+
+/// Release tag `tag` of the git repository `source`, cloned into `dest`
+/// with only `plugin/` checked out, by the system git Codex also clones
+/// with, so the user's line-ending settings apply alike. Each git step is
+/// bounded to two minutes and never prompts.
+pub(super) fn fetch_release(
+    runner: &impl Runner,
+    source: &str,
+    tag: &str,
+    dest: &Path,
+) -> Result<(), String> {
+    let git = registrations::absolute_command("git")
+        .ok_or("git was not found on an absolute PATH entry")?;
+    let dest_text = dest
+        .to_str()
+        .ok_or("the temporary folder's path is not Unicode")?;
+    let ssh_default = if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        vec![("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")]
+    } else {
+        vec![]
+    };
+    let clone = runner.run(
+        &git,
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            "--branch",
+            tag,
+            "--filter=blob:none",
+            "--sparse",
+            "--no-tags",
+            "--",
+            source,
+            dest_text,
+        ],
+        None,
+        Duration::from_secs(120),
+        &ssh_default,
+    );
+    if clone.code != 0 {
+        return Err(format!("git clone exited with {}", clone.code));
+    }
+    let sparse = runner.run(
+        &git,
+        &["-C", dest_text, "sparse-checkout", "set", "plugin"],
+        None,
+        Duration::from_secs(120),
+        &ssh_default,
+    );
+    if sparse.code != 0 {
+        return Err(format!("git sparse-checkout exited with {}", sparse.code));
+    }
+    Ok(())
 }
 
 /// Whether the hook check may refresh through `codex plugin marketplace
@@ -1120,7 +1316,18 @@ fn manual_hooks(home: &Path, repo: Option<&Path>, refresh: bool) -> Result<Value
     )
 }
 
+/// The notice for Codex hooks that need approval, with the way to let
+/// later updates approve them when this update had no answer to act on.
 pub fn codex_reapproval_text(report: Option<&Value>) -> String {
+    use crate::setup::codex::reapproval::{HOW_TO_SAY_YES, NO_CONSENT};
+    let text = refused_hooks_text(report);
+    if !text.is_empty() && report.is_some_and(|r| r["reapproval"]["state"] == NO_CONSENT) {
+        return format!("{text}\n  {HOW_TO_SAY_YES}");
+    }
+    text
+}
+
+fn refused_hooks_text(report: Option<&Value>) -> String {
     let Some(report) = report else {
         return String::new();
     };

@@ -156,6 +156,7 @@ fn prepare_with(
         ua,
         &world.scratch,
         fetch,
+        false,
     ))
 }
 
@@ -455,14 +456,17 @@ fn nothing_but_the_handlers_approved_before_is_approved() {
         .flat_map(|w| w["edits"].as_array().unwrap().clone())
         .map(|e| e["keyPath"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(written.len(), 4, "{written:?}");
-    assert!(
-        written
-            .iter()
-            .all(|path| path.contains("session_start:0:0")
-                || path.contains("user_prompt_submit:0:0")),
-        "{written:?}"
-    );
+    // The declarations are unchanged, so only the two content hashes move.
+    let mut expected: Vec<String> = ["session_start", "user_prompt_submit"]
+        .iter()
+        .map(|event| {
+            crate::setup::codex::dotted(&["hooks", "state", &key(event), "trusted_content_hash"])
+        })
+        .collect();
+    let mut written = written;
+    written.sort();
+    expected.sort();
+    assert_eq!(written, expected);
     assert!(written.iter().all(|path| !path.contains("other@market")));
     let after = &codex.user["hooks"]["state"];
     for untouched in [
@@ -636,7 +640,7 @@ fn a_listed_hash_that_is_not_exactly_two_parts_refuses() {
         install(&world, RELEASE);
         let mut rewritten = Rewrite {
             codex: &mut codex,
-            current: Box::new(move |c| form(c)),
+            current: Box::new(form),
             race: false,
         };
         let report = finish_with(&world, &mut rewritten, prepared, &pinned());
@@ -750,4 +754,52 @@ fn a_fetch_that_fails_refuses_and_cleans_up() {
     assert!(detail.contains("rerun pseudolife-mcp update"), "{detail}");
     assert!(!world.scratch.join("release").exists());
     assert!(!consent::pending_path(&world.home).exists());
+}
+
+/// T7: a rerun whose marketplace already follows the release and whose
+/// copy is that release, with the handlers approved for it, fetches
+/// nothing and writes nothing; one that still owes the approval (a retry
+/// entry for this release) goes on to finish it.
+#[test]
+fn a_settled_rerun_with_current_approvals_fetches_nothing() {
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let no_fetch =
+        |_: &str, _: &str, _: &Path| -> Result<(), String> { panic!("fetched on a settled rerun") };
+    let before = futures::executor::block_on(prepare(
+        &mut codex,
+        &world.home,
+        &world.cwd,
+        RELEASE,
+        Some(UA),
+        &world.scratch,
+        &no_fetch,
+        true,
+    ));
+    let report = done(before);
+    assert_eq!(report["state"], CURRENT, "{report}");
+    assert!(codex.writes().is_empty());
+
+    // Near-miss: settled, but the approvals are for the copy before and a
+    // retry entry for this release says the last run did not finish.
+    let world = World::new();
+    let mut codex = approved_host(&world);
+    let first = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+    install(&world, RELEASE);
+    drop(first);
+    let rerun = ready(futures::executor::block_on(prepare(
+        &mut codex,
+        &world.home,
+        &world.cwd,
+        RELEASE,
+        Some(UA),
+        &world.scratch,
+        &fetch_ok,
+        true,
+    )));
+    let current = json!({"state": "current", "ref": "v0.30.0"});
+    assert_eq!(
+        finish_with(&world, &mut codex, rerun, &current)["state"],
+        REAPPROVED
+    );
 }

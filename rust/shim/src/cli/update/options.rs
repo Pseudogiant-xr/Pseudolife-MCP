@@ -37,6 +37,11 @@ pub(crate) struct Options {
     pub unschedule: bool,
     pub as_json: bool,
     pub daemon_url: String,
+    /// `--codex-hook-trust yes|no`: the answer recorded for this and later
+    /// release updates, which approve PseudoLife's Codex hooks again for
+    /// each release they install only after a yes
+    /// (`setup::codex_hook_consent`).
+    pub codex_hook_trust: Option<crate::setup::codex_hook_consent::Consent>,
     /// Set from the hand-off environment, never from the command line: the
     /// updater that handed this run its client steps (`clients::handoff`).
     pub handoff: super::clients::handoff::Inherited,
@@ -80,6 +85,7 @@ impl Default for Options {
                 .ok()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "http://127.0.0.1:8765".into()),
+            codex_hook_trust: None,
             handoff: Default::default(),
             argv: Vec::new(),
         }
@@ -98,6 +104,7 @@ pub(super) const VALUE_OPTIONS: &[&str] = &[
     "--result-file",
     "--schedule",
     "--daemon-url",
+    "--codex-hook-trust",
     "--keep-rollbacks",
     "--keep-cache-hours",
     "--health-retries",
@@ -132,6 +139,21 @@ impl Options {
                 "--result-file" => o.result_file = Some(value()?.into()),
                 "--schedule" => o.schedule = Some(value()?),
                 "--daemon-url" => o.daemon_url = value()?,
+                "--codex-hook-trust" if o.codex_hook_trust.is_none() => {
+                    use crate::setup::codex_hook_consent::Consent;
+                    o.codex_hook_trust = Some(match value()?.as_str() {
+                        "yes" => Consent::Yes,
+                        "no" => Consent::No,
+                        other => {
+                            return Err(UpdateError::usage(format!(
+                                "--codex-hook-trust must be yes or no, not {other:?}"
+                            )));
+                        }
+                    });
+                }
+                "--codex-hook-trust" => {
+                    return Err(UpdateError::usage("--codex-hook-trust was given twice"));
+                }
                 "--keep-rollbacks" => o.keep_rollbacks = number(flag, &value()?)?,
                 "--keep-cache-hours" => o.keep_cache_hours = number(flag, &value()?)?,
                 "--health-retries" => o.health_retries = number(flag, &value()?)?,
@@ -231,9 +253,15 @@ impl Options {
                 "engine selection updates only the Docker daemon; remove client/schedule options and retry",
             ));
         }
+        if self.codex_hook_trust.is_some() && self.check {
+            return Err(UpdateError::usage(
+                "--codex-hook-trust records your answer, which --check never writes; drop --check to record it. Nothing was changed",
+            ));
+        }
         if self.checkout.is_some() {
             for (flag, set) in [
                 ("--clients-only", self.clients_only),
+                ("--codex-hook-trust", self.codex_hook_trust.is_some()),
                 ("--tag", self.tag.is_some()),
                 ("--reinstall", self.reinstall),
                 ("--allow-downgrade", self.allow_downgrade),

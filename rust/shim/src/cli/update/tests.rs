@@ -1256,6 +1256,59 @@ fn native_update_option_refusals_precede_effects() {
         );
     }
 }
+/// `--codex-hook-trust yes|no` is a release-mode answer: recorded before
+/// the run, refused in checkout mode, with --check, twice, or with any
+/// other value; without it nothing is recorded.
+#[test]
+fn codex_hook_trust_is_a_release_mode_answer() {
+    use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
+    let parse = |args: &[&str]| Options::parse(args.iter().map(OsString::from).collect());
+    assert_eq!(parse(&[]).unwrap().codex_hook_trust, None);
+    assert_eq!(
+        parse(&["--codex-hook-trust", "yes"])
+            .unwrap()
+            .codex_hook_trust,
+        Some(Consent::Yes)
+    );
+    assert_eq!(
+        parse(&["--codex-hook-trust=no", "--tag", "1.2.3"])
+            .unwrap()
+            .codex_hook_trust,
+        Some(Consent::No)
+    );
+    for args in [
+        vec!["--codex-hook-trust", "YES"],
+        vec!["--codex-hook-trust", "ask"],
+        vec!["--codex-hook-trust"],
+        vec!["--codex-hook-trust", "yes", "--codex-hook-trust", "no"],
+        vec!["--codex-hook-trust", "yes", "--checkout", "repo"],
+        vec!["--codex-hook-trust", "yes", "--check"],
+    ] {
+        let error = parse(&args).unwrap_err();
+        assert_eq!(error.exit_code, 2, "{args:?}");
+        assert!(
+            error.message.contains("--codex-hook-trust"),
+            "{args:?}: {}",
+            error.message
+        );
+    }
+    let temp = Temp::new();
+    let line = record_codex_hook_trust(&temp.0, Consent::Yes);
+    assert!(
+        line.starts_with("Recorded --codex-hook-trust yes"),
+        "{line}"
+    );
+    assert!(matches!(
+        consent::read(&temp.0),
+        Recorded::Answer(Consent::Yes)
+    ));
+    let line = record_codex_hook_trust(&temp.0, Consent::No);
+    assert!(line.starts_with("Recorded --codex-hook-trust no"), "{line}");
+    assert!(matches!(
+        consent::read(&temp.0),
+        Recorded::Answer(Consent::No)
+    ));
+}
 #[test]
 fn native_update_engine_is_opt_in() {
     assert!(Options::default().engine.is_none());

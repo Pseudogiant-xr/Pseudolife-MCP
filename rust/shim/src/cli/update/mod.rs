@@ -1183,6 +1183,7 @@ impl Update {
                     print_row(name, step);
                     if name == "codex" {
                         print_marketplace(step);
+                        print_reapproval(step);
                     }
                 }
             }
@@ -1421,6 +1422,23 @@ fn print_marketplace(codex: &Value) {
     }
 }
 
+/// The hook re-approval's line under the codex row, when it approved,
+/// refused or found nothing approved to carry; a host whose approvals
+/// already cover the release, or whose user said no, prints none, and one
+/// with no answer recorded hears about it only with a refused-hooks notice
+/// (`clients::codex_reapproval_text`).
+fn print_reapproval(codex: &Value) {
+    use crate::setup::codex::reapproval::{NOTHING_APPROVED, REAPPROVED, REFUSED};
+    let again = &codex["reapproval"];
+    if matches!(
+        again["state"].as_str(),
+        Some(REAPPROVED | REFUSED | NOTHING_APPROVED)
+    ) && let Some(detail) = again["detail"].as_str().filter(|d| !d.trim().is_empty())
+    {
+        let _ = output(&format!("    {detail}\n"), false);
+    }
+}
+
 fn ask(question: &str) -> bool {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -1492,7 +1510,7 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         return 2;
     }
     if arguments.iter().any(|s| s == "--help" || s == "-h") {
-        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n",false).is_ok(){0}else{120};
+        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--codex-hook-trust yes|no]\n",false).is_ok(){0}else{120};
     }
     let argv = arguments
         .iter()
@@ -1502,12 +1520,32 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         Ok(mut o) => {
             o.handoff = handoff;
             o.argv = argv;
+            if let Some(answer) = o.codex_hook_trust {
+                let line =
+                    record_codex_hook_trust(&crate::runtime::registrations::codex_home(), answer);
+                let _ = output(&format!("{line}\n"), true);
+            }
             Update::new(o).run()
         }
         Err(e) => {
             let _ = output(&format!("{}\n", e.message), true);
             e.exit_code
         }
+    }
+}
+
+/// Records `--codex-hook-trust` under the Codex home `home` before the
+/// update runs, so this run's Codex step already acts on it; the line says
+/// what was recorded, or why not and the fix. It never stops the update.
+pub(super) fn record_codex_hook_trust(
+    home: &Path,
+    answer: crate::setup::codex_hook_consent::Consent,
+) -> String {
+    use crate::setup::codex_hook_consent::{self as consent, Consent};
+    match consent::write(home, answer) {
+        Ok(_) if answer == Consent::Yes => "Recorded --codex-hook-trust yes: this and later release updates approve PseudoLife's Codex hooks again for each release they install (--codex-hook-trust no turns that off).".into(),
+        Ok(_) => "Recorded --codex-hook-trust no: release updates no longer approve PseudoLife's Codex hooks again; Codex asks you after each plugin change.".into(),
+        Err(error) => format!("--codex-hook-trust was not recorded ({error}); the update goes on without it; fix that and rerun with the flag."),
     }
 }
 

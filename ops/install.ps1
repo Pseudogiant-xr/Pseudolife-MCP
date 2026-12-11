@@ -24,7 +24,8 @@ param(
     # Explicit ownership avoids duplicating hooks from an installed Codex plugin.
     [ValidateSet("auto", "manual", "plugin", "skip")]
     [string]$CodexHooks = "auto",
-    # yes is explicit consent to PseudoLife hook execution and an auto fallback.
+    # yes is explicit consent to PseudoLife hook execution and an auto fallback,
+    # and lets later updates approve the hooks again for each release they install.
     [ValidateSet("ask", "yes", "no")]
     [string]$CodexHookTrust = "ask",
     [ValidateSet("", "append", "skip")]
