@@ -189,3 +189,160 @@ fn late_session_gets_its_tools_when_the_daemon_comes_up() {
     modern.finish();
 }
 
+// rmcp 3.5.1 to 3.12.0 end the connection on a client notification between
+// an answered probe and the first lifecycle request (rust-sdk PR 1506, fixed in
+// rmcp 3.12.1); the shim's frame layer holds such notifications until that
+// request. Sequences 2 to 4 are red on plain 3.5.1.
+fn cancel_probe() -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"probe","reason":"discover timed out"}})
+}
+fn roots_changed() -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/roots/list_changed"})
+}
+/// #2320's four sequences, each sent whole before the shim reads any of it;
+/// `true` marks a legacy session, opened by `initialize`.
+fn sequences() -> [(&'static str, Vec<Value>, bool); 4] {
+    [
+        (
+            "probe, initialize",
+            vec![discover(), initialize(), initialized()],
+            true,
+        ),
+        (
+            "probe, cancel, initialize",
+            vec![discover(), cancel_probe(), initialize(), initialized()],
+            true,
+        ),
+        (
+            "probe, cancel, new-protocol request",
+            vec![discover(), cancel_probe()],
+            false,
+        ),
+        (
+            "probe, roots changed, new-protocol request",
+            vec![discover(), roots_changed()],
+            false,
+        ),
+    ]
+}
+fn list(id: &str, legacy: bool) -> Value {
+    if legacy {
+        request(id, "tools/list", json!({}))
+    } else {
+        modern_list(id)
+    }
+}
+fn serve_every_sequence(fixture: &Fixture) {
+    std::thread::scope(|scope| {
+        for (label, frames, legacy) in sequences() {
+            // Named, so a failure names its sequence.
+            let named = std::thread::Builder::new().name(label.to_owned());
+            named
+                .spawn_scoped(scope, move || {
+                    let mut shim = Shim::start(&fixture.url);
+                    for frame in frames {
+                        shim.send(frame);
+                    }
+                    let listed = ask(&mut shim, list("list", legacy));
+                    assert!(listed["result"]["tools"].is_array(), "{label}: {listed}");
+                    // Still running: the same connection answers again.
+                    let again = ask(&mut shim, list("again", legacy));
+                    assert!(again["result"]["tools"].is_array(), "{label}: {again}");
+                    let left = shim.finish();
+                    assert!(left.is_empty(), "{label}: {left:?}");
+                })
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+fn every_probe_sequence_is_served_with_the_daemon_reachable() {
+    serve_every_sequence(&Fixture::start());
+}
+
+#[test]
+fn every_probe_sequence_is_served_with_the_daemon_unreachable() {
+    let fixture = Fixture::start();
+    down(&fixture);
+    serve_every_sequence(&fixture);
+}
+
+#[test]
+fn a_new_protocol_request_reusing_the_probe_id_is_not_cancelled_by_the_probe_cancel() {
+    let fixture = Fixture::start();
+    let mut shim = Shim::start(&fixture.url);
+    shim.send(discover());
+    shim.send(cancel_probe());
+    shim.send(modern_list("probe"));
+    // The probe's own answer comes first under the same id.
+    let (probe, _) = answer(&shim, "probe");
+    assert!(probe["result"].get("tools").is_none(), "{probe}");
+    let (listed, _) = answer(&shim, "probe");
+    assert_eq!(listed["result"]["tools"][0]["name"], "fixture", "{listed}");
+    assert!(shim.finish().is_empty());
+}
+
+// rmcp 3.5.0 opened the session at a request with a complete envelope at an
+// unsupported version and served what followed; 3.5.1 refuses it inline and
+// stays in its pre-lifecycle loop, so the hold covers that window too. These
+// three tests go with the hold when the pin reaches rmcp 3.12.1 (#2328).
+fn unsupported_list(id: &str) -> Value {
+    let mut meta = meta();
+    meta["io.modelcontextprotocol/protocolVersion"] = json!("2099-01-01");
+    request(id, "tools/list", json!({"_meta":meta}))
+}
+
+#[test]
+fn a_notification_after_an_unsupported_version_refusal_does_not_end_the_session() {
+    let fixture = Fixture::start();
+    let mut shim = Shim::start(&fixture.url);
+    shim.send(unsupported_list("odd"));
+    shim.send(roots_changed());
+    let (refused, _) = answer(&shim, "odd");
+    assert_eq!(refused["error"]["code"], -32022, "{refused}");
+    let listed = ask(&mut shim, modern_list("list"));
+    assert_eq!(listed["result"]["tools"][0]["name"], "fixture", "{listed}");
+    let again = ask(&mut shim, modern_list("again"));
+    assert!(again["result"]["tools"].is_array(), "{again}");
+    assert!(shim.finish().is_empty());
+}
+
+#[test]
+fn a_notification_after_an_incomplete_envelope_ends_the_connection_as_before() {
+    // Near miss: rmcp 3.5.0 ended this connection too, so the hold opens no
+    // window and the notification reaches rmcp as it always did.
+    let fixture = Fixture::start();
+    let mut shim = Shim::start(&fixture.url);
+    // Nothing is written after the notification: the shim may already have
+    // exited, and stdout closing is the outcome under test.
+    shim.send(request("bare", "tools/list", json!({})));
+    shim.send(roots_changed());
+    let mut frames = Vec::new();
+    while let Ok(frame) = shim.output.recv_timeout(Duration::from_secs(12)) {
+        if frame.get("id").is_some() {
+            frames.push(frame);
+        }
+    }
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["id"], "bare", "{frames:?}");
+    assert_eq!(frames[0]["error"]["code"], -32602, "{frames:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !shim.stderr().contains("downstream MCP startup failed") {
+        assert!(std::time::Instant::now() < deadline, "{}", shim.stderr());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_notification_after_a_supported_new_protocol_request_passes_as_before() {
+    // Near miss: that request opens the session, so nothing is held.
+    let fixture = Fixture::start();
+    let mut shim = Shim::start(&fixture.url);
+    let first = ask(&mut shim, modern_list("first"));
+    assert!(first["result"]["tools"].is_array(), "{first}");
+    shim.send(roots_changed());
+    let listed = ask(&mut shim, modern_list("list"));
+    assert!(listed["result"]["tools"].is_array(), "{listed}");
+    assert!(shim.finish().is_empty());
+}
