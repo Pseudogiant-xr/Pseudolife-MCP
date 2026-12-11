@@ -2,7 +2,8 @@
 //! refs move, and the write, refresh and rollback against a fake app-server
 //! that keeps a versioned user configuration and an installed plugin copy.
 use super::*;
-use crate::setup::codex::resolved_path;
+use crate::setup::codex::{resolved_path, user_config};
+use real_codex::NEWEST;
 use std::path::PathBuf;
 
 struct Scratch(PathBuf);
@@ -92,53 +93,119 @@ fn table(source: &str, reference: Option<&str>) -> Value {
     json!({"marketplaces": {MARKETPLACE: table}})
 }
 
+/// [`decide`] over what Codex `release` reports for the user's own
+/// configuration `user`, with `extra` layers (strongest first) listed before
+/// it, after `tweak` changes the answer (the user layer is read first).
+fn decide_as(
+    release: &str,
+    user: &Value,
+    extra: &[Value],
+    tweak: impl FnOnce(&mut Value),
+    target: &str,
+) -> Decision {
+    let home = std::env::temp_dir().join("pseudolife-decide-no-such-home");
+    let file = resolved_path(&home.join("config.toml")).unwrap();
+    let mut read = real_codex::read_with(release, file.to_str().unwrap(), user, "sha256:0", extra);
+    // The user layer as `pin` read it, before `tweak` breaks the rest.
+    let user = user_config(&read, &home).unwrap();
+    tweak(&mut read);
+    decide(&read, &user, target)
+}
+
+/// [`decide_as`] on the newest captured Codex, as it answers.
+fn decide_on(user: &Value, extra: &[Value]) -> Decision {
+    decide_as(real_codex::NEWEST, user, extra, |_| {}, "v0.29.0")
+}
+
+/// The reason of a [`Decision::Leave`], or a panic naming what was decided.
+fn left_because(decision: Decision) -> String {
+    match decision {
+        Decision::Leave(reason) => reason,
+        other => panic!("the marketplace was not left alone: {other:?}"),
+    }
+}
+
+/// A layer of kind `kind` (with `name` added to its name) whose
+/// configuration is `config`.
+fn layer(kind: &str, name: Value, config: Value) -> Value {
+    let mut layer_name = json!({"type": kind});
+    for (key, value) in name.as_object().into_iter().flatten() {
+        layer_name[key] = value.clone();
+    }
+    json!({"name": layer_name, "version": "sha256:1", "config": config})
+}
+
+/// A trusted project layer as a real Codex reports one
+/// ([`real_codex::project_layer`]), with `config` as its values.
+fn project(config: Value) -> Value {
+    let mut layer = real_codex::project_layer(real_codex::NEWEST, true);
+    layer["config"] = config;
+    layer
+}
+
+/// The marketplace part of a layer's configuration.
+fn sets(keys: Value) -> Value {
+    json!({"marketplaces": {MARKETPLACE: keys}})
+}
+
 #[test]
 fn the_decision_pins_only_what_is_ours() {
-    let ours = table(URL, None);
     assert_eq!(
-        decide(&ours, &ours, "v0.29.0"),
+        decide_on(&table(URL, None), &[]),
         Decision::Pin {
             from: None,
             to: "v0.29.0".into()
         }
     );
-    let older = table(URL, Some("v0.28.1"));
     assert_eq!(
-        decide(&older, &older, "v0.29.0"),
+        decide_on(&table(URL, Some("v0.28.1")), &[]),
         Decision::Pin {
             from: Some("v0.28.1".into()),
             to: "v0.29.0".into()
         }
     );
     // A downgrade the updater installed moves the pin back too.
-    let newer = table(URL, Some("v0.30.0"));
     assert!(matches!(
-        decide(&newer, &newer, "v0.29.0"),
+        decide_on(&table(URL, Some("v0.30.0")), &[]),
         Decision::Pin { .. }
     ));
-    let current = table(URL, Some("v0.29.0"));
-    assert_eq!(decide(&current, &current, "v0.29.0"), Decision::Current);
-    assert_eq!(decide(&json!({}), &json!({}), "v0.29.0"), Decision::Absent);
-    for (effective, user) in [
-        (table(URL, Some("master")), table(URL, Some("master"))),
+    assert_eq!(
+        decide_on(&table(URL, Some("v0.29.0")), &[]),
+        Decision::Current
+    );
+    assert_eq!(decide_on(&json!({}), &[]), Decision::Absent);
+}
+
+/// What the user pointed somewhere on purpose is never moved (N2), and
+/// says why in its own words.
+#[test]
+fn a_marketplace_the_user_pointed_elsewhere_is_left_with_its_reason() {
+    for (user, why) in [
+        (table(URL, Some("master")), "it follows master"),
         (
             table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5")),
-            table(URL, Some("50c2062df0003f6754d44b73f6750c40881ab9f5")),
+            "it follows 50c2062",
+        ),
+        (table(URL, Some("v0.29.0-rc1")), "it follows v0.29.0-rc1"),
+        (table(URL, Some("")), "its ref is empty"),
+        (
+            json!({"marketplaces": {MARKETPLACE: {"source_type": "git", "source": URL, "ref": 5}}}),
+            "its ref is not text",
         ),
         (
             table("https://github.com/someone/Pseudolife-MCP.git", None),
-            table("https://github.com/someone/Pseudolife-MCP.git", None),
+            "another source",
         ),
-        // Set by a project or managed layer: the user layer has no such table.
-        (table(URL, None), json!({})),
         (
             json!({"marketplaces": {MARKETPLACE: {"source_type": "local", "source": "/src/Pseudolife-MCP"}}}),
-            json!({"marketplaces": {MARKETPLACE: {"source_type": "local", "source": "/src/Pseudolife-MCP"}}}),
+            "local folder",
         ),
     ] {
+        let reason = left_because(decide_on(&user, &[]));
+        assert!(reason.contains(why), "{user}: {reason}");
         assert!(
-            matches!(decide(&effective, &user, "v0.29.0"), Decision::Leave(_)),
-            "{effective}"
+            !reason.contains("outside your user configuration"),
+            "{reason}"
         );
     }
 }
@@ -160,6 +227,10 @@ fn only_the_table_codex_writes_for_this_repository_is_pinned() {
             "no source_type",
         ),
         (
+            json!({"marketplaces": {MARKETPLACE: {"source_type": "git"}}}),
+            "names no source",
+        ),
+        (
             with(json!({"source_type": "svn"})),
             "source_type is not git",
         ),
@@ -170,32 +241,397 @@ fn only_the_table_codex_writes_for_this_repository_is_pinned() {
         ),
         (with(json!({"sparse_paths": ["plugin"]})), "sparse checkout"),
     ] {
-        match decide(&near_miss, &near_miss, "v0.29.0") {
-            Decision::Leave(reason) => assert!(reason.contains(why), "{near_miss}: {reason}"),
-            other => panic!("{near_miss} was not left alone: {other:?}"),
-        }
+        let reason = left_because(decide_on(&near_miss, &[]));
+        assert!(reason.contains(why), "{near_miss}: {reason}");
     }
     for codexs_own in [
         json!({"auto_update": true}),
         json!({"last_updated": "2026-12-11T08:00:00Z", "last_revision": "50c2062df0003f6754d44b73f6750c40881ab9f5"}),
         json!({"sparse_paths": []}),
     ] {
-        let table = with(codexs_own);
+        let user = with(codexs_own);
         assert!(
-            matches!(decide(&table, &table, "v0.29.0"), Decision::Pin { .. }),
-            "{table}"
+            matches!(decide_on(&user, &[]), Decision::Pin { .. }),
+            "{user}"
         );
     }
 }
 
+/// Issue #2322: each captured Codex fills defaults into the effective
+/// table, and the user's own table is still pinned; the `sessionFlags`
+/// layer of the pin's own `-c features.plugins=false` is no reason to leave.
+#[test]
+fn codex_s_defaults_and_the_pin_s_own_override_do_not_stop_it() {
+    for release in real_codex::VERSIONS {
+        let read_kinds = real_codex::config_read(release)["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|layer| layer["name"]["type"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(read_kinds[0], json!("sessionFlags"));
+        assert_eq!(
+            decide_as(
+                release,
+                &table(URL, Some("v0.28.1")),
+                &[],
+                |_| {},
+                "v0.29.0"
+            ),
+            Decision::Pin {
+                from: Some("v0.28.1".into()),
+                to: "v0.29.0".into()
+            },
+            "Codex {release}"
+        );
+    }
+}
+
+/// A default a later Codex adds to the effective table is Codex's own and
+/// does not stop the pin; the same key written by the user is judged as
+/// the user's and leaves it.
+#[test]
+fn a_default_a_later_codex_adds_does_not_stop_the_pin() {
+    let user = table(URL, None);
+    let decision = decide_as(
+        real_codex::NEWEST,
+        &user,
+        &[],
+        |read| read["config"]["marketplaces"][MARKETPLACE]["mirror"] = Value::Null,
+        "v0.29.0",
+    );
+    assert!(matches!(decision, Decision::Pin { .. }), "{decision:?}");
+    let mut written = user.clone();
+    written["marketplaces"][MARKETPLACE]["mirror"] = Value::Null;
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &written,
+        &[],
+        |read| read["config"]["marketplaces"][MARKETPLACE]["mirror"] = Value::Null,
+        "v0.29.0",
+    ));
+    assert!(reason.contains("carries mirror"), "{reason}");
+}
+
+/// N1: another layer that sets the whole table leaves it, with or without
+/// one in the user's own configuration, and the cause names that layer.
+#[test]
+fn another_layer_setting_the_whole_table_leaves_it() {
+    let whole = sets(json!({"source_type": "git", "source": URL}));
+    for user in [json!({}), table(URL, None)] {
+        let reason = left_because(decide_on(&user, &[project(whole.clone())]));
+        assert!(
+            reason.contains("set in the project configuration in <project>/.codex"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("outside your user configuration"),
+            "{reason}"
+        );
+    }
+    // The system layer, weaker than the user's, sets it too.
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, None),
+        &[],
+        |read| {
+            let layers = read["layers"].as_array_mut().unwrap();
+            let system = layers.len() - 1;
+            layers[system]["config"] = sets(json!({"source_type": "git", "source": URL}));
+        },
+        "v0.29.0",
+    ));
+    assert!(
+        reason.contains("set in the system configuration"),
+        "{reason}"
+    );
+}
+
+/// N1: another layer that overrides only the ref leaves the marketplace.
+#[test]
+fn another_layer_overriding_only_the_ref_leaves_it() {
+    let reason = left_because(decide_on(
+        &table(URL, Some("v0.28.1")),
+        &[project(sets(json!({"ref": "v0.29.0"})))],
+    ));
+    assert!(reason.contains("project configuration"), "{reason}");
+}
+
+/// N1: another layer that overrides only the source leaves the marketplace.
+#[test]
+fn another_layer_overriding_only_the_source_leaves_it() {
+    let reason = left_because(decide_on(
+        &table(URL, None),
+        &[project(sets(json!({"source": URL})))],
+    ));
+    assert!(reason.contains("project configuration"), "{reason}");
+}
+
+/// A `-c` override of any key of the marketplace is a command-line
+/// override, and the cause says so. The pin passes none ([`overrides`]); a
+/// real Codex reports one in its `sessionFlags` layer (seen on 0.164.0 and
+/// 0.177.1), so this guards the code path, not a case the pin can meet.
+#[test]
+fn a_command_line_override_leaves_it() {
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, Some("v0.28.1")),
+        &[],
+        |read| {
+            read["layers"][0]["config"]["marketplaces"] = json!({MARKETPLACE: {"ref": "v0.27.0"}});
+            read["config"]["marketplaces"][MARKETPLACE]["ref"] = json!("v0.27.0");
+        },
+        "v0.29.0",
+    ));
+    assert!(reason.contains("command-line override"), "{reason}");
+}
+
+/// A project layer Codex lists but does not load (an untrusted project, as
+/// a real Codex reported one above the pin's folder) still leaves a
+/// marketplace it names, and the cause does not claim it is in effect.
+#[test]
+fn an_untrusted_project_naming_the_marketplace_leaves_it() {
+    for release in real_codex::VERSIONS {
+        let untrusted = real_codex::project_layer(release, false);
+        for user in [table(URL, None), table(URL, Some("v0.28.1"))] {
+            let reason = left_because(decide_as(
+                release,
+                &user,
+                std::slice::from_ref(&untrusted),
+                |_| {},
+                "v0.29.0",
+            ));
+            assert_eq!(
+                reason,
+                "it is set in the project configuration in <project>/.codex, which Codex \
+                 does not load at the moment, outside your user configuration (config.toml), \
+                 so it is left as it is",
+                "{release}"
+            );
+        }
+    }
+}
+
+/// A trusted project above the pin's folder, as a real Codex reported one,
+/// wins its keys; the marketplace is left and the cause names the project.
+#[test]
+fn a_trusted_project_naming_the_marketplace_leaves_it() {
+    for release in real_codex::VERSIONS {
+        let trusted = real_codex::project_layer(release, true);
+        let reason = left_because(decide_as(
+            release,
+            &table(URL, None),
+            std::slice::from_ref(&trusted),
+            |read| assert_eq!(read["config"]["marketplaces"][MARKETPLACE]["ref"], "main"),
+            "v0.29.0",
+        ));
+        assert_eq!(
+            reason,
+            "it is set in the project configuration in <project>/.codex, outside your user \
+             configuration (config.toml), so it is left as it is",
+            "{release}"
+        );
+    }
+}
+
+/// A Codex profile is another layer, not the user's own configuration.
+#[test]
+fn a_profile_naming_the_marketplace_leaves_it() {
+    // Hand-made: no profile reaches the pin's app-server on a real Codex
+    // (0.164.0 and 0.177.1 refuse `--profile` there and fail `config/read`
+    // on a `profile` key), but the protocol lets a user layer name one. A
+    // profile is its own file beside config.toml (`<name>.config.toml`).
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, None),
+        &[],
+        |read| {
+            let layers = read["layers"].as_array_mut().unwrap();
+            let user = layers
+                .iter()
+                .position(|layer| layer["name"]["type"] == "user")
+                .unwrap();
+            let profile = layer(
+                "user",
+                json!({"file": "<codex-home>/work.config.toml", "profile": "work"}),
+                sets(json!({"ref": "main"})),
+            );
+            layers.insert(user, profile);
+        },
+        "v0.29.0",
+    ));
+    assert!(
+        reason.contains("set in the Codex profile work (<codex-home>/work.config.toml)"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("outside your user configuration"),
+        "{reason}"
+    );
+}
+
+/// N1: a key the user wrote that Codex reads differently leaves the
+/// marketplace, whatever set it.
+#[test]
+fn a_key_codex_reads_differently_leaves_it() {
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, Some("v0.28.1")),
+        &[],
+        |read| read["config"]["marketplaces"][MARKETPLACE]["ref"] = json!("v0.27.0"),
+        "v0.29.0",
+    ));
+    assert!(reason.contains("reads its ref differently"), "{reason}");
+    assert!(
+        !reason.contains("outside your user configuration"),
+        "{reason}"
+    );
+}
+
+/// A key the pin acts on that the user did not write must read as unset;
+/// Codex's own null (or no sparse paths) does.
+#[test]
+fn a_ref_or_sparse_checkout_the_user_did_not_write_leaves_it() {
+    for (key, value, pins) in [
+        ("ref", json!("main"), false),
+        ("ref", json!("v0.29.0"), false),
+        ("sparse_paths", json!(["plugin"]), false),
+        ("sparse_paths", json!([]), true),
+        ("ref", Value::Null, true),
+    ] {
+        let decision = decide_as(
+            real_codex::NEWEST,
+            &table(URL, None),
+            &[],
+            |read| read["config"]["marketplaces"][MARKETPLACE][key] = value.clone(),
+            "v0.29.0",
+        );
+        if pins {
+            assert!(
+                matches!(decision, Decision::Pin { .. }),
+                "{key}={value}: {decision:?}"
+            );
+        } else {
+            let reason = left_because(decision);
+            assert!(
+                reason.contains(&format!("reads a {key} that your config.toml does not set")),
+                "{key}={value}: {reason}"
+            );
+        }
+    }
+}
+
+/// N5: a layer of a kind the pin did not see on a real Codex leaves the
+/// marketplace even when it sets nothing, and the cause names the kind.
+#[test]
+fn a_layer_of_an_unrecognised_kind_leaves_it() {
+    for kind in [
+        "mdm",
+        "enterpriseManaged",
+        "packagedDefaults",
+        "legacyManagedConfigTomlFromFile",
+        "legacyManagedConfigTomlFromMdm",
+        "somethingNew",
+    ] {
+        let reason = left_because(decide_on(
+            &table(URL, None),
+            &[layer(kind, json!({}), json!({}))],
+        ));
+        assert!(
+            reason.contains(&format!("does not recognise ({kind})")),
+            "{kind}: {reason}"
+        );
+    }
+    let nameless = json!({"name": {}, "version": "sha256:1", "config": {}});
+    let reason = left_because(decide_on(&table(URL, None), &[nameless]));
+    assert!(reason.contains("does not recognise (no kind)"), "{reason}");
+}
+
+/// N4, N5: an answer the pin cannot read leaves the marketplace and says
+/// it could not be read, not that someone else set it.
+#[test]
+fn an_unreadable_answer_leaves_it_and_says_so() {
+    let mut without_values = project(json!({}));
+    without_values.as_object_mut().unwrap().remove("config");
+    for broken in [
+        project(json!("not a table")),
+        project(json!({"marketplaces": ["not", "a", "table"]})),
+        project(Value::Null),
+        without_values,
+    ] {
+        let reason = left_because(decide_on(&table(URL, None), &[broken]));
+        assert!(reason.contains("could not be read"), "{reason}");
+        assert!(
+            !reason.contains("outside your user configuration"),
+            "{reason}"
+        );
+    }
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, None),
+        &[],
+        |read| {
+            read.as_object_mut().unwrap().remove("layers");
+        },
+        "v0.29.0",
+    ));
+    assert!(
+        reason.contains("did not report its configuration layers"),
+        "{reason}"
+    );
+}
+
+/// A table Codex reports that no layer sets, or one the user wrote that
+/// Codex does not report, is not recognised and is left.
+#[test]
+fn a_table_only_one_side_reports_is_left() {
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &json!({}),
+        &[],
+        |read| {
+            read["config"]["marketplaces"] =
+                json!({MARKETPLACE: {"source_type": "git", "source": URL}});
+        },
+        "v0.29.0",
+    ));
+    assert!(
+        reason.contains("no configuration layer sets it"),
+        "{reason}"
+    );
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, None),
+        &[],
+        |read| read["config"]["marketplaces"] = json!({}),
+        "v0.29.0",
+    ));
+    assert!(
+        reason.contains("does not report the one in your config.toml"),
+        "{reason}"
+    );
+}
+
 /// A fake app-server: a versioned user configuration, Codex's upgrade
 /// writing the installed copy's release.json from the configured ref, and a
-/// record of the calls.
+/// record of the calls. `config/read` answers as the captured real Codex
+/// does ([`real_codex`]): defaults filled into the effective marketplace
+/// table, the `sessionFlags` and `system` layers beside the user's, and
+/// content-hash versions.
 struct FakeCodex {
     home: PathBuf,
     file: PathBuf,
     user: Value,
+    /// Changes someone else made elsewhere in config.toml, which change its
+    /// version without changing the user's table.
     version: u64,
+    /// The captured Codex release `config/read` answers as.
+    codex: &'static str,
+    /// Layers (strongest first) listed before the user's own.
+    extra_layers: Vec<Value>,
+    /// The effective marketplace table, when it differs from what the
+    /// layers make of it.
+    effective: Option<Value>,
     calls: Vec<String>,
     upgrade_error: bool,
     /// The release the upgrade installs instead of the ref's.
@@ -233,6 +669,9 @@ impl FakeCodex {
             file,
             user,
             version: 1,
+            codex: real_codex::NEWEST,
+            extra_layers: Vec::new(),
+            effective: None,
             calls: Vec::new(),
             upgrade_error: false,
             upgrade_installs: None,
@@ -250,6 +689,10 @@ impl FakeCodex {
     }
     fn reference(&self) -> Option<&str> {
         self.user["marketplaces"][MARKETPLACE]["ref"].as_str()
+    }
+    /// The user layer's version as Codex reports it: a hash of its content.
+    fn reported_version(&self) -> String {
+        real_codex::content_version(&format!("{}#{}", self.user, self.version))
     }
     /// Codex's files after a refresh at `reference` that installed `version`.
     fn install_at(&self, reference: Option<&str>, version: &str) {
@@ -285,11 +728,19 @@ impl Rpc for FakeCodex {
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, SetupError> {
         self.calls.push(method.to_owned());
         match method {
-            "config/read" => Ok(json!({
-                "config": self.user,
-                "layers": [{"name": {"type": "user", "file": self.file, "profile": null},
-                            "version": format!("v{}", self.version), "config": self.user}],
-            })),
+            "config/read" => {
+                let mut read = real_codex::read_with(
+                    self.codex,
+                    self.file.to_str().unwrap(),
+                    &self.user,
+                    &self.reported_version(),
+                    &self.extra_layers,
+                );
+                if let Some(table) = &self.effective {
+                    read["config"]["marketplaces"][MARKETPLACE] = table.clone();
+                }
+                Ok(read)
+            }
             "config/batchWrite" => {
                 if self.conflict_on_write {
                     self.version += 1;
@@ -308,8 +759,7 @@ impl Rpc for FakeCodex {
                     self.version += 1;
                     return Err(SetupError("Codex did not answer within 60 s."));
                 }
-                if self.reject_writes
-                    || params["expectedVersion"] != json!(format!("v{}", self.version))
+                if self.reject_writes || params["expectedVersion"] != json!(self.reported_version())
                 {
                     return Err(SetupError::rejected(
                         "Configuration was modified since last read.",
@@ -327,11 +777,10 @@ impl Rpc for FakeCodex {
                         table.remove("ref");
                     }
                 }
-                self.version += 1;
                 if self.lose_replies.contains(&self.writes()) {
                     return Err(SetupError("Codex did not answer within 60 s."));
                 }
-                Ok(json!({"status": "ok", "version": format!("v{}", self.version)}))
+                Ok(json!({"status": "ok", "version": self.reported_version()}))
             }
             "marketplace/upgrade" => {
                 assert_eq!(params["marketplaceName"], json!(MARKETPLACE));
@@ -386,6 +835,76 @@ fn backups(home: &Path) -> usize {
                 .starts_with("config.toml.bak-pseudolife-")
         })
         .count()
+}
+
+/// Issue #2322: a real Codex fills defaults into the effective table that
+/// the user layer does not carry (`auto_update`, `last_updated`,
+/// `last_revision`, `ref`, `sparse_paths`), and the pin still moves the
+/// user's own table, on every captured Codex and from either kind of ref.
+#[tokio::test]
+async fn a_table_codex_fills_with_its_defaults_is_still_pinned() {
+    for release in real_codex::VERSIONS {
+        for reference in [None, Some("v0.28.1")] {
+            let scratch = Scratch::new();
+            let mut codex = FakeCodex::new(&scratch, table(URL, reference));
+            codex.codex = release;
+            let home = codex.home.clone();
+            let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+            assert_eq!(
+                result["state"], PINNED,
+                "Codex {release}, ref {reference:?}: {result}"
+            );
+            assert_eq!(codex.reference(), Some("v0.29.0"));
+            let again = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+            assert_eq!(again["state"], CURRENT, "Codex {release}: {again}");
+        }
+    }
+}
+
+/// N1, N3: a marketplace another layer overrides is left through the whole
+/// pin: no backup, no write, no refresh, one line naming the layer.
+#[tokio::test]
+async fn a_marketplace_another_layer_overrides_is_never_written() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.28.1")));
+    codex.extra_layers = vec![project(sets(json!({"ref": "main"})))];
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], LEFT, "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("project configuration in <project>/.codex"),
+        "{detail}"
+    );
+    assert_eq!(codex.writes(), 0);
+    assert_eq!(codex.upgrades(), 0);
+    assert_eq!(backups(&home), 0);
+    assert_eq!(codex.reference(), Some("v0.28.1"));
+}
+
+/// N1: a ref Codex reads differently from the one the user wrote is left
+/// through the whole pin, and nothing is written.
+#[tokio::test]
+async fn a_ref_codex_reads_differently_is_never_written() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.28.1")));
+    let mut effective = json!(real_codex::marketplace_defaults(NEWEST));
+    effective["source_type"] = json!("git");
+    effective["source"] = json!(URL);
+    effective["ref"] = json!("main");
+    codex.effective = Some(effective);
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], LEFT, "{result}");
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("reads its ref differently"),
+        "{result}"
+    );
+    assert_eq!(codex.writes(), 0);
+    assert_eq!(backups(&home), 0);
 }
 
 #[tokio::test]
@@ -792,4 +1311,100 @@ async fn codexs_refresh_error_is_kept() {
             .contains("git ls-remote timed out"),
         "{result}"
     );
+}
+
+/// The whole pin against a real Codex CLI, in a throwaway home that is
+/// never signed in: install the plugin from one release tag (and, in a
+/// second home, from the default branch), pin to another, and check that
+/// Codex's marketplace follows the new tag and its installed copy moved.
+/// Ignored by default and never run in CI: it needs network access and a
+/// Codex CLI. Run it with `PSEUDOLIFE_TEST_REAL_CODEX=1` and
+/// `PSEUDOLIFE_CODEX_BIN=<absolute path to the codex launcher>`.
+#[tokio::test]
+#[ignore = "needs a real Codex CLI and network access"]
+async fn a_real_codex_pins_its_marketplace_to_the_release() {
+    if std::env::var("PSEUDOLIFE_TEST_REAL_CODEX").as_deref() != Ok("1") {
+        eprintln!("PSEUDOLIFE_TEST_REAL_CODEX is not 1; skipped");
+        return;
+    }
+    let codex = PathBuf::from(std::env::var("PSEUDOLIFE_CODEX_BIN").expect("PSEUDOLIFE_CODEX_BIN"));
+    let version = std::process::Command::new(&codex)
+        .arg("--version")
+        .output()
+        .unwrap();
+    eprintln!("codex: {}", String::from_utf8_lossy(&version.stdout).trim());
+    for (from, was) in [
+        (Some("v0.28.1"), "release v0.28.1"),
+        (None, "default branch"),
+    ] {
+        let scratch = Scratch::new();
+        let home = scratch.0.join("home");
+        let codex_home = home.join(".codex");
+        let cwd = scratch.0.join("cwd");
+        std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let environment: Vec<(String, Option<String>)> = vec![
+            ("HOME".into(), Some(home.to_string_lossy().into_owned())),
+            (
+                "USERPROFILE".into(),
+                Some(home.to_string_lossy().into_owned()),
+            ),
+            ("OPENAI_API_KEY".into(), None),
+            ("CODEX_API_KEY".into(), None),
+        ];
+        let cli = |args: &[&str]| {
+            let mut command = std::process::Command::new(&codex);
+            command
+                .args(args)
+                .current_dir(&cwd)
+                .env("CODEX_HOME", &codex_home);
+            for (key, value) in &environment {
+                match value {
+                    Some(value) => command.env(key, value),
+                    None => command.env_remove(key),
+                };
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "codex {args:?}: {output:?}");
+        };
+        let mut add = vec![
+            "plugin",
+            "marketplace",
+            "add",
+            "Pseudogiant-xr/Pseudolife-MCP",
+        ];
+        if let Some(from) = from {
+            add.extend(["--ref", from]);
+        }
+        cli(&add);
+        cli(&["plugin", "add", PLUGIN]);
+        let switches = overrides();
+        let open = || {
+            crate::setup::codex::Client::open_with_environment(
+                &codex,
+                &codex_home,
+                &cwd,
+                &switches,
+                &environment,
+            )
+        };
+        let mut client = open().await.unwrap();
+        let result = pin(&mut client, &codex_home, &cwd, "0.29.0", RETRY).await;
+        client.close().await;
+        eprintln!("pin from {was}: {result}");
+        assert_eq!(result["state"], PINNED, "{result}");
+        assert!(result["detail"].as_str().unwrap().contains(was), "{result}");
+        let config = std::fs::read_to_string(codex_home.join("config.toml")).unwrap();
+        assert!(config.contains("ref = \"v0.29.0\""), "{config}");
+        assert_eq!(installed_version(&codex_home).as_deref(), Some("0.29.0"));
+        verify(&codex_home, "v0.29.0", "0.29.0").unwrap();
+        // The files alone now settle a rerun, and Codex agrees.
+        let settled = settled(&codex_home, "0.29.0").expect("settled from the files");
+        assert_eq!(settled["state"], CURRENT, "{settled}");
+        let mut client = open().await.unwrap();
+        let again = pin(&mut client, &codex_home, &cwd, "0.29.0", RETRY).await;
+        client.close().await;
+        eprintln!("rerun: {again}");
+        assert_eq!(again["state"], CURRENT, "{again}");
+    }
 }
