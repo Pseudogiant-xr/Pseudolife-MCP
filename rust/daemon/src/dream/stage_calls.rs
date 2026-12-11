@@ -1305,6 +1305,10 @@ mod tests {
         let cut_b = &b[..b.len() / 2];
         let mut out = vec![
             ("a list wrapping the answer object", format!("[{wa}]")),
+            (
+                "a list wrapping two answer objects",
+                format!("[{wa}, {wb}]"),
+            ),
             ("a cited list before the answer object", format!("[1] {wa}")),
             (
                 "another key holding the list",
@@ -1351,6 +1355,32 @@ mod tests {
                 "verdicts for rows the judge was not shown",
                 r#"[{"id": 8, "verdict": "leave"}, {"id": 9, "verdict": "leave"}]"#.into(),
             ));
+            // The judge's parser fails the call on `int()` of an infinity:
+            // a reading it fails is never taken.
+            out.push((
+                "one verdict the judge's parser fails on",
+                r#"[{"id": 1e999, "verdict": "leave"}]"#.into(),
+            ));
+            out.push((
+                "verdicts the judge's parser fails on",
+                r#"[{"id": 1e999, "verdict": "leave"}, {"id": 2, "verdict": "leave"}]"#.into(),
+            ));
+            // The prompt's own template echoed before the answer: its
+            // placeholders never parse, so it never yields a verdict.
+            out.push((
+                "the prompt's template echoed, then the answer",
+                format!(
+                    "Return JSON only: {{\"verdicts\":[{{\"id\":<number>,\"verdict\":\
+                     \"delete\"}}]}}\n{wa}"
+                ),
+            ));
+        }
+        if stage == "rules" {
+            // A rule with an invalid outcome makes `_lesson_claims` raise:
+            // a reading it raises on is never taken.
+            let bad = r#"{"task": "a", "lesson": "b", "outcome": "bogus", "polarity": "+"}"#;
+            out.push(("one rule the parser raises on", format!("[{bad}]")));
+            out.push(("rules the parser raises on", format!("[{bad}, {a}]")));
         }
         if stage == "digest" {
             out.push((
@@ -1434,5 +1464,22 @@ mod tests {
         let deep = format!("{}1{}", "[".repeat(5000), "]".repeat(5000));
         assert_eq!(parse_outcome_claims(&deep, 3), Ok(None));
         assert_eq!(parse_digest(&deep, None), Ok(None));
+    }
+
+    #[test]
+    fn a_reply_too_deep_to_parse_inside_its_span_still_escapes() {
+        // `_parse_outcome_claims` and `_parse_digest` catch only
+        // `ValueError`: a reply nested past the parser's depth inside its
+        // `{...}` span escapes as a RecursionError, as it did before.
+        let nest = format!("{}1{}", "[".repeat(2000), "]".repeat(2000));
+        for (stage, key) in [("outcomes", "outcomes"), ("digest", "digest")] {
+            let content = format!("{{\"{key}\": {nest}}}");
+            let got = stage_at(stage, &content);
+            assert_eq!(got, legacy_at(stage, &content), "{stage}");
+            let Err(e) = got else {
+                panic!("{stage}: the deep reply was read");
+            };
+            assert!(e.contains("RecursionError"), "{stage}: {e}");
+        }
     }
 }
