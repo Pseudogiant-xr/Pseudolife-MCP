@@ -41,11 +41,12 @@ pub(super) fn digest(directory: &Path, names: &[&str]) -> Option<String> {
 /// CODEX_SKIPPED_HOOK_EVENTS; the shared consent cases pin both).
 pub(super) const CODEX_SKIPPED_HOOK_EVENTS: &[&str] = &["StopFailure"];
 
-/// How the user retries a marketplace pin that failed: the clients' update,
-/// because a plain release update stops at "nothing to do" once the daemon
-/// runs the release, which it does right after the run that failed, and so
-/// never reaches the Codex step again.
-const RERUN: &str = "rerun pseudolife-mcp update --clients-only";
+// How the user retries a marketplace pin that failed: the clients' update,
+// because a plain release update stops at "nothing to do" once the daemon
+// runs the release, which it does right after the run that failed, and so
+// never reaches the Codex step again. The hook re-approval's retry reaches
+// the same step, so both use one text.
+use crate::setup::codex::reapproval::RERUN;
 
 /// Whether valid JSON text holds a NaN or Infinity literal: outside strings
 /// those are the only tokens with an `N` or an `I`.
@@ -694,20 +695,15 @@ pub(super) fn reapprove_around_pin(
     let scratch = match super::super::seams::private_scratch("pseudolife-native-codex-hooks") {
         Ok(scratch) => scratch,
         Err(error) => {
-            let refused = reapproval::refused(
-                format!("no private folder to work in ({error})"),
-                reapproval::RERUN,
-            );
+            let refused =
+                reapproval::refused(format!("no private folder to work in ({error})"), RERUN);
             return (pin_only(home, version, settled, pin).0, Some(refused));
         }
     };
     let fetch =
         |source: &str, tag: &str, dest: &Path| fetch_release(&NativeRunner, source, tag, dest);
     let unstarted = |error: &dyn std::fmt::Display| {
-        reapproval::refused(
-            format!("Codex could not be started ({error})"),
-            reapproval::RERUN,
-        )
+        reapproval::refused(format!("Codex could not be started ({error})"), RERUN)
     };
     let before = super::super::seams::block_on(async {
         match Client::open_with_overrides(&executable, home, &scratch, &marketplace::overrides())
