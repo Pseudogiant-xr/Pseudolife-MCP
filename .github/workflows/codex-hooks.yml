@@ -16,10 +16,14 @@
 # CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py) turns
 # the nightly's results into one issue per leg; it runs only our own script.
 #
-# Not a pull-request workflow, so it takes no slot from a batch or push.
-# Price, per nightly: one ubuntu-latest plan job (under a minute) and four
-# leg jobs. TODO(measure): fill in the measured minutes per leg from the
-# first dispatch before review.
+# Not a pull-request workflow, so it takes no slot from a batch or push
+# (rust/ci/ci_budget.py prices only the jobs a pull request can start).
+# Price, measured on its first hosted run (48817202452, 11 December 2026,
+# warm Rust cache): plan 0.3 min; pinned 3.2 min on ubuntu-latest and 4.6 on
+# windows-latest (a 1.7-minute build, a 1.6-minute scenario); each newest
+# leg 0.3-0.5 min while the newest release is the pinned one, about as long
+# as pinned once it is not. About 9 runner minutes a night, 17 at most; at
+# most five jobs at once.
 name: Real Codex hooks
 
 on:
@@ -79,8 +83,11 @@ jobs:
     name: Real Codex hooks / ${{ matrix.leg }} / ${{ matrix.os }} / ${{ matrix.iteration }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    # TODO(measure): set from the first dispatch's slowest leg plus about 40%.
-    timeout-minutes: 30
+    # The slowest measured leg took 4.6 minutes with a warm Rust cache (run
+    # 48817202452, windows-latest). A cold weekly cache adds the full debug
+    # build, which ci.yml's installer lanes measure at several minutes more
+    # on Windows; 15 is about 40% over that estimate of 10 to 11 minutes.
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:

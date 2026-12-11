@@ -516,13 +516,20 @@ class Scenario:
             "stream_max_retries = 0\n", encoding="utf-8")
         self.env = scratch_environment(os.environ, self)
 
-    def close(self) -> None:
+    def close(self, failed: bool = False) -> None:
         for stub in self.stubs:
             stub.close()
         config = self.codex_home / "config.toml"
         if config.is_file() and self.logs.is_dir():
             # Codex's approval state, for whoever reads a failure.
             shutil.copyfile(config, self.logs / "codex-config.toml")
+        if failed and self.logs.is_dir():
+            # Codex's own log and session records say which handler failed
+            # and why; the turn output does not.
+            for name in ("log", "sessions"):
+                source = self.codex_home / name
+                if source.is_dir():
+                    shutil.copytree(source, self.logs / f"codex-{name}", dirs_exist_ok=True)
         if self.scratch.exists():
             remove_tree(self.scratch)
 
@@ -776,6 +783,7 @@ def run(options) -> int:
                         Path(options.checkout).resolve(), Path(options.work).resolve(),
                         options.leg, options.version)
     result = {"leg": options.leg, "os": system, "codex_version": options.version}
+    code = COULD_NOT_RUN
     try:
         try:
             scenario.prepare()
@@ -791,7 +799,7 @@ def run(options) -> int:
         print(f"::error title=Real Codex hooks {error.outcome}::{line}", flush=True)
         code = error.exit_code
     finally:
-        scenario.close()
+        scenario.close(failed=code != PASSED)
     print(result["message"], flush=True)
     if options.result:
         Path(options.result).parent.mkdir(parents=True, exist_ok=True)
