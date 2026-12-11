@@ -3,6 +3,7 @@
 //! that keeps a versioned user configuration and an installed plugin copy.
 use super::*;
 use crate::setup::codex::{resolved_path, user_config};
+use real_codex::NEWEST;
 use std::path::PathBuf;
 
 struct Scratch(PathBuf);
@@ -226,6 +227,10 @@ fn only_the_table_codex_writes_for_this_repository_is_pinned() {
             "no source_type",
         ),
         (
+            json!({"marketplaces": {MARKETPLACE: {"source_type": "git"}}}),
+            "names no source",
+        ),
+        (
             with(json!({"source_type": "svn"})),
             "source_type is not git",
         ),
@@ -395,13 +400,32 @@ fn an_untrusted_project_naming_the_marketplace_leaves_it() {
 /// A Codex profile is another layer, not the user's own configuration.
 #[test]
 fn a_profile_naming_the_marketplace_leaves_it() {
-    let profile = layer(
-        "user",
-        json!({"file": "/elsewhere/config.toml", "profile": "work"}),
-        sets(json!({"ref": "main"})),
+    // A profile lives in the user's own config.toml: the same file as the
+    // user layer, told apart only by its profile.
+    let reason = left_because(decide_as(
+        real_codex::NEWEST,
+        &table(URL, None),
+        &[],
+        |read| {
+            let layers = read["layers"].as_array_mut().unwrap();
+            let user = layers
+                .iter()
+                .position(|layer| layer["name"]["type"] == "user")
+                .unwrap();
+            let profile = layer(
+                "user",
+                json!({"file": layers[user]["name"]["file"], "profile": "work"}),
+                sets(json!({"ref": "main"})),
+            );
+            layers.insert(user, profile);
+        },
+        "v0.29.0",
+    ));
+    assert!(reason.contains("set in the Codex profile work"), "{reason}");
+    assert!(
+        !reason.contains("outside your user configuration"),
+        "{reason}"
     );
-    let reason = left_because(decide_on(&table(URL, None), &[profile]));
-    assert!(reason.contains("the Codex profile work"), "{reason}");
 }
 
 /// N1: a key the user wrote that Codex reads differently leaves the
@@ -485,9 +509,13 @@ fn a_layer_of_an_unrecognised_kind_leaves_it() {
 /// it could not be read, not that someone else set it.
 #[test]
 fn an_unreadable_answer_leaves_it_and_says_so() {
+    let mut without_values = project(json!({}));
+    without_values.as_object_mut().unwrap().remove("config");
     for broken in [
         project(json!("not a table")),
         project(json!({"marketplaces": ["not", "a", "table"]})),
+        project(Value::Null),
+        without_values,
     ] {
         let reason = left_because(decide_on(&table(URL, None), &[broken]));
         assert!(reason.contains("could not be read"), "{reason}");
@@ -810,6 +838,31 @@ async fn a_marketplace_another_layer_overrides_is_never_written() {
     assert_eq!(codex.upgrades(), 0);
     assert_eq!(backups(&home), 0);
     assert_eq!(codex.reference(), Some("v0.28.1"));
+}
+
+/// N1: a ref Codex reads differently from the one the user wrote is left
+/// through the whole pin, and nothing is written.
+#[tokio::test]
+async fn a_ref_codex_reads_differently_is_never_written() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.28.1")));
+    let mut effective = json!(real_codex::marketplace_defaults(NEWEST));
+    effective["source_type"] = json!("git");
+    effective["source"] = json!(URL);
+    effective["ref"] = json!("main");
+    codex.effective = Some(effective);
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], LEFT, "{result}");
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("reads its ref differently"),
+        "{result}"
+    );
+    assert_eq!(codex.writes(), 0);
+    assert_eq!(backups(&home), 0);
 }
 
 #[tokio::test]

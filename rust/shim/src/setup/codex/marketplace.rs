@@ -174,6 +174,9 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
             return Some("it uses a sparse checkout you set, so it is left as it is".into());
         }
     }
+    if table.get("source").is_none_or(Value::is_null) {
+        return Some("it names no source, so it is left as it is".into());
+    }
     if !table
         .get("source")
         .and_then(Value::as_str)
@@ -268,14 +271,15 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
                 kind.unwrap_or("no kind")
             ));
         }
+        // Every layer a real Codex lists carries its values, empty or not;
+        // one without them cannot be shown to leave the marketplace alone.
         let sets = match layer.get("config") {
-            None | Some(Value::Null) => Some(false),
             Some(Value::Object(config)) => match config.get("marketplaces") {
                 None | Some(Value::Null) => Some(false),
                 Some(Value::Object(marketplaces)) => Some(marketplaces.contains_key(MARKETPLACE)),
                 Some(_) => None,
             },
-            Some(_) => None,
+            _ => None,
         };
         match sets {
             Some(false) => {}
@@ -285,8 +289,14 @@ fn other_layer(read: &Value, file: &Path) -> Option<String> {
                 } else {
                     ", which Codex does not load at the moment"
                 };
+                // A profile is part of config.toml, so it is not "outside" it.
+                let outside = if layer["name"]["type"] == "user" {
+                    ""
+                } else {
+                    ", outside your user configuration (config.toml)"
+                };
                 return Some(format!(
-                    "it is set in {}{loaded}, outside your user configuration (config.toml), so it is left as it is",
+                    "it is set in {}{loaded}{outside}, so it is left as it is",
                     layer_name(layer)
                 ));
             }
