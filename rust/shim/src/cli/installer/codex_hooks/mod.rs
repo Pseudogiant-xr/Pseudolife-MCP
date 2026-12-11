@@ -537,7 +537,7 @@ async fn hook_setup<H: Host>(
             } else {
                 (config, hooks)
             };
-            Ok((config, hooks))
+            Ok::<_, Fail>((config, hooks))
         }
         .await;
         client.close().await;
