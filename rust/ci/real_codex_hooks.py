@@ -535,8 +535,11 @@ class Scenario:
             # Codex's approval state, for whoever reads a failure.
             shutil.copyfile(config, self.logs / "codex-config.toml")
         if failed and self.logs.is_dir():
-            # Codex's own log and session records say which handler failed
-            # and why; the turn output does not.
+            # Codex's session records (what context reached each turn) and
+            # its log directory if it wrote one. Codex 0.177.1 records no
+            # per-handler outcome in either, and `codex exec` writes no log
+            # directory (Windows dev VM, 12 December 2026): which handler
+            # failed is not recorded anywhere a run can keep.
             for name in ("log", "sessions"):
                 source = self.codex_home / name
                 if source.is_dir():
