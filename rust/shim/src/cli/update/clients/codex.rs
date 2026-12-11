@@ -320,10 +320,11 @@ fn approval(
 /// computed) is silent, because a false "hooks are not running" notice is
 /// worse than none. It reads Codex's files only and never asks Codex.
 ///
-/// Cost at shim start: it hashes the installed plugin copy once, every
-/// file except Python caches. Measured 11 December 2026 on the Windows
-/// host against the 0.29.x plugin (about 50 files, 0.6 MB): 4-9 ms warm,
-/// under 30 ms cold.
+/// Cost at shim start: it reads `config.toml` and hashes the installed
+/// plugin copy once, every file except Python caches. Measured 11 December
+/// 2026 on a Windows host's installed 0.29.x plugin: 16 files, 217 KB;
+/// the same fingerprint in Python took 2-4 ms warm (an upper bound for
+/// this code), and only a Codex-started shim pays it.
 pub(crate) fn stale_hook_approval_notice(home: &Path) -> Option<String> {
     let text = fs::read_to_string(home.join("config.toml")).ok()?;
     let config: toml::Value = toml::from_str(&text).ok()?;

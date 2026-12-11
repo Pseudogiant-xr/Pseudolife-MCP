@@ -193,9 +193,7 @@ pub fn assess(
                 // A pre-0.164 approval: Codex compares with the baseline it
                 // pinned, and pins the installed bundle when there is none.
                 let pinned = baseline.get_or_insert_with(|| {
-                    let Some(path) = legacy_baseline(config_file, plugin_id) else {
-                        return None;
-                    };
+                    let path = legacy_baseline(config_file, plugin_id)?;
                     match std::fs::read_to_string(path) {
                         Ok(text) => Some(Some(text)),
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),

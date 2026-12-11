@@ -823,7 +823,8 @@ async fn an_approved_plugin_setup_on_a_content_bound_codex_writes_both_hashes() 
 async fn a_plugin_approval_refuses_what_it_cannot_confirm() {
     let declaration = format!("sha256:{}", "a".repeat(64));
     let other = format!("sha256:{}", "b".repeat(64));
-    let cases: [(&str, Box<dyn Fn(&mut Value)>); 5] = [
+    type Change = Box<dyn Fn(&mut Value)>;
+    let cases: [(&str, Change); 5] = [
         (
             "another bundle",
             Box::new(move |h: &mut Value| {
