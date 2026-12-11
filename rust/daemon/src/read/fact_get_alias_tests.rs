@@ -29,7 +29,7 @@ fn fixture_dsn() -> String {
     dsn
 }
 
-async fn fixture_app() -> crate::http::App {
+pub(crate) async fn fixture_app() -> crate::http::App {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -67,7 +67,7 @@ async fn fixture_app() -> crate::http::App {
 
 /// One tool call through the binder (defaults filled, as on the wire) and
 /// the registered body.
-async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
+pub(crate) async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
     let ident = CallIdentity {
         principal: "default".into(),
         writer: "fixture".into(),
@@ -115,7 +115,7 @@ async fn contested(app: &crate::http::App, entity: &str, attribute: &str, user: 
     );
 }
 
-async fn alias(app: &crate::http::App, entity: &str, name: &str) -> Value {
+pub(crate) async fn alias(app: &crate::http::App, entity: &str, name: &str) -> Value {
     let out = call(
         app,
         "memory_alias",
@@ -132,7 +132,7 @@ async fn alias(app: &crate::http::App, entity: &str, name: &str) -> Value {
 /// A member add from the assistant tier, through the service's own
 /// `set_add` (the MCP tool has no origin): joining a set another tier built
 /// parks it, currentless, at the slot it names.
-async fn assistant_join(app: &crate::http::App, entity: &str, attribute: &str, member: &str) {
+pub(crate) async fn assistant_join(app: &crate::http::App, entity: &str, attribute: &str, member: &str) {
     let ready = app.service.ensure_init().await.unwrap();
     let mut args = crate::set_members::SetAddArgs::new(entity, attribute, member);
     args.origin = Some("assistant".into());

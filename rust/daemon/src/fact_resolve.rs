@@ -164,3 +164,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "fact_resolve_hint_tests.rs"]
+mod hint_tests;
