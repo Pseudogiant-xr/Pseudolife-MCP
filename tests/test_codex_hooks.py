@@ -1,4 +1,5 @@
 """Run Windows hook installation and native hook commands in disposable homes."""
+import hashlib
 import json
 import hmac
 import os
@@ -6,6 +7,7 @@ import re
 import select
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -964,3 +966,285 @@ def test_coordination_prompt_records_only_exact_doorbell_arrival(tmp_path, platf
     assert not (digest / f"{key}.bell-prompt-seen").exists()
     invoke(text)
     assert (digest / f"{key}.bell-prompt-seen").read_text(encoding="utf-8").strip() == nonce
+
+
+# ── Issue #2330: a down loopback daemon costs the tight hooks no OS retry ──
+#
+# On Windows a connect to a loopback port nothing listens on is refused only
+# after about two seconds of SYN retries (2.0-2.1 s, measured on the second
+# Windows dev VM on 12 December 2026, whatever -TimeoutSec said), which left
+# UserPromptSubmit at 2.9-3.6 s of its 5 s and SessionEnd at 2.9-3.5 s of its
+# 3 s when the daemon was down. lifecycle.ps1 now asks once with SYN
+# retransmission off and skips those two hooks' request on a refusal from
+# every loopback address. These tests pin that the cost is gone, that every
+# near miss of a live daemon is still served, and that nothing else changed.
+
+LIFECYCLE = ROOT / "plugin/hooks/lifecycle.ps1"
+PROBED_EVENTS = ("UserPromptSubmit", "SessionEnd")
+PROBE_SESSION = "11111111-2222-3333-4444-555555555555"
+PROBE_NOTE = "Memory changed since your last turn:\n- 1 new lesson"
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="the refused-SYN retry the probe avoids is Windows behaviour")
+# Makes `[Net.Sockets.Socket]::new(...)` inside the script throw, or answer
+# IOControl with "operation not supported" (WSAEOPNOTSUPP), through a type
+# accelerator registered before the script runs: the probe's failure paths
+# without a test switch in the product.
+_ACCELERATOR = ("[psobject].Assembly.GetType('System.Management.Automation.TypeAccelerators')"
+                "::Add('Net.Sockets.Socket', [{name}]); ")
+PROBE_THROWS = ("class ProbeFault { ProbeFault($f, $t, $p) { throw 'injected probe fault' } }; "
+                + _ACCELERATOR.format(name="ProbeFault"))
+PROBE_UNSUPPORTED = ("class NoRtoOption { NoRtoOption($f, $t, $p) {} "
+                     "[int] IOControl([int]$code, [byte[]]$in, [byte[]]$out) "
+                     "{ throw [Net.Sockets.SocketException]::new(10045) } [void] Dispose() {} }; "
+                     + _ACCELERATOR.format(name="NoRtoOption"))
+
+
+def _closed_loopback_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _run_lifecycle(event, url, tmp_path, *, prelude=""):
+    """One run of the native hook as Codex starts it (``-File``), or after
+    ``prelude`` under ``-Command``; returns (seconds, completed process).
+    ``pwsh_run`` raises on a non-zero exit."""
+    env = isolated_env(tmp_path / "codex-home")
+    env.update(PSEUDOLIFE_MCP_DAEMON_URL=url, PSEUDOLIFE_MCP_TOKEN="fixture-token",
+               PSEUDOLIFE_DIGEST_DIR=str(tmp_path / "digests"))
+    payload = json.dumps({"session_id": PROBE_SESSION, "prompt": "hi"})
+    args = (("-Command", f"{prelude}& '{LIFECYCLE.as_posix()}' -Event {event}") if prelude
+            else ("-File", LIFECYCLE, "-Event", event))
+    started = time.monotonic()
+    result = pwsh_run(*args, input=payload, env=env)
+    return time.monotonic() - started, result
+
+
+def _down_cost(event, host, tmp_path, *, prelude=""):
+    """Three interleaved pairs: the hook against a closed ``host`` port, and
+    the same run with a URL the script rejects before any request (same
+    start, parse and files). Returns ([closed - rejected], [closed totals],
+    [outputs])."""
+    port = _closed_loopback_port()
+    deltas, totals, outputs = [], [], []
+    for _ in range(3):
+        closed_s, closed = _run_lifecycle(event, f"http://{host}:{port}", tmp_path, prelude=prelude)
+        rejected_s, rejected = _run_lifecycle(event, f"http://{host}:{port}/x", tmp_path, prelude=prelude)
+        deltas.append(closed_s - rejected_s)
+        totals.append(closed_s)
+        outputs += [(closed.stdout, closed.stderr), (rejected.stdout, rejected.stderr)]
+    return deltas, totals, outputs
+
+
+class _HookDaemon:
+    """A loopback daemon for the hook paths: memory-changes answers a cursor
+    and ``PROBE_NOTE``, session-start a briefing, session-end ``{}``. Records
+    each connection's first line (``b""`` for one that sent nothing) and
+    each request. ``accept_after`` holds the first accept, so the handshake
+    completes in the kernel and the daemon takes the connection late;
+    ``answer_after`` holds each reply."""
+
+    def __init__(self, port=0, *, accept_after=0.0, answer_after=0.0):
+        stub = self
+        self.first_lines, self.requests, self._held = [], [], False
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def handle(self):
+                self.close_connection = True
+                try:
+                    self.raw_requestline = self.rfile.readline(65537)
+                except OSError:
+                    self.raw_requestline = None
+                stub.first_lines.append(self.raw_requestline)
+                if not self.raw_requestline or not self.parse_request():
+                    return
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                parts = urlsplit(self.path)
+                stub.requests.append((self.command, parts.path, parse_qs(parts.query), body))
+                time.sleep(answer_after)
+                answer = {"/api/hook/memory-changes": ("200.250000\n" + PROBE_NOTE + "\n").encode(),
+                          "/api/hook/session-start": b"Fixture briefing",
+                          "/api/hook/session-end": b"{}"}.get(parts.path, b"")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+                self.wfile.flush()
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def get_request(self):
+                if accept_after and not stub._held:
+                    stub._held = True
+                    time.sleep(accept_after)
+                return super().get_request()
+
+        self.server = Server(("127.0.0.1", port), Handler)
+        self.worker = Thread(target=self.server.serve_forever, daemon=True)
+        self.worker.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.worker.join(timeout=5)
+
+
+def _context(stdout):
+    return json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
+        tmp_path, event, host, record_property):
+    """The regression gate for #2330, measured as a difference so that runner
+    load does not decide it: each closed-port run is paired with a run whose
+    URL the script rejects before any request, and the smallest of three
+    differences must stay under 1.0 s. Before the fix that difference is the
+    OS's refused-SYN retry, at least 2.0 s (2.0-2.5 s measured under load on
+    the second Windows dev VM, 12 December 2026); with it, about 0-0.1 s.
+    That is a 1 s margin either side; pairing cancels the load on pwsh's own
+    start, and the minimum drops a one-off stall. The totals are recorded,
+    not gated (the conductor's ruling of 12 December 2026): the fix removes
+    the 2 s and cannot promise headroom under arbitrary load. What the hook
+    prints is master's for a down daemon: nothing, and exit 0."""
+    deltas, totals, outputs = _down_cost(event, host, tmp_path)
+    record_property("closed_totals_s", ",".join(f"{t:.3f}" for t in totals))
+    record_property("closed_minus_rejected_s", ",".join(f"{d:.3f}" for d in deltas))
+    assert set(outputs) == {("", "")}
+    assert min(deltas) < 1.0, (
+        f"{event} against a closed {host} port still pays the connect retry: "
+        f"differences {deltas}, totals {totals}")
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("prelude", [PROBE_THROWS, PROBE_UNSUPPORTED], ids=["throws", "unsupported"])
+def test_native_probe_failure_makes_todays_request(tmp_path, prelude):
+    """When the probe throws, or the socket option is refused, the hook makes
+    the request it made before, so a closed port costs the OS retry again:
+    a lower bound the OS sets (at least 2.0 s measured), which load only
+    raises. The injection itself is proved by the closed-port run being
+    slow; without it the probe would skip in milliseconds."""
+    deltas, _, outputs = _down_cost("UserPromptSubmit", "127.0.0.1", tmp_path, prelude=prelude)
+    assert set(outputs) == {("", "")}
+    assert min(deltas) > 1.5, f"the probe's failure skipped the request: differences {deltas}"
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_serve_a_daemon_that_accepts_late(tmp_path, event):
+    """A daemon whose listener holds the first accept for 1.0 s is up: the
+    kernel completed the handshake, so the probe sees an accept and the
+    request goes as before, inside its old two-second bound."""
+    daemon = _HookDaemon(accept_after=1.0)
+    try:
+        _, result = _run_lifecycle(event, daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    _assert_served(event, result, daemon)
+
+
+@pytest.mark.parametrize("event", PROBED_EVENTS)
+def test_native_tight_hooks_serve_a_daemon_that_answers_late(tmp_path, event):
+    """A daemon that answers 1.2 s after the request, inside the old
+    two-second bound, is still served."""
+    daemon = _HookDaemon(answer_after=1.2)
+    try:
+        _, result = _run_lifecycle(event, daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    _assert_served(event, result, daemon)
+
+
+def _assert_served(event, result, daemon):
+    assert result.stderr == ""
+    if event == "UserPromptSubmit":
+        assert _context(result.stdout) == PROBE_NOTE
+        assert [r[1] for r in daemon.requests] == ["/api/hook/memory-changes"]
+    else:
+        assert result.stdout == ""
+        assert [(r[0], r[1], json.loads(r[3])) for r in daemon.requests] == [
+            ("POST", "/api/hook/session-end", {"session_id": PROBE_SESSION})]
+
+
+def test_native_probe_is_one_silent_connect_before_the_request(tmp_path):
+    """On Windows the probe adds one connection that sends no byte (no
+    request, no credential) and the request follows on its own connection;
+    elsewhere there is no probe."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path)
+    finally:
+        daemon.close()
+    assert _context(result.stdout) == PROBE_NOTE
+    requests = [line for line in daemon.first_lines if line]
+    assert len(requests) == 1 and requests[0].startswith(b"GET /api/hook/memory-changes?")
+    assert daemon.first_lines.count(b"") == (1 if os.name == "nt" else 0)
+    assert len(daemon.first_lines) == (2 if os.name == "nt" else 1)
+
+
+def test_native_prompt_hook_skip_defers_the_note_to_the_next_prompt(tmp_path):
+    """A prompt whose request was skipped loses nothing: the cursor stays
+    where it was, and the next prompt asks for the same window and prints
+    the note the skipped one would have."""
+    port = _closed_loopback_port()
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    mark = digests / (hashlib.sha256(PROBE_SESSION.encode()).hexdigest() + ".mark")
+    mark.write_text("100.500000\n", encoding="ascii")
+    _, skipped = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{port}", tmp_path)
+    assert (skipped.stdout, mark.read_text(encoding="ascii")) == ("", "100.500000\n")
+    daemon = _HookDaemon(port)
+    try:
+        _, served = _run_lifecycle("UserPromptSubmit", f"http://127.0.0.1:{port}", tmp_path)
+    finally:
+        daemon.close()
+    assert _context(served.stdout) == PROBE_NOTE
+    assert [r[2].get("since") for r in daemon.requests] == [["100.500000"]]
+    assert mark.read_text(encoding="ascii") == "200.250000\n"
+
+
+def test_native_probe_is_scoped_to_the_tight_hooks():
+    """Only UserPromptSubmit and SessionEnd skip on a refusal; the
+    session-start hooks, SubagentStop and Stop keep their request (#2333)."""
+    calls = [line.strip() for line in LIFECYCLE.read_text(encoding="utf-8").splitlines()
+             if "Test-LoopbackRefused $" in line]
+    assert calls == ["if ($Event -in 'UserPromptSubmit', 'SessionEnd' -and "
+                     "(Test-LoopbackRefused $parsedUrl)) { exit 0 }"]
+
+
+@WINDOWS_ONLY
+def test_native_session_start_still_reaches_a_daemon_that_binds_late(tmp_path):
+    """The shim may start a local daemon while SessionStart runs. A daemon
+    that binds 1.5 s after the hook starts is still reached, through the OS
+    retry and the hook's own second attempt, so SessionStart keeps the
+    request the probe would have skipped."""
+    port = _closed_loopback_port()
+    env = isolated_env(tmp_path / "codex-home")
+    env.update(PSEUDOLIFE_MCP_DAEMON_URL=f"http://127.0.0.1:{port}",
+               PSEUDOLIFE_MCP_TOKEN="fixture-token", PSEUDOLIFE_DIGEST_DIR=str(tmp_path / "digests"))
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell 7 is not installed")
+    hook = subprocess.Popen([pwsh, "-NoProfile", "-File", str(LIFECYCLE), "-Event", "SessionStart"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, text=True)
+    daemon = None
+    try:
+        hook.stdin.write(json.dumps({"session_id": PROBE_SESSION, "source": "startup"}))
+        hook.stdin.close()
+        time.sleep(1.5)
+        daemon = _HookDaemon(port)
+        stdout, stderr = hook.communicate(timeout=HOOK_PROCESS_TIMEOUT)
+    finally:
+        if hook.poll() is None:
+            hook.kill()
+        if daemon:
+            daemon.close()
+    assert hook.returncode == 0, stderr
+    assert json.loads(stdout)["hookSpecificOutput"]["additionalContext"] == "Fixture briefing"

@@ -443,6 +443,62 @@ function Get-PseudolifeConnection {
     }
 }
 
+# True only when no daemon listens at a loopback URL, as one connect per
+# address tells (issue #2330). Windows retries a refused SYN for about two
+# seconds before it reports the refusal, whatever the request timeout says:
+# on the second Windows dev VM (12 December 2026, PowerShell 7.6.6) one
+# request to a closed 127.0.0.1 port took 2.0-2.1 s, which left
+# UserPromptSubmit at 2.9-3.6 s of its 5 s budget and SessionEnd at
+# 2.9-3.5 s of its 3 s. The same connect with SYN retransmission off
+# (SIO_TCP_INITIAL_RTO, MaxSynRetransmissions =
+# TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS) is refused in 1 ms there, and an
+# open port accepts in 0-3 ms.
+# The host must be positively loopback: an IP literal, or a name the URI
+# parser itself classes loopback (localhost) whose every address is one. Any
+# other name is never resolved here. Each address is connected and closed;
+# no byte is sent and no credential is involved. Every outcome but a refusal
+# on every address (an accept, no answer in time, another error, the option
+# unsupported, anything thrown, a platform other than Windows) returns
+# false, and the caller makes its request as before.
+function Test-LoopbackRefused([Uri]$Url) {
+    if (-not $IsWindows) { return $false }
+    try {
+        $literal = $null
+        if ([Net.IPAddress]::TryParse($Url.DnsSafeHost, [ref]$literal)) {
+            $addresses = @($literal)
+        } elseif ($Url.IsLoopback) {
+            $addresses = @([Net.Dns]::GetHostAddresses($Url.DnsSafeHost))
+        } else { return $false }
+        if (-not $addresses) { return $false }
+        foreach ($address in $addresses) {
+            if (-not [Net.IPAddress]::IsLoopback($address)) { return $false }
+        }
+        # SIO_TCP_INITIAL_RTO = _WSAIOW(IOC_VENDOR, 17); its input is
+        # TCP_INITIAL_RTO_PARAMETERS { USHORT Rtt = 0xFFFF (unspecified);
+        # UCHAR MaxSynRetransmissions = 0xFE (none); one pad byte }.
+        $sioTcpInitialRto = [int]0x98000011
+        $noSynRetransmissions = [byte[]](0xFF, 0xFF, 0xFE, 0x00)
+        # How long one loopback probe may take before the hook stops asking
+        # and makes its request instead. Refusals and accepts took 0-31 ms on
+        # the same VM (idle); the bound only matters when neither comes.
+        $probeMilliseconds = 500
+        foreach ($address in $addresses) {
+            $socket = [Net.Sockets.Socket]::new($address.AddressFamily,
+                [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+            try {
+                [void]$socket.IOControl($sioTcpInitialRto, $noSynRetransmissions, $null)
+                $connect = $socket.ConnectAsync($address, $Url.Port)
+                try { if (-not $connect.Wait($probeMilliseconds)) { return $false } } catch {}
+                if (-not $connect.IsFaulted) { return $false }
+                $cause = $connect.Exception.GetBaseException()
+                if ($cause -isnot [Net.Sockets.SocketException] -or
+                    $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionRefused) { return $false }
+            } finally { $socket.Dispose() }
+        }
+        return $true
+    } catch { return $false }
+}
+
 $rawInput = [Console]::In.ReadToEnd()
 $sessionId = ''
 $startReason = ''
@@ -615,6 +671,12 @@ try {
         $parsedUrl.AbsolutePath -ne '/') {
         throw 'The configured memory daemon URL is invalid.'
     }
+    # The two hooks with the tightest budgets skip their request when no
+    # daemon listens at a loopback URL, and end as they would have after a
+    # refused request: silently. The session-start hooks, SubagentStop and
+    # Stop keep their request, which may still reach a daemon the shim is
+    # starting at that moment, inside budgets the refusal fits (#2333).
+    if ($Event -in 'UserPromptSubmit', 'SessionEnd' -and (Test-LoopbackRefused $parsedUrl)) { exit 0 }
     $tokenFile = if ($explicitTokenFile) {
         $explicitTokenFile
     } elseif ($connection) {
