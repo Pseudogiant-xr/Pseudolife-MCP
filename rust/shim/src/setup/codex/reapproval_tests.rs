@@ -1052,6 +1052,17 @@ fn a_copy_codex_lists_no_hooks_for_names_a_fix_that_works() {
     assert_eq!(report["state"], REFUSED, "{report}");
     let detail = report["detail"].as_str().unwrap();
     assert!(detail.contains("lists no PseudoLife hooks"), "{detail}");
+    // What was seen and the next step, with no cause asserted.
+    assert!(
+        detail.contains(
+            "there is nothing to approve now (the plugin may be off, removed or not loaded in Codex); once Codex lists its hooks again, rerun"
+        ),
+        "{detail}"
+    );
+    assert!(
+        !detail.contains("while the PseudoLife plugin is"),
+        "{detail}"
+    );
     assert!(!detail.contains(APPROVE_ONCE), "{detail}");
     assert!(
         detail.ends_with("rerun pseudolife-mcp update --clients-only --tag 0.30.0"),

@@ -650,12 +650,13 @@ pub async fn finish(
         )
     };
     if hooks.is_empty() {
-        // Nothing is in /hooks to approve: the plugin is off, removed or
-        // not loaded. The retry entry stays for when it is back.
+        // Nothing is in /hooks to approve. Why is not known here (the
+        // plugin off, removed or not loaded), so the line names no cause.
+        // The retry entry stays for when the hooks are listed again.
         return refused(
             "Codex lists no PseudoLife hooks after this update",
             &format!(
-                "nothing needs approving while the PseudoLife plugin is off or removed in Codex; once Codex lists its hooks again, {retry}"
+                "there is nothing to approve now (the plugin may be off, removed or not loaded in Codex); once Codex lists its hooks again, {retry}"
             ),
         );
     }
