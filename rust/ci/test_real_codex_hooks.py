@@ -310,6 +310,19 @@ def test_the_digest_reads_crlf_as_lf(tmp_path):
     assert driver.hooks_digest(lf) == expected
 
 
+def test_every_daemon_call_the_test_expects_is_one_both_hook_shells_make():
+    hooks = ROOT / "plugin/hooks"
+    windows = (hooks / "lifecycle.ps1").read_text(encoding="utf-8")
+    shell = "".join(path.read_text(encoding="utf-8") for path in hooks.glob("*.sh"))
+    assert driver.TURN_CALLS | driver.INSTALLER_CALLS <= driver.HOOKS_DAEMON_EXPECTED
+    for method, path in driver.HOOKS_DAEMON_EXPECTED - driver.INSTALLER_CALLS:
+        assert path.startswith("/api/hook/")
+        name = path.removeprefix("/api/")
+        assert name in windows and name in shell, path
+    # The stub tells the hooks no daemon is there.
+    assert driver.HOOKS_DAEMON_REFUSAL and "unavailable" in json.dumps(driver.HOOKS_DAEMON_REFUSAL)
+
+
 # No test here opens a socket: rust.yml's eval shard runs rust/ci on
 # windows-latest, and the stubs' sockets are exercised by every nightly run.
 

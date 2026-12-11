@@ -29,9 +29,11 @@ Nothing leaves the machine. The Codex home, HOME, the profile and XDG
 directories are scratch; the environment drops every inherited variable
 that names a credential, a Codex or PseudoLife setting or a home; the model
 endpoint is a loopback stub that refuses every request, and the daemon URL
-the hooks and installer see is a closed loopback port. doctor alone talks to
-a second loopback stub that answers /health (doctor needs a healthy daemon
-with the plugin's hooks digest before it reports codex_hooks). Each stub
+the hooks and installer see is a loopback stub that answers 503 to every
+request (a refused connection is not covered: see HOOKS_DAEMON_EXPECTED).
+doctor alone talks to a second loopback stub that answers /health (doctor
+needs a healthy daemon with the plugin's hooks digest before it reports
+codex_hooks). Each stub
 records every request and the run fails on any path or method it does not
 expect. Every process starts in its own process group or session and is
 stopped by its own tree on a timeout.
@@ -56,7 +58,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tarfile
@@ -283,6 +284,29 @@ HEALTH_FIELDS = ("status", "version", "auth", "hooks_digest")
 HEALTH_EXPECTED = {("GET", "/health"), ("POST", "/mcp"), ("POST", "/api/episode/end")}
 # Codex's only call to the model provider configured below.
 MODEL_EXPECTED = {("POST", "/v1/responses")}
+# The daemon the hooks and the installer see: a loopback stub that answers
+# 503 to everything, so no daemon is there and the hooks learn it at once.
+# (A closed port costs about 2 s per connect on Windows, which pushed a
+# 5-second UserPromptSubmit handler over its budget; issue #2330.) An
+# accepted gap: the hooks' refused-connection path is not covered here, and
+# on both platforms their context text under 503 matched the closed-port
+# text when measured. What
+# they ask it, per step, is recorded below and checked against this set.
+# Measured on a Linux dev box and the Windows dev VM, 12 December 2026,
+# identical on both: the installer polls /health; an approved turn's hooks
+# ask one endpoint each and end their session.
+HOOKS_DAEMON_EXPECTED = {("GET", "/health"), ("GET", "/api/hook/session-start"), ("GET", "/api/hook/memory-policy"),
+                         ("GET", "/api/hook/coordination-start"), ("GET", "/api/hook/memory-changes"),
+                         ("POST", "/api/hook/session-end")}
+# What an approved turn must ask: one call per hook that reads the daemon
+# (session-start.sh, its memory-policy mode, coordination-start.sh, and
+# user-prompt-submit.sh, or lifecycle.ps1 for each on Windows). This is the
+# evidence that each of them ran and reached the daemon, which a closed
+# port could not give.
+TURN_CALLS = {("GET", "/api/hook/session-start"), ("GET", "/api/hook/memory-policy"),
+              ("GET", "/api/hook/coordination-start"), ("GET", "/api/hook/memory-changes")}
+INSTALLER_CALLS = {("GET", "/health")}
+HOOKS_DAEMON_REFUSAL = {"error": "real-codex-hooks stub daemon: unavailable"}
 MODEL_REFUSAL = "real-codex-hooks stub model: no model here"
 
 # The daemon's hooks digest, which doctor compares with the installed copy:
@@ -316,7 +340,7 @@ class Stub:
     """A loopback HTTP server on an ephemeral port that records every request."""
 
     def __init__(self, name: str, expected: set, respond):
-        self.name, self.expected, self.requests = name, expected, []
+        self.name, self.expected, self.requests, self.agents = name, expected, [], []
         stub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -326,6 +350,7 @@ class Stub:
             def handle_one(self):
                 path = self.path.split("?", 1)[0]
                 stub.requests.append((self.command, path))
+                stub.agents.append(self.headers.get("User-Agent") or "")
                 length = int(self.headers.get("Content-Length") or 0)
                 if length:
                     self.rfile.read(min(length, 16 * 1024 * 1024))
@@ -350,14 +375,6 @@ class Stub:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-
-
-def closed_port() -> int:
-    probe = socket.socket()
-    probe.bind(("127.0.0.1", 0))
-    port = probe.getsockname()[1]
-    probe.close()
-    return port
 
 
 # --- Reading what Codex did -------------------------------------------------------
@@ -487,6 +504,9 @@ class Scenario:
         self.cwd = self.scratch / "cwd"
         self.counter = 0
         self.stubs: list[Stub] = []
+        # Each step's new requests per stub, kept in logs/requests.json.
+        self.seen: list[dict] = []
+        self.marks: dict[str, int] = {}
 
     # -- setup
 
@@ -513,8 +533,9 @@ class Scenario:
 
         self.model = Stub("model", MODEL_EXPECTED, model)
         self.daemon = Stub("daemon", HEALTH_EXPECTED, daemon)
-        self.stubs = [self.model, self.daemon]
-        self.dead = f"http://127.0.0.1:{closed_port()}"
+        self.offline = Stub("hooks daemon", HOOKS_DAEMON_EXPECTED, lambda method, path: (503, HOOKS_DAEMON_REFUSAL))
+        self.stubs = [self.model, self.daemon, self.offline]
+        self.dead = self.offline.url
         (self.codex_home / "config.toml").write_text(
             'model = "gpt-5.5"\n'
             'model_provider = "stub"\n\n'
@@ -530,6 +551,8 @@ class Scenario:
         for stub in self.stubs:
             stub.close()
         self.swept = sweep_leftovers(str(self.scratch))
+        if self.logs.is_dir():
+            (self.logs / "requests.json").write_text(json.dumps(self.seen, indent=1) + "\n", encoding="utf-8")
         config = self.codex_home / "config.toml"
         if config.is_file() and self.logs.is_dir():
             # Codex's approval state, for whoever reads a failure.
@@ -574,12 +597,22 @@ class Scenario:
         print(f"[{label}] exit {code} in {time.monotonic() - started:.1f}s", flush=True)
         return code, text
 
-    def audit(self, step: str) -> None:
+    def audit(self, step: str) -> dict:
+        """Fail on any request a stub does not expect; record and return
+        this step's new requests per stub."""
+        new = {}
+        for stub in self.stubs:
+            start = self.marks.get(stub.name, 0)
+            new[stub.name] = list(stub.requests[start:])
+            agents = sorted(set(getattr(stub, "agents", [])[start:]))
+            self.marks[stub.name] = len(stub.requests)
+            self.seen.append({"step": step, "stub": stub.name, "requests": new[stub.name], "agents": agents})
         for stub in self.stubs:
             wrong = stub.unexpected()
             if wrong:
                 raise Failed(step, f"only {sorted(stub.expected)} at the {stub.name} stub",
                              ", ".join(f"{m} {p}" for m, p in wrong))
+        return new
 
     # -- steps
 
@@ -636,11 +669,18 @@ class Scenario:
         found = hook_contexts(new[0].read_text(encoding="utf-8", errors="replace"))
         if len(found) != contexts:
             raise Failed(step, f"{contexts} hook context(s) in the session record", f"{len(found)}: {short(found)}")
+        self.seen.append({"step": step, "contexts": found})
         for text in found:
             # The hook's own words: whichever script this OS runs wrote it.
             if not text.startswith("Pseudolife-MCP: ") or not self.in_plugin_hooks(text):
                 raise Failed(step, "the context to be a PseudoLife hook's own text", short(text))
-        self.audit(step)
+        asked = set(self.audit(step)[self.offline.name])
+        if end == "Completed" and not TURN_CALLS <= asked:
+            raise Failed(step, f"the hooks to ask the daemon {sorted(TURN_CALLS)}",
+                         f"{sorted(asked) or 'nothing'}: missing {sorted(TURN_CALLS - asked)}")
+        if end != "Completed" and asked:
+            # Hooks that did not run asked nothing.
+            raise Failed(step, "no request at the hooks daemon stub", str(sorted(asked)))
 
     def in_plugin_hooks(self, text: str) -> bool:
         return any(text in path.read_text(encoding="utf-8", errors="replace")
@@ -661,7 +701,10 @@ class Scenario:
             raise Failed(step, f"{want} approved PseudoLife handlers in config.toml (the hooks.json handlers "
                                f"of the events Codex runs: {', '.join(sorted(CODEX_EVENTS))})",
                          f"{len(trusted)}: {short(', '.join(trusted), 200)}")
-        self.audit(step)
+        asked = set(self.audit(step)[self.offline.name])
+        if asked != INSTALLER_CALLS:
+            raise Failed(step, f"the installer to ask the daemon {sorted(INSTALLER_CALLS)} only",
+                         str(sorted(asked) or "nothing"))
 
     def trusted(self) -> list[str]:
         """The hooks.state entries for the plugin's handlers that carry both
@@ -688,7 +731,9 @@ class Scenario:
             raise Failed(step, "doctor to print its JSON report with daemon_status ok",
                          short(f"exit {code}: {text}"))
         line = report.get("codex_hooks")
-        self.audit(step)
+        asked = self.audit(step)[self.offline.name]
+        if asked:
+            raise Failed(step, "doctor to ask only its own daemon stub", str(sorted(set(asked))))
         return line if isinstance(line, str) else repr(line)
 
     def change_copy(self) -> None:
@@ -748,7 +793,7 @@ def scratch_environment(inherited, scenario: Scenario) -> dict:
         "XDG_STATE_HOME": str(home / ".local" / "state"), "XDG_CACHE_HOME": str(home / ".cache"),
         "TEMP": str(tmp), "TMP": str(tmp), "TMPDIR": str(tmp),
         "CODEX_HOME": str(scenario.codex_home),
-        # The hooks and the installer see a closed loopback port: no daemon.
+        # The hooks and the installer see a daemon that answers 503.
         "PSEUDOLIFE_MCP_DAEMON_URL": scenario.dead,
         "NO_COLOR": "1",
     })

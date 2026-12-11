@@ -12,7 +12,11 @@
 #
 # Nothing here holds a secret or a write permission: every job reads the
 # repository only, the checkout keeps no credential, and the Codex under
-# test sees a scratch home, a stripped environment and dead endpoints. The
+# test sees a scratch home, a stripped environment and loopback stubs only.
+# Accepted gap: the daemon URL the hooks see answers 503 to every request,
+# so they meet "daemon answers 503", not "nothing listens"; the hooks'
+# refused-connection path is not covered here (a closed port costs about 2 s
+# a connect on Windows and starved a 5-second hook, issue #2330). The
 # CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py) turns
 # the nightly's results into one issue per leg; it runs only our own script.
 #
