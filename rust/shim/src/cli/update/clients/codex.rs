@@ -356,12 +356,12 @@ pub(crate) fn stale_hook_approval_notice(home: &Path) -> Option<String> {
     (!assessment.stale.is_empty() && !assessment.unknown).then(|| {
         let events = crate::setup::codex_hook_trust::events(&assessment.stale);
         let consequence = if events.iter().any(|e| e == "SessionStart") {
-            ", so this session has no briefing or episode handle"
+            ", so this session likely has no briefing or episode handle"
         } else {
             ""
         };
         format!(
-            "Pseudolife-MCP: Codex is not running the PseudoLife {} hooks, which were approved for an earlier copy of the plugin{consequence}. Ask the user to approve the PseudoLife handlers in /hooks (Codex CLI) or Settings > Hooks (Codex app) and start a new session.",
+            "Pseudolife-MCP: by the plugin's files, Codex approved the PseudoLife {} hooks for an earlier copy of the plugin and is likely not running them{consequence}; `pseudolife-mcp doctor` asks Codex and confirms. If it does, ask the user to approve the PseudoLife handlers in /hooks (Codex CLI) or Settings > Hooks (Codex app) and start a new session.",
             events.join(", ")
         )
     })
@@ -371,7 +371,7 @@ pub(crate) fn stale_hook_approval_notice(home: &Path) -> Option<String> {
 /// naming their hook events.
 fn stale_approval(events: &[String]) -> Value {
     json!({"state":"needs-approval","source":"plugin","changed_files":[],"cause":"plugin-contents","stale_events":events,
-        "detail":format!("Codex approved the PseudoLife {} hooks for an earlier copy of the plugin and refuses to run them until they are approved again: open /hooks in the Codex CLI or Settings > Hooks in the Codex app, approve the PseudoLife handlers, then start a new session", events.join(", "))})
+        "detail":format!("by the plugin's files, Codex approved the PseudoLife {} hooks for an earlier copy of the plugin and refuses to run them until they are approved again (pseudolife-mcp doctor asks Codex and confirms when Codex can be reached): open /hooks in the Codex CLI or Settings > Hooks in the Codex app, approve the PseudoLife handlers, then start a new session", events.join(", "))})
 }
 
 fn runtime_status(result: &Value, expected: &[String]) -> &'static str {
@@ -974,7 +974,7 @@ pub fn codex_reapproval_text(report: Option<&Value>) -> String {
             .map(|events| format!("{events} "))
             .unwrap_or_default();
         return format!(
-            "Codex: it approved the PseudoLife {events}hooks for an earlier copy of the plugin and refuses to run them until they are approved again.\n  1. In the Codex CLI run /hooks, or open Settings > Hooks in the Codex app, and approve the PseudoLife handlers.\n  2. Start a new Codex session.\n  3. Verify: pseudolife-mcp doctor reports codex_hooks = current, or disabled if you switched a handler off on purpose."
+            "Codex: by the plugin's files, it approved the PseudoLife {events}hooks for an earlier copy of the plugin and refuses to run them until they are approved again (pseudolife-mcp doctor asks Codex and confirms).\n  1. In the Codex CLI run /hooks, or open Settings > Hooks in the Codex app, and approve the PseudoLife handlers.\n  2. Start a new Codex session.\n  3. Verify: pseudolife-mcp doctor reports codex_hooks = current, or disabled if you switched a handler off on purpose."
         );
     }
     let changed = report["changed_files"]

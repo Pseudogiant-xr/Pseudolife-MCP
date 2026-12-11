@@ -6140,7 +6140,8 @@ Failed`. Any change to the plugin's files, such as a marketplace refresh,
 needs one approval in `/hooks` again. Doctor and update report that state as
 `needs-approval` with the steps (doctor asks Codex itself where it can), and
 a Codex session started while it holds sees one line saying so in the
-memory server's instructions. The installer's `--codex-hook-trust yes`
+memory server's instructions (judged from the plugin's files; `pseudolife-mcp
+doctor` asks Codex itself and confirms). The installer's `--codex-hook-trust yes`
 approves both hashes, only when the plugin copy on disk hashes to exactly
 what Codex reported.
 

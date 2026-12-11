@@ -214,12 +214,22 @@ fn codex_never_calls_an_approval_for_an_earlier_plugin_copy_current() {
     assert_eq!(report["cause"], "plugin-contents");
     let text = codex_reapproval_text(Some(&report));
     assert_eq!(report["stale_events"], json!(["SessionEnd"]));
+    // The port infers; the detail names the step that asks Codex itself.
+    assert!(
+        report["detail"]
+            .as_str()
+            .unwrap()
+            .contains("doctor asks Codex and confirms"),
+        "{report}"
+    );
     assert!(
         text.contains("SessionEnd hooks") && text.contains("disabled if you switched"),
         "{text}"
     );
     assert!(
-        text.contains("earlier copy") && text.contains("new Codex session"),
+        text.contains("earlier copy")
+            && text.contains("new Codex session")
+            && text.contains("doctor asks Codex and confirms"),
         "{text}"
     );
     // An approval from before content binding follows Codex's baseline: none
@@ -262,7 +272,9 @@ fn the_codex_session_notice_speaks_only_on_a_recognised_stale_approval() {
     // Only the stale handlers' events are named; no consequence of a
     // SessionStart handler that is not among them is claimed.
     assert!(
-        notice.contains("SessionEnd hooks") && !notice.contains("briefing"),
+        notice.contains("SessionEnd hooks")
+            && !notice.contains("briefing")
+            && notice.contains("`pseudolife-mcp doctor` asks Codex and confirms"),
         "{notice}"
     );
     assert!(
