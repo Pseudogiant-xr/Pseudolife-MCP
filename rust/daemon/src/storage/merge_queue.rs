@@ -26,6 +26,11 @@
 //! deleted here, its `accepted` decision row being its record (the caller
 //! writes it first).
 //!
+//! A re-pointed row takes a new id ([`reissue`]): a caller still holding
+//! the old one (a batch accept, a stale listing) reviewed the old pair and
+//! is refused with `not_pending`, and an automatic decision record owning
+//! the old row retires with it instead of reopening the moved one.
+//!
 //! A closed link has no proposal id in `merge_decisions` (link and entity
 //! proposal ids are separate sequences); its reason starts `link #<id> `.
 //! Every function runs in the caller's transaction.
@@ -182,14 +187,9 @@ async fn rehome_entity_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
         match why {
             Some(why) => close_entity_proposal(f, r, &why).await?,
             None => {
-                f.c.execute(
-                    "UPDATE entity_proposals SET \
-                     entity_id = CASE WHEN entity_id = $2 THEN $3 ELSE entity_id END, \
-                     into_id = CASE WHEN into_id = $2 THEN $3 ELSE into_id END \
-                     WHERE id = $1",
-                    &[&id, &f.from, &f.into],
-                )
-                .await?;
+                let moved = |e: Option<i64>| if e == Some(f.from) { Some(f.into) } else { e };
+                let set = json!({"entity_id": moved(Some(entity_id)), "into_id": moved(into_id)});
+                reissue(f.c, "entity_proposals", id, set).await?;
             }
         }
     }
@@ -314,14 +314,34 @@ async fn rehome_link_proposals(f: &Fold<'_>) -> anyhow::Result<()> {
                 }
             }
             None => {
-                f.c.execute(
-                    "UPDATE edge_proposals SET src_id = $2, dst_id = $3 WHERE id = $1",
-                    &[&id, &new_src, &new_dst],
-                )
-                .await?;
+                let set = json!({"src_id": new_src, "dst_id": new_dst});
+                reissue(f.c, "edge_proposals", id, set).await?;
             }
         }
     }
+    Ok(())
+}
+
+/// Re-point proposal `id` of `table` under a new id: the row is copied
+/// whole as a record (no column goes through text) with `set`'s endpoint
+/// columns and a fresh id, then the old row is deleted. The copy goes in
+/// first; it cannot collide with the old row, whose endpoints the fold
+/// changed, and the callers checked the new endpoints are free.
+async fn reissue(c: &Client, table: &str, id: i64, set: Value) -> anyhow::Result<()> {
+    let inserted = c
+        .execute(
+            &format!(
+                "INSERT INTO {table} SELECT r.* FROM {table} p, \
+                 LATERAL jsonb_populate_record(p, $2::jsonb || jsonb_build_object(\
+                 'id', nextval(pg_get_serial_sequence('{table}', 'id')))) r \
+                 WHERE p.id = $1"
+            ),
+            &[&id, &set],
+        )
+        .await?;
+    anyhow::ensure!(inserted == 1, "{table} #{id} vanished during its re-point");
+    c.execute(&format!("DELETE FROM {table} WHERE id = $1"), &[&id])
+        .await?;
     Ok(())
 }
 
