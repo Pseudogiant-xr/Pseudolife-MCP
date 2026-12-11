@@ -6,8 +6,8 @@
  },
  "recorded_from_candidate": {
   "membership": {
-   "candidate_sha256": "edaf657146317ecf456da2b70637fbf9ec25613cd96d6cc64dcec6a19800dac5",
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "candidate_sha256": "3c324aaac53d0c7fd83a399a54ca1430d63fd875796eb0fef14ad771260ad685",
+   "commit": "387e6b9ea478aa35b35a216efaae367b83a34215",
    "platform": "linux",
    "rust_tree": "clean"
   }
@@ -84,7 +84,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -958,7 +959,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -1333,7 +1334,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -2207,7 +2209,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -2560,7 +2562,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -3434,7 +3437,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -3787,7 +3790,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -4661,7 +4665,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -5046,7 +5050,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -5898,7 +5903,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -6249,7 +6254,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -7101,7 +7107,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -7455,7 +7461,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -8307,7 +8314,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -8661,7 +8668,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -9513,7 +9521,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
@@ -9866,7 +9874,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -10718,7 +10727,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",

@@ -197,7 +197,8 @@
      "end_reason",
      "policy_variant",
      "episode_ids",
-     "start_times"
+     "start_times",
+     "project"
     ],
     "rows": []
    },
@@ -927,7 +928,7 @@
      ],
      [
       "schema_version",
-      61
+      62
      ],
      [
       "writer_lease_epoch",
@@ -1258,8 +1259,8 @@
   "health": "normalize_health in run.py"
  },
  "recorded_from_candidate": {
-  "candidate_sha256": "613fc0df41247c08e526b27ebee603d0c5078849e0f2417480b7d4f05b32a7c3",
-  "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+  "candidate_sha256": "de00ca2953708b0483d1d5916fae4b5bc5a6ad14ad9cb6329ce2d675e557604f",
+  "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
   "platform": "linux",
   "rust_tree": "clean"
  },
@@ -1464,7 +1465,8 @@
        "end_reason",
        "policy_variant",
        "episode_ids",
-       "start_times"
+       "start_times",
+       "project"
       ],
       "rows": []
      },
@@ -2194,7 +2196,7 @@
        ],
        [
         "schema_version",
-        61
+        62
        ],
        [
         "writer_lease_epoch",
