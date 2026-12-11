@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{self, py_str, truthy as py_truthy};
+use super::extractor::{self, JudgeEffect, py_str, truthy as py_truthy};
 use super::judge::{
     JUDGE_ALIASES, JudgeEx, STOPPED, bump, check_stop, encodable, err_text, fixed2,
     judge_extractor, judge_second_extractor, model_name, or_stop, real, reject_locked,
@@ -163,6 +163,10 @@ pub(crate) fn parse_junk_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_junk verdict can do ([`JudgeEffect`]): a delete
+/// removes an entity.
+pub(crate) const JUNK_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 /// `ex.judge_junk(rows)`: one call; the endpoint's served model is updated
 /// as Python's `_judge_request` stores it. `Err` is `str(exc)`.
 async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, String> {
@@ -182,6 +186,7 @@ async fn judge_junk(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<JunkVerdict>, 
             &user.join("\n\n"),
             rows.len(),
             "judge_junk",
+            JUNK_EFFECT,
             |raw| parse_junk_verdicts(raw, &known),
         )
         .await;
@@ -855,6 +860,10 @@ pub(crate) fn parse_link_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_links verdict can do ([`JudgeEffect`]): an accept
+/// adds or revives one edge, a reject closes the proposal.
+pub(crate) const LINK_EFFECT: JudgeEffect = JudgeEffect::Additive;
+
 /// `ex.judge_links(rows)`: one call, as `judge_junk`.
 async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>, String> {
     if rows.is_empty() {
@@ -873,6 +882,7 @@ async fn judge_links(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<LinkVerdict>,
             &user.join("\n\n"),
             rows.len(),
             "judge_links",
+            LINK_EFFECT,
             |raw| parse_link_verdicts(raw, &known),
         )
         .await;

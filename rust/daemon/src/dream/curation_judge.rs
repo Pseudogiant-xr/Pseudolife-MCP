@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{py_str, truthy as py_truthy};
+use super::extractor::{JudgeEffect, py_str, truthy as py_truthy};
 use super::judge::{JudgeEx, STOPPED, check_stop, err_text, judge_extractor, model_name, or_stop};
 use super::prompts::SLOT_JUDGE_SYSTEM_PROMPT;
 use super::queue_judges::{text_field, verdict_head};
@@ -435,6 +435,10 @@ pub(crate) fn parse_slot_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_slot_pairs verdict can do ([`JudgeEffect`]): a
+/// duplicate folds one fact into the other, superseding it.
+pub(crate) const SLOT_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 async fn judge_slot_pairs(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, String> {
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -452,6 +456,7 @@ async fn judge_slot_pairs(ex: &mut JudgeEx, rows: &[Row]) -> Result<Vec<Row>, St
             &user.join("\n\n"),
             rows.len(),
             "judge_slot_pairs",
+            SLOT_EFFECT,
             |raw| parse_slot_verdicts(raw, &known),
         )
         .await;

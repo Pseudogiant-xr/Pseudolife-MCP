@@ -1822,17 +1822,18 @@ impl Compat {
     }
 
     /// `_judge_request`: one JSON-object judge call, its `verdicts` read by
-    /// the judge's own row parser `parse` ([`judge_reply`]), and the served
-    /// model the reply named when the reply decoded (`Some(None)`: it named
-    /// none), which Python stores on the extractor before reading the
-    /// content. A failure is the labelled `ExtractorError`'s message, or the
-    /// parser's own error.
+    /// the judge's own row parser `parse` as its `effect` allows
+    /// ([`judge_reply`]), and the served model the reply named when the
+    /// reply decoded (`Some(None)`: it named none), which Python stores on
+    /// the extractor before reading the content. A failure is the labelled
+    /// `ExtractorError`'s message, or the parser's own error.
     pub async fn judge_request<T>(
         &self,
         system: &str,
         user: &str,
         n_rows: usize,
         label: &str,
+        effect: JudgeEffect,
         parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
     ) -> (Option<Option<String>>, Result<Vec<T>, String>) {
         let body = self.judge_body(system, user, n_rows);
@@ -1846,7 +1847,7 @@ impl Compat {
         };
         let result = match content_of(&data) {
             Err(e) => Err(e.label(label, false).message),
-            Ok(content) => judge_reply(&content, label, parse),
+            Ok(content) => judge_reply(&content, label, effect, parse),
         };
         (Some(served), result)
     }
@@ -1902,21 +1903,65 @@ impl Compat {
     }
 }
 
-/// A judge reply's content as `judge_request` reads it ([`pass_reply`]
+/// What an accepted verdict of a judge can do to the bank, which decides how
+/// much of a reply [`judge_reply`] may read. A verdict the model did not give
+/// must never delete, fold, merge or supersede data.
+///
+/// - Destructive: the merge judge (an accept merges two entities), the junk
+///   judge (a delete removes an entity) and the slot judge (a duplicate folds
+///   one fact into the other, superseding it), in any mode that applies.
+/// - Additive: the link judge (an accept adds or revives one edge, a reject
+///   closes the proposal) and the candidate judge (a propose files a link
+///   proposal for review, a dismiss closes the pair). Neither deletes, folds,
+///   merges or supersedes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JudgeEffect {
+    Destructive,
+    Additive,
+}
+
+/// Whether [`read_reply`] may take an answer object followed by prose (its
+/// first-object reading).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Prose {
+    /// Read it unless the prose may hold another answer
+    /// ([`answer_may_follow`]), as every non-destructive call does.
+    Read,
+    /// Never read it: the reply keeps the cut's result or error. A reply
+    /// reaches that reading only when its cut failed or carried no key, and
+    /// the cut runs to the last `}`, so the text after its first object
+    /// always holds another brace there. Refusing such text whatever it holds
+    /// (an object, a list or a brace, empty or not, mid-sentence or not) is
+    /// refusing the reading.
+    Refused,
+}
+
+/// A judge reply's content as `judge_request` reads it ([`read_reply`]
 /// under `verdicts`, a reading taken only when the judge's own row parser
-/// `parse` keeps at least one verdict from it without failing), its
-/// `verdicts` list (empty for any other shape) read by `parse`. A decode
-/// failure is `<label> failed: <cause>`.
+/// `parse` keeps at least one verdict from it without failing; a
+/// destructive judge never takes the answer object followed by prose,
+/// [`Prose::Refused`]), its `verdicts` list (empty for any other shape)
+/// read by `parse`. A decode failure is `<label> failed: <cause>`.
+///
+/// The cost of that refusal: a model that always follows its answer with a
+/// quoted example stalls destructive judging with a visible error (the tick
+/// answers judged 0 with it and tries again) instead of applying a verdict.
 pub(super) fn judge_reply<T>(
     content: &str,
     label: &str,
+    effect: JudgeEffect,
     parse: impl Fn(&[Value]) -> Result<Vec<T>, String>,
 ) -> Result<Vec<T>, String> {
-    let parsed = pass_reply(content, &["verdicts"], |v| match v.get("verdicts") {
+    let yields = |v: &Value| match v.get("verdicts") {
         Some(Value::Array(items)) => parse(items).is_ok_and(|rows| !rows.is_empty()),
         _ => false,
-    })
-    .map_err(|e| e.label(label, false).message)?;
+    };
+    let prose = match effect {
+        JudgeEffect::Destructive => Prose::Refused,
+        JudgeEffect::Additive => Prose::Read,
+    };
+    let parsed = read_reply(content, &["verdicts"], yields, prose)
+        .map_err(|e| e.label(label, false).message)?;
     match parsed.get("verdicts") {
         Some(Value::Array(items)) => parse(items),
         _ => parse(&[]),
@@ -2019,6 +2064,17 @@ pub(super) fn pass_reply(
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
 ) -> Result<Value, Raised> {
+    read_reply(content, keys, yields, Prose::Read)
+}
+
+/// [`pass_reply`], with its first-object reading taken only under
+/// [`Prose::Read`].
+fn read_reply(
+    content: &str,
+    keys: &[&str],
+    yields: impl Fn(&Value) -> bool,
+    prose: Prose,
+) -> Result<Value, Raised> {
     let cut = match (content.find('{'), content.rfind('}')) {
         (Some(s), Some(e)) if e > s => &content[s..=e],
         _ => content,
@@ -2039,7 +2095,8 @@ pub(super) fn pass_reply(
             return Ok(listed);
         }
     }
-    if let Some((first, rest)) = first_object(content)
+    if prose == Prose::Read
+        && let Some((first, rest)) = first_object(content)
         && yields(&first)
         && !answer_may_follow(rest, keys, &yields)
     {

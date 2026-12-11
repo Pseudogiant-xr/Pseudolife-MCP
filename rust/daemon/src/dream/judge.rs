@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Client;
 
-use super::extractor::{self, Compat, field, py_str, truthy as py_truthy};
+use super::extractor::{self, Compat, JudgeEffect, field, py_str, truthy as py_truthy};
 use super::prompts::{JUDGE_SYSTEM_PROMPT, RELATION_NAMES};
 use super::review_judgments::{self as rj, Review, Row, fnum, id_of, internal, now, vf, vi, vs};
 use crate::config::DeepDreamConfig;
@@ -363,6 +363,10 @@ pub(crate) fn parse_merge_verdicts(
     Ok(out)
 }
 
+/// What an accepted judge_merges verdict can do ([`JudgeEffect`]): an
+/// accept merges two entities.
+pub(crate) const MERGE_EFFECT: JudgeEffect = JudgeEffect::Destructive;
+
 /// `ex.judge_merges(proposals)`: one call; the endpoint's served model is
 /// updated as Python's `_judge_request` stores it. `Err` is `str(exc)`.
 async fn judge_merges(ex: &mut JudgeEx, proposals: &[Row]) -> Result<Vec<Verdict>, String> {
@@ -382,6 +386,7 @@ async fn judge_merges(ex: &mut JudgeEx, proposals: &[Row]) -> Result<Vec<Verdict
             &user.join("\n\n"),
             proposals.len(),
             "judge_merges",
+            MERGE_EFFECT,
             |raw| parse_merge_verdicts(raw, &known),
         )
         .await;

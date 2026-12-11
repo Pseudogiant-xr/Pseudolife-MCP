@@ -1104,6 +1104,24 @@ mod tests {
         }
     }
 
+    /// The effect each judge's call declares, read from the constant the
+    /// call itself passes.
+    fn effect_of(stage: &str) -> extractor::JudgeEffect {
+        match stage {
+            "judge_merges" => judge::MERGE_EFFECT,
+            "judge_junk" => queue_judges::JUNK_EFFECT,
+            "judge_links" => queue_judges::LINK_EFFECT,
+            "judge_slot_pairs" => curation_judge::SLOT_EFFECT,
+            _ => candidates::CANDIDATE_EFFECT,
+        }
+    }
+
+    /// Whether `stage` is a judge whose accepted verdict can delete, fold,
+    /// merge or supersede data.
+    fn destructive(stage: &str) -> bool {
+        JUDGES.contains(&stage) && effect_of(stage) == extractor::JudgeEffect::Destructive
+    }
+
     /// `stage`'s reading of a reply's content, as its call applies it once
     /// the reply's envelope is read: its rows, or its failure, as text.
     fn stage_at(stage: &str, content: &str) -> Result<String, String> {
@@ -1112,9 +1130,12 @@ mod tests {
             "rules" => shown(lessons_reply(content, true)),
             "outcomes" => shown(parse_outcome_claims(content, 3)),
             "digest" => shown(parse_digest(content, None)),
-            _ => shown(extractor::judge_reply(content, stage, |raw| {
-                judge_rows(stage, raw)
-            })),
+            _ => shown(extractor::judge_reply(
+                content,
+                stage,
+                effect_of(stage),
+                |raw| judge_rows(stage, raw),
+            )),
         }
     }
 
@@ -1269,18 +1290,102 @@ mod tests {
 
     #[test]
     fn a_fenced_object_followed_by_prose_with_a_brace_is_read() {
+        // Every stage but a destructive judge reads it; a destructive judge
+        // keeps the cut's error, as it did before.
         let mut misses = Vec::new();
         for stage in stages() {
             let rows = json!([rows_of(stage)[0].clone()]);
             let content = chatty(stage, &rows);
             // The legacy cut ran into the prose and failed, or read nothing.
-            assert_ne!(legacy_at(stage, &content), want(stage, &rows), "{stage}");
+            let old = legacy_at(stage, &content);
+            assert_ne!(old, want(stage, &rows), "{stage}");
             let got = stage_at(stage, &content);
-            if got != want(stage, &rows) {
+            let expected = if destructive(stage) {
+                old
+            } else {
+                want(stage, &rows)
+            };
+            if got != expected {
                 misses.push(format!("{stage}: {got:?}"));
             }
         }
         assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn judge_effects_follow_what_an_accepted_verdict_can_do() {
+        use extractor::JudgeEffect::{Additive, Destructive};
+        // Merge (an accept merges two entities), junk (a delete removes an
+        // entity) and slot (a duplicate folds and supersedes a fact) are
+        // destructive; link (an accept adds or revives one edge) and
+        // candidate (a propose files a proposal for review) are not.
+        let effects: Vec<_> = JUDGES.iter().map(|j| (*j, effect_of(j))).collect();
+        assert_eq!(
+            effects,
+            vec![
+                ("judge_merges", Destructive),
+                ("judge_junk", Destructive),
+                ("judge_links", Additive),
+                ("judge_slot_pairs", Destructive),
+                ("judge_candidates", Additive),
+            ]
+        );
+    }
+
+    /// A verdict each judge acts on: the destructive one for a destructive
+    /// judge (merge, delete, fold), an applying one for the others.
+    fn acting_verdict(stage: &str) -> Value {
+        match stage {
+            "judge_merges" => json!({"id": 1, "verdict": "accept", "confidence": 0.95}),
+            "judge_junk" => json!({"id": 1, "verdict": "delete", "confidence": 0.95}),
+            "judge_slot_pairs" => {
+                json!({"id": 1, "verdict": "duplicate", "keep": "a", "confidence": 0.95})
+            }
+            "judge_links" => json!({"id": 1, "verdict": "accept", "confidence": 0.95}),
+            _ => json!({"id": 1, "verdict": "propose", "relation": "uses", "confidence": 0.95}),
+        }
+    }
+
+    #[test]
+    fn an_example_before_an_inline_empty_answer_never_acts_at_a_destructive_judge() {
+        // A line-start example verdict, then an empty answer quoted
+        // mid-sentence. Read, the example would merge, delete or fold; the
+        // cut failed with Extra data, and a destructive judge keeps that
+        // error (the tick answers judged 0 and tries again). A judge that
+        // only adds reads it as the tolerant reader does.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            let example = json!({"verdicts": [acting_verdict(stage)]});
+            let content = format!(
+                "Example:\n{}\nActual answer: {{\"verdicts\": []}}",
+                crate::pyjson::dumps(&example)
+            );
+            let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+            assert!(
+                old.as_ref().is_err_and(|e| e.contains("Extra data")),
+                "{stage}: {old:?}"
+            );
+            let read = stage_at(stage, &crate::pyjson::dumps(&example));
+            let expected = if destructive(stage) { old } else { read };
+            if got != expected {
+                misses.push(format!("{stage}: {got:?}"));
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_bare_list_of_acting_verdicts_reads_at_every_judge() {
+        // Shape 1 stays read at destructive and additive judges alike: a bare
+        // list must be the reply's outermost value, so no complete answer
+        // can follow it.
+        for stage in JUDGES {
+            let rows = json!([acting_verdict(stage)]);
+            let object = crate::pyjson::dumps(&json!({"verdicts": rows}));
+            let got = stage_at(stage, &crate::pyjson::dumps(&rows));
+            assert_eq!(got, stage_at(stage, &object), "{stage}");
+            assert_ne!(got, Ok("[]".into()), "{stage}");
+        }
     }
 
     /// Replies the fix must leave reading exactly as the legacy cut read
