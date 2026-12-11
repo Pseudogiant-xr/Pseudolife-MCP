@@ -8,11 +8,17 @@
 # left. On 26 November 2026 the 0.26.0 cut batch lost three attempts to a
 # bound a run had already come within a minute of on 25 November.
 #
+# It also keeps one issue per leg of the real-Codex hook nightly
+# (codex-hooks.yml, rust/ci/codex_hooks_watch.py) while that leg's newest
+# scheduled run failed, could not run or did not run, and closes it when the
+# leg passes.
+#
 # The run is red only when the check itself cannot run; a near miss is the
 # issue, never a red run, because nothing reads a red scheduled run.
 # Not a pull-request workflow, so it takes no slot from a batch: one
 # ubuntu-latest job of about 3 minutes a day and about 310 API calls (two
-# days of activity; rust/ci/ci_headroom.py SYNC_DAYS says how that was counted).
+# days of activity; rust/ci/ci_headroom.py SYNC_DAYS says how that was counted),
+# plus at most about a dozen for the hook nightly's legs.
 name: CI headroom
 
 on:

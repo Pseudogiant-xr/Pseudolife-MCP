@@ -1,0 +1,192 @@
+# Runs PseudoLife's plugin hooks through a real Codex CLI (issue #2291).
+# Every other test of Codex hook approval uses a stand-in that echoes our
+# own hashes back, so nothing noticed when a real Codex stopped agreeing with
+# us. Each leg installs the checkout's plugin into a scratch Codex home,
+# approves it the way the installer does, runs real `codex exec` turns
+# against loopback stubs and checks the hooks ran, doctor agrees, an update
+# stops them and approving again restores them (rust/ci/real_codex_hooks.py).
+#
+# Legs: "pinned" is the exact Codex release the driver pins, sha512-checked;
+# "newest" is the registry's latest release, and when that is the pinned one
+# the leg stops after its download check and passes.
+#
+# Nothing here holds a secret or a write permission: every job reads the
+# repository only, the checkout keeps no credential, and the Codex under
+# test sees a scratch home, a stripped environment and dead endpoints. The
+# CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py) turns
+# the nightly's results into one issue per leg; it runs only our own script.
+#
+# Not a pull-request workflow, so it takes no slot from a batch or push.
+# Price, per nightly: one ubuntu-latest plan job (under a minute) and four
+# leg jobs. TODO(measure): fill in the measured minutes per leg from the
+# first dispatch before review.
+name: Real Codex hooks
+
+on:
+  schedule:
+    # 18:53 UTC: 05:53 AEDT, clear of ci.yml's 15:17 and rust.yml's 03:23
+    # nightlies and before ci-headroom.yml reads the results at 20:41.
+    - cron: "53 18 * * *"
+  workflow_dispatch:
+    inputs:
+      leg:
+        description: Which Codex to test
+        type: choice
+        options: [both, pinned, newest]
+        default: both
+      os:
+        description: Which runner
+        type: choice
+        options: [both, ubuntu-latest, windows-latest]
+        default: both
+      iterations:
+        description: Runs of each leg (1 to 20; 20 on windows-latest is the 20-run rule)
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-hooks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Real Codex hooks / plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      legs: ${{ steps.plan.outputs.legs }}
+      systems: ${{ steps.plan.outputs.systems }}
+      iterations: ${{ steps.plan.outputs.iterations }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: List the legs to run
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          LEG: ${{ inputs.leg }}
+          OS: ${{ inputs.os }}
+          ITERATIONS: ${{ inputs.iterations }}
+        run: python3 rust/ci/real_codex_hooks.py plan --event "$EVENT" --leg "${LEG:-both}" --os "${OS:-both}" --iterations "${ITERATIONS:-1}" --github-output "$GITHUB_OUTPUT"
+
+  hooks:
+    name: Real Codex hooks / ${{ matrix.leg }} / ${{ matrix.os }} / ${{ matrix.iteration }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    # TODO(measure): set from the first dispatch's slowest leg plus about 40%.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        leg: ${{ fromJSON(needs.plan.outputs.legs) }}
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+        iteration: ${{ fromJSON(needs.plan.outputs.iterations) }}
+    env:
+      REAL_CODEX_HOOKS_OS: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Before anything is built: a newest leg equal to the pinned one stops
+      # here and passes. A failed download or check is "could not run".
+      - name: Fetch Codex
+        id: fetch
+        shell: bash
+        env:
+          LEG: ${{ matrix.leg }}
+        run: python rust/ci/real_codex_hooks.py fetch --leg "$LEG" --dest "$RUNNER_TEMP/codex" --github-output "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.fetch.outputs.same == 'false'
+        with:
+          toolchain: 1.94.0
+      - name: Keep only the pinned Rust toolchain
+        if: steps.fetch.outputs.same == 'false'
+        shell: pwsh
+        run: |
+          $toolchainFile = Join-Path $env:GITHUB_WORKSPACE 'rust/rust-toolchain.toml'
+          $match = Select-String -LiteralPath $toolchainFile -Pattern '^channel = "([^"]+)"$' | Select-Object -First 1
+          if (-not $match) { throw "rust/rust-toolchain.toml names no channel; nothing is known to keep" }
+          $pinned = $match.Matches[0].Groups[1].Value
+          foreach ($line in @(rustup toolchain list)) {
+            $name = ($line -split '\s+')[0]
+            if ($name -and -not $name.StartsWith("$pinned-")) {
+              rustup toolchain uninstall $name
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          rustup toolchain list
+          exit $LASTEXITCODE
+      # The Rust caches' key starts with this UTC ISO week (rust.yml's Rust
+      # job says why), so its entries are never a week old.
+      - name: Name this week's Rust cache
+        id: cache_week
+        shell: pwsh
+        run: |
+          $now = [DateTime]::UtcNow
+          $week = '{0}-W{1:D2}' -f [System.Globalization.ISOWeek]::GetYear($now), [System.Globalization.ISOWeek]::GetWeekOfYear($now)
+          "week=$week" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Rust cache week: $week"
+      # Read-only reuse of the Rust job's cache (rust.yml), as ci.yml's
+      # installer lanes do: the same toolchain and CARGO* environment, or the
+      # key never meets the Rust job's.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.fetch.outputs.same == 'false'
+        env:
+          CARGO_TERM_COLOR: always
+          CARGO_BUILD_JOBS: 4
+        with:
+          prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
+          workspaces: rust
+          shared-key: rust
+          save-if: false
+      - name: Build the native client the hook test runs
+        if: steps.fetch.outputs.same == 'false'
+        shell: pwsh
+        working-directory: rust
+        run: |
+          cargo build --locked -p pseudolife-stdio -j 4
+          exit $LASTEXITCODE
+
+      # Exit 1 is a hook test failure, 2 could not run; the line it prints
+      # names the leg, the Codex version, the step and what it expected.
+      - name: Run the hook scenario
+        if: steps.fetch.outputs.same == 'false'
+        shell: bash
+        env:
+          CODEX_BIN: ${{ steps.fetch.outputs.codex }}
+          CODEX_VERSION: ${{ steps.fetch.outputs.version }}
+          LEG: ${{ matrix.leg }}
+        run: |
+          suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=".exe"
+          python rust/ci/real_codex_hooks.py run --leg "$LEG" --version "$CODEX_VERSION" \
+            --codex "$CODEX_BIN" --native "rust/target/debug/pseudolife-stdio$suffix" --checkout . \
+            --work "$RUNNER_TEMP/real-codex-hooks" --result "$RUNNER_TEMP/real-codex-hooks/result.json"
+
+      # The result the headroom check reads (result.json only) and each
+      # command's output for whoever reads the failure.
+      - name: Keep the result and logs
+        if: always() && steps.fetch.outputs.same == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-codex-hooks-${{ matrix.leg }}-${{ matrix.os }}-${{ matrix.iteration }}
+          path: |
+            ${{ runner.temp }}/real-codex-hooks/result.json
+            ${{ runner.temp }}/real-codex-hooks/logs/
+          retention-days: 14
+          if-no-files-found: ignore
+          overwrite: true

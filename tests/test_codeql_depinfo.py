@@ -699,6 +699,8 @@ COVERED = {
     ("ci.yml", "test", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-windows-nightly", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
+    # The real-Codex hook nightly's client, on the Rust job's OSes.
+    ("codex-hooks.yml", "hooks", "Build the native client the hook test runs"): (CLIENT_CMD, ALL),
     # The daemon image: the candidate's release bins on linux/amd64, which the
     # Rust job's "Docker image" step and the release build from this file.
     ("ops/Dockerfile.daemon-rust", None, None):

@@ -663,3 +663,218 @@ def test_the_scheduled_workflow_alone_holds_issue_write():
 
 def test_the_threshold_is_about_80_percent():
     assert ci_headroom.THRESHOLD == 0.8 and ci_budget.REPOSITORY == ci_headroom.REPOSITORY
+
+
+# --- The real-Codex hook nightly (codex_hooks_watch.py) -------------------------
+
+import codex_hooks_watch as watch  # noqa: E402
+
+REPO = ci_headroom.REPOSITORY
+NIGHT = "2026-11-26T05:53:00Z"   # three hours before NOW
+
+
+def nightly_run(run_id=7001, created=NIGHT, **changes):
+    run = {"id": run_id, "created_at": created, "event": "schedule", "head_branch": "master",
+           "head_repository": {"full_name": REPO}, "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}"}
+    run.update(changes)
+    return run
+
+
+def leg_job(leg, system, conclusion="success", failed=None):
+    steps = [{"name": "Fetch Codex", "conclusion": "failure" if failed == "Fetch Codex" else "success"}]
+    if failed and failed != "Fetch Codex":
+        steps.append({"name": failed, "conclusion": "failure"})
+    return {"id": hash((leg, system)) % 10**6, "name": watch.job_name(leg, system), "conclusion": conclusion,
+            "html_url": f"https://github.com/{REPO}/actions/runs/7001/job/1", "steps": steps}
+
+
+def result_zip(record):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("result.json", json.dumps(record))
+        bundle.writestr("logs/07-turn-approved.log", "hook: SessionStart\n")
+    return buffer.getvalue()
+
+
+class Nightly(Recorded):
+    """The codex-hooks.yml runs, jobs and artifacts of one test."""
+
+    def __init__(self, runs=(), jobs=(), results=None, issues=(), registered=True):
+        super().__init__(issues=issues)
+        self.runs_listed, self.jobs_listed = list(runs), list(jobs)
+        self.results, self.registered = results or {}, registered
+
+    def pages(self, path, key):
+        if f"/workflows/{watch.WORKFLOW}/" in path:
+            self.calls.append(path)
+            if not self.registered:
+                raise ci_headroom.GitHubError("gh api failed: Not Found (HTTP 404)")
+            assert "event=schedule" in path and "branch=master" in path and "status=completed" in path
+            return copy.deepcopy(self.runs_listed)
+        if "/jobs?" in path:
+            self.calls.append(path)
+            return copy.deepcopy(self.jobs_listed)
+        if "/artifacts?" in path:
+            self.calls.append(path)
+            return [{"id": 50 + i, "name": name, "size_in_bytes": 1000, "expired": False}
+                    for i, name in enumerate(self.results)]
+        return super().pages(path, key)
+
+    def bytes(self, path):
+        self.calls.append(path)
+        number = int(path.split("/artifacts/")[1].split("/")[0])
+        return result_zip(list(self.results.values())[number - 50])
+
+
+def nightly_sync(github, now=NOW):
+    legs, note = watch.read_legs(github, REPO, now, ci_headroom.GitHubError)
+    return legs, note, watch.sync(github, REPO, ci_headroom.AUTHOR, legs, now)
+
+
+def all_pass():
+    return [leg_job(leg, system) for leg, system in watch.LEGS]
+
+
+def test_the_headroom_check_places_the_nightlys_jobs():
+    bounds_now = Bounds.from_checkout()
+    run = {"event": "schedule", "head_branch": "master"}
+    for name in (watch.job_name("pinned", "windows-latest"), "Real Codex hooks / plan"):
+        shape, bound, _ = bounds_now.job(watch.WORKFLOW, name, run)
+        assert bound and shape.job_id in ("hooks", "plan"), name
+    # The job and artifact names the watch looks for are the workflow's.
+    import yaml
+    hooks = yaml.safe_load((ci_headroom.WORKFLOWS / watch.WORKFLOW).read_text(encoding="utf-8"))["jobs"]["hooks"]
+    assert hooks["name"].replace("${{ matrix.leg }}", "pinned").replace("${{ matrix.os }}", "windows-latest") \
+        .replace("${{ matrix.iteration }}", "1") == watch.job_name("pinned", "windows-latest")
+    upload = next(step for step in hooks["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+    assert upload["with"]["name"].replace("${{ matrix.leg }}", "pinned").replace("${{ matrix.os }}", "windows-latest") \
+        .replace("${{ matrix.iteration }}", "1") == watch.artifact_name("pinned", "windows-latest")
+    assert "result.json" in upload["with"]["path"]
+
+
+def test_an_unregistered_or_never_run_nightly_reports_nothing():
+    for github in (Nightly(registered=False), Nightly(runs=[])):
+        legs, note, done = nightly_sync(github)
+        assert legs == [] and done == [] and github.writes == []
+        assert "nothing to report" in note
+
+
+def test_a_passing_nightly_opens_nothing():
+    github = Nightly(runs=[nightly_run()], jobs=all_pass())
+    legs, _, done = nightly_sync(github)
+    assert [leg.state for leg in legs] == ["passed"] * 4
+    assert github.writes == [] and not any(call.endswith("/zip") for call in github.calls)
+    assert done == [f"{leg}/{system}: passed" for leg, system in watch.LEGS]
+
+
+def test_a_hook_failure_and_a_could_not_run_get_their_own_titles():
+    jobs = all_pass()
+    jobs[0] = leg_job("pinned", "ubuntu-latest", "failure", failed="Run the hook scenario")
+    jobs[1] = leg_job("pinned", "windows-latest", "failure", failed="Run the hook scenario")
+    jobs[2] = leg_job("newest", "ubuntu-latest", "failure", failed="Fetch Codex")
+    line = ("Real Codex hooks failed: pinned Codex 0.177.1 on ubuntu-latest: step 8 turn after the update: "
+            "expected hook lines {'hook: SessionStart Failed': 3}; got none")
+    results = {watch.artifact_name("pinned", "ubuntu-latest"): {"outcome": "failed", "message": line},
+               watch.artifact_name("pinned", "windows-latest"): {
+                   "outcome": "could-not-run", "message": "Real Codex hooks could not run: step 1 start Codex"}}
+    github = Nightly(runs=[nightly_run()], jobs=jobs, results=results)
+    legs, _, _ = nightly_sync(github)
+    titles = {issue["title"] for issue in github.issues}
+    assert titles == {
+        "Real Codex hooks nightly: pinned Codex on ubuntu-latest: hook test failed",
+        "Real Codex hooks nightly: pinned Codex on windows-latest: could not run",
+        "Real Codex hooks nightly: newest Codex on ubuntu-latest: could not run",
+    }
+    bodies = {issue["title"]: issue["body"] for issue in github.issues}
+    assert line in bodies["Real Codex hooks nightly: pinned Codex on ubuntu-latest: hook test failed"]
+    # No result.json: the failed step, from the jobs API.
+    assert "step Fetch Codex ended failure; no result.json" in \
+        bodies["Real Codex hooks nightly: newest Codex on ubuntu-latest: could not run"]
+    assert legs[3].state == "passed"
+
+
+def test_a_missing_job_or_a_stale_nightly_is_did_not_run():
+    github = Nightly(runs=[nightly_run()], jobs=all_pass()[:3])
+    legs, _, _ = nightly_sync(github)
+    assert [leg.state for leg in legs] == ["passed", "passed", "passed", "did-not-run"]
+    assert [issue["title"] for issue in github.issues] == [
+        "Real Codex hooks nightly: newest Codex on windows-latest: did not run"]
+    stale = Nightly(runs=[nightly_run(created="2026-11-24T18:53:00Z")], jobs=all_pass())
+    legs, note, _ = nightly_sync(stale)
+    assert [leg.state for leg in legs] == ["did-not-run"] * 4 and "36 hours" in note
+    assert not any("/jobs?" in call for call in stale.calls)
+    assert len(stale.issues) == 4
+
+
+def test_only_scheduled_runs_of_this_repository_on_master_count():
+    runs = [nightly_run(7001, created="2026-11-24T18:53:00Z"),
+            nightly_run(7002, event="workflow_dispatch"),
+            nightly_run(7003, head_branch="t3/some-branch"),
+            nightly_run(7004, head_repository={"full_name": "someone/fork"})]
+    legs, note, _ = nightly_sync(Nightly(runs=runs, jobs=all_pass()))
+    # Only 7001 counts, and it is stale.
+    assert "run 7001" in note and {leg.state for leg in legs} == {"did-not-run"}
+
+
+def test_each_legs_issue_is_updated_left_alone_then_closed():
+    failing = all_pass()
+    failing[1] = leg_job("pinned", "windows-latest", "failure", failed="Build the native client the hook test runs")
+    github = Nightly(runs=[nightly_run(7001)], jobs=failing)
+    nightly_sync(github)
+    (issue,) = github.issues
+    assert issue["title"].endswith(": could not run")
+    # The same run again: nothing written.
+    writes = len(github.writes)
+    _, _, done = nightly_sync(github)
+    assert len(github.writes) == writes and "unchanged" in done[1]
+    # A later run with a hook failure: the title follows the state.
+    github.runs_listed = [nightly_run(7002, created="2026-11-26T06:00:00Z")]
+    github.results = {watch.artifact_name("pinned", "windows-latest"): {"outcome": "failed", "message": "x"}}
+    failing[1] = leg_job("pinned", "windows-latest", "failure", failed="Run the hook scenario")
+    github.jobs_listed = failing
+    _, _, done = nightly_sync(github)
+    assert issue["title"].endswith(": hook test failed") and "updated" in done[1]
+    assert '"run_id": 7002' in issue["body"]
+    # Passing closes it with a comment.
+    github.jobs_listed = all_pass()
+    _, _, done = nightly_sync(github)
+    assert issue["state"] == "closed" and "closed" in done[1]
+    comments = [w for w in github.writes if w[1].endswith("/comments")]
+    assert len(comments) == 1 and "passed" in comments[0][2]["body"]
+
+
+def test_someone_elses_issue_or_pull_request_is_never_touched():
+    title = "Real Codex hooks nightly: pinned Codex on ubuntu-latest: hook test failed"
+    issues = [{"number": 5, "title": title, "body": "", "state": "open", "user": {"login": "someone"}},
+              {"number": 6, "title": title, "body": "", "state": "open", "pull_request": {},
+               "user": {"login": ci_headroom.AUTHOR}}]
+    github = Nightly(runs=[nightly_run()], jobs=all_pass(), issues=issues)
+    nightly_sync(github)
+    assert github.writes == []
+
+
+def test_the_result_text_reaches_the_issue_only_as_plain_characters():
+    hostile = "ok ```\n@maintainer <script>x</script> [link](https://evil.example) `tick` \u202e done"
+    text = watch.plain(hostile)
+    for bad in ("`", "@", "<", ">", "[", "]", "\n", "\u202e", "\\"):
+        assert bad not in text, bad
+    assert len(watch.plain("x" * 5000)) == 600
+    jobs = all_pass()
+    jobs[0] = leg_job("pinned", "ubuntu-latest", "failure", failed="Run the hook scenario")
+    github = Nightly(runs=[nightly_run()], jobs=jobs,
+                     results={watch.artifact_name("pinned", "ubuntu-latest"): {"outcome": "failed", "message": hostile}})
+    nightly_sync(github)
+    body = github.issues[0]["body"]
+    assert body.count("```") == 2 and "@maintainer" not in body and "<script>" not in body
+
+
+def test_an_oversized_or_unreadable_result_is_could_not_run():
+    big = io.BytesIO()
+    with zipfile.ZipFile(big, "w") as bundle:
+        bundle.writestr("result.json", "{" + " " * watch.RESULT_BYTES + "}")
+    assert watch.read_result(big.getvalue()) is None
+    assert watch.read_result(b"not a zip") is None
+    found = watch.classify("pinned", "ubuntu-latest", nightly_run(),
+                           leg_job("pinned", "ubuntu-latest", "failure", failed="Run the hook scenario"),
+                           lambda: {"outcome": "passed"})
+    assert found.state == "could-not-run" and "step Run the hook scenario ended failure" in found.detail

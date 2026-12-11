@@ -1,0 +1,250 @@
+"""Turn the real-Codex hook nightly's results into one issue per leg.
+
+Nothing reads a red scheduled run, so the CI headroom check
+(ci_headroom.py sync, the scheduled ci-headroom.yml) calls this after its
+own work. It reads the newest completed scheduled run of codex-hooks.yml on
+master and, for each leg (pinned or newest Codex on ubuntu-latest or
+windows-latest):
+
+- passed (a newest leg that stopped because it equals the pinned release is
+  a pass): closes that leg's issue if one is open;
+- failed: the hook test found a real problem (the driver exited 1);
+- could not run: a download, the registry, the build or the runner stopped
+  it before or outside the hook test (the driver exited 2, or a step before
+  it failed);
+- did not run: no job for the leg in that run, or no scheduled run started
+  in the last STALE_HOURS hours.
+
+Each failing state opens or updates the leg's issue, whose title says which
+of the three it is. The driver's result.json (in the leg's artifact) names
+the step and the line it expected; it is data, reduced to a plain character
+set before it reaches the issue. Only runs of this repository's own
+workflow on master are read.
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+WORKFLOW = "codex-hooks.yml"
+LEGS = tuple((leg, system) for leg in ("pinned", "newest") for system in ("ubuntu-latest", "windows-latest"))
+# The nightly runs every 24 hours; 36 allows one late start.
+STALE_HOURS = 36
+LABELS = {"failed": "hook test failed", "could-not-run": "could not run", "did-not-run": "did not run"}
+STATE = re.compile(r"<!-- real-codex-hooks-state (\{.*?\}) -->", re.S)
+RESULT = "result.json"
+RESULT_BYTES = 64 * 1024
+ARTIFACT_BYTES = 32 * 1024 * 1024
+PLAIN = re.compile(r"[^A-Za-z0-9 ./(),:;'\"+=_#{}-]")
+
+
+def plain(text: object, limit: int = 600) -> str:
+    """No markup, mention, link or fence can survive this."""
+    text = " ".join(PLAIN.sub(" ", str(text)).split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def job_name(leg: str, system: str) -> str:
+    """The nightly's job name for a leg (its one iteration)."""
+    return f"Real Codex hooks / {leg} / {system} / 1"
+
+
+def artifact_name(leg: str, system: str) -> str:
+    return f"real-codex-hooks-{leg}-{system}-1"
+
+
+def title_prefix(leg: str, system: str) -> str:
+    return f"Real Codex hooks nightly: {leg} Codex on {system}: "
+
+
+@dataclass
+class Leg:
+    leg: str
+    system: str
+    state: str                 # passed, failed, could-not-run, did-not-run
+    run_id: int | None = None
+    run_url: str = ""
+    job_url: str = ""
+    detail: str = ""
+
+    @property
+    def title(self) -> str:
+        return title_prefix(self.leg, self.system) + LABELS[self.state]
+
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def read_result(archive: bytes) -> dict | None:
+    """result.json from the leg's artifact, under its cap."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            info = bundle.getinfo(RESULT)
+            if info.file_size > RESULT_BYTES:
+                return None
+            value = json.loads(bundle.read(info).decode("utf-8", "replace"))
+    except (KeyError, zipfile.BadZipFile, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def failed_step(job: dict) -> str:
+    for step in job.get("steps") or []:
+        if step.get("conclusion") in ("failure", "cancelled", "timed_out"):
+            return f"step {plain(step.get('name'), 120)} ended {plain(step.get('conclusion'), 20)}"
+    return f"the job ended {plain(job.get('conclusion'), 20)} before any step failed"
+
+
+def classify(leg: str, system: str, run: dict, job: dict | None, result) -> Leg:
+    """One leg's state from its job and, if it failed, its result.json
+    (``result()`` fetches it on demand)."""
+    found = Leg(leg, system, "did-not-run", int(run["id"]), str(run.get("html_url", "")))
+    if job is None or job.get("conclusion") in (None, "skipped"):
+        found.detail = f"run {run['id']} has no {job_name(leg, system)} job that ran"
+        return found
+    found.job_url = str(job.get("html_url", ""))
+    if job.get("conclusion") == "success":
+        found.state = "passed"
+        return found
+    record = result()
+    outcome = (record or {}).get("outcome")
+    if outcome in ("failed", "could-not-run"):
+        found.state, found.detail = outcome, plain(record.get("message", ""))
+    else:
+        # The driver wrote no verdict: a step before or around it failed.
+        found.state = "could-not-run"
+        found.detail = f"{failed_step(job)}; no result.json from the hook test"
+    return found
+
+
+def read_legs(github, repository: str, now: datetime, error: type[Exception]) -> tuple[list[Leg], str]:
+    """Each leg's state from the newest completed scheduled run on master,
+    and one line saying which run that was. ``error`` is the caller's
+    GitHub error class (ci_headroom.GitHubError, passed in because
+    ci_headroom runs as __main__)."""
+    GitHubError = error
+    try:
+        runs = github.pages(f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
+                            "?event=schedule&branch=master&status=completed&per_page=20", "workflow_runs")
+    except GitHubError as error:
+        if "(HTTP 404)" not in str(error):
+            raise
+        return [], f"{WORKFLOW}: not registered on the default branch yet; nothing to report"
+    runs = [run for run in runs if (run.get("head_repository") or {}).get("full_name") == repository
+            and run.get("head_branch") == "master" and run.get("event") == "schedule"]
+    if not runs:
+        return [], f"{WORKFLOW}: no scheduled run yet; nothing to report"
+    run = max(runs, key=lambda run: parse_time(run["created_at"]))
+    started = parse_time(run["created_at"])
+    if now - started > timedelta(hours=STALE_HOURS):
+        detail = (f"no scheduled run started in the last {STALE_HOURS} hours; the newest, run {run['id']}, "
+                  f"started {run['created_at']}")
+        return ([Leg(leg, system, "did-not-run", int(run["id"]), str(run.get("html_url", "")), "", detail)
+                 for leg, system in LEGS], f"{WORKFLOW}: {detail}")
+    jobs = github.pages(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", "jobs")
+    by_name = {job.get("name"): job for job in jobs}
+    cache: dict = {}
+
+    def result_of(leg, system):
+        def fetch():
+            if "artifacts" not in cache:
+                cache["artifacts"] = github.pages(
+                    f"repos/{repository}/actions/runs/{run['id']}/artifacts?per_page=100", "artifacts")
+            named = [artifact for artifact in cache["artifacts"]
+                     if artifact.get("name") == artifact_name(leg, system) and not artifact.get("expired")]
+            if len(named) != 1 or int(named[0].get("size_in_bytes") or 0) > ARTIFACT_BYTES:
+                return None
+            try:
+                return read_result(github.bytes(f"repos/{repository}/actions/artifacts/{named[0]['id']}/zip"))
+            except GitHubError:
+                return None
+        return fetch
+
+    legs = [classify(leg, system, run, by_name.get(job_name(leg, system)), result_of(leg, system))
+            for leg, system in LEGS]
+    return legs, f"{WORKFLOW}: run {run['id']} started {run['created_at']}"
+
+
+def render(found: Leg, now: datetime) -> str:
+    what = {
+        "failed": "The nightly real-Codex hook test failed: Codex did something other than what the test "
+                  "expects from PseudoLife's plugin hooks. Read the line below, then the job's log and its "
+                  "logs artifact.",
+        "could-not-run": "The nightly real-Codex hook test could not run: a download, the registry, the build "
+                         "or the runner stopped it, so it says nothing about the hooks yet.",
+        "did-not-run": "The nightly real-Codex hook test did not run for this leg.",
+    }[found.state]
+    lines = [
+        what, "",
+        f"- Leg: {found.leg} Codex on {found.system}",
+        f"- Run: {found.run_url or found.run_id}",
+    ]
+    if found.job_url:
+        lines.append(f"- Job: {found.job_url}")
+    lines += ["", "```", found.detail or "(no detail)", "```", "",
+              "This issue closes itself when the leg passes (rust/ci/codex_hooks_watch.py, run by "
+              f"ci-headroom.yml). Updated {now.strftime('%Y-%m-%d %H:%M')} UTC.",
+              f"<!-- real-codex-hooks-state {json.dumps({'run_id': found.run_id, 'state': found.state})} -->"]
+    return "\n".join(lines)
+
+
+def recorded(body: str) -> dict | None:
+    match = STATE.search(body or "")
+    if not match:
+        return None
+    try:
+        value = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def sync(github, repository: str, author: str, legs: list[Leg], now: datetime) -> list[str]:
+    """Open, update or close each leg's issue; returns what it did."""
+    if not legs:
+        return []
+    issues = github.pages(f"repos/{repository}/issues?state=open&per_page=100", "")
+    done = []
+    for found in legs:
+        prefix = title_prefix(found.leg, found.system)
+        mine = [issue for issue in issues if str(issue.get("title", "")).startswith(prefix)
+                and "pull_request" not in issue and (issue.get("user") or {}).get("login") == author]
+        issue = min(mine, key=lambda issue: issue["number"]) if mine else None
+        name = f"{found.leg}/{found.system}"
+        if found.state == "passed":
+            if issue is None:
+                done.append(f"{name}: passed")
+                continue
+            github.json(f"repos/{repository}/issues/{issue['number']}/comments", method="POST",
+                        fields={"body": f"The {found.leg} Codex leg on {found.system} passed in "
+                                        f"{found.run_url or found.run_id}. Closing."})
+            github.json(f"repos/{repository}/issues/{issue['number']}", method="PATCH",
+                        fields={"state": "closed", "state_reason": "completed"})
+            done.append(f"{name}: passed; closed #{issue['number']}")
+            continue
+        body = render(found, now)
+        if issue is None:
+            created = github.json(f"repos/{repository}/issues", method="POST",
+                                  fields={"title": found.title, "body": body})
+            done.append(f"{name}: {LABELS[found.state]}; opened #{created['number']}")
+            continue
+        if (issue.get("title") == found.title
+                and recorded(issue.get("body", "")) == {"run_id": found.run_id, "state": found.state}):
+            done.append(f"{name}: {LABELS[found.state]}; #{issue['number']} unchanged")
+            continue
+        github.json(f"repos/{repository}/issues/{issue['number']}", method="PATCH",
+                    fields={"title": found.title, "body": body})
+        done.append(f"{name}: {LABELS[found.state]}; updated #{issue['number']}")
+    return done
+
+
+def summary(legs: list[Leg], note: str) -> str:
+    lines = [note]
+    lines += [f"  {found.leg}/{found.system}: {found.state}{'; ' + found.detail if found.detail else ''}"
+              for found in legs]
+    return "\n".join(lines)
