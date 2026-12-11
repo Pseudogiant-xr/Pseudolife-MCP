@@ -999,6 +999,16 @@ PROBE_UNSUPPORTED = ("class NoRtoOption { NoRtoOption($f, $t, $p) {} "
                      + _ACCELERATOR.format(name="NoRtoOption"))
 
 
+def _budget(event):
+    """The hooks.json timeout of the handler lifecycle.ps1 serves for
+    ``event`` on Windows (user-prompt-submit.sh, session-end.sh elsewhere)."""
+    script = {"UserPromptSubmit": "user-prompt-submit.sh", "SessionEnd": "session-end.sh"}[event]
+    manifest = json.loads((ROOT / "plugin/hooks/hooks.json").read_text(encoding="utf-8"))
+    [timeout] = [hook["timeout"] for group in manifest["hooks"][event] for hook in group["hooks"]
+                 if script in hook.get("command", "")]
+    return timeout
+
+
 def _closed_loopback_port():
     """A port nothing listens on, on 127.0.0.1 and (where the host has IPv6)
     on ::1 alike, since ``localhost`` probes both."""
@@ -1148,7 +1158,14 @@ def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
     most likely to hide the retry). The totals are recorded,
     not gated (the conductor's ruling of 12 December 2026): the fix removes
     the 2 s and cannot promise headroom under arbitrary load. What the hook
-    prints is master's for a down daemon: nothing, and exit 0."""
+    prints is master's for a down daemon: nothing, and exit 0.
+
+    The total is gated too, at half the event's hooks.json budget (median of
+    the three closed-port runs): the 20-run windows-latest stress loop at
+    e8cee452f (run 48845258126, 12 December 2026, 180 runs per event) saw
+    UserPromptSubmit at median 0.58 s and at most 1.36 s, SessionEnd at
+    median 0.55 s and at most 0.66 s, and the worst median of three at 0.66
+    and 0.64 s, more than twice clear of 2.5 and 1.5 s."""
     deltas, totals, outputs = _down_cost(event, host, tmp_path)
     record_property("closed_totals_s", ",".join(f"{t:.3f}" for t in totals))
     record_property("closed_minus_rejected_s", ",".join(f"{d:.3f}" for d in deltas))
@@ -1156,6 +1173,9 @@ def test_native_tight_hooks_skip_a_down_loopback_daemon_without_the_os_retry(
     assert sorted(deltas)[1] < 1.0, (
         f"{event} against a closed {host} port still pays the connect retry: "
         f"differences {deltas}, totals {totals}")
+    assert sorted(totals)[1] < _budget(event) / 2, (
+        f"{event} against a closed {host} port uses more than half its "
+        f"{_budget(event)} s budget: totals {totals}")
 
 
 @WINDOWS_ONLY
