@@ -354,13 +354,14 @@ echo STAGED
 # -- Unpacking the Windows archive (issue #2305) -------------------------------
 # Git for Windows stopped shipping unzip in 2.56.1(2), so Git Bash unpacks the
 # release's .zip with Windows PowerShell. Each test below forces its branch
-# itself, whatever this host's /usr/bin holds: NO_UNZIP hides an unzip and a
-# PowerShell on PATH from the installer's `command -v`, and SYSTEMROOT points
-# at a fake Windows folder whose PowerShell is the stand-in below.
+# itself, whatever this host's /usr/bin holds: OFF_PATH hides an unzip, and a
+# PowerShell or taskkill on PATH, from the installer's `command -v`, and
+# SYSTEMROOT points at a fake Windows folder whose PowerShell is the stand-in
+# below.
 WINDOWS_ZIP = f"pseudolife-mcp-{VERSION}-x86_64-pc-windows-msvc.zip"
-NO_UNZIP = r'''
-command() {  # this host's unzip and any PowerShell on PATH are not there
-    case "$1 ${2:-}" in "-v unzip"|"-v powershell.exe") return 1 ;; esac
+OFF_PATH = r'''
+command() {  # this host's unzip, and any PowerShell or taskkill on PATH, are not there
+    case "$1 ${2:-}" in "-v unzip"|"-v powershell.exe"|"-v taskkill.exe") return 1 ;; esac
     builtin command "$@"
 }
 '''
@@ -385,8 +386,7 @@ case "${STUB_EXPAND:-}" in
     fail) echo "Expand-Archive : Access to the path is denied." >&2; exit 1 ;;
     empty) exit 0 ;;
 esac
-destination="$(printf '%s\n' "$*" | sed -n "s/.*-DestinationPath '\([^']*\)'.*/\1/p")"
-cp "$STUB_UNPACKED" "$destination/pseudolife-mcp.exe"
+cp "$STUB_UNPACKED" "$PSEUDOLIFE_UNPACK_DIR/pseudolife-mcp.exe"
 '''
 
 
@@ -426,16 +426,20 @@ def _downloads(tmp_path: Path) -> str:
 def test_without_unzip_windows_powershell_under_systemroot_unpacks_and_installs(tmp_path):
     # Forced: no unzip, no PowerShell on PATH, the stand-in under SYSTEMROOT.
     env = _windows_release(tmp_path)
-    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"',
+    result = _run(tmp_path, WINDOWS_HOST + OFF_PATH + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"',
                   release=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "OK=1" in result.stdout
     assert f"Native client {VERSION} installed at" in result.stdout
     unpacks = [call for call in _powershell_calls(tmp_path) if "Expand-Archive" in call]
     assert len(unpacks) == 1, _powershell_calls(tmp_path)
-    # Windows PowerShell's own Archive module, by path.
+    # Windows PowerShell's own Archive module, by path; the paths come from
+    # the environment, never spliced into the command.
     assert "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Archive')" in unpacks[0]
     assert "$ErrorActionPreference = 'Stop'" in unpacks[0]
+    assert ("-LiteralPath $env:PSEUDOLIFE_UNPACK_ARCHIVE -DestinationPath $env:PSEUDOLIFE_UNPACK_DIR"
+            in unpacks[0])
+    assert str(tmp_path.name) not in unpacks[0]
 
 
 def test_without_unzip_or_windows_powershell_the_refusal_names_the_cause_and_the_fix(tmp_path):
@@ -444,14 +448,15 @@ def test_without_unzip_or_windows_powershell_the_refusal_names_the_cause_and_the
     empty = tmp_path / "empty-windows"
     empty.mkdir()
     env["SYSTEMROOT"] = _p(empty)
-    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + "native_stage\necho STAGED", release=False, env=env)
+    result = _run(tmp_path, WINDOWS_HOST + OFF_PATH + "native_stage\necho STAGED", release=False, env=env)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert result.stderr.strip() == (
         f"The native pseudolife-mcp client cannot be installed: no program here unpacks {WINDOWS_ZIP}: unzip is "
         f"not on PATH, and Windows PowerShell is neither on PATH nor at "
-        f"{_p(empty)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Rerun with unzip on PATH, or with "
-        f"SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell. Nothing else was changed: "
+        f"{_p(empty)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Rerun with SYSTEMROOT naming the "
+        f"Windows folder that holds System32\\WindowsPowerShell, or install from PowerShell 7 with "
+        f"ops\\install.ps1, which unpacks the archive itself. Nothing else was changed: "
         f"the download in {_downloads(tmp_path)} is kept for a rerun (delete it to free the space)."
     )
     assert _powershell_calls(tmp_path) == []
@@ -477,7 +482,7 @@ native_stage; ensure_shim; echo "OK=$SHIM_OK"
 @pytest.mark.parametrize("behaviour, cause, fix", [
     ("fail", f"{WINDOWS_ZIP} could not be unpacked into a staging folder in {{tmp}} (Windows PowerShell's "
              "Expand-Archive exited 1; its message is above)",
-     "Free space there and check that nothing (an antivirus) blocks writing to it, then rerun."),
+     "Fix what that message names (often free space there, or an antivirus blocking the folder) and rerun."),
     ("empty", f"{WINDOWS_ZIP} unpacked without pseudolife-mcp.exe (Windows PowerShell's Expand-Archive reported "
               "success but left no such file)",
      "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."),
@@ -485,7 +490,7 @@ native_stage; ensure_shim; echo "OK=$SHIM_OK"
 def test_an_unpack_that_fails_or_leaves_no_client_names_the_unpacker(tmp_path, behaviour, cause, fix):
     env = _windows_release(tmp_path)
     env["STUB_EXPAND"] = behaviour
-    result = _run(tmp_path, WINDOWS_HOST + NO_UNZIP + "native_stage\necho STAGED", release=False, env=env)
+    result = _run(tmp_path, WINDOWS_HOST + OFF_PATH + "native_stage\necho STAGED", release=False, env=env)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert result.stderr.strip().splitlines()[-1] == (
@@ -500,7 +505,7 @@ def test_git_bash_puts_the_launcher_on_the_user_path_with_windows_powershell_und
     # never touches the registry; the body stops unless it is the one found).
     env = _windows_release(tmp_path)
     shim = tmp_path / "home" / "Local" / "pseudolife-mcp" / "bin" / "pseudolife-mcp.exe"
-    body = WINDOWS_HOST + NO_UNZIP + f'''
+    body = WINDOWS_HOST + OFF_PATH + f'''
 uname() {{ echo MINGW64_NT-10.0-26100; }}
 [ "$(native_windows_program "$NATIVE_WINDOWS_POWERSHELL")" = "$SYSTEMROOT/System32/$NATIVE_WINDOWS_POWERSHELL" ] || exit 3
 unset PSEUDOLIFE_SHIM_LAUNCHER
@@ -532,11 +537,35 @@ def test_windows_powershell_unpacks_with_its_own_archive_module_whatever_psmodul
     (decoy / "Microsoft.PowerShell.Archive.psm1").write_text(
         "function Expand-Archive { param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force) }\n"
         "Export-ModuleMember -Function Expand-Archive\n", encoding="utf-8")
-    body = 'native_target() { echo x86_64-pc-windows-msvc; }\n' + NO_UNZIP + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"'
-    result = _run(tmp_path, body, release=False, env={"PSModulePath": str(tmp_path / "modules")})
+    # The staging folder's path holds an apostrophe, which ends a quoted
+    # PowerShell string (a profile folder whose name holds one, under C:\Users\<user>).
+    temp = tmp_path / "it's temp"
+    temp.mkdir()
+    body = 'native_target() { echo x86_64-pc-windows-msvc; }\n' + OFF_PATH + 'native_stage; ensure_shim; echo "OK=$SHIM_OK"'
+    result = _run(tmp_path, body, release=False, env={"PSModulePath": str(tmp_path / "modules"), "TMPDIR": _p(temp)})
     assert result.returncode == 0, result.stdout + result.stderr
     assert "OK=1" in result.stdout
     assert f"Native client {VERSION} installed at" in result.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a Bash job's Windows process id (/proc/<pid>/winpid) exists only under Git Bash")
+def test_a_hung_windows_probe_is_stopped_by_taskkill_under_systemroot(tmp_path):
+    # Forced: no taskkill on PATH, a stand-in under the fake SYSTEMROOT. The
+    # bounded command outlives a one-second deadline, so the installer stops
+    # its Windows process tree before it gives up.
+    windows = tmp_path / "windows"
+    taskkill = windows / "System32" / "taskkill.exe"
+    taskkill.parent.mkdir(parents=True)
+    taskkill.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >>"$TASKKILL_CALLS"\n', encoding="utf-8", newline="\n")
+    taskkill.chmod(0o755)
+    calls = tmp_path / "taskkill-calls"
+    body = WINDOWS_HOST + OFF_PATH + 'NATIVE_PROBE_SECONDS=1\nrc=0; native_bounded windows sleep 600 || rc=$?\necho "RC=$rc"'
+    result = _run(tmp_path, body, release=False, env={"SYSTEMROOT": _p(windows), "TASKKILL_CALLS": _p(calls)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RC=124" in result.stdout
+    assert calls.exists(), "taskkill under SYSTEMROOT was not started"
+    [call] = calls.read_text().splitlines()
+    assert re.fullmatch(r"//PID [0-9]+ //T //F", call), call
 
 
 @pytest.mark.parametrize("case, expected", [

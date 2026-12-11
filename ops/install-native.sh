@@ -751,17 +751,20 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
                 native_unpacker="Windows PowerShell's Expand-Archive"
                 # Its own Archive module by path: no other module of that name
                 # takes over, and no search of every installed module first.
-                native_windows_powershell -Command "\$ErrorActionPreference = 'Stop'; Import-Module (Join-Path \$PSHOME 'Modules\\Microsoft.PowerShell.Archive'); Expand-Archive -LiteralPath '$(cygpath -w "$NATIVE_ARCHIVE")' -DestinationPath '$(cygpath -w "$native_stage_dir")' -Force" ||
+                # The paths travel in the environment, so no character in
+                # them (an apostrophe) can break the command.
+                PSEUDOLIFE_UNPACK_ARCHIVE="$(cygpath -w "$NATIVE_ARCHIVE")" PSEUDOLIFE_UNPACK_DIR="$(cygpath -w "$native_stage_dir")" \
+                    native_windows_powershell -Command "\$ErrorActionPreference = 'Stop'; Import-Module (Join-Path \$PSHOME 'Modules\\Microsoft.PowerShell.Archive'); Expand-Archive -LiteralPath \$env:PSEUDOLIFE_UNPACK_ARCHIVE -DestinationPath \$env:PSEUDOLIFE_UNPACK_DIR -Force" ||
                     native_unpack_status=$?
             else
-                native_refuse "no program here unpacks $native_name: unzip is not on PATH, and Windows PowerShell is neither on PATH nor at $(native_windows_root)\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "Rerun with unzip on PATH, or with SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell."
+                native_refuse "no program here unpacks $native_name: unzip is not on PATH, and Windows PowerShell is neither on PATH nor at $(native_windows_root)\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "Rerun with SYSTEMROOT naming the Windows folder that holds System32\\WindowsPowerShell, or install from PowerShell 7 with ops\\install.ps1, which unpacks the archive itself."
             fi ;;
         *)
             native_unpacker=tar
             tar -xzf "$NATIVE_ARCHIVE" -C "$native_stage_dir" "$native_binary" || native_unpack_status=$? ;;
     esac
     [ "$native_unpack_status" = 0 ] ||
-        native_refuse "$native_name could not be unpacked into a staging folder in ${TMPDIR:-/tmp} ($native_unpacker exited $native_unpack_status; its message is above)" "Free space there and check that nothing (an antivirus) blocks writing to it, then rerun."
+        native_refuse "$native_name could not be unpacked into a staging folder in ${TMPDIR:-/tmp} ($native_unpacker exited $native_unpack_status; its message is above)" "Fix what that message names (often free space there, or an antivirus blocking the folder) and rerun."
     NATIVE_STAGED="$native_stage_dir/$native_binary"
     [ -f "$NATIVE_STAGED" ] ||
         native_refuse "$native_name unpacked without $native_binary ($native_unpacker reported success but left no such file)" "Rerun; if it persists, report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues."
