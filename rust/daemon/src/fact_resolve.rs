@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::episodes;
 use crate::fact_set::{BeforeWrite, internal, save_cortex};
+use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
 use crate::service::{Ready, Service};
@@ -65,6 +66,49 @@ impl ResolveArgs {
         json!({"resolved": false, "reason": reason, "entity": self.entity,
                "attribute": self.attribute})
     }
+
+    /// A refusal an agent reaches by following a resolve hint: the
+    /// `unresolved` answer plus a `hint` stating the cause and the next
+    /// call (#2270).
+    fn unresolved_hinted(&self, reason: &str, hint: String) -> Value {
+        let mut out = self.unresolved(reason);
+        out["hint"] = Value::String(hint);
+        out
+    }
+
+    /// The slot in a hint's calls: the raw arguments, which name the slot
+    /// this call reached.
+    fn slot(&self) -> String {
+        format!(
+            "entity={}, attribute={}",
+            py_repr(&self.entity),
+            py_repr(&self.attribute)
+        )
+    }
+
+    /// `no_contender`: a stale hint (another session settled the slot) or
+    /// another spelling of the slot.
+    fn no_contender_hint(&self) -> String {
+        format!(
+            "No contender is parked at this slot: it is already settled, or it is spelled \
+             differently. memory_fact_get({}) shows its current value and any contenders.",
+            self.slot()
+        )
+    }
+
+    /// `slot_holds_set`: an accept cannot replace a set's members; the
+    /// parked value joins as a member instead, or is discarded.
+    fn set_slot_hint(&self, value: &str) -> String {
+        let slot = self.slot();
+        format!(
+            "The slot holds a set, so a contender cannot replace its value. To keep the \
+             parked value, add it as a member, which settles it: memory_set_add({slot}, \
+             member={}). To drop it: memory_fact_resolve({slot}, accept=False). If the add \
+             answers member_confirmed (a near-identical member is already there) or \
+             member_capped (the set is full), the contender stays parked until discarded.",
+            py_repr(value)
+        )
+    }
 }
 
 fn mcp_memory_fact_resolve<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
@@ -86,8 +130,9 @@ fn mcp_memory_fact_resolve<'a>(app: &'a crate::http::App, call: ToolCall<'a>) ->
 /// `service.cortex_resolve` (`service.py:4465-4528`), under the write
 /// lock: no embedding, no writer or session, no entity mint, no correction
 /// signal. A refusal answers `resolved: false` with its reason
-/// (`slot_holds_set`, `direct_write`, `contender_changed`) and saves
-/// nothing. `memory_fact_resolve` calls it with the neutral inputs; the
+/// (`no_contender`, `slot_holds_set`, `direct_write`, `contender_changed`)
+/// and saves nothing; the two an agent can reach over MCP by following a
+/// resolve hint add a `hint` naming the cause and the next call. `memory_fact_resolve` calls it with the neutral inputs; the
 /// quarantine's promotion calls it with its own.
 pub(crate) async fn cortex_resolve(
     svc: &Service,
@@ -115,10 +160,13 @@ pub(crate) async fn cortex_resolve(
         )
     });
     let Some(res) = res else {
-        return Ok(a.unresolved("no_contender"));
+        return Ok(a.unresolved_hinted("no_contender", a.no_contender_hint()));
     };
     match res.action {
-        "refused" => return Ok(a.unresolved("slot_holds_set")),
+        "refused" => {
+            let value = ready.cortex.snapshot().records[res.record].value.clone();
+            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(&value)));
+        }
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
@@ -162,6 +210,30 @@ mod tests {
             json!({"resolved": false, "reason": "no_contender", "entity": " Dev Box ",
                    "attribute": "OS"})
         );
+    }
+
+    /// The refusals a resolve hint can lead to name their cause and the
+    /// next call, at the slot as the caller spelled it (#2270).
+    #[test]
+    fn hinted_refusals_name_the_cause_and_the_next_call() {
+        let a = ResolveArgs::new("Atlas Cluster", "it's", true);
+        let slot = "entity='Atlas Cluster', attribute=\"it's\"";
+        let v = a.unresolved_hinted("slot_holds_set", a.set_slot_hint("bob"));
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["resolved", "reason", "entity", "attribute", "hint"]);
+        let hint = v["hint"].as_str().unwrap();
+        assert!(hint.starts_with("The slot holds a set"), "{hint}");
+        for call in [
+            format!("memory_set_add({slot}, member='bob')"),
+            format!("memory_fact_resolve({slot}, accept=False)"),
+        ] {
+            assert!(hint.contains(&call), "{hint} lacks {call}");
+        }
+        assert!(!hint.contains("accept=True"), "{hint}");
+        let v = a.unresolved_hinted("no_contender", a.no_contender_hint());
+        assert_eq!(v["reason"], "no_contender");
+        let hint = v["hint"].as_str().unwrap();
+        assert!(hint.contains(&format!("memory_fact_get({slot})")), "{hint}");
     }
 }
 

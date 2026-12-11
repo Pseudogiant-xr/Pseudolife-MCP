@@ -1,0 +1,5 @@
+### Fixed (2026-12-11 — Following the resolve hint on a disputed set fact no longer ends in a refusal with no next step) [#2270]
+- `memory_fact_get` on a set-valued fact with a parked contender offered `memory_fact_resolve(..., accept=<the human's decision>)`, but an accept there is always refused, and the refusal was the bare reason `slot_holds_set` with no way forward.
+- The hint for a contested set slot now names the calls that work there: `memory_set_add(..., member=<the parked value>)`, which adds the value and settles the contender, or `memory_fact_resolve(..., accept=False)` to discard it. The hint follows the slot that holds the contender, so a park on a set slot reached through an alias gets the set form even when the read serves a scalar. A contested scalar's hint is unchanged.
+- A `slot_holds_set` refusal now carries a `hint` stating the cause and the same two calls, and a `no_contender` refusal (the slot was settled already, or is spelled differently) carries a `hint` naming `memory_fact_get`. The `reason` codes are unchanged.
+- Daemon only; no client, schema or setup change.

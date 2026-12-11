@@ -65,7 +65,15 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         let served_slot = served
             .as_ref()
             .map(|s| (s.entity.as_str(), s.attribute.as_str()));
-        let contenders: Vec<Value> = answer_contenders(store, served_slot, (&entity, &attribute))
+        let parked = answer_contenders(store, served_slot, (&entity, &attribute));
+        // Whether the first contender's own slot holds current members,
+        // where an accept is refused, so the hint offers the set calls
+        // (#2270). The served record's kind cannot tell: an alias read can
+        // serve a scalar while the park sits on a set slot.
+        let parked_at_set = parked
+            .first()
+            .is_some_and(|c| store.members.get(c.key()).is_some_and(|m| !m.is_empty()));
+        let contenders: Vec<Value> = parked
             .into_iter()
             .map(|r| Value::Object(record_to_dict(r, &knobs.stale_policy, now())))
             .collect();
@@ -102,10 +110,14 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
             probe["contested"] = json!(contested);
             // The resolve hint names the slot that holds the first
             // contender: the served record's own when it is disputed, else
-            // the requested spelling's park.
+            // the requested spelling's park. It takes that slot's kind and
+            // the contender's value, so a set slot gets calls that work
+            // there.
             if let Some(first) = out["contenders"].as_array().and_then(|c| c.first()) {
                 probe["entity"] = first["entity"].clone();
                 probe["attribute"] = first["attribute"].clone();
+                probe["kind"] = json!(if parked_at_set { "set" } else { "scalar" });
+                probe["contender_value"] = first["value"].clone();
             }
             if let Some(cw) = correct_with(&probe) {
                 record["correct_with"] = json!(cw);
