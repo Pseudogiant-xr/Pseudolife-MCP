@@ -2494,3 +2494,7 @@ mod golden_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "judge_merge_queue_tests.rs"]
+mod merge_queue_tests;

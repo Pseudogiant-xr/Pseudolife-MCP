@@ -1,0 +1,687 @@
+//! Folding one entity into another keeps the review queue whole (#1516).
+//!
+//! Every pending merge, junk and link proposal on the folded entity is
+//! re-pointed to the survivor or closed with a `merge_decisions` row that
+//! names the fold, and a decided link row keeps its verdict. Checked through
+//! each fold the daemon makes on its own (the Console accept, the merge
+//! judge's accept, the deep dream's exact-duplicate merge), in both stored
+//! directions: the fold direction is re-derived from the evidence, so the
+//! entity a proposal stored as the target can be the one folded.
+//!
+//! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`) on a disposable bank
+//! with the offline embedder, through the real tool bodies.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+use tokio_postgres::Client;
+
+use super::{Compat, Review, Row, accept_locked, in_txn, rj};
+use crate::config::{Config, DaemonEnv};
+use crate::embed::Embedder;
+use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
+use crate::service::Service;
+use crate::storage::graph::{self, norm_name};
+
+fn fixture_dsn() -> String {
+    let dsn = std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable fixture bank DSN");
+    let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
+    assert!(
+        matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
+    );
+    assert!(
+        parsed
+            .get_dbname()
+            .is_some_and(|name| name.starts_with("pl_cf_pgs_identity_"))
+    );
+    dsn
+}
+
+async fn fixture_app() -> crate::http::App {
+    let dsn = fixture_dsn();
+    let model =
+        PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
+    let mut config = Config::default();
+    config.embedding.model_name = "pseudolife-test/merge-queue-fixture".into();
+    let service = Arc::new(Service::new(
+        config,
+        DaemonEnv::from_env(&|_| None).unwrap(),
+        model.parent().unwrap().to_owned(),
+        dsn.clone(),
+        false,
+    ));
+    service
+        .use_embedder(Arc::new(
+            Embedder::load_config(&service.config.embedding, Some(&model), 1).unwrap(),
+        ))
+        .await;
+    let principals = Arc::new(crate::auth::PrincipalStore::new());
+    let board = Arc::new(crate::board::Board::new(
+        service.config.coordination.clone(),
+        dsn,
+        service.clone(),
+        principals.clone(),
+    ));
+    service.install(&board);
+    service.ensure_init().await.unwrap();
+    crate::http::App::new(
+        service,
+        crate::auth::EnvTokens::from_lookup(&|_| None),
+        principals,
+        None,
+        board,
+    )
+}
+
+/// One tool call through the binder and the registered body.
+async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
+    let ident = CallIdentity {
+        principal: "default".into(),
+        writer: "fixture".into(),
+        header_session: None,
+        transport_session: None,
+        headers: Default::default(),
+    };
+    let raw: Map<String, Value> = args.as_object().unwrap().clone();
+    let bound = crate::mcp::binding::tool(tool)
+        .unwrap_or_else(|| panic!("{tool} has no binding"))
+        .bind(tool, &raw)
+        .unwrap_or_else(|e| panic!("{tool} refused {raw:?}: {e}"));
+    registry()[tool](
+        app,
+        ToolCall {
+            args: &bound,
+            ident: &ident,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    Console,
+    Judge,
+    Deep,
+}
+
+impl Caller {
+    fn decided_by(self) -> &'static str {
+        match self {
+            Caller::Console => "agent",
+            Caller::Judge => "dream-judge",
+            Caller::Deep => "dream-auto",
+        }
+    }
+}
+
+/// The ids one scenario seeded. `folded` is the entity the fold must
+/// remove and `survivor` the one it keeps, whatever the stored direction.
+#[derive(Debug, Default)]
+struct Seed {
+    folded: i64,
+    survivor: i64,
+    peer: i64,
+    dup_peer: i64,
+    /// The merge proposal the caller accepts (Console, judge), or a pending
+    /// merge proposal on the folded pair (deep exact merge).
+    accepted: i64,
+    repoint_merge: i64,
+    dup_merge: i64,
+    dup_merge_target: i64,
+    dismissed_merge: i64,
+    junk: i64,
+    repoint_link: i64,
+    dup_link: i64,
+    dup_link_target: i64,
+    self_link: i64,
+    rejected_link: i64,
+    rejected_meets_pending: i64,
+    pending_target: i64,
+    accepted_dup: i64,
+    accepted_target: i64,
+    rejected_self: i64,
+}
+
+async fn sql_one(c: &Client, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> i64 {
+    crate::txn::run(c, |c| async move { c.query_one(sql, params).await })
+        .await
+        .unwrap_or_else(|e| panic!("fixture: {sql}: {e}"))
+        .get(0)
+}
+
+async fn sql_exec(c: &Client, sql: &str, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) {
+    crate::txn::run(c, |c| async move { c.execute(sql, params).await })
+        .await
+        .unwrap_or_else(|e| panic!("fixture: {sql}: {e}"));
+}
+
+async fn entity(c: &Client, display: &str) -> i64 {
+    graph::ensure_entity(c, &norm_name(display), Some(display), None)
+        .await
+        .unwrap()
+}
+
+async fn edge(c: &Client, src: i64, dst: i64) {
+    graph::upsert_edge(
+        c,
+        graph::Edge {
+            src_id: src,
+            relation: "uses",
+            dst_id: dst,
+            confidence: 0.8,
+            origin: Some("action"),
+            revive: true,
+            source_entry_ids: &[],
+        },
+    )
+    .await
+    .unwrap();
+}
+
+/// A merge (`into = Some`) or junk proposal; `voted` stamps two agreeing
+/// judge opinions.
+async fn entity_prop(c: &Client, kind: &str, entity_id: i64, into: Option<i64>, voted: bool) -> i64 {
+    let (v, conf, model) = if voted {
+        (Some("accept"), Some(0.91_f32), Some("fixture-judge"))
+    } else {
+        (None, None, None)
+    };
+    sql_one(
+        c,
+        "INSERT INTO entity_proposals (kind, entity_id, into_id, score, reason, created_at, \
+         judge_verdict, judge_confidence, judge_model, judge_served_model, \
+         judge2_verdict, judge2_confidence, judge2_model) \
+         VALUES ($1, $2, $3, 0.7, 'fixture', 1, $4, $5, $6, $6, $4, $5, $6) RETURNING id",
+        &[&kind, &entity_id, &into, &v, &conf, &model],
+    )
+    .await
+}
+
+async fn link_prop(
+    c: &Client,
+    src: i64,
+    relation: &str,
+    dst: i64,
+    status: &str,
+    voted: bool,
+) -> i64 {
+    let (v, conf, model) = if voted {
+        (Some("accept"), Some(0.9_f32), Some("fixture-judge"))
+    } else {
+        (None, None, None)
+    };
+    let decided: Option<f64> = (status != "pending").then_some(5.0);
+    let by: Option<&str> = (status != "pending").then_some("agent");
+    sql_one(
+        c,
+        "INSERT INTO edge_proposals (src_id, relation, dst_id, confidence, similarity, rationale, \
+         source, created_at, status, decided_by, decided_at, \
+         judge_verdict, judge_confidence, judge_model, \
+         judge2_verdict, judge2_confidence, judge2_model) \
+         VALUES ($1, $2, $3, 0.6, NULL, 'fixture', 'deep-dream', 1, $4, $5, $6, \
+         $7, $8, $9, $7, $8, $9) RETURNING id",
+        &[&src, &relation, &dst, &status, &by, &decided, &v, &conf, &model],
+    )
+    .await
+}
+
+/// Seed one scenario. `flip` stores the folded pair the other way round
+/// (and creates its entities in the other order), so the fold runs against
+/// the stored direction.
+async fn seed(c: &Client, tag: &str, flip: bool) -> Seed {
+    let mut s = Seed::default();
+    // An exact-duplicate pair (same token set), so the deep dream folds it.
+    let (f_name, s_name) = (format!("Osprey {tag} anchor"), format!("anchor {tag} osprey"));
+    if flip {
+        s.survivor = entity(c, &s_name).await;
+        s.folded = entity(c, &f_name).await;
+    } else {
+        s.folded = entity(c, &f_name).await;
+        s.survivor = entity(c, &s_name).await;
+    }
+    s.peer = entity(c, &format!("Kestrel {tag} harbor")).await;
+    s.dup_peer = entity(c, &format!("Heron {tag} beacon")).await;
+    let dismissed_peer = entity(c, &format!("Plover {tag} lantern")).await;
+    let other = entity(c, &format!("Gannet {tag} quarry")).await;
+    // The survivor carries the evidence: every caller folds the other one.
+    for hub in [format!("Wren {tag} meadow"), format!("Finch {tag} orchard")] {
+        let h = entity(c, &hub).await;
+        edge(c, s.survivor, h).await;
+    }
+    let (f, sv) = (s.folded, s.survivor);
+    s.accepted = if flip {
+        entity_prop(c, "merge", sv, Some(f), true).await
+    } else {
+        entity_prop(c, "merge", f, Some(sv), true).await
+    };
+    s.repoint_merge = entity_prop(c, "merge", f, Some(s.peer), true).await;
+    s.dup_merge_target = entity_prop(c, "merge", sv, Some(s.dup_peer), false).await;
+    s.dup_merge = entity_prop(c, "merge", s.dup_peer, Some(f), true).await;
+    s.dismissed_merge = entity_prop(c, "merge", f, Some(dismissed_peer), false).await;
+    let mut pair = [norm_name(&s_name), norm_name(&format!("Plover {tag} lantern"))];
+    pair.sort();
+    sql_exec(
+        c,
+        "INSERT INTO dismissed_pairs (a_norm, b_norm, dismissed_at) VALUES ($1, $2, 3)",
+        &[&pair[0], &pair[1]],
+    )
+    .await;
+    s.junk = entity_prop(c, "junk", f, None, true).await;
+    s.repoint_link = link_prop(c, f, "depends-on", s.peer, "pending", true).await;
+    s.dup_link_target = link_prop(c, s.peer, "uses", sv, "pending", false).await;
+    s.dup_link = link_prop(c, s.peer, "uses", f, "pending", true).await;
+    s.self_link = link_prop(c, f, "part-of", sv, "pending", true).await;
+    s.rejected_link = link_prop(c, f, "configures", s.dup_peer, "rejected", true).await;
+    s.pending_target = link_prop(c, s.dup_peer, "uses", sv, "pending", false).await;
+    s.rejected_meets_pending = link_prop(c, s.dup_peer, "uses", f, "rejected", true).await;
+    s.accepted_target = link_prop(c, other, "uses", sv, "accepted", false).await;
+    s.accepted_dup = link_prop(c, other, "uses", f, "accepted", true).await;
+    s.rejected_self = link_prop(c, sv, "hosts", f, "rejected", true).await;
+    s
+}
+
+/// The proposal rows by id, as comparable JSON.
+async fn entity_rows(c: &Client) -> BTreeMap<i64, Value> {
+    crate::txn::with_client(c, |c| async move {
+        c.query(
+            "SELECT id, kind, entity_id, into_id, status, judge_verdict, \
+             judge_confidence::text::double precision, judge_model, judge2_verdict, \
+             judge2_model, decided_by, decided_at FROM entity_proposals",
+            &[],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| {
+        (
+            r.get::<_, i64>(0),
+            json!({"kind": r.get::<_, String>(1), "entity_id": r.get::<_, i64>(2),
+                   "into_id": r.get::<_, Option<i64>>(3), "status": r.get::<_, String>(4),
+                   "judge_verdict": r.get::<_, Option<String>>(5),
+                   "judge_confidence": r.get::<_, Option<f64>>(6),
+                   "judge_model": r.get::<_, Option<String>>(7),
+                   "judge2_verdict": r.get::<_, Option<String>>(8),
+                   "judge2_model": r.get::<_, Option<String>>(9),
+                   "decided_by": r.get::<_, Option<String>>(10),
+                   "decided_at": r.get::<_, Option<f64>>(11)}),
+        )
+    })
+    .collect()
+}
+
+async fn link_rows(c: &Client) -> BTreeMap<i64, Value> {
+    crate::txn::with_client(c, |c| async move {
+        c.query(
+            "SELECT id, src_id, relation, dst_id, status, judge_verdict, \
+             judge_confidence::text::double precision, judge_model, judge2_verdict, \
+             judge2_model, decided_by, decided_at FROM edge_proposals",
+            &[],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| {
+        (
+            r.get::<_, i64>(0),
+            json!({"src_id": r.get::<_, i64>(1), "relation": r.get::<_, String>(2),
+                   "dst_id": r.get::<_, i64>(3), "status": r.get::<_, String>(4),
+                   "judge_verdict": r.get::<_, Option<String>>(5),
+                   "judge_confidence": r.get::<_, Option<f64>>(6),
+                   "judge_model": r.get::<_, Option<String>>(7),
+                   "judge2_verdict": r.get::<_, Option<String>>(8),
+                   "judge2_model": r.get::<_, Option<String>>(9),
+                   "decided_by": r.get::<_, Option<String>>(10),
+                   "decided_at": r.get::<_, Option<f64>>(11)}),
+        )
+    })
+    .collect()
+}
+
+async fn decisions(c: &Client) -> Vec<Value> {
+    crate::txn::with_client(c, |c| async move {
+        c.query(
+            "SELECT id, proposal_id, entity_display, into_display, status, reason, \
+             decided_by, votes FROM merge_decisions ORDER BY id",
+            &[],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| {
+        json!({"id": r.get::<_, i64>(0), "proposal_id": r.get::<_, Option<i64>>(1),
+               "entity_display": r.get::<_, Option<String>>(2),
+               "into_display": r.get::<_, Option<String>>(3),
+               "status": r.get::<_, String>(4), "reason": r.get::<_, Option<String>>(5),
+               "decided_by": r.get::<_, Option<String>>(6),
+               "votes": r.get::<_, Option<Value>>(7)})
+    })
+    .collect()
+}
+
+async fn entity_exists(c: &Client, id: i64) -> bool {
+    crate::txn::with_client(c, |c| async move {
+        c.query_opt("SELECT 1 FROM entities WHERE id = $1", &[&id]).await
+    })
+    .await
+    .unwrap()
+    .is_some()
+}
+
+/// The fold under test, through the caller's own code path.
+async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    match caller {
+        Caller::Console => {
+            let out = call(
+                app,
+                "memory_graph_review",
+                json!({"action": "accept_merge", "proposal_id": s.accepted}),
+            )
+            .await;
+            assert_eq!(out["accepted"], json!(true), "Console accept: {out}");
+        }
+        Caller::Judge => {
+            let ex = Compat::new("http://127.0.0.1:9/v1", "fixture-judge", None, 1, 1.0, None);
+            let mut review = Review::new(
+                &app.service.config,
+                &ex,
+                rj::Queue::Merge,
+                Vec::new(),
+                None,
+            );
+            review.valid.insert(s.accepted);
+            let mut row = Row::new();
+            row.insert("id".into(), json!(s.accepted));
+            let (review, row, id) = (&review, &row, s.accepted);
+            let ok = in_txn(c, |c| async move { accept_locked(c, review, row, id).await })
+                .await
+                .unwrap();
+            assert!(ok, "the judge's accept did not apply");
+        }
+        Caller::Deep => {
+            let out = crate::dream::deep::deep_dream(&app.service, &ready, true, false)
+                .await
+                .unwrap();
+            assert!(
+                out.get("error").is_none(),
+                "deep dream apply refused: {out:?}"
+            );
+        }
+    }
+}
+
+/// Every way the fold can lose or misfile a review row, collected.
+async fn check(app: &crate::http::App, caller: Caller, tag: &str, flip: bool, fails: &mut Vec<String>) {
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let s = seed(c, tag, flip).await;
+    let (ents0, links0) = (entity_rows(c).await, link_rows(c).await);
+    let decided0 = decisions(c).await.len();
+    fold(app, caller, &s).await;
+    let at = format!("{caller:?} flip={flip}");
+    let mut errs: Vec<String> = Vec::new();
+    if entity_exists(c, s.folded).await || !entity_exists(c, s.survivor).await {
+        fails.push(format!(
+            "{at}: fixture: expected {} folded into {}",
+            s.folded, s.survivor
+        ));
+        return;
+    }
+    let (ents, links) = (entity_rows(c).await, link_rows(c).await);
+    let new_decisions: Vec<Value> = decisions(c).await.into_iter().skip(decided0).collect();
+    let closed_entity = |id: i64| {
+        new_decisions
+            .iter()
+            .filter(|d| d["status"] == "closed" && d["proposal_id"] == json!(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let link_tag = |id: i64| format!("link #{id} ");
+    let closed_link = |id: i64| {
+        new_decisions
+            .iter()
+            .filter(|d| {
+                d["status"] == "closed"
+                    && d["proposal_id"].is_null()
+                    && d["reason"].as_str().is_some_and(|r| r.starts_with(&link_tag(id)))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let cause = match caller {
+        Caller::Deep => "exact-duplicate merge".to_string(),
+        _ => format!("accepted merge proposal #{}", s.accepted),
+    };
+    let decider = caller.decided_by();
+    let one_closure = |errs: &mut Vec<String>, what: &str, rows: Vec<Value>, needles: &[&str], voted: bool| {
+        closure_record(errs, what, &rows, needles, &cause, decider, voted)
+    };
+
+    // The accepted proposal: one accepted decision, no closure, no row.
+    match caller {
+        Caller::Deep => one_closure(
+            &mut errs,
+            "pending merge on the folded pair",
+            closed_entity(s.accepted),
+            &["self-pair"],
+            true,
+        ),
+        _ => {
+            let accepted: Vec<&Value> = new_decisions
+                .iter()
+                .filter(|d| d["proposal_id"] == json!(s.accepted))
+                .collect();
+            if accepted.len() != 1
+                || accepted[0]["status"] != "accepted"
+                || accepted[0]["votes"]["judge"]["verdict"] != "accept"
+            {
+                errs.push(format!("accepted proposal's records: {accepted:?}"));
+            }
+            if let Some(row) = ents.get(&s.accepted) {
+                errs.push(format!("accepted proposal's row survived the fold: {row}"));
+            }
+        }
+    }
+    // Re-pointed merge: same id, survivor in the folded side's column,
+    // still pending, votes kept.
+    let mut want = ents0[&s.repoint_merge].clone();
+    want["entity_id"] = json!(s.survivor);
+    if ents.get(&s.repoint_merge) != Some(&want) {
+        errs.push(format!(
+            "merge proposal #{} not re-pointed: {:?}, want {want}",
+            s.repoint_merge,
+            ents.get(&s.repoint_merge)
+        ));
+    }
+    // Duplicate merge: closed, naming the row it duplicates; that row kept.
+    if ents.contains_key(&s.dup_merge) {
+        errs.push(format!("duplicate merge #{} still queued", s.dup_merge));
+    }
+    one_closure(
+            &mut errs,
+        "duplicate merge",
+        closed_entity(s.dup_merge),
+        &[&format!("#{}", s.dup_merge_target)],
+        true,
+    );
+    if ents.get(&s.dup_merge_target) != ents0.get(&s.dup_merge_target) {
+        errs.push(format!("merge #{} changed", s.dup_merge_target));
+    }
+    if ents.contains_key(&s.dismissed_merge) {
+        errs.push(format!("merge onto a dismissed pair #{} still queued", s.dismissed_merge));
+    }
+    one_closure(
+            &mut errs,
+        "merge onto a dismissed pair",
+        closed_entity(s.dismissed_merge),
+        &["dismissed"],
+        false,
+    );
+    // Junk on the folded entity: closed, never moved onto the survivor.
+    if ents.contains_key(&s.junk) {
+        errs.push(format!("junk #{} still queued", s.junk));
+    }
+    one_closure(&mut errs, "junk on the folded entity", closed_entity(s.junk), &["junk"], true);
+    // Re-pointed link, votes kept.
+    let mut want = links0[&s.repoint_link].clone();
+    want["src_id"] = json!(s.survivor);
+    if links.get(&s.repoint_link) != Some(&want) {
+        errs.push(format!(
+            "link #{} not re-pointed: {:?}, want {want}",
+            s.repoint_link,
+            links.get(&s.repoint_link)
+        ));
+    }
+    for (what, id, needles) in [
+        ("duplicate pending link", s.dup_link, vec![format!("#{}", s.dup_link_target)]),
+        ("self-pair pending link", s.self_link, vec!["self-pair".to_string()]),
+        (
+            "rejected link meeting a pending one",
+            s.rejected_meets_pending,
+            vec![format!("#{}", s.pending_target), "rejected".to_string()],
+        ),
+    ] {
+        if links.contains_key(&id) {
+            errs.push(format!("{what} #{id} still queued"));
+        }
+        let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
+        one_closure(&mut errs, what, closed_link(id), &needles, true);
+    }
+    for id in [s.dup_link_target, s.pending_target, s.accepted_target] {
+        if links.get(&id) != links0.get(&id) {
+            errs.push(format!("survivor-side link #{id} changed: {:?}", links.get(&id)));
+        }
+    }
+    // A decided link keeps its verdict on the survivor.
+    let mut want = links0[&s.rejected_link].clone();
+    want["src_id"] = json!(s.survivor);
+    if links.get(&s.rejected_link) != Some(&want) {
+        errs.push(format!(
+            "rejected link #{} not re-pointed with its verdict: {:?}, want {want}",
+            s.rejected_link,
+            links.get(&s.rejected_link)
+        ));
+    }
+    // A decided row meeting the same verdict, or a decided self-pair, goes
+    // without a record: the verdict stands on the survivor's row, or names
+    // no pair.
+    for (what, id) in [
+        ("accepted link meeting an accepted one", s.accepted_dup),
+        ("rejected self-pair link", s.rejected_self),
+    ] {
+        if links.contains_key(&id) {
+            errs.push(format!("{what} #{id} still queued"));
+        }
+        if !closed_link(id).is_empty() {
+            errs.push(format!("{what} #{id} got a closure record"));
+        }
+    }
+    // A rejected link cannot be proposed again on the survivor.
+    let (sv, dp) = (s.survivor, s.dup_peer);
+    let refiled = in_txn(c, |c| async move {
+        crate::graph_review_tools::actions::insert_proposal_body(
+            c,
+            sv,
+            "configures",
+            dp,
+            0.6,
+            None,
+            None,
+            "deep-dream",
+            9.0,
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    if refiled.is_some() {
+        errs.push("a rejected link was proposed again on the survivor".into());
+    }
+    // Nothing pending vanished without a record.
+    for (id, row) in &ents0 {
+        if row["status"] != "pending" || (caller != Caller::Deep && *id == s.accepted) {
+            continue;
+        }
+        let kept = ents.get(id).is_some_and(|r| r["status"] == "pending");
+        if !kept && closed_entity(*id).is_empty() {
+            errs.push(format!("pending entity proposal #{id} vanished without a record: {row}"));
+        }
+    }
+    for (id, row) in &links0 {
+        if row["status"] != "pending" {
+            continue;
+        }
+        let kept = links.get(id).is_some_and(|r| r["status"] == "pending");
+        if !kept && closed_link(*id).is_empty() {
+            errs.push(format!("pending link proposal #{id} vanished without a record: {row}"));
+        }
+    }
+    fails.extend(errs.into_iter().map(|m| format!("{at}: {m}")));
+}
+
+/// One closure record, naming the fold and why, by the fold's decider,
+/// carrying the closed row's votes when it had any.
+fn closure_record(
+    errs: &mut Vec<String>,
+    what: &str,
+    rows: &[Value],
+    needles: &[&str],
+    cause: &str,
+    decider: &str,
+    voted: bool,
+) {
+    if rows.len() != 1 {
+        errs.push(format!("{what}: {} closure records, want 1: {rows:?}", rows.len()));
+        return;
+    }
+    let d = &rows[0];
+    let reason = d["reason"].as_str().unwrap_or_default();
+    for needle in needles.iter().copied().chain([cause]) {
+        if !reason.contains(needle) {
+            errs.push(format!("{what}: reason {reason:?} does not say {needle:?}"));
+        }
+    }
+    if d["decided_by"] != decider {
+        errs.push(format!("{what}: decided_by {}, want {decider}", d["decided_by"]));
+    }
+    if voted && d["votes"]["judge"]["verdict"] != "accept" {
+        errs.push(format!("{what}: votes not kept: {}", d["votes"]));
+    }
+}
+
+async fn run(caller: Caller, tag: &str) {
+    let app = fixture_app().await;
+    let mut fails = Vec::new();
+    for flip in [false, true] {
+        check(&app, caller, &format!("{tag}{}", u8::from(flip)), flip, &mut fails).await;
+    }
+    assert!(fails.is_empty(), "{} failure(s):\n{}", fails.len(), fails.join("\n"));
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_console_merge_accept_keeps_the_folded_entitys_review_rows() {
+    run(Caller::Console, "con").await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_judge_merge_accept_keeps_the_folded_entitys_review_rows() {
+    run(Caller::Judge, "jdg").await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
+    run(Caller::Deep, "dpx").await;
+}
