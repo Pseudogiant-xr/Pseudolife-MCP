@@ -4,6 +4,7 @@
 //! over a fixed listing plus the manual hooks of `<home>/hooks.json` (trust
 //! following `hooks.state`), `marketplace/upgrade` installing the release a
 //! marketplace's ref names, and a thread whose first turn reports hook runs.
+use crate::setup::codex::marketplace::real_codex;
 use crate::setup::codex::{Rpc, SetupError};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -103,16 +104,48 @@ impl FakeCodex {
             }
             merge(node, value);
         }
+        // A real Codex fills its defaults into every marketplace table it
+        // reports (`setup::codex::marketplace::real_codex`, issue #2322).
+        let defaults = real_codex::marketplace_defaults(real_codex::NEWEST);
+        for table in merged
+            .get_mut("marketplaces")
+            .and_then(Value::as_object_mut)
+            .into_iter()
+            .flat_map(|marketplaces| marketplaces.values_mut())
+            .filter_map(Value::as_object_mut)
+        {
+            for (key, value) in &defaults {
+                table.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
         merged
     }
 
+    /// The layers a real Codex lists (`real_codex`): the `-c` overrides the
+    /// session was started with as `sessionFlags`, when there are any, then
+    /// the user's own and an empty system layer.
     fn read(&self) -> Value {
         let layers = self.layers.clone().unwrap_or_else(|| {
-            json!([{
+            let mut layers = Vec::new();
+            if let Some(overrides) = self.session_overrides.as_ref().and_then(Value::as_object) {
+                let mut config = json!({});
+                for (key, value) in overrides {
+                    let path: Vec<String> = key.split('.').map(str::to_owned).collect();
+                    set(&mut config, &path, value.clone());
+                }
+                layers.push(json!({"name": {"type": "sessionFlags"},
+                                   "version": "sha256:session", "config": config}));
+            }
+            layers.push(json!({
                 "name": {"type": "user", "file": self.file, "profile": null},
                 "version": format!("version-{}", self.version),
                 "config": self.user,
-            }])
+            }));
+            layers.push(
+                json!({"name": {"type": "system", "file": "/etc/codex/config.toml"},
+                               "version": "sha256:system", "config": {}}),
+            );
+            Value::Array(layers)
         });
         json!({"config": self.effective(), "layers": layers})
     }
