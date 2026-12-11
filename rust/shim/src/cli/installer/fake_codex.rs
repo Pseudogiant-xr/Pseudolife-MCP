@@ -20,6 +20,11 @@ pub struct FakeCodex {
     /// recomputed from `hooks.state.<key>.trusted_hash` against each
     /// entry's `currentHash`.
     pub hooks: Vec<Value>,
+    /// Codex 0.164.0 and later: a plugin hook's `currentHash` is
+    /// `<declaration>/<bundle>`, the bundle hashed afresh at each listing
+    /// from the plugin root above its `sourcePath`, and its approval needs
+    /// `trusted_content_hash` to match it too (else `modified`).
+    pub content_bound: bool,
     pub hook_errors: Vec<Value>,
     /// List the handlers of this `hooks.json` too, as Codex does.
     pub manual_from: Option<PathBuf>,
@@ -50,6 +55,7 @@ impl FakeCodex {
             file: home.join("config.toml").to_string_lossy().into_owned(),
             calls: vec![],
             hooks: vec![],
+            content_bound: false,
             hook_errors: vec![],
             manual_from: None,
             layers: None,
@@ -167,8 +173,26 @@ impl FakeCodex {
             .map(|mut hook| {
                 let key = hook["key"].as_str().unwrap_or_default().to_owned();
                 let trusted = state[&key]["trusted_hash"].as_str();
+                let declaration = hook["currentHash"].as_str().unwrap_or_default().to_owned();
+                let content = (self.content_bound && hook["source"] == "plugin")
+                    .then(|| {
+                        let source = Path::new(hook["sourcePath"].as_str()?);
+                        let root = source.parent()?.parent()?;
+                        crate::setup::codex_hook_trust::bundle_hash(root).ok()
+                    })
+                    .flatten();
+                if let Some(content) = &content {
+                    hook["currentHash"] = json!(format!("{declaration}/{content}"));
+                }
+                // An approval from before content binding (no content hash)
+                // is pinned to the bundle Codex first sees, as Codex does.
+                let content_matches = match (&content, state[&key]["trusted_content_hash"].as_str())
+                {
+                    (Some(content), Some(trusted)) => content == trusted,
+                    _ => true,
+                };
                 let status = match trusted {
-                    Some(hash) if hook["currentHash"].as_str() == Some(hash) => "trusted",
+                    Some(hash) if declaration == hash && content_matches => "trusted",
                     Some(_) => "modified",
                     None => "untrusted",
                 };
@@ -276,6 +300,48 @@ impl FakeCodex {
             other => panic!("unexpected Codex RPC {other}"),
         }
     }
+}
+
+#[test]
+fn a_content_bound_plugin_hook_is_modified_after_its_bundle_changes() {
+    let root = std::env::temp_dir().join(format!("pseudolife-fake-codex-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("plugin/hooks")).unwrap();
+    std::fs::write(root.join("plugin/hooks/hooks.json"), b"{}").unwrap();
+    let declaration = format!("sha256:{}", "d".repeat(64));
+    let mut codex = FakeCodex::new(&root, json!({}));
+    codex.content_bound = true;
+    codex.hooks = vec![
+        json!({"key": "k", "currentHash": declaration, "source": "plugin",
+        "sourcePath": root.join("plugin/hooks/hooks.json"), "enabled": true, "trustStatus": "untrusted"}),
+    ];
+    let listed = |codex: &mut FakeCodex| {
+        codex.call("hooks/list", json!({})).unwrap()["data"][0]["hooks"][0].clone()
+    };
+    let first = listed(&mut codex);
+    assert_eq!(first["trustStatus"], "untrusted");
+    let (decl, content) = first["currentHash"]
+        .as_str()
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    assert_eq!(decl, declaration);
+    codex.user =
+        json!({"hooks": {"state": {"k": {"trusted_hash": decl, "trusted_content_hash": content}}}});
+    assert_eq!(listed(&mut codex)["trustStatus"], "trusted");
+    std::fs::write(root.join("plugin/release.json"), b"{}").unwrap();
+    let after = listed(&mut codex);
+    assert_eq!(after["trustStatus"], "modified");
+    assert_ne!(
+        after["currentHash"]
+            .as_str()
+            .unwrap()
+            .split_once('/')
+            .unwrap()
+            .1,
+        content
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -18,6 +18,7 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
+pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
 pub(crate) use seams::{data_dir, home, run_cli};

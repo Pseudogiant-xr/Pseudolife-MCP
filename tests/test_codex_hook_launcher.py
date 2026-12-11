@@ -4,7 +4,10 @@ Codex-approved hook definitions.
 Codex approves a hook by its definition (the command, timeout, async and
 statusMessage), not by the script the command runs: measured on Codex
 0.158.0 on 2026-09-30, editing a script left ``currentHash`` unchanged and
-editing the command changed it. The manual commands name a launcher
+editing the command changed it. That still holds for manual copies; from
+Codex 0.164.0 a plugin hook's approval also covers a hash of the whole
+plugin copy (``rust/shim/src/setup/codex_hook_trust.rs``), which these pins
+do not model. The manual commands name a launcher
 (``run.sh`` / ``run.ps1``) beside content-addressed bundles, which runs the
 bundle ``current`` names. The native installer writes and refreshes them
 (``rust/shim/src/cli/installer/codex_hooks``; its Rust tests cover install,

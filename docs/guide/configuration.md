@@ -5701,10 +5701,31 @@ with a line that says why and what to run, and `update` still succeeds:
 - a disabled task or a masked unit whose shim runs an older runtime: it
   cannot start again, so its shim keeps running and the line says it is
   disabled;
-- a registration that runs a numbered runtime directly (a hand
-  `install-autostart` without `--native-exe`): it cannot follow updates,
-  and the line names the `install-autostart ... --native-exe <launcher>`
-  command that moves it onto the launcher.
+- a registration that runs a numbered runtime directly whose task only an
+  elevated PowerShell may change: the line names the
+  `install-autostart ... --native-exe <launcher>` command to run from one.
+
+A registration that runs a numbered runtime directly (a hand
+`install-autostart` without `--native-exe` by an earlier release, which
+registered the runtime it ran from) is moved onto the launcher first. Only the program it starts changes
+(the unit's `ExecStart` program, or the program the task's wrapper starts),
+with the same name, arguments, settings file, trigger, principal and enabled
+state; nothing is enabled or started. A running shim is then restarted as
+above. Until then the update's runtime prune keeps the runtime such a
+registration runs, so it still starts at the next logon:
+
+```text
+claude: extractor autostart 'pseudolife-sonnet-shim.service' ran the numbered runtime /home/<user>/.local/share/pseudolife-mcp/runtimes/000004/pseudolife-mcp directly; it now runs the launcher /home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp, so it follows updates
+```
+
+On Windows the settings file's first line holds the `install-autostart`
+command that applies an edit, and it named that runtime too. The move
+rewrites just that line to run the launcher, and only when it is exactly
+as `install-autostart` wrote it for that task and runtime. The file keeps every
+other byte, is replaced atomically as an owner-only file, and is left
+alone if it changed while the update read it. A line it leaves gets a
+note naming the command to run instead. A systemd unit's settings file
+names no program, so there is nothing to rewrite on Linux.
 
 A shim registered under another name, and a registration that runs some
 other program, are not touched. A Python-runner registration keeps its own
@@ -6130,11 +6151,30 @@ editing the command asked again. Codex bounds SessionEnd and Interrupt
 timeouts to 1..3 seconds before hashing the definition; on builds with that
 normalization, the 10-to-3-second SessionEnd change retains approval. Approve
 only if Codex asks ([verified source and updater behavior](providers.md)).
-So an update whose normalized definitions remain equivalent needs no approval:
+
+That holds for manual copies. For the plugin, Codex 0.164.0 and later also
+bind each approval to a hash of the whole installed plugin copy (Codex's
+`hooks/list` shows `currentHash` as `<definition>/<plugin copy>`), and refuse
+a plugin handler approved for an earlier copy before it runs: a session then
+gets no briefing or episode handle, and Codex prints only `hook: SessionStart
+Failed`. Any change to the plugin's files, such as a marketplace refresh,
+needs one approval in `/hooks` again. Doctor and update report that state as
+`needs-approval` with the steps (doctor asks Codex itself where it can), and
+a Codex session started while it holds sees one line saying so in the
+memory server's instructions (judged from the plugin's files; `pseudolife-mcp
+doctor` asks Codex itself and confirms). The installer's `--codex-hook-trust yes`
+approves both hashes, only when the plugin copy on disk hashes to exactly
+what Codex reported.
+
+So an update whose normalized definitions remain equivalent needs no
+definition approval (on Codex 0.164.0 and later, a refreshed plugin copy
+still needs the plugin approval above):
 
 - A plugin copy with older scripts is refreshed by the update itself,
   through Codex's own `codex plugin marketplace upgrade pseudolife-mcp`
-  (state `refreshed`), and its approvals carry over. It first checks that
+  (state `refreshed` when Codex's existing approvals still match the
+  refreshed copy, as on Codex before 0.164.0; otherwise `needs-approval`
+  with the steps). It first checks that
   the marketplace's normalized definitions match the installed ones. The
   same comparison governs initial eligibility and read-back; raw
   clamp-only file changes still trigger a refresh. Every other field, JSON
@@ -6159,7 +6199,9 @@ So an update whose normalized definitions remain equivalent needs no approval:
 An approval is due only when:
 
 - a normalized hook definition changed;
-- a new handler position appears; or
+- a new handler position appears;
+- on Codex 0.164.0 and later, the installed plugin copy is not the one its
+  handlers were approved for; or
 - a manual copy from before 2026-09-30 still names a script bundle in its
   commands (one last approval moves it to the launcher).
 

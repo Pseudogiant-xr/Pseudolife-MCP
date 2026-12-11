@@ -116,7 +116,9 @@ verifies the value, re-asserting or correcting at the same slot. A
 contested fact's `correct_with` instead names `memory_fact_get` to read
 the contenders and `memory_fact_resolve` (core tier) to run once a human
 decides, with no `accept` value filled in: re-asserting `memory_fact_set`
-only contests the slot further. The
+only contests the slot further. At a slot that holds a set, where an
+accept is refused, it names `memory_set_add` of the parked value and
+`memory_fact_resolve(..., accept=False)` instead. The
 `stale: true` flag is the louder, later signal (twice the TTL);
 `correct_with` fires earlier so drift gets fixed at first contact.
 
@@ -535,6 +537,16 @@ A dream restatement that is a shorter form of the current value (a
 compression echo) confirms it without raising its tier; only an exact
 restatement can. With `protect_provenance` off, these rules are off as
 well.
+
+A shorter value, from the dream or from `memory_fact_set`, that repeats
+most of the current value's words counts as such an echo and keeps the
+current value. It does not count when it adds or drops a number (in digits
+or in words, such as "six months" to "nine months"), a date, a time unit, a
+frequency or a measurement unit, adds a state, a tense or a new name, or
+carries a negation: then it is a correction and supersedes or parks like any
+other new value. The rule compares words, not their order, so a correction
+that only reorders the same words ("from Sydney to Melbourne") is still an
+echo.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as

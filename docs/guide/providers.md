@@ -286,6 +286,11 @@ Codex approves a hook by its definition (the command, timeout, `async` and
 `statusMessage`), not by the script the command runs. Measured on Codex
 0.158.0, editing a script leaves the approval in place and editing the
 command asks again.
+This is still true of manual copies on later Codex releases (checked on
+Codex 0.175.0). Plugin hooks differ: from Codex 0.164.0 their approval also
+covers a hash of the whole installed plugin copy, so any change to the
+plugin's files needs one approval in `/hooks` again
+([configuration](configuration.md)).
 
 The manual copy therefore runs through a launcher,
 `~/.codex/pseudolife/hooks/run.sh` (`run.ps1` on Windows), whose commands
@@ -333,6 +338,9 @@ It then reads that copy back and reports `refreshed`.
 Measured on Codex 0.160.0, the upgrade leaves `config.toml` unchanged and
 every hook keeps its approval hash, so nothing needs approving, unless the
 release changes an approved hook definition in `plugin/hooks/hooks.json`.
+Codex 0.164.0 and later differ: an approval also covers the whole plugin
+copy, so the refreshed copy needs one approval in `/hooks`, and the update
+reports `needs-approval` with the steps instead of `refreshed`.
 0.17.0 does: the Stop hook's `timeout` went from 3600 to 1209600, so Codex
 users approve the plugin's hooks once more after that update.
 
@@ -566,9 +574,10 @@ Update the Pseudolife plugin through the client's plugin manager, or with
 `pseudolife-mcp update` or `-All` / `--all`, which install Claude Code's new
 copy beside the one running sessions use
 ([where the plugin lives](configuration.md#where-the-plugin-lives-one-cache-folder-per-commit)).
-Codex keeps its hook approvals when only the scripts change, and the update
-refreshes its plugin copy through `codex plugin marketplace upgrade`. The
-update says when a changed approved definition needs an approval. Editing a
+Codex before 0.164.0 keeps its hook approvals when only the scripts change;
+0.164.0 and later ask for one approval in `/hooks` after any change to the
+plugin copy. The update refreshes its plugin copy through `codex plugin
+marketplace upgrade` and says when an approval is needed. Editing a
 plugin cache directly does not survive plugin updates.
 
 Stdio registrations must set `PSEUDOLIFE_MCP_NO_SPAWN=1` so a client always

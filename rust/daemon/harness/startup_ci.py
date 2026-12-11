@@ -61,6 +61,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2270: a resolve hint names a call that works at its slot.
+    "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
 )
 
 

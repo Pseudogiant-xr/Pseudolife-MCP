@@ -10,8 +10,31 @@
 //! each registered native shim that runs an older runtime than the launcher
 //! now starts, through the registration's own service manager or task, and
 //! checks that it answers (`crate::extractor_shim::restart`). That restart
-//! is the only change it makes: it writes no settings, registers nothing,
-//! enables nothing and starts nothing that was not running.
+//! is the only change it makes to a registration on the launcher: it writes
+//! no settings, registers nothing, enables nothing and starts nothing that
+//! was not running.
+//!
+//! The one registration edit it makes is to a native registration that
+//! runs a numbered runtime directly (a hand `install-autostart` before
+//! #2217 registered the runtime it ran from), which never follows an update
+//! and stops starting once the prune removes its runtime (the prune keeps
+//! it until then). It is moved onto the launcher: the same name,
+//! arguments, settings file, trigger, principal and enabled state, only
+//! the program changed (`restart::repoint`), then restarted like any other
+//! when its shim runs. Nothing else changes, and one this shell may not
+//! change (a task an elevated shell registered) keeps its note and command.
+//!
+//! The one settings write follows that move, on Windows only: the settings
+//! file's first line holds the `install-autostart` command that applies an
+//! edit, naming the runtime the task ran, so running it would pin the task
+//! again, or fail once a prune removed that runtime. That line alone is
+//! rewritten to run the launcher (`move_settings_line`), only when it is
+//! exactly as install-autostart writes it for this task and both its paths name the
+//! moved runtime, keeping every other byte, through the owner-only atomic
+//! replace and only while the file still holds the bytes read; anything
+//! else leaves the file as it is with a note naming the command to run
+//! instead, never a failure. A systemd unit's settings file names no
+//! program.
 //!
 //! A Python-client install registered one that runs `ops/shim_autostart.py
 //! run <kind>` under Python, which an update that moves the machine to the
@@ -219,6 +242,39 @@ pub fn move_command(launcher: &Path, kind: &str, repo: &Path) -> String {
     quoted_command(&words)
 }
 
+/// The note for a registration pinned to `runtime` whose move onto the
+/// launcher failed: the cause, then the command that moves it.
+fn pinned_unmoved(
+    kind: &str,
+    name: &str,
+    runtime: &Path,
+    command: &str,
+    failure: &restart::RepointFailure,
+) -> String {
+    let (cause, command) = match failure {
+        // A task only an elevated shell may change: the same command run
+        // there moves it.
+        restart::RepointFailure::Locked(line) => (
+            line.as_str(),
+            format!(
+                "{command} from Windows PowerShell opened with Run as administrator from the Start menu"
+            ),
+        ),
+        restart::RepointFailure::Other(cause) => (cause.as_str(), command.to_owned()),
+    };
+    if runtime.is_file() {
+        format!(
+            "{kind}: extractor autostart '{name}' runs the numbered runtime {} directly, and its move onto the launcher failed ({cause}), so an update cannot move its shim to a newer runtime; to make it follow updates, run {command}",
+            runtime.display()
+        )
+    } else {
+        format!(
+            "{kind}: extractor autostart '{name}' runs the numbered runtime {}, which is no longer installed, and its move onto the launcher failed ({cause}), so it will not start again until you run {command}",
+            runtime.display()
+        )
+    }
+}
+
 /// What the step's query found under one registration name.
 pub enum Query {
     /// Nothing is registered under that name.
@@ -235,8 +291,122 @@ pub enum Query {
 pub struct Restarts<'a> {
     pub layout: &'a Layout,
     pub restart: &'a dyn Fn(&restart::Request) -> Result<Outcome, restart::Failure>,
+    /// Moves a registration that runs a numbered runtime directly onto the
+    /// launcher (`restart::repoint`).
+    pub repoint: &'a dyn Fn(&restart::RepointRequest) -> Result<(), restart::RepointFailure>,
     /// The address a registration's shim serves, for the report.
     pub address: &'a dyn Fn(&NativeRegistration) -> Option<(String, u16)>,
+    /// Moves the command a moved registration's settings file shows for
+    /// applying an edit off the runtime it ran (`move_settings_line`).
+    pub settings_line: &'a dyn Fn(&SettingsMove) -> SettingsLine,
+}
+
+/// The registration whose settings file's apply command a move onto the
+/// launcher rewrites.
+pub struct SettingsMove<'a> {
+    pub kind: &'a str,
+    /// The registration's task name, which the line names.
+    pub name: &'a str,
+    pub env_file: &'a Path,
+    /// The numbered runtime it ran.
+    pub pinned: &'a Path,
+    pub launcher: &'a Path,
+}
+
+/// What a move onto the launcher did with the command the registration's
+/// settings file shows for applying an edit to it (#2217).
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettingsLine {
+    /// It ran the numbered runtime and now runs the launcher.
+    Moved,
+    /// It already runs the launcher.
+    Current,
+    /// It was left as it is, for this reason.
+    Left(String),
+    /// This platform's settings files show no such command: a systemd unit
+    /// applies an edit with `systemctl --user restart`.
+    NoLine,
+}
+
+/// The production `Restarts::settings_line`: a Windows settings file's
+/// first line holds the `install-autostart` command that applies an edit,
+/// naming the program the task ran; no other platform's names one.
+pub fn settings_line(request: &SettingsMove) -> SettingsLine {
+    if cfg!(windows) {
+        move_settings_line(request, &|| {})
+    } else {
+        SettingsLine::NoLine
+    }
+}
+
+/// Rewrites the apply command in the settings file from the pinned runtime
+/// to the launcher, so running it cannot pin the task again or name a
+/// runtime a later prune removed. Only a first line exactly as
+/// install-autostart writes it for this kind and task whose two paths are
+/// both the pinned runtime is changed, and every other byte is kept. The
+/// replacement is staged owner-only beside the file, then renamed over it
+/// only when the file still holds the bytes read, so a save that lands
+/// meanwhile is kept, not overwritten; `before_replace` runs between the
+/// staging and that check (a test's concurrent save). No staged copy is
+/// left, and every refusal is a reason, never a failure of the update.
+pub(super) fn move_settings_line(
+    request: &SettingsMove,
+    before_replace: &dyn Fn(),
+) -> SettingsLine {
+    let env_file = request.env_file;
+    // A link would have its target replaced by a file in its own place.
+    if std::fs::symlink_metadata(env_file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return SettingsLine::Left("it is a link".into());
+    }
+    let before = match std::fs::read(env_file) {
+        Ok(bytes) => bytes,
+        Err(error) => return SettingsLine::Left(format!("it could not be read: {error}")),
+    };
+    let Ok(raw) = std::str::from_utf8(&before) else {
+        return SettingsLine::Left("it is not UTF-8 text".into());
+    };
+    let text = match restart::move_rerun_line(
+        raw,
+        request.name,
+        request.kind,
+        request.pinned,
+        request.launcher,
+    ) {
+        restart::RerunLine::Moved(text) => text,
+        restart::RerunLine::Current => return SettingsLine::Current,
+        restart::RerunLine::Left(cause) => return SettingsLine::Left(cause),
+    };
+    let Some(file_name) = env_file.file_name() else {
+        return SettingsLine::Left("it has no file name".into());
+    };
+    let mut staged_name = std::ffi::OsString::from(".");
+    staged_name.push(file_name);
+    staged_name.push(format!(".{}.update", uuid::Uuid::new_v4().simple()));
+    let staged = env_file.with_file_name(staged_name);
+    let written = crate::cli::connect::files::write_private(&staged, text.as_bytes());
+    let outcome = match written {
+        Err(crate::cli::connect::files::Fail::Helper(message)) => {
+            SettingsLine::Left(format!("writing it failed: {message}"))
+        }
+        Err(crate::cli::connect::files::Fail::Name(name)) => {
+            SettingsLine::Left(format!("writing it failed ({name})"))
+        }
+        Ok(()) => {
+            before_replace();
+            match std::fs::read(env_file) {
+                Ok(now) if now == before => match std::fs::rename(&staged, env_file) {
+                    Ok(()) => SettingsLine::Moved,
+                    Err(error) => SettingsLine::Left(format!("replacing it failed: {error}")),
+                },
+                Ok(_) => SettingsLine::Left("it changed while this update read it".into()),
+                Err(error) => SettingsLine::Left(format!("it could not be read again: {error}")),
+            }
+        }
+    };
+    if std::fs::symlink_metadata(&staged).is_ok() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    outcome
 }
 
 /// The step: reports each default registration, and with `restarts`
@@ -293,7 +463,61 @@ pub fn check_autostart(
             Registered::ModelFlags => notes.push(format!("{kind}: extractor autostart carries model values on its command line; rerun native extractor setup to read current configuration at logon")),
             Registered::Native(native) => {
                 let Some(restarts) = restarts else { continue };
-                match restart::plan(&native, kind, name, restarts.layout) {
+                let mut native = native;
+                let mut plan = restart::plan(&native, kind, name, restarts.layout);
+                // One that runs a numbered runtime directly is moved onto the
+                // launcher first (#2217), when the launcher has a runtime to
+                // start; the restart below then moves a running shim.
+                if let Plan::Pinned { runtime, command } = &plan {
+                    let target = restart::on_launcher(&native, &restarts.layout.launcher);
+                    let after = restart::plan(&target, kind, name, restarts.layout);
+                    if matches!(after, Plan::Restart { .. }) {
+                        let moved = (restarts.repoint)(&restart::RepointRequest {
+                            kind,
+                            name,
+                            registration: &native,
+                            launcher: &restarts.layout.launcher,
+                        });
+                        match moved {
+                            Ok(()) => {
+                                let env_file = native.env_file();
+                                let settings = (restarts.settings_line)(&SettingsMove {
+                                    kind,
+                                    name,
+                                    env_file: &env_file,
+                                    pinned: runtime,
+                                    launcher: &restarts.layout.launcher,
+                                });
+                                let also = if settings == SettingsLine::Moved {
+                                    format!(
+                                        "; the command its settings file {} shows for applying an edit now runs the launcher too",
+                                        env_file.display()
+                                    )
+                                } else {
+                                    String::new()
+                                };
+                                lines.push(format!(
+                                    "{kind}: extractor autostart '{name}' ran the numbered runtime {} directly; it now runs the launcher {}, so it follows updates{also}",
+                                    runtime.display(),
+                                    restarts.layout.launcher.display()
+                                ));
+                                if let SettingsLine::Left(cause) = settings {
+                                    notes.push(format!(
+                                        "{kind}: the command the settings file {} of extractor autostart '{name}' shows for applying an edit was not moved onto the launcher ({cause}); to apply an edit to that file, run {command}",
+                                        env_file.display()
+                                    ));
+                                }
+                                native = target;
+                                plan = after;
+                            }
+                            Err(failure) => {
+                                notes.push(pinned_unmoved(kind, name, runtime, command, &failure));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                match plan {
                     Plan::Restart { expected, version } => {
                         let outcome = (restarts.restart)(&restart::Request {
                             kind,
@@ -319,8 +543,9 @@ pub fn check_autostart(
                             Ok(Outcome::NotRunning | Outcome::Current) => lines.push(line),
                         }
                     }
-                    // A runtime no longer on disk (pruned while this shim was
-                    // stopped) means the registration cannot start again.
+                    // Left pinned only when the launcher has no runtime to
+                    // start. A runtime no longer on disk (removed while this
+                    // shim was stopped) means it cannot start again.
                     Plan::Pinned { runtime, command } if !runtime.is_file() => notes.push(format!(
                         "{kind}: extractor autostart '{name}' runs the numbered runtime {}, which is no longer installed, so it will not start again until you run {command}",
                         runtime.display()

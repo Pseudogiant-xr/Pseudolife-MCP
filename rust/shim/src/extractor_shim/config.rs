@@ -339,56 +339,141 @@ fn after_powershell_quoted(text: &str) -> Option<&str> {
 /// '<name>'`, `--task-logon-type Interactive|S4U`, `--startup-timeout
 /// <seconds>` and `--receipt-dir '<path>'`, each at most once and nothing else.
 fn generated_rerun(command: &str) -> bool {
-    let Some(mut rest) = command.strip_prefix("& ").and_then(after_powershell_quoted) else {
-        return false;
-    };
-    let Some(kind_rest) = rest.strip_prefix(" extractor-shim install-autostart ") else {
-        return false;
-    };
-    let Some(after_kind) = ["claude", "codex"]
+    rerun_programs(command).is_some()
+}
+
+/// The byte ranges in `command` of its two quoted program paths (the one
+/// it runs and its `--native-exe`), when it is a command `rerun_command`
+/// builds (`generated_rerun`); nothing for any other text.
+fn rerun_programs(command: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    let at = |rest: &str| command.len() - rest.len();
+    let quoted = command.strip_prefix("& ")?;
+    let mut rest = after_powershell_quoted(quoted)?;
+    let program = at(quoted)..at(rest);
+    let kind_rest = rest.strip_prefix(" extractor-shim install-autostart ")?;
+    rest = ["claude", "codex"]
         .iter()
-        .find_map(|kind| kind_rest.strip_prefix(kind))
-    else {
-        return false;
-    };
-    rest = after_kind;
+        .find_map(|kind| kind_rest.strip_prefix(kind))?;
     let mut seen: Vec<&str> = vec![];
+    let mut native = None;
     while !rest.is_empty() {
-        let Some(flagged) = rest.strip_prefix(" --") else {
-            return false;
-        };
-        let Some((flag, value)) = flagged.split_once(' ') else {
-            return false;
-        };
+        let (flag, value) = rest.strip_prefix(" --")?.split_once(' ')?;
         if seen.contains(&flag) {
-            return false;
+            return None;
         }
         rest = match flag {
             "repo" | "env-file" | "native-exe" | "name" | "receipt-dir" => {
-                match after_powershell_quoted(value) {
-                    Some(after) => after,
-                    None => return false,
+                let after = after_powershell_quoted(value)?;
+                if flag == "native-exe" {
+                    native = Some(at(value)..at(after));
                 }
+                after
             }
-            "task-logon-type" => match ["Interactive", "S4U"]
+            "task-logon-type" => ["Interactive", "S4U"]
                 .iter()
-                .find_map(|logon| value.strip_prefix(logon))
-            {
-                Some(after) => after,
-                None => return false,
-            },
+                .find_map(|logon| value.strip_prefix(logon))?,
             "startup-timeout" => {
                 let digits = value.bytes().take_while(u8::is_ascii_digit).count();
                 if digits == 0 {
-                    return false;
+                    return None;
                 }
                 &value[digits..]
             }
-            _ => return false,
+            _ => return None,
         };
         seen.push(flag);
     }
-    seen.contains(&"native-exe") && (seen.contains(&"repo") || seen.contains(&"env-file"))
+    (seen.contains(&"repo") || seen.contains(&"env-file"))
+        .then_some(())
+        .and(native)
+        .map(|native| (program, native))
+}
+
+/// What `move_rerun_line` did with a settings file's apply command.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RerunLine {
+    /// It ran the pinned runtime; the whole file with it naming the launcher.
+    Moved(String),
+    /// It already names the launcher.
+    Current,
+    /// It was left as it is, for this reason.
+    Left(String),
+}
+
+/// The settings file text `raw` with its Windows first line's apply command
+/// moved from the numbered runtime `pinned` to `launcher` (#2217): the
+/// update that moves a task onto the launcher keeps the command that
+/// applies an edit to its settings from pinning it again. Only a first line
+/// exactly as install-autostart writes it for that `kind` and `task`, whose
+/// two program paths are both `pinned`, is rewritten, and every other byte
+/// is kept: a settings file both kinds share holds the line of whichever
+/// was installed last, and another task's line is not this move's.
+pub(crate) fn move_rerun_line(
+    raw: &str,
+    task: &str,
+    kind: &str,
+    pinned: &Path,
+    launcher: &Path,
+) -> RerunLine {
+    let quote = |p: &Path| powershell_quote(&p.display().to_string());
+    let (pinned, launcher) = (quote(pinned), quote(launcher));
+    let mut found = vec![];
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        let text = line.trim_end_matches('\n').trim_end_matches('\r');
+        if windows_line(text) {
+            found.push((offset, text));
+        }
+        offset += line.len();
+    }
+    let (start, line) = match found.as_slice() {
+        [] => {
+            return RerunLine::Left(
+                "it has no apply command as install-autostart writes it".into(),
+            );
+        }
+        [one] => *one,
+        _ => return RerunLine::Left("it has more than one apply command".into()),
+    };
+    // windows_line passed, so each step here does.
+    let Some(after_prefix) = line.strip_prefix(BEGIN_WINDOWS_PREFIX) else {
+        return RerunLine::Left("its apply command could not be read".into());
+    };
+    if !after_prefix.starts_with(&format!("{}{BEGIN_WINDOWS_INFIX}", powershell_quote(task))) {
+        return RerunLine::Left(format!("its apply command is for another task than {task}"));
+    }
+    let Some(command) = after_powershell_quoted(after_prefix)
+        .and_then(|rest| rest.strip_prefix(BEGIN_WINDOWS_INFIX))
+        .and_then(|rest| rest.strip_suffix(BEGIN_WINDOWS_SUFFIX))
+    else {
+        return RerunLine::Left("its apply command could not be read".into());
+    };
+    let Some((program, native)) = rerun_programs(command) else {
+        return RerunLine::Left("its apply command could not be read".into());
+    };
+    let kind_rest = &command[program.end..];
+    let for_kind = kind_rest
+        .strip_prefix(" extractor-shim install-autostart ")
+        .and_then(|rest| rest.strip_prefix(kind))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    if !for_kind {
+        return RerunLine::Left(format!("its apply command is for another kind than {kind}"));
+    }
+    let names = (&command[program.clone()], &command[native.clone()]);
+    if names == (launcher.as_str(), launcher.as_str()) {
+        return RerunLine::Current;
+    }
+    if names != (pinned.as_str(), pinned.as_str()) {
+        return RerunLine::Left(format!(
+            "its apply command runs {} with --native-exe {}, not the moved runtime",
+            names.0, names.1
+        ));
+    }
+    let base = start + (line.len() - BEGIN_WINDOWS_SUFFIX.len() - command.len());
+    let mut text = raw.to_owned();
+    text.replace_range(base + native.start..base + native.end, &launcher);
+    text.replace_range(base + program.start..base + program.end, &launcher);
+    RerunLine::Moved(text)
 }
 
 /// A Windows first line naming a registration's task and rerun.
@@ -1356,6 +1441,107 @@ mod block_tests {
         // Every rerun it builds is recognised in the line that names it.
         for rerun in [RERUN, &repo_rerun, &both, &named_rerun] {
             assert!(is_begin(&windows_begin("Shim ’x’", rerun)), "{rerun}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod rerun_line_tests {
+    use super::{
+        Rerun, RerunLine, move_rerun_line, powershell_quote, rerun_command, windows_begin,
+    };
+    use std::path::Path;
+
+    const PINNED: &str = r"D:\Apps\O'Brien\pseudolife-mcp\runtimes\000007\pseudolife-mcp.exe";
+    const LAUNCHER: &str = r"D:\Apps\O'Brien\pseudolife-mcp\bin\pseudolife-mcp.exe";
+    const TASK: &str = "Team\u{2019}s Shim";
+
+    /// The first line install-autostart writes for a task registered from
+    /// `native` (both its program and its --native-exe).
+    fn line(native: &str) -> String {
+        line_with(native, native)
+    }
+
+    /// As [`line`], with `program` as the program it runs.
+    fn line_with(program: &str, native: &str) -> String {
+        line_for(TASK, "claude", program, native)
+    }
+
+    /// As [`line_with`], for `task` and `kind`.
+    fn line_for(task: &str, kind: &str, program: &str, native: &str) -> String {
+        let rerun = rerun_command(&Rerun {
+            native: Path::new(native),
+            kind,
+            repo: None,
+            env_file: Path::new(r"D:\Apps\O'Brien\settings\claude shim.env"),
+            name: Some(task),
+            logon: Some("S4U"),
+            startup_timeout: None,
+            receipt_dir: None,
+        });
+        let rerun = rerun.replacen(&powershell_quote(native), &powershell_quote(program), 1);
+        windows_begin(task, &rerun)
+    }
+
+    /// A settings file around `first`: odd line endings, a secret-looking
+    /// value, the pinned path quoted in a comment and no newline at the end,
+    /// every byte of which must survive.
+    fn file(first: &str) -> String {
+        format!(
+            "OTHER=1\r\n# was & {}\n{first}\r\nPSEUDOLIFE_CLAUDE_SHIM_TOKEN='kept: a value with spaces'\nPSEUDOLIFE_CLAUDE_SHIM_PORT=8082\r\n# <<< pseudolife shim autostart <<<",
+            powershell_quote(PINNED)
+        )
+    }
+
+    fn moved(text: &str) -> RerunLine {
+        move_rerun_line(text, TASK, "claude", Path::new(PINNED), Path::new(LAUNCHER))
+    }
+
+    #[test]
+    fn the_apply_command_of_a_moved_task_is_moved_and_nothing_else() {
+        let before = file(&line(PINNED));
+        let once = moved(&before);
+        assert_eq!(once, RerunLine::Moved(file(&line(LAUNCHER))));
+        // Run again on the moved file: nothing to do.
+        let RerunLine::Moved(after) = once else {
+            unreachable!()
+        };
+        assert_eq!(moved(&after), RerunLine::Current);
+    }
+
+    #[test]
+    fn an_apply_command_not_exactly_as_written_for_the_moved_runtime_is_left() {
+        let other = r"D:\Apps\O'Brien\pseudolife-mcp\runtimes\000008\pseudolife-mcp.exe";
+        let generated = line(PINNED);
+        for (case, text) in [
+            // Hand edits: a trailing word, a leading space, an unknown value.
+            (
+                "trailing",
+                file(&generated.replacen(") >>>", " --verbose) >>>", 1)),
+            ),
+            ("leading", file(&format!(" {generated}"))),
+            (
+                "value",
+                file(&generated.replacen("--task-logon-type S4U", "--task-logon-type Bogus", 1)),
+            ),
+            // Its two paths differ, or both name another runtime.
+            ("mixed", file(&line_with(PINNED, LAUNCHER))),
+            ("mixed the other way", file(&line_with(LAUNCHER, PINNED))),
+            ("another runtime", file(&line(other))),
+            // The line of the other task or kind sharing the file.
+            (
+                "another task",
+                file(&line_for("Pseudolife Codex Shim", "claude", PINNED, PINNED)),
+            ),
+            (
+                "another kind",
+                file(&line_for(TASK, "codex", PINNED, PINNED)),
+            ),
+            // No generated line, or two.
+            ("none", "PSEUDOLIFE_CLAUDE_SHIM_PORT=8082\n".to_owned()),
+            ("two", format!("{generated}\n{}", file(&generated))),
+        ] {
+            assert!(matches!(moved(&text), RerunLine::Left(_)), "{case}");
         }
     }
 }

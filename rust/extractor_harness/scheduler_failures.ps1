@@ -209,7 +209,7 @@ if ($Case -like 'Restart*') {
     # Every recorded stop happens a minute after the fixture processes started.
     $global:r6clock = [datetime]'2026-01-01T00:01:00'
     $ast = [Management.Automation.Language.Parser]::ParseFile($Source, [ref]$null, [ref]$null)
-    foreach ($functionName in @('Test-SamePath','Test-NativeInvocation','Get-NativeTaskCode','ConvertTo-QuotedLiteralBody','ConvertFrom-QuotedLiteralBody','Get-RegisteredInvocation','Stop-CapturedProcess','Read-RootScheduledTask','Get-TaskRegistration','Get-TaskOwnership','Wait-TaskStopped','Get-RestartedAnswer','Get-TaskInstanceRoots','Select-InstanceRoots','Get-InstanceTree','Get-LateChildren','Restart-RegisteredShim')) {
+    foreach ($functionName in @('Test-SamePath','Test-NativeInvocation','Get-NativeTaskCode','ConvertTo-QuotedLiteralBody','ConvertFrom-QuotedLiteralBody','Get-RegisteredInvocation','Stop-CapturedProcess','Read-RootScheduledTask','Get-TaskRegistration','Get-TaskOwnership','Wait-TaskStopped','Get-RestartedAnswer','Get-TaskInstanceRoots','Select-InstanceRoots','Test-ReplacedWrapper','Get-NativeWrapper','Get-InstanceTree','Get-LateChildren','Restart-RegisteredShim')) {
         $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
         if (-not $definition) { throw "autostart.ps1 lost function $functionName" }
         Invoke-Expression $definition.Extent.Text
