@@ -4,11 +4,13 @@
 //!
 //! rmcp 3.5.1 to 3.12.0 answer either request and stay in their pre-lifecycle
 //! loop, which accepts only requests: a notification there ends the connection
-//! (upstream rust-sdk PR 1506, fixed in rmcp 3.12.1). A client whose probe
-//! timed out cancels it and falls back to `initialize`, so without this hold
-//! that session never starts (#2320). rmcp 3.5.0, the pin before, opened the
-//! session at the unsupported-version request and served what followed, so the
-//! hold covers that request too.
+//! (upstream rust-sdk PR 1506, fixed in rmcp 3.12.1). The protocol lets a
+//! client whose probe timed out cancel it, or send another notification,
+//! before it falls back to `initialize`; without this hold that would end the
+//! session it falls back to (#2320). Claude Code 2.1.341 sent none there when
+//! tested, so for it the pin alone fixed #2320. rmcp 3.5.0, the pin before,
+//! opened the session at the unsupported-version request and served what
+//! followed, so the hold covers that request too.
 //!
 //! Delete this module when the shim's rmcp pin reaches 3.12.1 (#2328); the
 //! test `the_hold_is_deleted_once_the_pin_carries_the_upstream_fix` fails from

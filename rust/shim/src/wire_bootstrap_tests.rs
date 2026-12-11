@@ -245,28 +245,32 @@ fn a_line_after_a_byte_order_mark_is_read_as_rmcp_reads_it() {
 
 #[test]
 fn the_hold_is_deleted_once_the_pin_carries_the_upstream_fix() {
-    // The version Cargo resolved, whatever the requirement in Cargo.toml.
+    // Every rmcp version Cargo resolved, whatever the requirement in
+    // Cargo.toml: the hold goes once any of them carries the fix.
     let lock = include_str!("../../Cargo.lock");
-    let version = lock
+    let versions: Vec<&str> = lock
         .split("[[package]]")
-        .find(|package| package.lines().any(|line| line == "name = \"rmcp\""))
-        .and_then(|package| {
+        .filter(|package| package.lines().any(|line| line == "name = \"rmcp\""))
+        .filter_map(|package| {
             package
                 .lines()
                 .find_map(|line| line.strip_prefix("version = \""))
         })
-        .expect("Cargo.lock resolves rmcp")
-        .trim_end_matches('"');
-    let parts: Vec<u64> = version
-        .split(['.', '-', '+'])
-        .take(3)
-        .map(|part| part.parse().expect("a numeric rmcp version"))
+        .map(|version| version.trim_end_matches('"'))
         .collect();
-    assert!(
-        parts.as_slice() < [3, 12, 1].as_slice(),
-        "rmcp resolves to {version}, which carries upstream rust-sdk PR 1506 (fixed in rmcp \
-         3.12.1): delete the bootstrap notification hold (rust/shim/src/wire_bootstrap.rs, its \
-         tests and its calls in wire_ids.rs and lib.rs) now that the pin has reached 3.12.1 \
-         (#2328)"
-    );
+    assert!(!versions.is_empty(), "Cargo.lock resolves rmcp");
+    for version in versions {
+        let parts: Vec<u64> = version
+            .split(['.', '-', '+'])
+            .take(3)
+            .map(|part| part.parse().expect("a numeric rmcp version"))
+            .collect();
+        assert!(
+            parts.as_slice() < [3, 12, 1].as_slice(),
+            "rmcp resolves to {version}, which carries upstream rust-sdk PR 1506 (fixed in rmcp \
+             3.12.1): delete the bootstrap notification hold (rust/shim/src/wire_bootstrap.rs, \
+             its tests and its calls in wire_ids.rs and lib.rs) now that the pin has reached \
+             3.12.1 (#2328)"
+        );
+    }
 }

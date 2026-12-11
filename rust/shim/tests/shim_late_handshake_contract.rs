@@ -270,6 +270,12 @@ fn every_probe_sequence_is_served_with_the_daemon_unreachable() {
 
 #[test]
 fn a_new_protocol_request_reusing_the_probe_id_is_not_cancelled_by_the_probe_cancel() {
+    // That the hold drops the cancel, rather than passing it on after the
+    // opener, is proven by the unit test
+    // `a_cancel_after_the_probe_is_dropped_not_passed_after_the_opener`: a
+    // passed-on cancel would fail this test only when rmcp reads it before the
+    // listing finishes, which is timing. This test adds the real binary: the
+    // sequence is served and the request reusing the id is answered.
     let fixture = Fixture::start();
     let mut shim = Shim::start(&fixture.url);
     shim.send(discover());
@@ -320,13 +326,16 @@ fn a_notification_after_an_incomplete_envelope_ends_the_connection_as_before() {
     shim.send(roots_changed());
     let mut frames = Vec::new();
     while let Ok(frame) = shim.output.recv_timeout(Duration::from_secs(12)) {
-        if frame.get("id").is_some() {
-            frames.push(frame);
-        }
+        frames.push(frame);
     }
-    assert_eq!(frames.len(), 1, "{frames:?}");
-    assert_eq!(frames[0]["id"], "bare", "{frames:?}");
-    assert_eq!(frames[0]["error"]["code"], -32602, "{frames:?}");
+    // Every frame, as the master binary (rmcp 3.5.0) wrote them for this
+    // sequence on the Linux dev box.
+    assert_eq!(
+        frames,
+        [
+            json!({"jsonrpc":"2.0","id":"bare","error":{"code":-32602,"message":"request _meta is missing or has malformed required fields: io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities"}})
+        ]
+    );
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !shim.stderr().contains("downstream MCP startup failed") {
         assert!(std::time::Instant::now() < deadline, "{}", shim.stderr());
@@ -339,10 +348,13 @@ fn a_notification_after_a_supported_new_protocol_request_passes_as_before() {
     // Near miss: that request opens the session, so nothing is held.
     let fixture = Fixture::start();
     let mut shim = Shim::start(&fixture.url);
-    let first = ask(&mut shim, modern_list("first"));
-    assert!(first["result"]["tools"].is_array(), "{first}");
+    // Every frame, as the master binary (rmcp 3.5.0) wrote them for this
+    // sequence on the Linux dev box.
+    let listing = |id: &str| json!({"jsonrpc":"2.0","id":id,"result":{"cacheScope":"private","resultType":"complete","tools":[{"inputSchema":{"type":"object"},"name":"fixture"}],"ttlMs":0,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"pseudolife-memory","version":""}}}});
+    shim.send(modern_list("first"));
+    assert_eq!(shim.receive(), listing("first"));
     shim.send(roots_changed());
-    let listed = ask(&mut shim, modern_list("list"));
-    assert!(listed["result"]["tools"].is_array(), "{listed}");
+    shim.send(modern_list("list"));
+    assert_eq!(shim.receive(), listing("list"));
     assert!(shim.finish().is_empty());
 }
