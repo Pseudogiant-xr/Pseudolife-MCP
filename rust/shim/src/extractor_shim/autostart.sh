@@ -202,19 +202,38 @@ if [ "$action" = repoint ]; then
     fi
     old="$(exec_line "$pinned")"
     new="$(exec_line "$native")"
-    if [ "$(grep -c '^ExecStart=' "$unit" || true)" != 1 ] || [ "$(grep -cxF -- "$old" "$unit" || true)" != 1 ]; then
+    umask 077
+    staged='' backup=''
+    trap 'rm -f -- ${staged:+"$staged"} ${backup:+"$backup"}' EXIT
+    # The checks, the rewrite and the comparison before the rename all read
+    # this one copy, so a unit replaced meanwhile (an install-autostart run
+    # by hand during the update) is left as it is, not overwritten.
+    backup="$(mktemp)"
+    cp -- "$unit" "$backup"
+    if [ "$(grep -c '^ExecStart=' "$backup" || true)" != 1 ] || [ "$(grep -cxF -- "$old" "$backup" || true)" != 1 ]; then
         echo "unit $name does not run $pinned with exactly the arguments this update read; nothing was changed" >&2
         exit 1
     fi
-    umask 077
-    staged="$(mktemp "$unit_dir/.$name.XXXXXX")" backup="$(mktemp)"
-    trap 'rm -f -- "$staged" "$backup"' EXIT
-    cp -- "$unit" "$backup"
-    OLD="$old" NEW="$new" awk '$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; next } { print }' "$unit" > "$staged"
+    rewrite() { OLD="$old" NEW="$new" awk '$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; next } { print }' "$backup"; }
+    staged="$(mktemp "$unit_dir/.$name.XXXXXX")"
+    rewrite > "$staged"
     chmod --reference="$unit" -- "$staged"
+    if ! cmp -s -- "$backup" "$unit"; then
+        echo "unit file $unit changed while this update rewrote it; nothing was changed" >&2
+        exit 1
+    fi
     mv -f -- "$staged" "$unit"
+    staged=''
     if ! systemctl --user daemon-reload; then
-        cp -- "$backup" "$unit"
+        # Put back only the unit this run wrote.
+        if ! rewrite | cmp -s - "$unit"; then
+            echo "systemctl --user daemon-reload failed after $unit was moved onto the launcher, and the file changed since, so it was not put back; inspect it and run systemctl --user daemon-reload" >&2
+            exit 1
+        fi
+        if ! cp -- "$backup" "$unit"; then
+            echo "systemctl --user daemon-reload failed after $unit was moved onto the launcher, and putting the old file back failed; inspect it and run systemctl --user daemon-reload" >&2
+            exit 1
+        fi
         systemctl --user daemon-reload || true
         echo "systemctl --user daemon-reload failed, so $unit was put back; nothing was changed" >&2
         exit 1

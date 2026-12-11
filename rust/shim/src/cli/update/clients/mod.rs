@@ -184,6 +184,7 @@ fn autostart_step(repo: Option<&Path>) -> Option<Value> {
             restart: &restart,
             repoint: &repoint,
             address: &address,
+            settings_line: &autostart::settings_line,
         });
     let report =
         autostart::check_autostart(&query, native.as_deref(), &launcher_path, restarts.as_ref());

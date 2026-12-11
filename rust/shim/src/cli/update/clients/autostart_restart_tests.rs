@@ -1,7 +1,7 @@
 //! The autostart step's restart of a native extractor shim after an update.
 //! The restart itself is injected: no test here touches a real registration.
 use super::Output;
-use super::autostart::{Query, Restarts, check_autostart};
+use super::autostart::{Query, Restarts, SettingsLine, SettingsMove, check_autostart};
 use crate::extractor_shim::restart::{self, NativeRegistration, Outcome};
 use crate::runtime::{self, Layout};
 use std::{
@@ -82,6 +82,8 @@ struct Run {
     report: serde_json::Value,
     requests: Vec<(String, String, PathBuf, PathBuf)>,
     repoints: Vec<(String, String, PathBuf, PathBuf)>,
+    /// Each settings file asked about, as (settings file, pinned, launcher).
+    settings: Vec<(PathBuf, PathBuf, PathBuf)>,
 }
 
 /// The step over `claude`'s registration `text` (none for codex), with the
@@ -100,6 +102,35 @@ fn step_moving(
     outcome: Result<Outcome, restart::Failure>,
     repoint: Option<Result<(), restart::RepointFailure>>,
 ) -> Run {
+    step_with_settings(client, text, outcome, repoint, SettingsLine::NoLine)
+}
+
+/// As [`step_moving`], with the settings-line move answering `settings`.
+fn step_with_settings(
+    client: &Client,
+    text: Option<Vec<u8>>,
+    outcome: Result<Outcome, restart::Failure>,
+    repoint: Option<Result<(), restart::RepointFailure>>,
+    settings: SettingsLine,
+) -> Run {
+    let settings_calls = RefCell::new(Vec::new());
+    let settings = RefCell::new(Some(settings));
+    let settings_fn = |request: &SettingsMove| {
+        assert_eq!(
+            (request.kind, request.name),
+            ("claude", name("claude")),
+            "the moved registration's own line"
+        );
+        settings_calls.borrow_mut().push((
+            request.env_file.to_owned(),
+            request.pinned.to_owned(),
+            request.launcher.to_owned(),
+        ));
+        settings
+            .borrow_mut()
+            .take()
+            .expect("the settings line is moved once, after a repoint")
+    };
     let repoints = RefCell::new(Vec::new());
     let repoint = RefCell::new(repoint);
     let repoint_fn = |request: &restart::RepointRequest| {
@@ -141,6 +172,7 @@ fn step_moving(
         restart: &restart_fn,
         repoint: &repoint_fn,
         address: &address,
+        settings_line: &settings_fn,
     };
     let report = check_autostart(
         &query,
@@ -152,6 +184,7 @@ fn step_moving(
         report,
         requests: requests.into_inner(),
         repoints: repoints.into_inner(),
+        settings: settings_calls.into_inner(),
     }
 }
 
@@ -405,9 +438,9 @@ fn a_pinned_registration_that_cannot_be_moved_keeps_its_note_and_command() {
         assert_eq!(run.report["state"], "stale", "{}", run.report);
         let detail = detail(&run);
         let state = if pinned == &gone {
-            "which is no longer installed, and could not be moved onto the launcher"
+            "which is no longer installed, and its move onto the launcher failed"
         } else {
-            "directly and could not be moved onto the launcher"
+            "directly, and its move onto the launcher failed"
         };
         assert!(
             detail.contains(&pinned.display().to_string())
@@ -471,11 +504,15 @@ fn an_unreadable_registration_fails_instead_of_reading_as_none() {
         panic!("nothing is repointed without a registration")
     };
     let address = |_: &NativeRegistration| None;
+    let settings_fn = |_: &SettingsMove| -> SettingsLine {
+        panic!("no settings line is moved without a registration")
+    };
     let restarts = Restarts {
         layout: &client.layout,
         restart: &restart_fn,
         repoint: &repoint_fn,
         address: &address,
+        settings_line: &settings_fn,
     };
     let report = check_autostart(
         &query,
@@ -674,4 +711,206 @@ fn the_prune_keeps_the_runtime_a_pinned_autostart_runs() {
         error.contains("Failed to connect to bus") && error.ends_with("no runtime was removed"),
         "{error}"
     );
+}
+
+/// After a move onto the launcher the settings file's apply command is
+/// moved too (#2217): the success line says so, with no note; a command
+/// left as it was keeps the move, the restart and a note naming the cause
+/// and the command that applies an edit instead.
+#[test]
+fn a_moved_registration_moves_the_apply_command_in_its_settings_file() {
+    let client = Client::new();
+    let pinned = client.current.executable();
+    let env = client.path.join("extractor-shims.env");
+    let moved_line = format!(
+        "claude: extractor autostart '{}' ran the numbered runtime {} directly; it now runs the launcher {}, so it follows updates",
+        name("claude"),
+        pinned.display(),
+        client.layout.launcher.display()
+    );
+    let run = step_with_settings(
+        &client,
+        Some(client.unit("claude", &pinned)),
+        Ok(Outcome::Current),
+        Some(Ok(())),
+        SettingsLine::Moved,
+    );
+    assert_eq!(
+        run.settings,
+        vec![(
+            PathBuf::from(env.display().to_string()),
+            PathBuf::from(pinned.display().to_string()),
+            client.layout.launcher.clone(),
+        )]
+    );
+    assert_eq!(run.requests.len(), 1, "the moved registration is restarted");
+    assert_eq!(run.report["state"], "current", "{}", run.report);
+    assert!(
+        detail(&run).contains(&format!(
+            "{moved_line}; the command its settings file {} shows for applying an edit now runs the launcher too",
+            env.display()
+        )),
+        "{}",
+        run.report
+    );
+    for quiet in [SettingsLine::Current, SettingsLine::NoLine] {
+        let run = step_with_settings(
+            &client,
+            Some(client.unit("claude", &pinned)),
+            Ok(Outcome::Current),
+            Some(Ok(())),
+            quiet,
+        );
+        assert_eq!(run.report["state"], "current", "{}", run.report);
+        assert_eq!(
+            run.report["notes"][0],
+            moved_line.as_str(),
+            "{}",
+            run.report
+        );
+        assert!(!detail(&run).contains("settings file"), "{}", run.report);
+    }
+    let run = step_with_settings(
+        &client,
+        Some(client.unit("claude", &pinned)),
+        Ok(Outcome::Current),
+        Some(Ok(())),
+        SettingsLine::Left("its apply command was edited".into()),
+    );
+    assert_eq!(
+        run.requests.len(),
+        1,
+        "a line left as it was keeps the restart"
+    );
+    assert_eq!(run.report["state"], "stale", "{}", run.report);
+    let detail = detail(&run);
+    assert!(detail.contains(&moved_line), "{detail}");
+    assert!(
+        detail.contains(&format!(
+            "claude: the command the settings file {} of extractor autostart '{}' shows for applying an edit was not moved onto the launcher (its apply command was edited); to apply an edit to that file, run {}",
+            env.display(),
+            name("claude"),
+            move_command(&client)
+        )),
+        "{detail}"
+    );
+}
+
+/// A registration already on the launcher (a rerun after the move) is not
+/// moved again and its settings file is not asked about.
+#[test]
+fn a_rerun_on_a_moved_registration_leaves_its_settings_file_alone() {
+    let client = Client::new();
+    let run = step(
+        &client,
+        Some(client.unit("claude", &client.layout.launcher)),
+        Ok(Outcome::Current),
+    );
+    assert!(run.repoints.is_empty());
+    assert!(run.settings.is_empty(), "{:?}", run.settings);
+    assert_eq!(run.report["state"], "current", "{}", run.report);
+}
+
+/// The settings-file half on real files: the line is rewritten in place of
+/// the file (owner-only, nothing else left beside it) with every other byte
+/// kept; a file saved after the replacement was staged, a hand-edited line,
+/// a current line, a link and a missing file are left exactly as they are.
+#[test]
+fn the_settings_line_move_rewrites_one_line_and_keeps_every_other_byte() {
+    let client = Client::new();
+    let folder = client.path.join("settings");
+    fs::create_dir_all(&folder).unwrap();
+    let env = folder.join("claude shim.env");
+    let pinned = client.current.executable();
+    let launcher = client.layout.launcher.clone();
+    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
+    let first = |program: &Path| {
+        format!(
+            "# >>> pseudolife shim autostart (edit values here, then, while the scheduled task 'Pseudolife Claude Shim' is registered, run in PowerShell: & {} extractor-shim install-autostart claude --env-file {} --native-exe {}) >>>",
+            quote(program),
+            quote(&env),
+            quote(program)
+        )
+    };
+    let file = |line: &str| {
+        format!(
+            "KEEP=1\r\n\n{line}\r\nPSEUDOLIFE_CLAUDE_SHIM_TOKEN='kept: a value with spaces'\nPSEUDOLIFE_CLAUDE_SHIM_PORT=8082\r\n# <<< pseudolife shim autostart <<<"
+        )
+    };
+    let entries = || fs::read_dir(&folder).unwrap().count();
+    let request = SettingsMove {
+        kind: "claude",
+        name: "Pseudolife Claude Shim",
+        env_file: &env,
+        pinned: &pinned,
+        launcher: &launcher,
+    };
+
+    fs::write(&env, file(&first(&pinned))).unwrap();
+    assert_eq!(
+        super::autostart::move_settings_line(&request, &|| {}),
+        SettingsLine::Moved
+    );
+    assert_eq!(fs::read_to_string(&env).unwrap(), file(&first(&launcher)));
+    assert_eq!(entries(), 1, "no copy or temporary file is left");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&env).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // Run again: already current, unchanged.
+    let current = fs::read(&env).unwrap();
+    assert_eq!(
+        super::autostart::move_settings_line(&request, &|| {}),
+        SettingsLine::Current
+    );
+    assert_eq!(fs::read(&env).unwrap(), current);
+
+    // Changed on disk between the read and the replace: left as changed.
+    fs::write(&env, file(&first(&pinned))).unwrap();
+    let edited = format!("{}\nADDED=1\n", file(&first(&pinned)));
+    let outcome =
+        super::autostart::move_settings_line(&request, &|| fs::write(&env, &edited).unwrap());
+    assert_eq!(
+        outcome,
+        SettingsLine::Left("it changed while this update read it".into())
+    );
+    assert_eq!(fs::read_to_string(&env).unwrap(), edited);
+    assert_eq!(entries(), 1);
+
+    // A hand-edited line: left, byte for byte.
+    let hand = file(&first(&pinned).replacen(") >>>", " --verbose) >>>", 1));
+    fs::write(&env, &hand).unwrap();
+    assert!(matches!(
+        super::autostart::move_settings_line(&request, &|| {}),
+        SettingsLine::Left(_)
+    ));
+    assert_eq!(fs::read_to_string(&env).unwrap(), hand);
+
+    // A link: left, and its target too.
+    #[cfg(unix)]
+    {
+        let target = folder.join("target.env");
+        fs::write(&target, file(&first(&pinned))).unwrap();
+        fs::remove_file(&env).unwrap();
+        std::os::unix::fs::symlink(&target, &env).unwrap();
+        assert_eq!(
+            super::autostart::move_settings_line(&request, &|| {}),
+            SettingsLine::Left("it is a link".into())
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), file(&first(&pinned)));
+        fs::remove_file(&target).unwrap();
+    }
+
+    // No settings file: a reason, not a failure.
+    fs::remove_file(&env).unwrap();
+    assert!(matches!(
+        super::autostart::move_settings_line(&request, &|| {}),
+        SettingsLine::Left(_)
+    ));
+    assert_eq!(entries(), 0);
 }

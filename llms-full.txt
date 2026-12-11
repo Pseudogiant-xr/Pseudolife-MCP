@@ -12012,6 +12012,15 @@ registration runs, so it still starts at the next logon:
 claude: extractor autostart 'pseudolife-sonnet-shim.service' ran the numbered runtime /home/<user>/.local/share/pseudolife-mcp/runtimes/000004/pseudolife-mcp directly; it now runs the launcher /home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp, so it follows updates
 ```
 
+On Windows the settings file's first line holds the `install-autostart`
+command that applies an edit, and it named that runtime too. The move
+rewrites just that line to run the launcher, and only when it is exactly
+as `install-autostart` wrote it for that task and runtime. The file keeps every
+other byte, is replaced atomically as an owner-only file, and is left
+alone if it changed while the update read it. A line it leaves gets a
+note naming the command to run instead. A systemd unit's settings file
+names no program, so there is nothing to rewrite on Linux.
+
 A shim registered under another name, and a registration that runs some
 other program, are not touched. A Python-runner registration keeps its own
 note.

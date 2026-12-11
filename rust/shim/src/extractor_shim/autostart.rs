@@ -1591,6 +1591,83 @@ if ($urlHost -cne [string]$c.UrlHost) { [Console]::Out.WriteLine("url host diffe
             );
         }
     }
+
+    /// The restart helper's proof that the process Task Scheduler names for
+    /// a task runs that task's action (#2217). A move onto the launcher
+    /// changes the saved action, not the instance already running, so the
+    /// exact wrapper the move replaced (the numbered runtime the moved task
+    /// records on its first line, with the task's own arguments) is still
+    /// the task's; any other image, other arguments, code that is not the
+    /// generated wrapper, or a process that is not PowerShell is refused.
+    #[test]
+    fn a_restart_recognises_the_instance_a_move_onto_the_launcher_left_running() {
+        let embedded = include_str!("autostart.ps1");
+        let header = &embedded[..embedded.find("$native =").unwrap()];
+        let functions = &embedded[embedded.find("function Test-SamePath(").unwrap()
+            ..embedded.find("function Stop-CapturedProcess(").unwrap()];
+        let roots = &embedded[embedded.find("function Select-InstanceRoots(").unwrap()
+            ..embedded.find("function Get-InstanceTree(").unwrap()];
+        let check = r#"
+$name = 'Pseudolife Claude Shim'
+$launcher = 'D:\Apps\O''Brien\pseudolife-mcp\bin\pseudolife-mcp.exe'
+$pinned = 'D:\Apps\O''Brien\pseudolife-mcp\runtimes\000007\pseudolife-mcp.exe'
+$other = 'D:\Apps\O''Brien\pseudolife-mcp\runtimes\000008\pseudolife-mcp.exe'
+$arguments = 'extractor-shim claude --env-file "D:\Apps\O''Brien\settings\claude-shim.env"'
+function Get-Encoded([string]$code) { [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)) }
+function Get-Wrapper([string]$exe, [string]$arguments, [string]$runtimeExe) { Get-Encoded (Get-NativeTaskCode $exe $arguments $runtimeExe) }
+$moved = Get-Wrapper $launcher $arguments $pinned
+$movedTask = [PSCustomObject]@{Actions=@([PSCustomObject]@{Execute='powershell.exe'; Arguments="-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $moved"})}
+# A task still pinned, whose runtime line names its own program: only its
+# own action is its instance.
+$unmovedTask = [PSCustomObject]@{Actions=@([PSCustomObject]@{Execute='powershell.exe'; Arguments=("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + (Get-Wrapper $pinned $arguments $pinned))})}
+$shell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+$cases = [ordered]@{
+    'current' = @($movedTask, $shell, $moved)
+    'replaced' = @($movedTask, $shell, (Get-Wrapper $pinned $arguments ''))
+    'replaced-with-runtime-line' = @($movedTask, $shell, (Get-Wrapper $pinned $arguments $pinned))
+    'replaced-with-another-runtime-line' = @($movedTask, $shell, (Get-Wrapper $pinned $arguments $other))
+    'another-image' = @($movedTask, $shell, (Get-Wrapper $other $arguments ''))
+    'other-arguments' = @($movedTask, $shell, (Get-Wrapper $pinned ($arguments + ' --verbose') ''))
+    'arguments-in-other-case' = @($movedTask, $shell, (Get-Wrapper $pinned $arguments.ToUpperInvariant() ''))
+    'not-the-wrapper' = @($movedTask, $shell, (Get-Encoded ("& '" + $pinned.Replace("'", "''") + "' " + $arguments)))
+    'not-powershell' = @($movedTask, 'C:\Windows\System32\cmd.exe', (Get-Wrapper $pinned $arguments ''))
+    'unmoved-task-other-wrapper' = @($unmovedTask, $shell, (Get-Wrapper $pinned $arguments ''))
+}
+$results = foreach ($case in $cases.Keys) {
+    $process = [PSCustomObject]@{ProcessId=4242; ExecutablePath=$cases[$case][1]; CommandLine=('"' + $cases[$case][1] + '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + $cases[$case][2])}
+    $answer = try { if (@(Select-InstanceRoots @($process) @(4242) $cases[$case][0]).Count -eq 1) { 'accepted' } else { 'none' } } catch { 'refused' }
+    "${case}=$answer"
+}
+[Console]::Out.WriteLine(($results -join ' '))
+"#;
+        let source = format!("{header}\n{functions}\n{roots}\n{check}");
+        let data = serde_json::to_vec(&json!({})).unwrap();
+        let mut scratch = Scratch::create(
+            std::env::temp_dir().join(format!("autostart-roots-{}", uuid::Uuid::new_v4())),
+        )
+        .unwrap();
+        let script = scratch.write("roots.ps1", source.as_bytes()).unwrap();
+        let file = scratch.write("registration.json", &data).unwrap();
+        let output = windows_registration_command(&script, &file, source.as_bytes(), &data)
+            .unwrap()
+            .output()
+            .unwrap();
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).trim()
+            ),
+            (
+                Some(0),
+                "current=accepted replaced=accepted replaced-with-runtime-line=accepted \
+                 replaced-with-another-runtime-line=accepted another-image=refused \
+                 other-arguments=refused arguments-in-other-case=refused not-the-wrapper=refused \
+                 not-powershell=refused unmoved-task-other-wrapper=refused"
+            ),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// The unit half of `repoint` (#2217), run against a stub `systemctl` that
@@ -1606,29 +1683,53 @@ mod repoint_tests {
     }
 
     impl Home {
-        /// A config home with a stub `systemctl`; `reload` is its exit for
-        /// `daemon-reload`, `need_reload` its NeedDaemonReload answer.
+        /// A config home with a stub `systemctl` (and `ss` and `curl`, which the
+        /// helper requires but a repoint never runs); `reload` is its exit for
+        /// `daemon-reload`, where 2 also edits the unit first, as a concurrent
+        /// change would, and fails; `need_reload` is its NeedDaemonReload
+        /// answer.
         fn new(reload: u8, need_reload: &str) -> Self {
             let path = std::env::temp_dir().join(format!("repoint-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(path.join("bin")).unwrap();
             fs::create_dir_all(path.join("config/systemd/user")).unwrap();
             let unit = path.join("config/systemd/user").join(NAME);
             let stub = format!(
-                "#!/bin/bash\necho \"$*\" >> '{log}'\ncase \"$*\" in\n  *show-environment*) exit 0 ;;\n  *LoadState*) echo loaded ;;\n  *FragmentPath*) echo '{unit}' ;;\n  *NeedDaemonReload*) echo {need_reload} ;;\n  *daemon-reload*) exit {reload} ;;\n  *) exit 0 ;;\nesac\n",
+                "#!/bin/bash\necho \"$*\" >> '{log}'\ncase \"$*\" in\n  *show-environment*) exit 0 ;;\n  *LoadState*) echo loaded ;;\n  *FragmentPath*) echo '{unit}' ;;\n  *NeedDaemonReload*) echo {need_reload} ;;\n  *daemon-reload*) if [ {reload} = 2 ]; then echo '# edited' >> '{unit}'; exit 1; fi; exit {reload} ;;\n  *) exit 0 ;;\nesac\n",
                 log = path.join("systemctl.log").display(),
                 unit = unit.display(),
             );
-            fs::write(path.join("bin/systemctl"), stub).unwrap();
-            fs::set_permissions(
-                path.join("bin/systemctl"),
-                fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
+            for (tool, body) in [
+                ("systemctl", stub.as_str()),
+                ("ss", "#!/bin/sh\nexit 0\n"),
+                ("curl", "#!/bin/sh\nexit 0\n"),
+            ] {
+                fs::write(path.join("bin").join(tool), body).unwrap();
+                fs::set_permissions(
+                    path.join("bin").join(tool),
+                    fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }
             Self { path }
         }
 
         fn unit(&self) -> std::path::PathBuf {
             self.path.join("config/systemd/user").join(NAME)
+        }
+
+        /// A `chmod` that saves the unit first, as an install-autostart run by
+        /// hand would between the repoint's copy and its rename.
+        fn save_during_rewrite(&self) {
+            let stub = format!(
+                "#!/bin/bash\necho '# saved meanwhile' >> '{}'\nPATH=\"${{PATH#*:}}\" exec chmod \"$@\"\n",
+                self.unit().display()
+            );
+            fs::write(self.path.join("bin/chmod"), stub).unwrap();
+            fs::set_permissions(
+                self.path.join("bin/chmod"),
+                fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
         }
 
         fn calls(&self) -> String {
@@ -1695,23 +1796,8 @@ mod repoint_tests {
         }
     }
 
-    fn tools_present() -> bool {
-        ["ss", "curl", "cmp", "mktemp", "cp", "awk"]
-            .iter()
-            .all(|tool| {
-                Command::new("bash")
-                    .args(["-c", &format!("command -v {tool}")])
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            })
-    }
-
     #[test]
     fn a_pinned_unit_is_moved_onto_the_launcher_and_nothing_else_changes() {
-        if !tools_present() {
-            eprintln!("skipped: the helper's tools are not installed");
-            return;
-        }
         let home = Home::new(0, "no");
         // Every character the unit quoting doubles or escapes.
         let pinned = home.path.join("data/run times/000003/pseudolife-mcp");
@@ -1766,10 +1852,6 @@ mod repoint_tests {
 
     #[test]
     fn a_unit_not_exactly_as_read_or_not_loaded_from_it_is_left_unchanged() {
-        if !tools_present() {
-            eprintln!("skipped: the helper's tools are not installed");
-            return;
-        }
         let pinned = Path::new("/data/runtimes/000003/pseudolife-mcp");
         let launcher = Path::new("/data/bin/pseudolife-mcp");
         let serve = ["claude", "--env-file", "/x/settings.env"];
@@ -1798,6 +1880,54 @@ mod repoint_tests {
             );
             assert_eq!(fs::read_to_string(home.unit()).unwrap(), before);
         }
+        // A unit saved between the copy and the rename: kept as saved.
+        let home = Home::new(0, "no");
+        let before = format!(
+            "[Service]\n{}\nRestart=on-failure\n",
+            home.exec_line(pinned, &serve)
+        );
+        fs::write(home.unit(), &before).unwrap();
+        home.save_during_rewrite();
+        let output = home.repoint(launcher, pinned, &serve);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("changed while this update rewrote it"),
+            "{output:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(home.unit()).unwrap(),
+            format!("{before}# saved meanwhile\n")
+        );
+        assert_eq!(
+            fs::read_dir(home.unit().parent().unwrap()).unwrap().count(),
+            1,
+            "no staged file is left"
+        );
+        // A reload that fails after the unit changed again since the rename:
+        // the newer file is not overwritten with the old one.
+        let home = Home::new(2, "no");
+        let before = format!(
+            "[Service]\n{}\nRestart=on-failure\n",
+            home.exec_line(pinned, &serve)
+        );
+        fs::write(home.unit(), &before).unwrap();
+        let output = home.repoint(launcher, pinned, &serve);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("so it was not put back"),
+            "{output:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(home.unit()).unwrap(),
+            format!(
+                "{}# edited\n",
+                before.replace(
+                    &home.exec_line(pinned, &serve),
+                    &home.exec_line(launcher, &serve)
+                )
+            )
+        );
         // A masked unit is a link to /dev/null, never rewritten.
         let home = Home::new(0, "no");
         std::os::unix::fs::symlink("/dev/null", home.unit()).unwrap();

@@ -11,6 +11,7 @@
 //! restarted shim answers. It never writes settings, registers, enables or
 //! starts anything that was not running: a registration that is stopped or
 //! disabled already starts the new runtime at its next start.
+pub(crate) use super::config::{RerunLine, move_rerun_line};
 use super::{autostart, config};
 use crate::runtime::{self, Layout};
 use std::{
