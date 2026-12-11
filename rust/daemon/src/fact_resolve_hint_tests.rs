@@ -11,12 +11,16 @@ use serde_json::{Value, json};
 use crate::labels::py_repr;
 use crate::read::fact_get::alias_tests::{alias, assistant_join, call, fixture_app};
 
-/// The offline fixture embedder places a text by its share of even and odd
-/// vocabulary ids, so these three sit at cosine 0.8 from each other, below
-/// the 0.9 member dedup: unknown words (odd), even vocabulary words, and a
-/// half-and-half mix.
+/// Members the 0.9 member dedup keeps apart. A member embeds as
+/// `"{entity} {attribute} {member}"`, and the offline fixture embedder
+/// places a text only by its share of even and odd vocabulary ids (unknown
+/// words are odd; these four words are even). Against an all-unknown
+/// member, `PARKED` sits at cosine 0.73 in the Atlas slot and 0.80 in the
+/// nova-h slot; in the Lyra slot `bronze`, `SHORT` and `LONG` sit at 0.88,
+/// 0.86 and 0.52 from each other.
 const PARKED: &str = "memory cache document partition";
-const MIXED: &str = "memory cursor";
+const SHORT: &str = "memory cache";
+const LONG: &str = "memory cache document partition memory cache document partition memory cache";
 
 fn slot(entity: &str, attribute: &str) -> String {
     format!(
@@ -245,18 +249,18 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
     let parked = call(
         &app,
         "memory_fact_set",
-        json!({"entity": "Lyra Store", "attribute": "tier", "value": MIXED, "origin": "agent"}),
+        json!({"entity": "Lyra Store", "attribute": "tier", "value": SHORT, "origin": "agent"}),
     )
     .await;
     assert_eq!(parked["action"], "contested", "fixture: {parked}");
     let converted = call(
         &app,
         "memory_set_add",
-        json!({"entity": "Lyra Store", "attribute": "tier", "member": PARKED}),
+        json!({"entity": "Lyra Store", "attribute": "tier", "member": LONG}),
     )
     .await;
     assert_eq!(converted["action"], "member_added", "fixture: {converted}");
-    let calls = set_calls("Lyra Store", "tier", MIXED);
+    let calls = set_calls("Lyra Store", "tier", SHORT);
     let got = fact_get(&app, "Lyra Store", "tier").await;
     assert_eq!(got["record"]["kind"], "set", "fixture: {got}");
     check_set_hint("read Lyra tier", &got, &calls, &mut fails);
@@ -265,8 +269,8 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
         &app,
         "Lyra Store",
         "tier",
-        MIXED,
-        Some(&["bronze", PARKED, MIXED]),
+        SHORT,
+        Some(&["bronze", LONG, SHORT]),
         &mut fails,
     )
     .await;
