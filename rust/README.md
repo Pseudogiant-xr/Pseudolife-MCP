@@ -37,7 +37,11 @@ RMCP is pinned to 3.5.1 so that an SDK upgrade is a deliberate change to the
 wire behaviour. It moved from 3.5.0 on 12 December 2026 for rmcp's fix to the
 `server/discover` probe (rust-sdk PR 1248): from 3.5.1 a client that probes and
 then falls back to a legacy `initialize` on the same connection is served as a
-legacy session, where 3.5.0 refused it (#2320).
+legacy session, where 3.5.0 refused it (#2320). Until the pin reaches 3.12.1
+(#2328) the shim holds client notifications between such a probe, or a refused
+request at an unsupported version, and the session's first request
+(`shim/src/wire_bootstrap.rs`), because 3.5.1 to 3.12.0 close the connection
+on one (rust-sdk PR 1506).
 
 Reqwest uses rustls with default features disabled, and each
 client refuses redirects. JSON values use `serde_json`'s arbitrary precision
