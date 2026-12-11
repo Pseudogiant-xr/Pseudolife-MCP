@@ -905,25 +905,33 @@ fn a_no_recorded_during_the_update_stops_the_write() {
 }
 
 /// T3: an approval the user changed while the update worked (in /hooks,
-/// say) is theirs: nothing is written over it.
+/// say) is theirs: nothing is written over it. Both a readable approval
+/// for another declaration and one in a shape this release cannot read
+/// count as changed.
 #[test]
 fn an_approval_changed_during_the_update_is_left_to_the_user() {
-    let world = World::new();
-    let mut codex = approved_host(&world);
-    let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
-    install(&world, RELEASE);
-    codex.user["hooks"]["state"][key("session_start")]["trusted_hash"] = json!(declaration('z'));
-    let before = codex.user.clone();
-    let report = finish_with(&world, &mut codex, prepared, &pinned());
-    assert_eq!(report["state"], REFUSED, "{report}");
-    assert!(
-        report["detail"]
-            .as_str()
-            .unwrap()
-            .contains("changed while the update worked"),
-        "{report}"
-    );
-    assert_eq!(codex.user, before);
+    for (case, changed) in [
+        ("another declaration", json!(declaration('7'))),
+        ("an unreadable value", json!("not a hash")),
+    ] {
+        let world = World::new();
+        let mut codex = approved_host(&world);
+        let prepared = ready(prepare_with(&world, &mut codex, Some(UA), &fetch_ok));
+        install(&world, RELEASE);
+        codex.user["hooks"]["state"][key("session_start")]["trusted_hash"] = changed;
+        let before = codex.user.clone();
+        let report = finish_with(&world, &mut codex, prepared, &pinned());
+        assert_eq!(report["state"], REFUSED, "{case}: {report}");
+        assert!(
+            report["detail"]
+                .as_str()
+                .unwrap()
+                .contains("changed while the update worked"),
+            "{case}: {report}"
+        );
+        assert!(codex.writes().is_empty(), "{case}");
+        assert_eq!(codex.user, before, "{case}");
+    }
 }
 
 /// Codex that stops answering after the write: the line says the approval
