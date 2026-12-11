@@ -479,8 +479,8 @@ prove are yours.
   file under `plugin/`, since Codex 0.164), so any `plugin/` change that
   reaches a Codex user stops their hooks until they approve again: say so in
   the changelog fragment, and keep the `hooks.json` pin in
-  `tests/test_codex_hook_launcher.py` current, because hooks copied by hand
-  are still approved by that definition.
+  `tests/test_codex_hook_launcher.py` current, because the definition is
+  still part of what Codex approves.
 - **New behaviour has a test watched RED before the fix;** for invalidation
   contracts, disable each hook and confirm the test goes red (one that never
   does is decoration: say so).
