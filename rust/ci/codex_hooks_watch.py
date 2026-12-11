@@ -3,11 +3,10 @@
 Nothing reads a red scheduled run, so the CI headroom check
 (ci_headroom.py sync, the scheduled ci-headroom.yml) calls this after its
 own work. It reads the newest completed scheduled run of codex-hooks.yml on
-master and, for each leg (pinned or newest Codex on ubuntu-latest or
-windows-latest):
+master and, for each leg (the pinned Codex on ubuntu-latest or
+windows-latest; the nightly runs no other, see the workflow's header):
 
-- passed (a newest leg that stopped because it equals the pinned release is
-  a pass): closes that leg's issue if one is open;
+- passed: closes that leg's issue if one is open;
 - failed: the hook test found a real problem (the driver exited 1);
 - could not run: a download, the registry, the build or the runner stopped
   it before or outside the hook test (the driver exited 2, or a step before
@@ -20,6 +19,12 @@ of the three it is. The driver's result.json (in the leg's artifact) names
 the step and the line it expected; it is data, reduced to a plain character
 set before it reaches the issue. Only runs of this repository's own
 workflow on master are read.
+
+It also reads the npm registry's latest Codex version itself (metadata
+only: one bounded GET, nothing installed or run) and keeps one issue open,
+"Codex <new> is out, the test pin is <old>", while that is newer than the
+driver's pin, closing it when the pin catches up. A registry it cannot read
+is "could not check", never "up to date".
 """
 from __future__ import annotations
 
@@ -30,11 +35,15 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import real_codex_hooks
+
 WORKFLOW = "codex-hooks.yml"
-LEGS = tuple((leg, system) for leg in ("pinned", "newest") for system in ("ubuntu-latest", "windows-latest"))
+LEGS = tuple(("pinned", system) for system in ("ubuntu-latest", "windows-latest"))
 # The nightly runs every 24 hours; 36 allows one late start.
 STALE_HOURS = 36
-LABELS = {"failed": "hook test failed", "could-not-run": "could not run", "did-not-run": "did not run"}
+LABELS = {"failed": "hook test failed", "could-not-run": "could not run", "did-not-run": "did not run",
+          "newer": "newer release", "could-not-check": "could not check"}
+RELEASE_PREFIX = "Real Codex hooks nightly: newest Codex release: "
 STATE = re.compile(r"<!-- real-codex-hooks-state (\{.*?\}) -->", re.S)
 RESULT = "result.json"
 RESULT_BYTES = 64 * 1024
@@ -70,10 +79,20 @@ class Leg:
     run_url: str = ""
     job_url: str = ""
     detail: str = ""
+    kind: str = "leg"          # leg, or release (the registry check)
+    label: str = ""            # a release issue's title after its prefix
+
+    @property
+    def prefix(self) -> str:
+        return RELEASE_PREFIX if self.kind == "release" else title_prefix(self.leg, self.system)
 
     @property
     def title(self) -> str:
-        return title_prefix(self.leg, self.system) + LABELS[self.state]
+        return self.prefix + (self.label or LABELS[self.state])
+
+    @property
+    def name(self) -> str:
+        return "newest-release" if self.kind == "release" else f"{self.leg}/{self.system}"
 
 
 def parse_time(value: str) -> datetime:
@@ -88,7 +107,7 @@ def read_result(archive: bytes) -> dict | None:
             if info.file_size > RESULT_BYTES:
                 return None
             value = json.loads(bundle.read(info).decode("utf-8", "replace"))
-    except (KeyError, zipfile.BadZipFile, json.JSONDecodeError):
+    except Exception:  # noqa: BLE001 - written by a job that ran third-party code: any failure is unreadable
         return None
     return value if isinstance(value, dict) else None
 
@@ -122,10 +141,36 @@ def classify(leg: str, system: str, run: dict, job: dict | None, result) -> Leg:
     return found
 
 
-def read_legs(github, repository: str, now: datetime, error: type[Exception]) -> tuple[list[Leg], str]:
+def read_release(newest=None) -> Leg:
+    """Whether the registry's latest Codex is newer than the driver's pin.
+    ``newest`` is real_codex_hooks.newest_release unless a test passes one."""
+    newest = newest or real_codex_hooks.newest_release
+    pin = real_codex_hooks.PINNED
+    found = Leg("newest", "registry", "passed", kind="release")
+    try:
+        # Two tries of at most 60 s each: a slow registry costs the headroom
+        # check about two minutes at most.
+        version = newest([platform for platform, _, _ in real_codex_hooks.PLATFORMS.values()],
+                         attempts=2, timeout=60)
+        newer = real_codex_hooks.release_key(version) > real_codex_hooks.release_key(pin)
+    except Exception as error:  # noqa: BLE001 - any failure is could-not-check, never up to date
+        found.state = "could-not-check"
+        found.detail = plain(f"{type(error).__name__}: {error}")
+        return found
+    if newer:
+        found.state, found.label = "newer", f"Codex {plain(version, 40)} is out, the test pin is {pin}"
+        found.detail = f"npm dist-tags.latest {plain(version, 40)}; rust/ci/real_codex_hooks.py PINNED {pin}"
+    else:
+        found.detail = f"npm dist-tags.latest {plain(version, 40)}; the test pin {pin}"
+    return found
+
+
+def read_legs(github, repository: str, now: datetime, error: type[Exception],
+              release=read_release) -> tuple[list[Leg], str]:
     """Each leg's state from the newest completed scheduled run on master,
-    and one line saying which run that was. ``error`` is the caller's
-    GitHub error class (ci_headroom.GitHubError, passed in because
+    and one line saying which run that was, then the registry check
+    (``release``) once the nightly has a run to report. ``error`` is the
+    caller's GitHub error class (ci_headroom.GitHubError, passed in because
     ci_headroom runs as __main__)."""
     GitHubError = error
     try:
@@ -148,7 +193,7 @@ def read_legs(github, repository: str, now: datetime, error: type[Exception]) ->
         detail = (f"no scheduled run started in the last {STALE_HOURS} hours; the newest, run {run['id']}, "
                   f"started {run['created_at']}")
         return ([Leg(leg, system, "did-not-run", int(run["id"]), str(run.get("html_url", "")), "", detail)
-                 for leg, system in LEGS], f"{WORKFLOW}: {detail}")
+                 for leg, system in LEGS] + [release()], f"{WORKFLOW}: {detail}")
     jobs = github.pages(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", "jobs")
     by_name = {job.get("name"): job for job in jobs}
     cache: dict = {}
@@ -170,7 +215,7 @@ def read_legs(github, repository: str, now: datetime, error: type[Exception]) ->
 
     legs = [classify(leg, system, run, by_name.get(job_name(leg, system)), result_of(leg, system))
             for leg, system in LEGS]
-    return legs, f"{WORKFLOW}: run {run['id']} started {run['created_at']}"
+    return legs + [release()], f"{WORKFLOW}: run {run['id']} started {run['created_at']}"
 
 
 def render(found: Leg, now: datetime) -> str:
@@ -181,16 +226,23 @@ def render(found: Leg, now: datetime) -> str:
         "could-not-run": "The nightly real-Codex hook test could not run: a download, the registry, the build "
                          "or the runner stopped it, so it says nothing about the hooks yet.",
         "did-not-run": "The nightly real-Codex hook test did not run for this leg.",
+        "newer": "A newer Codex release is out than the one the nightly tests. The nightly runs only the pinned "
+                 "Codex, because unpinned code never runs on the default branch. Moving the pin is a pull "
+                 "request that changes PINNED and INTEGRITY in rust/ci/real_codex_hooks.py, whose branch runs "
+                 "the new release by a dispatch of codex-hooks.yml first (#2324).",
+        "could-not-check": "The CI headroom check could not read the newest Codex release from the npm "
+                           "registry, so it cannot say whether the test pin is behind.",
     }[found.state]
-    lines = [
-        what, "",
-        f"- Leg: {found.leg} Codex on {found.system}",
-        f"- Run: {found.run_url or found.run_id}",
-    ]
+    if found.kind == "release":
+        lines = [what, "", "- Check: the npm registry's dist-tags for @openai/codex (metadata only; nothing is "
+                           "installed or run)"]
+    else:
+        lines = [what, "", f"- Leg: {found.leg} Codex on {found.system}", f"- Run: {found.run_url or found.run_id}"]
     if found.job_url:
         lines.append(f"- Job: {found.job_url}")
+    closes = "the test pin is the newest release" if found.kind == "release" else "the leg passes"
     lines += ["", "```", found.detail or "(no detail)", "```", "",
-              "This issue closes itself when the leg passes (rust/ci/codex_hooks_watch.py, run by "
+              f"This issue closes itself when {closes} (rust/ci/codex_hooks_watch.py, run by "
               f"ci-headroom.yml). Updated {now.strftime('%Y-%m-%d %H:%M')} UTC.",
               f"<!-- real-codex-hooks-state {json.dumps({'run_id': found.run_id, 'state': found.state})} -->"]
     return "\n".join(lines)
@@ -214,18 +266,20 @@ def sync(github, repository: str, author: str, legs: list[Leg], now: datetime) -
     issues = github.pages(f"repos/{repository}/issues?state=open&per_page=100", "")
     done = []
     for found in legs:
-        prefix = title_prefix(found.leg, found.system)
+        prefix = found.prefix
         mine = [issue for issue in issues if str(issue.get("title", "")).startswith(prefix)
                 and "pull_request" not in issue and (issue.get("user") or {}).get("login") == author]
         issue = min(mine, key=lambda issue: issue["number"]) if mine else None
-        name = f"{found.leg}/{found.system}"
+        name = found.name
         if found.state == "passed":
             if issue is None:
                 done.append(f"{name}: passed")
                 continue
+            said = (f"The test pin ({real_codex_hooks.PINNED}) is the newest Codex release again. Closing."
+                    if found.kind == "release" else
+                    f"The {found.leg} Codex leg on {found.system} passed in {found.run_url or found.run_id}. Closing.")
             github.json(f"repos/{repository}/issues/{issue['number']}/comments", method="POST",
-                        fields={"body": f"The {found.leg} Codex leg on {found.system} passed in "
-                                        f"{found.run_url or found.run_id}. Closing."})
+                        fields={"body": said})
             github.json(f"repos/{repository}/issues/{issue['number']}", method="PATCH",
                         fields={"state": "closed", "state_reason": "completed"})
             done.append(f"{name}: passed; closed #{issue['number']}")
@@ -248,6 +302,6 @@ def sync(github, repository: str, author: str, legs: list[Leg], now: datetime) -
 
 def summary(legs: list[Leg], note: str) -> str:
     lines = [note]
-    lines += [f"  {found.leg}/{found.system}: {found.state}{'; ' + found.detail if found.detail else ''}"
+    lines += [f"  {found.name}: {found.state}{'; ' + found.detail if found.detail else ''}"
               for found in legs]
     return "\n".join(lines)

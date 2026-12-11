@@ -29,15 +29,49 @@ def workflow():
 
 # --- plan ----------------------------------------------------------------------
 
-def test_the_nightly_runs_every_leg_on_both_systems_once():
-    assert driver.plan("schedule", "pinned", "windows-latest", 20) == {
-        "legs": ["pinned", "newest"], "systems": ["ubuntu-latest", "windows-latest"], "iterations": [1]}
+BRANCH = {"ref": "refs/heads/t3/some-branch", "default_branch": "master"}
+MASTER = {"ref": "refs/heads/master", "default_branch": "master"}
+
+
+def test_the_nightly_runs_the_pinned_leg_on_both_systems_once():
+    # The nightly runs on the default branch, where unpinned Codex never runs,
+    # whatever it is asked.
+    for asked in ({}, BRANCH, MASTER):
+        assert driver.plan("schedule", "newest", "windows-latest", 20, **asked) == {
+            "legs": ["pinned"], "systems": ["ubuntu-latest", "windows-latest"], "iterations": [1]}
 
 
 def test_a_dispatch_picks_its_leg_system_and_iterations():
     assert driver.plan("workflow_dispatch", "pinned", "windows-latest", 20) == {
         "legs": ["pinned"], "systems": ["windows-latest"], "iterations": list(range(1, 21))}
-    assert driver.plan("workflow_dispatch", "both", "both", 1) == driver.plan("schedule", "x", "y", 0)
+    assert driver.plan("workflow_dispatch", "both", "both", 1, **BRANCH) == {
+        "legs": ["pinned", "newest"], "systems": ["ubuntu-latest", "windows-latest"], "iterations": [1]}
+    assert driver.plan("workflow_dispatch", "newest", "ubuntu-latest", 2, **BRANCH)["legs"] == ["newest"]
+
+
+@pytest.mark.parametrize("ref, default_branch, allowed", [
+    ("refs/heads/master", "master", False),        # the default branch
+    ("refs/heads/main", "main", False),            # whatever the default branch is called
+    ("refs/heads/master", "main", False),          # master, even if the default moved
+    ("refs/heads/t3/some-branch", "master", True),  # another branch
+    ("refs/heads/master-old", "master", True),      # a near miss of the default's name
+    ("refs/pull/2331/merge", "master", True),       # a pull request
+    ("refs/pull/2331/head", "master", True),
+    ("", "master", False),                          # no ref
+    ("refs/heads/t3/x", "", False),                 # no default branch to compare with
+    ("refs/tags/v0.30.0", "master", False),         # a tag: not a branch or a pull request
+    ("refs/pull/x/merge", "master", False),
+    ("master", "master", False),
+])
+def test_the_newest_leg_runs_only_on_a_ref_known_not_to_be_the_default_branch(ref, default_branch, allowed):
+    assert (driver.newest_refusal(ref, default_branch) is None) is allowed
+
+
+def test_both_legs_on_the_default_branch_run_the_pinned_leg_and_newest_alone_refuses():
+    for where in (MASTER, {"ref": "", "default_branch": "master"}, {"ref": "refs/heads/x", "default_branch": ""}):
+        assert driver.plan("workflow_dispatch", "both", "both", 1, **where)["legs"] == ["pinned"]
+        with pytest.raises(SystemExit, match="does not run here: .*#2324"):
+            driver.plan("workflow_dispatch", "newest", "both", 1, **where)
 
 
 @pytest.mark.parametrize("event, leg, system, iterations", [
@@ -53,15 +87,22 @@ def test_the_plan_refuses_what_it_does_not_recognise(event, leg, system, iterati
         driver.plan(event, leg, system, iterations)
 
 
-def test_the_plan_command_writes_a_github_output(tmp_path):
+def test_the_plan_command_writes_a_github_output(tmp_path, capsys):
     out = tmp_path / "out"
     assert driver.main(["plan", "--event", "workflow_dispatch", "--leg", "newest", "--os", "ubuntu-latest",
-                        "--iterations", "2", "--github-output", str(out)]) == 0
+                        "--iterations", "2", "--ref", "refs/heads/t3/x", "--default-branch", "master",
+                        "--github-output", str(out)]) == 0
     written = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     assert {key: json.loads(value) for key, value in written.items()} == {
         "legs": ["newest"], "systems": ["ubuntu-latest"], "iterations": [1, 2]}
     with pytest.raises(SystemExit):
         driver.main(["plan", "--event", "workflow_dispatch", "--iterations", "two"])
+    # Both on the default branch: the pinned leg, and it says why.
+    capsys.readouterr()
+    assert driver.main(["plan", "--event", "workflow_dispatch", "--ref", "refs/heads/master",
+                        "--default-branch", "master"]) == 0
+    printed = capsys.readouterr().out
+    assert 'legs=["pinned"]' in printed and "is the default branch" in printed and "#2324" in printed
 
 
 # --- fetch -----------------------------------------------------------------------
@@ -97,10 +138,17 @@ def tarball(members):
     return buffer.getvalue()
 
 
+@pytest.fixture(params=["linux", "windows"])
+def host(request, monkeypatch):
+    """Each supported runner's artifact, whatever this host is (macOS too)."""
+    monkeypatch.setattr(driver, "platform_key", lambda: request.param)
+    return driver.PLATFORMS[request.param]
+
+
 def serve(monkeypatch, responses):
     seen = []
 
-    def get(url, *, accept="application/json", limit, attempts=3):
+    def get(url, *, accept="application/json", limit, attempts=3, timeout=120):
         seen.append(url)
         if url not in responses:
             raise driver.CouldNotRun("fetch", f"a response from {url}", "no such URL in this test")
@@ -110,8 +158,8 @@ def serve(monkeypatch, responses):
     return seen
 
 
-def test_the_pinned_leg_runs_only_bytes_with_the_pinned_sha512(tmp_path, monkeypatch):
-    platform, triple, name = driver.PLATFORMS[driver.platform_key()]
+def test_the_pinned_leg_runs_only_bytes_with_the_pinned_sha512(tmp_path, monkeypatch, host):
+    platform, triple, name = host
     good = tarball([(f"package/vendor/{triple}/bin/{name}", b"binary")])
     url = driver.tarball_url(driver.PINNED, platform)
     serve(monkeypatch, {url: good})
@@ -125,12 +173,42 @@ def test_the_pinned_leg_runs_only_bytes_with_the_pinned_sha512(tmp_path, monkeyp
     assert not (tmp_path / "bad").exists()
 
 
-def test_a_newest_release_equal_to_the_pin_downloads_nothing(tmp_path, monkeypatch):
-    platform = driver.PLATFORMS[driver.platform_key()][0]
+def test_a_newest_release_equal_to_the_pin_downloads_nothing_when_the_pinned_leg_runs(tmp_path, monkeypatch, host):
+    platform, triple, name = host
     meta = {"dist-tags": {"latest": driver.PINNED, platform: f"{driver.PINNED}-{platform}"}}
     seen = serve(monkeypatch, {driver.REGISTRY: json.dumps(meta).encode()})
-    assert driver.fetch("newest", tmp_path) == {"version": driver.PINNED, "same": "true", "codex": ""}
+    assert driver.fetch("newest", tmp_path, planned=("pinned", "newest"), **BRANCH) == {
+        "version": driver.PINNED, "same": "true", "codex": ""}
     assert seen == [driver.REGISTRY]
+
+
+def test_a_newest_only_run_tests_the_pinned_release_itself(tmp_path, monkeypatch, host):
+    # No pinned job in this run to lean on: the newest leg runs the
+    # scenario, on bytes checked against the pinned sha512.
+    platform, triple, name = host
+    good = tarball([(f"package/vendor/{triple}/bin/{name}", b"binary")])
+    meta = {"dist-tags": {"latest": driver.PINNED, platform: f"{driver.PINNED}-{platform}"}}
+    seen = serve(monkeypatch, {driver.REGISTRY: json.dumps(meta).encode(),
+                               driver.tarball_url(driver.PINNED, platform): good})
+    monkeypatch.setitem(driver.INTEGRITY, (driver.PINNED, platform), driver.sha512_integrity(good))
+    for planned in ((), ("newest",)):
+        outputs = driver.fetch("newest", tmp_path / str(len(planned)), planned=planned, **BRANCH)
+        assert outputs["same"] == "false" and Path(outputs["codex"]).read_bytes() == b"binary"
+    assert f"{driver.REGISTRY}/{driver.PINNED}-{platform}" not in seen
+
+
+def test_the_newest_leg_refuses_on_the_default_branch_before_any_download(tmp_path, monkeypatch, host):
+    seen = serve(monkeypatch, {})
+    for where in (MASTER, {}, {"ref": "refs/tags/v1", "default_branch": "master"}):
+        with pytest.raises(driver.CouldNotRun, match="never runs on the default branch.*#2324"):
+            driver.fetch("newest", tmp_path, planned=("newest",), **where)
+    assert seen == [] and not tmp_path.joinpath("codex").exists()
+
+
+def test_the_planned_legs_are_read_strictly():
+    assert driver.planned_legs('["pinned","newest"]') == ("pinned", "newest")
+    for text in ("", "[", '"pinned"', '{"pinned": 1}', '["latest"]'):
+        assert "pinned" not in driver.planned_legs(text), text
 
 
 @pytest.mark.parametrize("tags", [
@@ -138,26 +216,26 @@ def test_a_newest_release_equal_to_the_pin_downloads_nothing(tmp_path, monkeypat
     {"latest": None},
     {"latest": "0.178.0"},  # no platform tag that agrees
 ])
-def test_the_newest_leg_refuses_a_tag_it_does_not_recognise(tmp_path, monkeypatch, tags):
+def test_the_newest_leg_refuses_a_tag_it_does_not_recognise(tmp_path, monkeypatch, host, tags):
     serve(monkeypatch, {driver.REGISTRY: json.dumps({"dist-tags": tags}).encode()})
     with pytest.raises(driver.CouldNotRun):
-        driver.fetch("newest", tmp_path)
+        driver.fetch("newest", tmp_path, **BRANCH)
 
 
-def test_the_newest_leg_checks_the_registrys_integrity_and_tarball(tmp_path, monkeypatch):
-    platform, triple, name = driver.PLATFORMS[driver.platform_key()]
+def test_the_newest_leg_checks_the_registrys_integrity_and_tarball(tmp_path, monkeypatch, host):
+    platform, triple, name = host
     data = tarball([(f"package/vendor/{triple}/bin/{name}", b"new")])
     url = driver.tarball_url("9.9.9", platform)
     meta = {"dist-tags": {"latest": "9.9.9", platform: f"9.9.9-{platform}"}}
     doc = {"dist": {"tarball": url, "integrity": driver.sha512_integrity(data)}}
     serve(monkeypatch, {driver.REGISTRY: json.dumps(meta).encode(),
                         f"{driver.REGISTRY}/9.9.9-{platform}": json.dumps(doc).encode(), url: data})
-    assert driver.fetch("newest", tmp_path / "ok")["version"] == "9.9.9"
+    assert driver.fetch("newest", tmp_path / "ok", **BRANCH)["version"] == "9.9.9"
     doc["dist"]["tarball"] = "https://example.com/codex.tgz"
     serve(monkeypatch, {driver.REGISTRY: json.dumps(meta).encode(),
                         f"{driver.REGISTRY}/9.9.9-{platform}": json.dumps(doc).encode(), url: data})
     with pytest.raises(driver.CouldNotRun, match="the tarball at"):
-        driver.fetch("newest", tmp_path / "bad")
+        driver.fetch("newest", tmp_path / "bad", **BRANCH)
 
 
 @pytest.mark.parametrize("member", [("../outside", b"x"), ("/abs/file", b"x"), ("package/link", Link(tarfile.SYMTYPE)),
@@ -254,7 +332,11 @@ STALE_RUNTIME = ("needs-approval: Open /hooks in the Codex CLI or Settings > Hoo
 def test_the_plugin_contents_cause_is_recognised_and_nothing_else_is():
     # doctor's two lines on both dev machines after the copy changed.
     assert driver.STALE_FILE.match(STALE_FILE)
-    assert STALE_RUNTIME.startswith(driver.STALE_RUNTIME)
+    # Codex's own answer is compared whole: the files' fallback also starts
+    # "needs-approval: " and must not pass for it.
+    assert driver.STALE_RUNTIME == STALE_RUNTIME and not STALE_FILE.startswith(driver.STALE_RUNTIME)
+    source = (ROOT / "rust/shim/src/cli/update/clients/codex.rs").read_text(encoding="utf-8")
+    assert f'"{driver.STALE_RUNTIME.removeprefix("needs-approval: ")}"' in source
     for other in ("current", STALE_RUNTIME, "needs-approval: by the plugin's files, Codex has not approved",
                   "plugin-managed: Codex runs the plugin's hooks; refresh its missing copy"):
         assert not driver.STALE_FILE.match(other), other
@@ -360,7 +442,8 @@ def test_the_environment_keeps_no_credential_setting_or_home(tmp_path):
                  "OPENAI_API_KEY": "x", "CODEX_HOME": "/real", "PSEUDOLIFE_MCP_TOKEN": "x", "AWS_SECRET": "x",
                  "HOME": "/home/real", "USERPROFILE": "C:\\Users\\<user>", "APPDATA": "real", "ANTHROPIC_X": "x",
                  "ACTIONS_RUNTIME_URL": "x", "RUNNER_TEMP": "x", "GITHUB_WORKSPACE": "x", "SSH_AUTH_SOCK": "x",
-                 "XDG_CONFIG_HOME": "/home/real/.config", "TMPDIR": "/tmp"}
+                 "XDG_CONFIG_HOME": "/home/real/.config", "TMPDIR": "/tmp", "HTTPS_PROXY": "http://proxy:3128",
+                 "http_proxy": "http://proxy:3128", "ALL_PROXY": "socks5://proxy", "NO_PROXY": "example.com"}
     env = driver.scratch_environment(inherited, scenario)
     assert env["PATH"] == "/usr/bin" and env["SystemRoot"] == "C:\\Windows"
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "AWS_SECRET", "ANTHROPIC_X", "ACTIONS_RUNTIME_URL",
@@ -370,6 +453,9 @@ def test_the_environment_keeps_no_credential_setting_or_home(tmp_path):
     for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "TMPDIR", "CODEX_HOME"):
         assert env[key].startswith(scratch), key
     assert env["PSEUDOLIFE_MCP_DAEMON_URL"] == "http://127.0.0.1:9"
+    # Every endpoint is loopback, and no proxy sits in front of it.
+    assert not {key for key in env if key.lower() in ("https_proxy", "http_proxy", "all_proxy")}
+    assert env["NO_PROXY"] == env["no_proxy"] == "127.0.0.1,localhost"
 
 
 def test_doctors_file_form_cannot_find_a_codex_on_path(tmp_path):
@@ -450,3 +536,143 @@ def test_the_scenario_step_passes_matrix_values_through_the_environment():
         assert "${{" not in str(step.get("run", "")), step.get("name")
     plan = workflow()["jobs"]["plan"]["steps"][-1]
     assert "${{" not in plan["run"]
+
+
+def test_the_workflow_runs_unpinned_codex_nowhere_near_the_default_branch():
+    loaded = workflow()
+    plan = loaded["jobs"]["plan"]["steps"][-1]
+    assert plan["env"]["REF"] == "${{ github.ref }}"
+    assert plan["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
+    assert '--ref "$REF" --default-branch "$DEFAULT_BRANCH"' in plan["run"]
+    fetch = next(step for step in loaded["jobs"]["hooks"]["steps"] if step.get("name") == "Fetch Codex")
+    assert fetch["env"]["PLANNED"] == "${{ needs.plan.outputs.legs }}"
+    assert fetch["env"]["REF"] == "${{ github.ref }}"
+    assert '--planned "$PLANNED" --ref "$REF" --default-branch "$DEFAULT_BRANCH"' in fetch["run"]
+    # The header says what a job can and cannot do, and why.
+    header = WORKFLOW.read_text(encoding="utf-8").split("\nname:", 1)[0]
+    for said in ("holds no secret", "no", "write Actions caches", "Restrictions for accessing a", "#2330",
+                 "refused-connection path is not covered", "as any pinned dependency in CI is"):
+        assert said in header, said
+
+
+def test_a_dispatch_never_cancels_a_pending_nightly():
+    assert workflow()["concurrency"] == {"group": "codex-hooks-${{ github.ref }}-${{ github.event_name }}",
+                                         "cancel-in-progress": False}
+
+
+def test_the_scenario_stops_in_time_to_keep_its_result():
+    hooks = workflow()["jobs"]["hooks"]
+    first = hooks["steps"][0]
+    assert first["name"] == "Start the job's clock"
+    minutes = int(re.search(r"\+ (\d+) \* 60", first["run"]).group(1))
+    assert "REAL_CODEX_HOOKS_DEADLINE" in first["run"] and minutes < hooks["timeout-minutes"]
+    scenario = next(step for step in hooks["steps"] if step.get("name") == "Run the hook scenario")
+    assert '--deadline "$REAL_CODEX_HOOKS_DEADLINE"' in scenario["run"]
+
+
+# --- The driver's own safety ----------------------------------------------------------
+
+def test_work_is_never_a_directory_the_driver_did_not_make(tmp_path):
+    mine = tmp_path / "work"
+    driver.claim_work(mine)
+    assert (mine / driver.WORK_MARK).is_file()
+    (mine / "logs").mkdir()
+    driver.claim_work(mine)          # its own: emptied and marked again
+    assert sorted(p.name for p in mine.iterdir()) == [driver.WORK_MARK]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    driver.claim_work(empty)
+    other = tmp_path / "checkout"
+    other.mkdir()
+    (other / "precious.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(driver.CouldNotRun, match="0 prepare: expected --work to be missing, empty or made by"):
+        driver.claim_work(other)
+    assert (other / "precious.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_the_deadline_cuts_a_command_and_refuses_one_it_cannot_fit():
+    assert driver.time_left(None, 150, 0, "5 x", "turn") == (150, False)
+    assert driver.time_left(1000, 150, 0, "5 x", "turn") == (150, False)
+    assert driver.time_left(100, 150, 0, "5 x", "turn") == (100, True)
+    with pytest.raises(driver.CouldNotRun, match="5 x: expected time before the job's bound to run turn"):
+        driver.time_left(105, 150, 100, "5 x", "turn")
+
+
+def run_options(tmp_path):
+    return driver.argparse.Namespace(codex="codex", native="native", checkout=str(ROOT), work=str(tmp_path / "w"),
+                                     leg="pinned", version="0.177.1", result=str(tmp_path / "result.json"),
+                                     deadline=None)
+
+
+@pytest.mark.parametrize("prepare, scenario, code, outcome, step", [
+    (None, driver.Failed("8 turn after the update", "hook lines", "none"), driver.FAILED, "failed",
+     "8 turn after the update"),
+    (None, KeyError("dist-tags"), driver.FAILED, "failed", "5 turn after approval"),
+    (ValueError("release.json is not JSON"), None, driver.COULD_NOT_RUN, "could-not-run", "0 prepare"),
+    (None, None, driver.PASSED, "passed", None),
+])
+def test_the_verdict_is_written_before_cleanup_and_survives_it(tmp_path, monkeypatch, prepare, scenario, code,
+                                                                outcome, step):
+    def fake_prepare(self):
+        if prepare:
+            raise prepare
+
+    def fake_scenario(self):
+        self.step = "5 turn after approval"
+        if scenario:
+            raise scenario
+
+    def failing_close(self, failed=False):
+        # The verdict is already on disk when cleanup starts.
+        assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["outcome"] == outcome
+        self.swept.append("123 leftover")
+        raise PermissionError("the scratch home is still in use")
+
+    monkeypatch.setattr(driver.Scenario, "prepare", fake_prepare)
+    monkeypatch.setattr(driver.Scenario, "scenario", fake_scenario)
+    monkeypatch.setattr(driver.Scenario, "close", failing_close)
+    assert driver.run(run_options(tmp_path)) == code
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert result["outcome"] == outcome and result.get("step") == step
+    assert result["swept"] == ["123 leftover"] and "PermissionError" in result["cleanup_errors"][0]
+
+
+def row(pid, ppid, started, command="", env=""):
+    return {"pid": pid, "ppid": ppid, "started": started, "command": command, "env": env}
+
+
+def test_only_a_process_proven_this_runs_is_a_leftover():
+    marker = "/tmp/w/scratch-0123456789ab"
+    rows = [
+        row(10, 1, 500, f"pwsh -File {marker}/codex-home/plugins/lifecycle.ps1"),  # its command line
+        row(11, 10, 600, "curl http://127.0.0.1:1/api/hook/session-start"),       # a child of a proven one
+        row(12, 11, 700, "sleep 60"),                                             # and its child
+        row(13, 10, 400, "older than its parent: the parent's PID was reused"),
+        row(20, 1, 800, "bash hook.sh", env=f"CODEX_HOME={marker}/codex-home"),   # its environment
+        row(30, 99, 900, "app-server, child of a process this run started"),
+        row(31, 99, 100, "child of an earlier holder of that PID"),
+        row(40, 1, 950, "someone else's codex exec"),
+        row(41, 40, 960, "someone else's hook"),
+        row(50, 1, 990, f"the driver itself {marker}"),
+        row(51, 50, 995, "the driver's own process query, a child of the driver"),
+    ]
+    found = {r["pid"] for r in driver.select_leftovers(rows, marker, [(99, 850)], own=50)}
+    assert found == {10, 11, 12, 20, 30}
+
+
+def test_a_stop_rechecks_the_start_time():
+    assert driver.same_start(1_000_000, 1_000_000) and not driver.same_start(1_000_000, 2_000_000)
+    if driver.os.name == "nt":
+        # CIM reports microseconds, GetProcessTimes 100 ns.
+        assert driver.same_start(1_000_000, 1_000_009) and not driver.same_start(1_000_000, 1_000_030)
+
+
+def test_the_scenario_leaves_the_cleanup_its_time(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(driver.Scenario, "prepare", lambda self: None)
+    monkeypatch.setattr(driver.Scenario, "scenario", lambda self: seen.append(self.deadline))
+    monkeypatch.setattr(driver.Scenario, "close", lambda self, failed=False: None)
+    options = run_options(tmp_path)
+    options.deadline = 10_000.0
+    assert driver.run(options) == driver.PASSED
+    assert seen == [10_000.0 - driver.CLEANUP_SECONDS] and driver.CLEANUP_SECONDS >= 60

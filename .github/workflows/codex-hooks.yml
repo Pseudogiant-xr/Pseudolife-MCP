@@ -6,28 +6,51 @@
 # against loopback stubs and checks the hooks ran, doctor agrees, an update
 # stops them and approving again restores them (rust/ci/real_codex_hooks.py).
 #
-# Legs: "pinned" is the exact Codex release the driver pins, sha512-checked;
-# "newest" is the registry's latest release, and when that is the pinned one
-# the leg stops after its download check and passes.
+# Legs: "pinned" is the exact Codex release the driver pins, sha512-checked,
+# and is all the nightly runs. "newest" is the registry's latest release
+# and runs only from a branch or a pull request, by a dispatch: the driver
+# refuses it on the default branch, or on any ref it does not positively
+# know (newest_refusal in the driver). A new Codex reaches the nightly only
+# by a pull request that moves the pin, whose branch runs it first (#2324).
+# The CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py)
+# turns the nightly's results into one issue per leg, and reads the
+# registry's latest version itself (metadata only, nothing installed or
+# run) to keep one issue open while a newer Codex than the pin is out.
 #
-# Nothing here holds a secret or a write permission: every job reads the
-# repository only, the checkout keeps no credential, and the Codex under
-# test sees a scratch home, a stripped environment and loopback stubs only.
-# Accepted gap: the daemon URL the hooks see answers 503 to every request,
-# so they meet "daemon answers 503", not "nothing listens"; the hooks'
-# refused-connection path is not covered here (a closed port costs about 2 s
-# a connect on Windows and starved a 5-second hook, issue #2330). The
-# CI headroom check (ci-headroom.yml, rust/ci/codex_hooks_watch.py) turns
-# the nightly's results into one issue per leg; it runs only our own script.
+# What a job here can and cannot do: it holds no secret, its token has no
+# write permission (contents: read), the checkout keeps no credential, and
+# the Codex under test sees a scratch home, a stripped environment and
+# loopback stubs for every PseudoLife and model endpoint. A process on the
+# runner can still write Actions caches in the run's own scope, through
+# the runner's token, which `permissions:` does not govern. The default
+# branch's caches are restored by every branch, and a branch's or a pull
+# request's are restored only by runs on that branch or that pull request
+# (GitHub docs, "Dependency caching", "Restrictions for accessing a
+# cache"); that is why unpinned code never runs on the default branch.
+#
+# Accepted:
+# - The pinned Codex is a third-party binary run on the default branch
+#   with that cache reach, as any pinned dependency in CI is.
+# - The daemon URL the hooks see answers 503 to every request, so they
+#   meet "daemon answers 503", not "nothing listens": the hooks'
+#   refused-connection path is not covered here (a closed port costs about
+#   2 s a connect on Windows and starved a 5-second hook, issue #2330).
+# - Codex reaches the internet on its own account, neither blocked nor
+#   checked here: it syncs its curated plugin marketplace from GitHub in
+#   background git processes (seen on a Linux dev box, 12 December 2026),
+#   which the driver stops once it proves them its own. No credential or
+#   PseudoLife endpoint is in its reach.
 #
 # Not a pull-request workflow, so it takes no slot from a batch or push
 # (rust/ci/ci_budget.py prices only the jobs a pull request can start).
 # Price, measured on its first hosted run (48817202452, 11 December 2026,
 # warm Rust cache): plan 0.3 min; pinned 3.2 min on ubuntu-latest and 4.6 on
-# windows-latest (a 1.7-minute build, a 1.6-minute scenario); each newest
-# leg 0.3-0.5 min while the newest release is the pinned one, about as long
-# as pinned once it is not. About 9 runner minutes a night, 17 at most; at
-# most five jobs at once.
+# windows-latest (a 1.7-minute build, a 1.6-minute scenario). The nightly
+# is the plan and the two pinned legs: about 8 runner minutes a night, more
+# on the night a week's Rust cache is cold. A newest leg, run only by a
+# dispatch from a branch, costs 0.3-0.5 min while the newest release is the
+# pinned one and about as long as pinned once it is not. At most five jobs
+# at once.
 name: Real Codex hooks
 
 on:
@@ -56,7 +79,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: codex-hooks-${{ github.ref }}
+  # By event too, so a dispatch never cancels a pending nightly.
+  group: codex-hooks-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -81,7 +105,9 @@ jobs:
           LEG: ${{ inputs.leg }}
           OS: ${{ inputs.os }}
           ITERATIONS: ${{ inputs.iterations }}
-        run: python3 rust/ci/real_codex_hooks.py plan --event "$EVENT" --leg "${LEG:-both}" --os "${OS:-both}" --iterations "${ITERATIONS:-1}" --github-output "$GITHUB_OUTPUT"
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 rust/ci/real_codex_hooks.py plan --event "$EVENT" --leg "${LEG:-both}" --os "${OS:-both}" --iterations "${ITERATIONS:-1}" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --github-output "$GITHUB_OUTPUT"
 
   hooks:
     name: Real Codex hooks / ${{ matrix.leg }} / ${{ matrix.os }} / ${{ matrix.iteration }}
@@ -104,6 +130,13 @@ jobs:
     env:
       REAL_CODEX_HOOKS_OS: ${{ matrix.os }}
     steps:
+      # The driver stops its scenario in time to clean up and keep its
+      # result before the job's 15 minutes run out: a hang then reads as
+      # the hook failure it is, not as a cancelled job.
+      - name: Start the job's clock
+        shell: bash
+        run: echo "REAL_CODEX_HOOKS_DEADLINE=$(( $(date +%s) + 14 * 60 ))" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -112,14 +145,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Before anything is built: a newest leg equal to the pinned one stops
-      # here and passes. A failed download or check is "could not run".
+      # Before anything is built: a newest leg equal to the pinned one, in a
+      # run that also has the pinned leg, stops here and passes. The newest
+      # leg refuses on the default branch. A failed download or check is
+      # "could not run".
       - name: Fetch Codex
         id: fetch
         shell: bash
         env:
           LEG: ${{ matrix.leg }}
-        run: python rust/ci/real_codex_hooks.py fetch --leg "$LEG" --dest "$RUNNER_TEMP/codex" --github-output "$GITHUB_OUTPUT"
+          PLANNED: ${{ needs.plan.outputs.legs }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python rust/ci/real_codex_hooks.py fetch --leg "$LEG" --dest "$RUNNER_TEMP/codex" --planned "$PLANNED" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --github-output "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
         if: steps.fetch.outputs.same == 'false'
@@ -186,7 +224,8 @@ jobs:
           suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=".exe"
           python rust/ci/real_codex_hooks.py run --leg "$LEG" --version "$CODEX_VERSION" \
             --codex "$CODEX_BIN" --native "rust/target/debug/pseudolife-stdio$suffix" --checkout . \
-            --work "$RUNNER_TEMP/real-codex-hooks" --result "$RUNNER_TEMP/real-codex-hooks/result.json"
+            --work "$RUNNER_TEMP/real-codex-hooks" --result "$RUNNER_TEMP/real-codex-hooks/result.json" \
+            --deadline "$REAL_CODEX_HOOKS_DEADLINE"
 
       # The result the headroom check reads (result.json only) and each
       # command's output for whoever reads the failure.

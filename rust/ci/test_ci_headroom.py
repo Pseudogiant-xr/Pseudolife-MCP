@@ -668,8 +668,27 @@ def test_the_threshold_is_about_80_percent():
 # --- The real-Codex hook nightly (codex_hooks_watch.py) -------------------------
 
 import codex_hooks_watch as watch  # noqa: E402
+import real_codex_hooks  # noqa: E402
 
 REPO = ci_headroom.REPOSITORY
+
+
+@pytest.fixture(autouse=True)
+def no_registry(monkeypatch):
+    """No test reaches the npm registry: the release check reads it through
+    real_codex_hooks.http_get."""
+    def refuse(url, **_):
+        raise AssertionError(f"a test reached the network: {url}")
+    monkeypatch.setattr(real_codex_hooks, "http_get", refuse)
+
+
+def release_at(version):
+    """The registry check, answered with this latest version (or raising it)."""
+    def newest(platforms, **_):
+        if isinstance(version, Exception):
+            raise version
+        return version
+    return lambda: watch.read_release(newest)
 NIGHT = "2026-11-26T05:53:00Z"   # three hours before NOW
 
 
@@ -731,8 +750,8 @@ class Nightly(Recorded):
         return result_zip(list(self.results.values())[number - 50])
 
 
-def nightly_sync(github, now=NOW):
-    legs, note = watch.read_legs(github, REPO, now, ci_headroom.GitHubError)
+def nightly_sync(github, now=NOW, latest=real_codex_hooks.PINNED):
+    legs, note = watch.read_legs(github, REPO, now, ci_headroom.GitHubError, release=release_at(latest))
     return legs, note, watch.sync(github, REPO, ci_headroom.AUTHOR, legs, now)
 
 
@@ -767,48 +786,49 @@ def test_an_unregistered_or_never_run_nightly_reports_nothing():
 def test_a_passing_nightly_opens_nothing():
     github = Nightly(runs=[nightly_run()], jobs=all_pass())
     legs, _, done = nightly_sync(github)
-    assert [leg.state for leg in legs] == ["passed"] * 4
+    assert [leg.state for leg in legs] == ["passed"] * 3
     assert github.writes == [] and not any(call.endswith("/zip") for call in github.calls)
-    assert done == [f"{leg}/{system}: passed" for leg, system in watch.LEGS]
+    assert done == [f"{leg}/{system}: passed" for leg, system in watch.LEGS] + ["newest-release: passed"]
+
+
+def test_the_nightly_reports_only_the_pinned_legs():
+    # The nightly runs on master, where unpinned Codex never runs.
+    assert watch.LEGS == (("pinned", "ubuntu-latest"), ("pinned", "windows-latest"))
 
 
 def test_a_hook_failure_and_a_could_not_run_get_their_own_titles():
     jobs = all_pass()
     jobs[0] = leg_job("pinned", "ubuntu-latest", "failure", failed="Run the hook scenario")
-    jobs[1] = leg_job("pinned", "windows-latest", "failure", failed="Run the hook scenario")
-    jobs[2] = leg_job("newest", "ubuntu-latest", "failure", failed="Fetch Codex")
+    jobs[1] = leg_job("pinned", "windows-latest", "failure", failed="Fetch Codex")
     line = ("Real Codex hooks failed: pinned Codex 0.177.1 on ubuntu-latest: step 8 turn after the update: "
             "expected hook lines {'hook: SessionStart Failed': 3}; got none")
-    results = {watch.artifact_name("pinned", "ubuntu-latest"): {"outcome": "failed", "message": line},
-               watch.artifact_name("pinned", "windows-latest"): {
-                   "outcome": "could-not-run", "message": "Real Codex hooks could not run: step 1 start Codex"}}
+    results = {watch.artifact_name("pinned", "ubuntu-latest"): {"outcome": "failed", "message": line}}
     github = Nightly(runs=[nightly_run()], jobs=jobs, results=results)
     legs, _, _ = nightly_sync(github)
     titles = {issue["title"] for issue in github.issues}
     assert titles == {
         "Real Codex hooks nightly: pinned Codex on ubuntu-latest: hook test failed",
         "Real Codex hooks nightly: pinned Codex on windows-latest: could not run",
-        "Real Codex hooks nightly: newest Codex on ubuntu-latest: could not run",
     }
     bodies = {issue["title"]: issue["body"] for issue in github.issues}
     assert line in bodies["Real Codex hooks nightly: pinned Codex on ubuntu-latest: hook test failed"]
     # No result.json: the failed step, from the jobs API.
     assert "step Fetch Codex ended failure; no result.json" in \
-        bodies["Real Codex hooks nightly: newest Codex on ubuntu-latest: could not run"]
-    assert legs[3].state == "passed"
+        bodies["Real Codex hooks nightly: pinned Codex on windows-latest: could not run"]
+    assert legs[2].kind == "release" and legs[2].state == "passed"
 
 
 def test_a_missing_job_or_a_stale_nightly_is_did_not_run():
-    github = Nightly(runs=[nightly_run()], jobs=all_pass()[:3])
+    github = Nightly(runs=[nightly_run()], jobs=all_pass()[:1])
     legs, _, _ = nightly_sync(github)
-    assert [leg.state for leg in legs] == ["passed", "passed", "passed", "did-not-run"]
+    assert [leg.state for leg in legs] == ["passed", "did-not-run", "passed"]
     assert [issue["title"] for issue in github.issues] == [
-        "Real Codex hooks nightly: newest Codex on windows-latest: did not run"]
+        "Real Codex hooks nightly: pinned Codex on windows-latest: did not run"]
     stale = Nightly(runs=[nightly_run(created="2026-11-24T18:53:00Z")], jobs=all_pass())
     legs, note, _ = nightly_sync(stale)
-    assert [leg.state for leg in legs] == ["did-not-run"] * 4 and "36 hours" in note
+    assert [leg.state for leg in legs[:2]] == ["did-not-run"] * 2 and "36 hours" in note
     assert not any("/jobs?" in call for call in stale.calls)
-    assert len(stale.issues) == 4
+    assert len(stale.issues) == 2
 
 
 def test_only_scheduled_runs_of_this_repository_on_master_count():
@@ -818,7 +838,7 @@ def test_only_scheduled_runs_of_this_repository_on_master_count():
             nightly_run(7004, head_repository={"full_name": "someone/fork"})]
     legs, note, _ = nightly_sync(Nightly(runs=runs, jobs=all_pass()))
     # Only 7001 counts, and it is stale.
-    assert "run 7001" in note and {leg.state for leg in legs} == {"did-not-run"}
+    assert "run 7001" in note and {leg.state for leg in legs[:2]} == {"did-not-run"}
 
 
 def test_each_legs_issue_is_updated_left_alone_then_closed():
@@ -883,3 +903,87 @@ def test_an_oversized_or_unreadable_result_is_could_not_run():
                            leg_job("pinned", "ubuntu-latest", "failure", failed="Run the hook scenario"),
                            lambda: {"outcome": "passed"})
     assert found.state == "could-not-run" and "step Run the hook scenario ended failure" in found.detail
+
+
+def test_a_newer_codex_release_keeps_one_issue_until_the_pin_catches_up():
+    pin = real_codex_hooks.PINNED
+    major, minor, _ = real_codex_hooks.release_key(pin)
+    newer, newest = f"{major}.{minor + 1}.0", f"{major}.{minor + 2}.0"
+    github = Nightly(runs=[nightly_run()], jobs=all_pass())
+    _, _, done = nightly_sync(github, latest=newer)
+    (issue,) = github.issues
+    assert issue["title"] == f"Real Codex hooks nightly: newest Codex release: Codex {newer} is out, the test pin is {pin}"
+    assert "opened" in done[-1] and "#2324" in issue["body"] and "nothing is installed or run" in issue["body"]
+    writes = len(github.writes)
+    _, _, done = nightly_sync(github, latest=newer)
+    assert len(github.writes) == writes and "unchanged" in done[-1]
+    # A still newer release: the same issue, retitled.
+    _, _, done = nightly_sync(github, latest=newest)
+    assert len(github.issues) == 1 and newest in issue["title"] and "updated" in done[-1]
+    # The pin catches up (or the registry's latest is older): closed.
+    _, _, done = nightly_sync(github, latest=pin)
+    assert issue["state"] == "closed" and "closed" in done[-1]
+    comments = [w for w in github.writes if w[1].endswith("/comments")]
+    assert len(comments) == 1 and "newest Codex release again" in comments[0][2]["body"]
+
+
+def test_a_registry_it_cannot_read_is_could_not_check_not_up_to_date():
+    pin = real_codex_hooks.PINNED
+    major, minor, _ = real_codex_hooks.release_key(pin)
+    github = Nightly(runs=[nightly_run()], jobs=all_pass())
+    nightly_sync(github, latest=f"{major}.{minor + 1}.0")
+    (issue,) = github.issues
+    refused = real_codex_hooks.CouldNotRun("fetch", "a response from the registry", "URLError: timed out")
+    legs, _, done = nightly_sync(github, latest=refused)
+    # Never closed by a registry it could not read: retitled could-not-check.
+    assert legs[-1].state == "could-not-check" and issue["state"] == "open"
+    assert issue["title"] == "Real Codex hooks nightly: newest Codex release: could not check"
+    assert "URLError" in issue["body"] and "updated" in done[-1]
+    # Any other error is could-not-check too, never up to date.
+    legs, _, _ = nightly_sync(Nightly(runs=[nightly_run()], jobs=all_pass()), latest=ValueError("bad json"))
+    assert legs[-1].state == "could-not-check"
+
+
+def test_the_release_check_reads_only_the_registrys_metadata_within_a_bound(monkeypatch):
+    asked = []
+
+    def registry(url, **options):
+        asked.append((url, options))
+        return json.dumps({"dist-tags": {"latest": "9.0.0", "linux-x64": "9.0.0-linux-x64",
+                                         "win32-x64": "9.0.0-win32-x64"}}).encode()
+    monkeypatch.setattr(real_codex_hooks, "http_get", registry)
+    found = watch.read_release()
+    assert found.state == "newer" and "9.0.0" in found.title
+    ((url, options),) = asked
+    assert url == real_codex_hooks.REGISTRY and options["attempts"] == 2 and options["timeout"] == 60
+    assert options["limit"] <= 64 * 1024 * 1024
+    # A platform tag that disagrees, or a latest that is not a plain release.
+    for tags in ({"latest": "9.0.0", "linux-x64": "9.0.0-linux-x64", "win32-x64": "8.0.0-win32-x64"},
+                 {"latest": "9.0.0-alpha.1", "linux-x64": "9.0.0-alpha.1-linux-x64"},
+                 {"latest": "9.0.0 [link](https://evil.example)"}):
+        monkeypatch.setattr(real_codex_hooks, "http_get", lambda url, **_: json.dumps({"dist-tags": tags}).encode())
+        found = watch.read_release()
+        assert found.state == "could-not-check" and "[" not in found.detail, tags
+
+
+def stored_zip(payload: bytes, method: int = 0) -> bytes:
+    """A zip holding result.json, its compression method field set to this."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("result.json", payload)
+    data = bytearray(buffer.getvalue())
+    local, central = data.index(b"PK\x03\x04"), data.index(b"PK\x01\x02")
+    data[local + 8:local + 10] = method.to_bytes(2, "little")
+    data[central + 10:central + 12] = method.to_bytes(2, "little")
+    return bytes(data)
+
+
+def test_a_hostile_result_artifact_is_unreadable_never_a_crash():
+    # Each of these raised out of read_result before, stopping the sync for
+    # every leg: a deeply nested result, an unknown compression method.
+    deep = b"[" * 5000 + b"]" * 5000
+    assert len(deep) < watch.RESULT_BYTES
+    assert watch.read_result(stored_zip(deep)) is None
+    assert watch.read_result(stored_zip(b'{"outcome": "failed"}', method=99)) is None
+    assert watch.read_result(stored_zip(b'{"outcome": "failed"}')) == {"outcome": "failed"}
+    assert watch.read_result(stored_zip(b"[1, 2]")) is None

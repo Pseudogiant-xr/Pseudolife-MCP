@@ -19,15 +19,18 @@ into a scratch Codex home and runs real `codex exec` turns:
 8. a turn: Codex refuses the stale approval (every handler Failed, no
    context) -- the negative control: if this passes, nothing above proved
    anything;
-9. doctor reports needs-approval with the plugin-contents cause;
+9. doctor reports needs-approval: from the files with the plugin-contents
+   cause, and as Codex's own hooks/list answer (whose line the files'
+   fallback cannot produce);
 10. approve again; 11. a turn: the hooks run again; 12. doctor agrees.
 
 A later step will cover #2321's flow (an update that approves the new
 copy); it slots in after step 9 in place of step 10.
 
-Nothing leaves the machine. The Codex home, HOME, the profile and XDG
-directories are scratch; the environment drops every inherited variable
-that names a credential, a Codex or PseudoLife setting or a home; the model
+No request reaches a real bank, daemon or model. The Codex home, HOME, the
+profile and XDG directories are scratch; the environment drops every
+inherited variable that names a credential, a proxy, a Codex or PseudoLife
+setting or a home, and sends loopback past any proxy; the model
 endpoint is a loopback stub that refuses every request, and the daemon URL
 the hooks and installer see is a loopback stub that answers 503 to every
 request (a refused connection is not covered: see HOOKS_DAEMON_EXPECTED).
@@ -35,13 +38,22 @@ doctor alone talks to a second loopback stub that answers /health (doctor
 needs a healthy daemon with the plugin's hooks digest before it reports
 codex_hooks). Each stub
 records every request and the run fails on any path or method it does not
-expect. Every process starts in its own process group or session and is
-stopped by its own tree on a timeout.
+expect. What Codex asks of the internet on its own account is not
+intercepted (it syncs its curated plugin marketplace from GitHub in
+background git processes, which outlive their command and are swept). Every process starts in its own process group or session
+and is stopped by its own tree on a timeout; whatever outlives its command
+is stopped only once proven this run's (select_leftovers). --work is
+created, or emptied only if this driver made it.
 
-    python rust/ci/real_codex_hooks.py plan --event E [--leg L --os O --iterations N] --github-output F
-    python rust/ci/real_codex_hooks.py fetch --leg pinned|newest --dest DIR [--github-output F]
+The newest leg runs unpinned Codex, so it runs only on a branch or a pull
+request, never on the default branch (newest_refusal).
+
+    python rust/ci/real_codex_hooks.py plan --event E [--leg L --os O --iterations N] \
+        [--ref R --default-branch B] --github-output F
+    python rust/ci/real_codex_hooks.py fetch --leg pinned|newest --dest DIR [--planned JSON --ref R \
+        --default-branch B] [--github-output F]
     python rust/ci/real_codex_hooks.py run --codex BIN --native BIN --checkout DIR --work DIR \
-        --leg L --version V --result FILE
+        --leg L --version V --result FILE [--deadline UNIX_TIME]
 
 Exit codes: 0 passed; 1 the hook test failed (a real finding); 2 it could
 not run (a download, the registry, the runner): .github/workflows/
@@ -95,6 +107,16 @@ TARBALL_BYTES = 600 * 1024 * 1024
 LEGS = ("pinned", "newest")
 SYSTEMS = ("ubuntu-latest", "windows-latest")
 MAX_ITERATIONS = 20
+# How a new Codex reaches the nightly: unpinned Codex never runs on the
+# default branch (newest_refusal says why), so a newer release is tested
+# first on the branch of the pull request that moves PINNED.
+NEWEST_ROUTE = ("a new Codex reaches the nightly only by a pull request that moves PINNED (#2324), "
+                "whose branch runs it by a dispatch of this workflow")
+# Seconds the driver keeps, before --deadline, for its own cleanup and the
+# workflow's artifact upload.
+CLEANUP_SECONDS = 90
+# Marks a --work directory this driver made: the only kind it empties.
+WORK_MARK = ".real-codex-hooks-work"
 
 PASSED, FAILED, COULD_NOT_RUN = 0, 1, 2
 
@@ -144,12 +166,36 @@ def short(text: str, limit: int = 300) -> str:
 
 # --- plan ------------------------------------------------------------------------
 
-def plan(event: str, leg: str, system: str, iterations: int) -> dict:
-    """The hooks job's matrix axes: every leg on both OSes once a night; a manual
-    dispatch picks a leg, an OS and up to MAX_ITERATIONS iterations (the
-    20-run rule on windows-latest)."""
+def newest_refusal(ref: str, default_branch: str) -> str | None:
+    """Why the newest leg may not run on this ref, or None when it may.
+
+    Any process on a runner can write Actions caches in its run's scope
+    (the runner's token is in reach; `permissions:` does not govern it), and
+    the default branch's caches are restored by every branch. A branch's or
+    a pull request's caches stay in its own scope (GitHub's "Restrictions
+    for accessing a cache"). So unpinned code runs only on a ref this
+    positively knows is a branch or a pull request other than the default
+    branch; anything else, an unknown ref included, refuses."""
+    if not ref:
+        return "the run's ref is unknown"
+    if not default_branch:
+        return "the repository's default branch is unknown"
+    if ref in (f"refs/heads/{default_branch}", "refs/heads/master"):
+        return f"{ref} is the default branch"
+    if re.fullmatch(r"refs/heads/[^\s]+", ref) or re.fullmatch(r"refs/pull/\d+/(merge|head)", ref):
+        return None
+    return f"{ref} is not a branch or a pull request"
+
+
+def plan(event: str, leg: str, system: str, iterations: int, ref: str = "", default_branch: str = "") -> dict:
+    """The hooks job's matrix axes: the pinned leg on both OSes once a night;
+    a manual dispatch picks a leg, an OS and up to MAX_ITERATIONS iterations
+    (the 20-run rule on windows-latest). The newest leg runs only where
+    newest_refusal allows it: asked for alone elsewhere it refuses, and
+    "both" drops it."""
     if event == "schedule":
-        leg, system, iterations = "both", "both", 1
+        # The nightly runs on the default branch: pinned only.
+        leg, system, iterations = "pinned", "both", 1
     elif event != "workflow_dispatch":
         raise SystemExit(f"plan: event {event!r} is neither schedule nor workflow_dispatch")
     if leg not in ("both", *LEGS):
@@ -158,24 +204,31 @@ def plan(event: str, leg: str, system: str, iterations: int) -> dict:
         raise SystemExit(f"plan: os {system!r} is not both, ubuntu-latest or windows-latest")
     if not 1 <= iterations <= MAX_ITERATIONS:
         raise SystemExit(f"plan: iterations must be 1 to {MAX_ITERATIONS}, not {iterations}")
+    legs = LEGS if leg == "both" else (leg,)
+    refusal = newest_refusal(ref, default_branch) if "newest" in legs else None
+    if refusal and leg == "newest":
+        raise SystemExit(f"plan: the newest leg does not run here: {refusal}; {NEWEST_ROUTE}")
+    if refusal:
+        legs = ("pinned",)
     # Three axes, not one whole-matrix expression: rust/ci/ci_budget.py
     # (and so the CI headroom check) reads an axis given by an expression as
     # one unknown value, and cannot read a matrix that is one.
-    return {"legs": list(LEGS if leg == "both" else (leg,)),
+    return {"legs": list(legs),
             "systems": list(SYSTEMS if system == "both" else (system,)),
             "iterations": list(range(1, iterations + 1))}
 
 
 # --- fetch -----------------------------------------------------------------------
 
-def http_get(url: str, *, accept: str = "application/json", limit: int, attempts: int = 3) -> bytes:
+def http_get(url: str, *, accept: str = "application/json", limit: int, attempts: int = 3,
+             timeout: int = 120) -> bytes:
     """GET with a few retries: a registry hiccup is CouldNotRun, never a
     hook failure."""
     last = ""
     for attempt in range(attempts):
         try:
             request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "real-codex-hooks"})
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 data = response.read(limit + 1)
             if len(data) > limit:
                 raise CouldNotRun("fetch", f"at most {limit} bytes from {url}", "more")
@@ -188,17 +241,30 @@ def http_get(url: str, *, accept: str = "application/json", limit: int, attempts
     raise CouldNotRun("fetch", f"a response from {url}", last)
 
 
-def newest_release(platform: str) -> str:
+def newest_release(platforms, *, attempts: int = 3, timeout: int = 120) -> str:
     """The registry's latest release, refusing anything but a plain release
-    whose platform tag agrees with it."""
-    meta = json.loads(http_get(REGISTRY, accept="application/vnd.npm.install-v1+json", limit=64 * 1024 * 1024))
-    tags = meta.get("dist-tags") or {}
-    latest = tags.get("latest")
+    whose tag for each of these npm platforms agrees with it. Metadata only:
+    one bounded GET of the package document, nothing installed or run."""
+    if isinstance(platforms, str):
+        platforms = (platforms,)
+    try:
+        meta = json.loads(http_get(REGISTRY, accept="application/vnd.npm.install-v1+json", limit=64 * 1024 * 1024,
+                                   attempts=attempts, timeout=timeout))
+    except (ValueError, RecursionError) as error:
+        raise CouldNotRun("fetch", "the registry's package document as JSON", short(str(error), 200))
+    tags = (meta.get("dist-tags") if isinstance(meta, dict) else None) or {}
+    latest = tags.get("latest") if isinstance(tags, dict) else None
     if not isinstance(latest, str) or not RELEASE.match(latest):
-        raise CouldNotRun("fetch", "dist-tags.latest to be a release like 0.177.1", repr(latest))
-    if tags.get(platform) != f"{latest}-{platform}":
-        raise CouldNotRun("fetch", f"dist-tags.{platform} {latest}-{platform}", repr(tags.get(platform)))
+        raise CouldNotRun("fetch", "dist-tags.latest to be a release like 0.177.1", short(repr(latest), 120))
+    for platform in platforms:
+        if tags.get(platform) != f"{latest}-{platform}":
+            raise CouldNotRun("fetch", f"dist-tags.{platform} {latest}-{platform}",
+                              short(repr(tags.get(platform)), 120))
     return latest
+
+
+def release_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def tarball_url(version: str, platform: str) -> str:
@@ -233,10 +299,12 @@ def safe_extract(archive: Path, dest: Path) -> None:
         bundle.extractall(base, members=members, **kwargs)
 
 
-def fetch(leg: str, dest: Path) -> dict:
+def fetch(leg: str, dest: Path, *, planned=(), ref: str = "", default_branch: str = "") -> dict:
     """Download the leg's Codex, check its sha512 and extract it. Returns the
-    outputs: version, same (the newest leg equals the pinned one, a pass with
-    nothing more to run) and codex (the binary's path)."""
+    outputs: version, same (the newest leg equals the pinned one and this
+    run also plans the pinned leg, a pass with nothing more to run) and
+    codex (the binary's path). The newest leg refuses where newest_refusal
+    says it may not run."""
     platform, triple, name = PLATFORMS[platform_key()]
     if leg == "pinned":
         version = PINNED
@@ -244,10 +312,17 @@ def fetch(leg: str, dest: Path) -> dict:
         if expected is None:
             raise CouldNotRun("fetch", f"a pinned integrity for {version} {platform}", "none in INTEGRITY")
     elif leg == "newest":
+        refusal = newest_refusal(ref, default_branch)
+        if refusal:
+            raise CouldNotRun("fetch", "a branch or pull-request run (unpinned Codex never runs on the default "
+                                       "branch)", f"{refusal}; {NEWEST_ROUTE}")
         version = newest_release(platform)
-        if version == PINNED:
+        if version == PINNED and "pinned" in planned:
             return {"version": version, "same": "true", "codex": ""}
-        expected = registry_integrity(version, platform)
+        # Not planned alongside (a newest-only dispatch): test it here, on
+        # the pinned bytes when it is the pinned release.
+        expected = (INTEGRITY.get((version, platform)) if version == PINNED else None) \
+            or registry_integrity(version, platform)
     else:
         raise SystemExit(f"fetch: leg {leg!r} is not pinned or newest")
     data = http_get(tarball_url(version, platform), accept="application/octet-stream", limit=TARBALL_BYTES)
@@ -477,7 +552,12 @@ DOCTOR_CURRENT = "current"
 STALE_FILE = re.compile(
     r"^needs-approval: by the plugin's files, Codex approved the PseudoLife [A-Za-z, ]+ hooks for an "
     r"earlier copy of the plugin and refuses to run them until they are approved again ")
-STALE_RUNTIME = "needs-approval: "
+# Codex's own answer through hooks/list (runtime_hook_line in
+# rust/shim/src/cli/update/clients/codex.rs). When Codex cannot be asked,
+# doctor falls back to the files' verdict, which also starts
+# "needs-approval: ", so only this whole line proves Codex answered.
+STALE_RUNTIME = ("needs-approval: Open /hooks in the Codex CLI or Settings > Hooks in the Codex app. "
+                 "Review and trust the Pseudolife handlers, then start a new session.")
 
 
 # --- The scenario -----------------------------------------------------------------
@@ -491,6 +571,9 @@ class Scenario:
     leg: str
     version: str
     timeouts: dict = field(default_factory=lambda: {"codex": 120, "turn": 150, "installer": 300, "doctor": 120})
+    # Unix time by which the scenario must have stopped (the job's bound
+    # less CLEANUP_SECONDS); None for no bound beyond each command's.
+    deadline: float | None = None
 
     def __post_init__(self):
         self.logs = self.work / "logs"
@@ -507,12 +590,19 @@ class Scenario:
         # Each step's new requests per stub, kept in logs/requests.json.
         self.seen: list[dict] = []
         self.marks: dict[str, int] = {}
+        self.step = "0 prepare"
+        self.limit = ""
+        self.cleanup_errors: list[str] = []
+        # Every process this run started, kept so that on Windows its open
+        # handle stops its PID being reused, and (pid, start time) for each,
+        # from which leftovers() proves a child is this run's.
+        self.processes: list[subprocess.Popen] = []
+        self.roots: list[tuple[int, int]] = []
 
     # -- setup
 
     def prepare(self) -> None:
-        if self.work.exists():
-            remove_tree(self.work)
+        claim_work(self.work)
         for directory in (self.logs, self.home, self.codex_home, self.cwd, self.scratch / "tmp",
                           self.home / "AppData" / "Local", self.home / "AppData" / "Roaming",
                           self.home / ".config", self.home / ".local" / "share", self.home / ".local" / "state",
@@ -548,16 +638,32 @@ class Scenario:
         self.env = scratch_environment(os.environ, self)
 
     def close(self, failed: bool = False) -> None:
+        """Best effort, each part on its own: a part that fails is recorded
+        in cleanup_errors and the rest still runs, so cleanup never replaces
+        the run's verdict."""
+        def attempt(what, action):
+            try:
+                action()
+            except Exception as error:  # noqa: BLE001 - recorded, never raised over the verdict
+                self.cleanup_errors.append(short(f"{what}: {type(error).__name__}: {error}", 240))
+
         for stub in self.stubs:
-            stub.close()
-        self.swept = sweep_leftovers(str(self.scratch))
-        if self.logs.is_dir():
-            (self.logs / "requests.json").write_text(json.dumps(self.seen, indent=1) + "\n", encoding="utf-8")
+            attempt(f"stop the {stub.name} stub", stub.close)
+        attempt("stop what the run left behind",
+                lambda: self.swept.extend(sweep_leftovers(str(self.scratch), self.roots)))
+        attempt("keep the logs", lambda: self.keep_logs(failed))
+        attempt("remove the scratch home", lambda: self.scratch.exists() and remove_tree(self.scratch))
+        self.processes.clear()
+
+    def keep_logs(self, failed: bool) -> None:
+        if not self.logs.is_dir():
+            return
+        (self.logs / "requests.json").write_text(json.dumps(self.seen, indent=1) + "\n", encoding="utf-8")
         config = self.codex_home / "config.toml"
-        if config.is_file() and self.logs.is_dir():
+        if config.is_file():
             # Codex's approval state, for whoever reads a failure.
             shutil.copyfile(config, self.logs / "codex-config.toml")
-        if failed and self.logs.is_dir():
+        if failed:
             # Codex's session records (what context reached each turn) and
             # its log directory if it wrote one. Codex 0.177.1 records no
             # per-handler outcome in either, and `codex exec` writes no log
@@ -567,14 +673,15 @@ class Scenario:
                 source = self.codex_home / name
                 if source.is_dir():
                     shutil.copytree(source, self.logs / f"codex-{name}", dirs_exist_ok=True)
-        if self.scratch.exists():
-            remove_tree(self.scratch)
 
     # -- processes
 
     def run(self, label: str, argv: list, *, env: dict | None = None, timeout: int) -> tuple[int | None, str]:
         """Run one command in its own process group, stopped by its own tree
-        on a timeout; returns (exit code or None on a timeout, output)."""
+        on a timeout; returns (exit code or None on a timeout, output). The
+        timeout is cut to what the deadline leaves."""
+        timeout, capped = time_left(self.deadline, timeout, time.time(), self.step, label)
+        self.limit = f"{timeout}s" + (" (all the job's deadline left)" if capped else "")
         self.counter += 1
         log = self.logs / f"{self.counter:02d}-{label}.log"
         options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
@@ -582,6 +689,12 @@ class Scenario:
         started = time.monotonic()
         process = subprocess.Popen([str(arg) for arg in argv], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env=env or self.env, cwd=self.cwd, **options)
+        self.processes.append(process)
+        # Only on Windows is the PID pinned (by the open handle) once the
+        # command ends, so only there may its children be traced through it.
+        created = process_started(process) if os.name == "nt" else None
+        if created is not None:
+            self.roots.append((process.pid, created))
         try:
             out, _ = process.communicate(timeout=timeout)
             code = process.returncode
@@ -589,9 +702,13 @@ class Scenario:
             stop_tree(process)
             out, _ = process.communicate()
             code = None
-        finally:
-            sweep_group(process)
+        if os.name != "nt":
+            # Its process group is gone with its leader; what it left
+            # behind still carries this run's marker in its environment.
+            self.swept.extend(sweep_leftovers(str(self.scratch), self.roots))
         text = out.decode("utf-8", "replace")
+        if code is None:
+            text = f"[timed out after {self.limit}] {text}"
         log.write_text(f"$ {' '.join(str(a) for a in argv)}\n# exit {code}, {time.monotonic() - started:.1f}s\n{text}",
                        encoding="utf-8")
         print(f"[{label}] exit {code} in {time.monotonic() - started:.1f}s", flush=True)
@@ -618,6 +735,7 @@ class Scenario:
 
     def start(self) -> None:
         step = "1 start Codex"
+        self.step = step
         code, text = self.run("codex-version", [self.codex, "--version"], timeout=self.timeouts["codex"])
         if code != 0 or self.version not in text.split():
             raise CouldNotRun(step, f"`codex --version` to print {self.version}", short(f"exit {code}: {text}"))
@@ -628,6 +746,7 @@ class Scenario:
 
     def install(self) -> None:
         step = "2 install the plugin"
+        self.step = step
         for label, argv in (("marketplace-add", [self.codex, "plugin", "marketplace", "add", self.checkout]),
                             ("plugin-add", [self.codex, "plugin", "add", "pseudolife-memory@pseudolife-mcp", "--json"])):
             code, text = self.run(label, argv, timeout=self.timeouts["codex"])
@@ -648,11 +767,12 @@ class Scenario:
         """One `codex exec` turn; the model stub refuses it, so it ends after
         the start-of-turn hooks. `end` is the word every handler must end
         with (Completed, Failed), or None for no hook at all."""
+        self.step = step
         before, asked = self.rollouts(), len(self.model.requests)
         code, text = self.run(label, [self.codex, "exec", "--skip-git-repo-check", "-s", "read-only",
                                       "-c", 'approval_policy="never"', "say hi"], timeout=self.timeouts["turn"])
         if code is None:
-            raise Failed(step, f"the turn to end within {self.timeouts['turn']}s", "a timeout")
+            raise Failed(step, f"the turn to end within {self.limit}", "a timeout")
         if MODEL_REFUSAL not in text or len(self.model.requests) == asked:
             # Codex never reached the model: it did not start a turn, so a
             # missing hook line would prove nothing.
@@ -687,6 +807,7 @@ class Scenario:
                    for path in (self.copy / "hooks").iterdir() if path.is_file())
 
     def approve(self, step: str, label: str) -> None:
+        self.step = step
         env = dict(self.env, CODEX_CLI_PATH=str(self.codex))
         code, text = self.run(label, [self.native, "installer", "codex-hooks", "--checkout", self.checkout,
                                       "--source", "plugin", "--trust", "yes", "--instructions", "skip",
@@ -720,6 +841,7 @@ class Scenario:
         """doctor's codex_hooks line. The file form (no Codex to ask) compares
         the hash Codex stored with our bundle_hash of the installed copy;
         the runtime form asks Codex's hooks/list."""
+        self.step = step
         env = dict(self.env, PSEUDOLIFE_MCP_DAEMON_URL=self.daemon.url)
         env["PATH"] = path_without_codex(env.get("PATH", ""))
         if ask_codex:
@@ -740,6 +862,7 @@ class Scenario:
         """What an update does to the installed copy: new file contents (the
         version in release.json, as a release bump writes it)."""
         step = "7 update the plugin copy"
+        self.step = step
         release = self.copy / "release.json"
         data = release.read_bytes()
         changed = data.replace(b'"version": "', b'"version": "9', 1)
@@ -764,8 +887,9 @@ class Scenario:
         if not STALE_FILE.match(line):
             raise Failed("9 doctor after the update", "needs-approval with the plugin-contents cause", short(line))
         line = self.doctor("9 doctor after the update", "doctor-codex-stale", ask_codex=True)
-        if not line.startswith(STALE_RUNTIME):
-            raise Failed("9 doctor after the update", "needs-approval from Codex", short(line))
+        if line != STALE_RUNTIME:
+            # Codex's own needs-approval answer, not the files' fallback.
+            raise Failed("9 doctor after the update", f"Codex's own answer: {STALE_RUNTIME}", short(line))
         # The slot for #2321's flow: an update that approves the new copy
         # itself replaces step 10 here once it ships.
         self.approve("10 approve again", "approve-again")
@@ -780,7 +904,7 @@ def scratch_environment(inherited, scenario: Scenario) -> dict:
     """The inherited environment minus anything that names a credential, a
     Codex or PseudoLife setting, the CI runner's own variables or a home,
     with every home pointing at scratch."""
-    drop = re.compile(r"(?i)token|secret|key|password|passwd|credential|auth|cookie|session|"
+    drop = re.compile(r"(?i)token|secret|key|password|passwd|credential|auth|cookie|session|proxy|"
                       r"pseudolife|codex|openai|anthropic|claude|^github_|^actions_|^runner_")
     homes = {"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME",
              "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TEMP", "TMP", "TMPDIR"}
@@ -796,6 +920,8 @@ def scratch_environment(inherited, scenario: Scenario) -> dict:
         # The hooks and the installer see a daemon that answers 503.
         "PSEUDOLIFE_MCP_DAEMON_URL": scenario.dead,
         "NO_COLOR": "1",
+        # Every endpoint is loopback: no inherited proxy may sit in between.
+        "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
     })
     return env
 
@@ -809,65 +935,195 @@ def path_without_codex(path: str) -> str:
     return os.pathsep.join(keep)
 
 
-def leftovers(marker: str) -> list[tuple[int, str]]:
-    """(pid, command line) of every process whose command line holds this
-    run's marker, other than this one."""
-    found = []
-    if os.name == "nt":
-        # The marker travels in the environment, so the query's own command
-        # line does not hold it.
-        query = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and "
-                 "$_.CommandLine.Contains($env:REAL_CODEX_HOOKS_MARKER) } | "
-                 "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
-        done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
-                              env=dict(os.environ, REAL_CODEX_HOOKS_MARKER=marker), timeout=60)
-        for line in done.stdout.decode("utf-8", "replace").splitlines():
-            pid, _, command = line.partition("\t")
-            if pid.strip().isdigit():
-                found.append((int(pid), command.strip()))
-    else:
-        for entry in Path("/proc").iterdir():
-            if not entry.name.isdigit():
-                continue
-            try:
-                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-            except OSError:
-                continue
-            if marker in command:
-                found.append((int(entry.name), command.strip()))
-    return [(pid, command) for pid, command in found if pid != os.getpid()]
+def claim_work(work: Path) -> None:
+    """Make --work this run's own: create it, or empty it only when this
+    driver made it (it holds WORK_MARK). A directory that is not empty and
+    not marked (a checkout, a home, the Codex download) is refused, never
+    deleted."""
+    if work.exists():
+        if any(work.iterdir()) and not (work / WORK_MARK).is_file():
+            raise CouldNotRun("0 prepare", f"--work to be missing, empty or made by this driver (holding {WORK_MARK})",
+                              f"{work} holds other files")
+        remove_tree(work)
+    work.mkdir(parents=True)
+    (work / WORK_MARK).write_text("Made by rust/ci/real_codex_hooks.py, which empties it on its next run.\n",
+                                  encoding="utf-8")
 
 
-def sweep_leftovers(marker: str) -> list[str]:
-    """Stop every process this run left behind, found by its marker (N5)."""
-    swept = []
-    for pid, command in leftovers(marker):
+def time_left(deadline: float | None, timeout: int, now: float, step: str, label: str) -> tuple[int, bool]:
+    """(the command's timeout, whether the deadline cut it). Too little
+    time left to start the command is a could-not-run: a slow build or
+    runner ate the job's bound, which says nothing about the hooks."""
+    if deadline is None:
+        return timeout, False
+    left = int(deadline - now)
+    if left < 10:
+        raise CouldNotRun(step, f"time before the job's bound to run {label}", f"{max(left, 0)}s left")
+    return (left, True) if left < timeout else (timeout, False)
+
+
+# --- Processes this run left behind ------------------------------------------------
+# A process is stopped only when this run can prove it is its own (N5): its
+# command line or (on Linux) its environment holds the run's unique scratch
+# path, or (on Windows) its parent is such a process or one this run started
+# and still holds open, and it started after that parent. The stop then
+# rechecks the start time on the same handle that stops it, so a PID reused
+# since the snapshot is never hit.
+
+def process_started(process: subprocess.Popen) -> int | None:
+    """A child's start time, in the units leftovers() reports: Windows
+    FILETIME ticks, or Linux clock ticks since boot."""
+    try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-        else:
-            import signal
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                continue
-        swept.append(f"{pid} {short(command, 160)}")
+            return windows_started(int(process._handle))
+        return linux_stat(process.pid)[1]
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def linux_stat(pid: int) -> tuple[int, int]:
+    """(parent pid, start time) from /proc/<pid>/stat."""
+    fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+    return int(fields[1]), int(fields[19])
+
+
+def windows_kernel():
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    return ctypes, wintypes, kernel
+
+
+def windows_started(handle: int) -> int | None:
+    ctypes, wintypes, kernel = windows_kernel()
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not kernel.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+        return None
+    return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+
+def same_start(a: int, b: int) -> bool:
+    """Windows reports a start time to the microsecond through CIM and to
+    100 ns through GetProcessTimes; Linux's are exact."""
+    if os.name == "nt":
+        return abs(a // 10 - b // 10) <= 1
+    return a == b
+
+
+def select_leftovers(rows: list[dict], marker: str, roots, own: int) -> list[dict]:
+    """The processes in a snapshot (pid, ppid, started, command, env) that
+    are this run's: the marker in the command line or environment, or a
+    child, started no earlier, of a process already proven this run's or of
+    a root (a process this run started and holds open, so its PID has not
+    been reused)."""
+    alive = {row["pid"]: row for row in rows}
+    proven = {pid: started for pid, started in roots}
+    for row in rows:
+        if marker in (row.get("command") or "") or marker in (row.get("env") or ""):
+            proven[row["pid"]] = row["started"]
+    # The driver never proves anything: its own children (a process query)
+    # are not leftovers, whatever its command line holds.
+    proven.pop(own, None)
+    grew = True
+    while grew:
+        grew = False
+        for row in rows:
+            parent = proven.get(row["ppid"])
+            if row["pid"] not in proven and row["pid"] != own and parent is not None and row["started"] >= parent:
+                proven[row["pid"]] = row["started"]
+                grew = True
+    return [row for pid, row in alive.items()
+            if pid in proven and pid != own and same_start(proven[pid], row["started"])]
+
+
+def snapshot() -> list[dict]:
+    rows = []
+    if os.name == "nt":
+        query = ("Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; "
+                 "ppid = [int]$_.ParentProcessId; started = $(if ($_.CreationDate) { "
+                 "$_.CreationDate.ToFileTimeUtc() } else { 0 }); command = [string]$_.CommandLine } } | "
+                 "ConvertTo-Json -Compress")
+        done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
+                              timeout=60)
+        listed = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+        for row in listed if isinstance(listed, list) else [listed]:
+            rows.append({"pid": int(row["pid"]), "ppid": int(row["ppid"]), "started": int(row["started"] or 0),
+                         "command": row.get("command") or "", "env": ""})
+        return rows
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            ppid, started = linux_stat(int(entry.name))
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except (OSError, ValueError, IndexError):
+            continue
+        try:
+            env = (entry / "environ").read_bytes().replace(b"\0", b"\n").decode("utf-8", "replace")
+        except OSError:
+            env = ""
+        rows.append({"pid": int(entry.name), "ppid": ppid, "started": started, "command": command, "env": env})
+    return rows
+
+
+def leftovers(marker: str, roots=()) -> list[tuple[int, int, str]]:
+    """(pid, start time, command line) of every live process this run can
+    prove is its own, other than this one."""
+    return [(row["pid"], row["started"], row["command"].strip())
+            for row in select_leftovers(snapshot(), marker, roots, os.getpid())]
+
+
+def stop_process(pid: int, started: int) -> bool:
+    """Stop one process if it is still the one started then; True only when
+    this call stopped it."""
+    if os.name == "nt":
+        _, _, kernel = windows_kernel()
+        handle = kernel.OpenProcess(0x1000 | 0x0001, False, pid)  # QUERY_LIMITED_INFORMATION | TERMINATE
+        if not handle:
+            return False
+        try:
+            now = windows_started(handle)
+            return now is not None and same_start(now, started) and bool(kernel.TerminateProcess(handle, 1))
+        finally:
+            kernel.CloseHandle(handle)
+    import signal
+    try:
+        # The pidfd is taken first, so the start time read after it is the
+        # start time of the process it names.
+        handle = os.pidfd_open(pid)
+    except (AttributeError, OSError):
+        return False
+    try:
+        if linux_stat(pid)[1] != started:
+            return False
+        signal.pidfd_send_signal(handle, signal.SIGKILL)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+    finally:
+        os.close(handle)
+
+
+def sweep_leftovers(marker: str, roots=()) -> list[str]:
+    """Stop every process this run left behind and can prove is its own."""
+    swept = [f"{pid} {short(command, 160)}" for pid, started, command in leftovers(marker, roots)
+             if stop_process(pid, started)]
     for line in swept:
         print(f"stopped a process this run left behind: {line}", flush=True)
     return swept
 
 
 def stop_tree(process: subprocess.Popen) -> None:
+    """A timed-out command's whole tree, while its leader still runs (its
+    PID and, on Linux, its process group cannot have been reused)."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
     else:
-        sweep_group(process)
-
-
-def sweep_group(process: subprocess.Popen) -> None:
-    """Stop what is left of the process group this run started (its own
-    session, so nothing else is in it). Windows has no group kill once the
-    parent has exited; sweep_leftovers finds those by the run's marker."""
-    if os.name != "nt":
         import signal
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -879,39 +1135,76 @@ def remove_tree(path: Path) -> None:
     def writable(func, target, _error):
         os.chmod(target, 0o700)
         func(target)
-    shutil.rmtree(path, onerror=writable)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
 
 
 def run(options) -> int:
     system = os.environ.get("REAL_CODEX_HOOKS_OS") or sys.platform
     scenario = Scenario(Path(options.codex).resolve(), Path(options.native).resolve(),
                         Path(options.checkout).resolve(), Path(options.work).resolve(),
-                        options.leg, options.version)
+                        options.leg, options.version,
+                        deadline=None if options.deadline is None else options.deadline - CLEANUP_SECONDS)
     result = {"leg": options.leg, "os": system, "codex_version": options.version}
-    code = COULD_NOT_RUN
+    error: Outcome | None = None
     try:
         try:
             scenario.prepare()
-        except OSError as error:
-            raise CouldNotRun("0 prepare", "a scratch home and two loopback stubs", short(str(error)))
+        except Outcome:
+            raise
+        except Exception as caught:  # noqa: BLE001 - a broken checkout or runner, before any hook ran
+            raise CouldNotRun("0 prepare", "a scratch home and three loopback stubs",
+                              short(f"{type(caught).__name__}: {caught}"))
         scenario.scenario()
+    except Outcome as caught:
+        error = caught
+    except Exception as caught:  # noqa: BLE001 - anything the driver does not recognise is a failure
+        error = Failed(scenario.step, "the driver to recognise what happened",
+                       short(f"{type(caught).__name__}: {caught}"))
+    if error is None:
+        code = PASSED
         result.update(outcome="passed", message=f"Real Codex hooks passed: {options.leg} Codex {options.version} "
                                                 f"on {system}: all 12 steps")
-        code = PASSED
-    except Outcome as error:
+    else:
+        code = error.exit_code
         line = message(options.leg, options.version, system, error)
         result.update(outcome=error.outcome, step=error.step, expected=error.expected, got=error.got, message=line)
         print(f"::error title=Real Codex hooks {error.outcome}::{line}", flush=True)
-        code = error.exit_code
-    finally:
+    print(result["message"], flush=True)
+    # The verdict is written before cleanup, so nothing cleanup does (or a
+    # job bound reached during it) can lose it; cleanup only adds to it.
+    write_result(options.result, result)
+    try:
         scenario.close(failed=code != PASSED)
+    except Exception as caught:  # noqa: BLE001 - close is best effort; never over the verdict
+        scenario.cleanup_errors.append(short(f"close: {type(caught).__name__}: {caught}", 240))
     if scenario.swept:
         result["swept"] = scenario.swept
-    print(result["message"], flush=True)
-    if options.result:
-        Path(options.result).parent.mkdir(parents=True, exist_ok=True)
-        Path(options.result).write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    if scenario.cleanup_errors:
+        result["cleanup_errors"] = scenario.cleanup_errors
+        for line in scenario.cleanup_errors:
+            print(f"::warning title=Real Codex hooks cleanup::{line}", flush=True)
+    write_result(options.result, result)
     return code
+
+
+def write_result(path: str | None, result: dict) -> None:
+    if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+
+
+def planned_legs(text: str) -> tuple[str, ...]:
+    """The plan's legs from its JSON output; anything else is none, so the
+    newest leg then runs the scenario itself rather than lean on a pinned
+    job that may not exist."""
+    try:
+        value = json.loads(text or "[]")
+    except ValueError:
+        return ()
+    return tuple(leg for leg in value if leg in LEGS) if isinstance(value, list) else ()
 
 
 def write_outputs(path: str | None, values: dict) -> None:
@@ -930,29 +1223,40 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--leg", default="both")
     p.add_argument("--os", dest="system", default="both")
     p.add_argument("--iterations", default="1")
+    p.add_argument("--ref", default="", help="the run's ref (GITHUB_REF)")
+    p.add_argument("--default-branch", default="", help="the repository's default branch")
     p.add_argument("--github-output")
     f = commands.add_parser("fetch", help="download and check the leg's Codex")
     f.add_argument("--leg", required=True, choices=LEGS)
     f.add_argument("--dest", required=True)
+    f.add_argument("--planned", default="[]", help="the plan's legs, as JSON")
+    f.add_argument("--ref", default="", help="the run's ref (GITHUB_REF)")
+    f.add_argument("--default-branch", default="", help="the repository's default branch")
     f.add_argument("--github-output")
     r = commands.add_parser("run", help="run the scenario")
     for name in ("--codex", "--native", "--checkout", "--work", "--version"):
         r.add_argument(name, required=True)
     r.add_argument("--leg", required=True, choices=LEGS)
     r.add_argument("--result")
+    r.add_argument("--deadline", type=float, help="Unix time by which the job must be cleaning up")
     options = parser.parse_args(argv)
     if options.command == "plan":
         try:
             iterations = int(options.iterations or "1")
         except ValueError:
             raise SystemExit(f"plan: iterations must be a whole number, not {options.iterations!r}")
-        matrix = plan(options.event, options.leg or "both", options.system or "both", iterations)
+        matrix = plan(options.event, options.leg or "both", options.system or "both", iterations,
+                      options.ref, options.default_branch)
+        refusal = newest_refusal(options.ref, options.default_branch)
+        if options.event == "workflow_dispatch" and (options.leg or "both") == "both" and refusal:
+            print(f"The newest leg does not run here ({refusal}): the pinned leg only. {NEWEST_ROUTE}.")
         write_outputs(options.github_output, {key: json.dumps(value, separators=(",", ":"))
                                               for key, value in matrix.items()})
         return 0
     if options.command == "fetch":
         try:
-            outputs = fetch(options.leg, Path(options.dest))
+            outputs = fetch(options.leg, Path(options.dest), planned=planned_legs(options.planned),
+                            ref=options.ref, default_branch=options.default_branch)
         except Outcome as error:
             line = message(options.leg, "", os.environ.get("REAL_CODEX_HOOKS_OS") or sys.platform, error)
             print(f"::error title=Real Codex hooks {error.outcome}::{line}", flush=True)
