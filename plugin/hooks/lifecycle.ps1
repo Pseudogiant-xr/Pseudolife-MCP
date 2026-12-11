@@ -114,21 +114,15 @@ function Get-ShimLauncherOffPath {
     } catch { return '' }
 }
 
-# The session's project, by name only, so the daemon can show the lessons
-# that fit it (issue #1515): in a repository, the origin remote's repository
-# name when the origin is a remote URL (a scheme URL other than file://, or
-# scp-form host:path), else the main checkout's folder name (a worktree
-# gives its main checkout's); outside one, this folder's name. Never a path,
-# and '' from the home folder or a filesystem root, or for a repository
-# rooted at either (dotfiles at home). Same rule as session-start.sh and the
-# native client's `briefing` (rust/shim/src/cli/project_name.rs).
 # The folder a path names, with every junction and symbolic link along it
 # followed, as bash's `pwd -P` and the native client's canonicalize resolve
-# it, so home compares by the folder it is and not by its spelling: a home
-# reached through a link would otherwise send the home folder's name, which
-# is usually the user's. On Windows each component also takes its name on
-# disk (its case, and the long form of an 8.3 short name). A component that
-# does not exist is kept as written; a link loop gives the path unresolved.
+# it, so home compares by the folder it is and not by how it is spelled: a
+# home reached through a link would otherwise send the home folder's name,
+# which is usually the user's. Each existing component takes its name as
+# PowerShell reports it, which on Windows is the long form of an 8.3 short
+# name. A component that does not exist is kept as written. A link whose
+# target cannot be read, or a loop of links, throws, so the caller sends
+# nothing rather than a name it could not check.
 function Resolve-PhysicalDir([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     $cur = [IO.Path]::GetPathRoot($full)
@@ -139,7 +133,6 @@ function Resolve-PhysicalDir([string]$Path) {
         for ($i = $parts.Count - 1; $i -ge 0; $i--) { $pending.Push($parts[$i]) }
     }
     & $push $full.Substring($cur.Length)
-    $windows = $env:OS -eq 'Windows_NT'
     $hops = 0
     while ($pending.Count) {
         $part = $pending.Pop()
@@ -152,38 +145,56 @@ function Resolve-PhysicalDir([string]$Path) {
         $next = [IO.Path]::Combine($cur, $part)
         $item = Get-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
         if (-not $item) { $cur = $next; continue }
-        $target = if ($item.LinkType -in 'Junction', 'SymbolicLink') { "$(@($item.Target)[0])" } else { '' }
+        if ($item.LinkType -notin 'Junction', 'SymbolicLink') {
+            $cur = [IO.Path]::Combine($cur, $item.Name)
+            continue
+        }
+        $target = "$(@($item.Target)[0])"
+        if (-not $target) { throw "unreadable link target" }
+        if (++$hops -gt 40) { throw "too many links" }
+        # A device-path target (\??\C:\..., \\?\UNC\server\...) as a
+        # plain path.
+        if ($target.StartsWith('\??\UNC\') -or $target.StartsWith('\\?\UNC\')) {
+            $target = '\\' + $target.Substring(8)
+        } elseif ($target.StartsWith('\??\') -or $target.StartsWith('\\?\')) {
+            $target = $target.Substring(4)
+        }
         # A volume mount point names a volume, not a folder path: keep it.
-        if ($target -match '\A(\\\?\?\\|\\\\\?\\)?Volume\{') { $target = '' }
-        if ($target) {
-            if (++$hops -gt 40) { return $full }
-            # A device-path target (\??\C:\..., \\?\UNC\server\...) as a
-            # plain path.
-            if ($target.StartsWith('\??\UNC\') -or $target.StartsWith('\\?\UNC\')) {
-                $target = '\\' + $target.Substring(8)
-            } elseif ($target.StartsWith('\??\') -or $target.StartsWith('\\?\')) {
-                $target = $target.Substring(4)
-            }
-            if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine($cur, $target) }
+        if ($target -match '\AVolume\{') { $cur = [IO.Path]::Combine($cur, $item.Name); continue }
+        # The target's own components are walked too, so a link inside it
+        # is followed and its `..` steps up from where the link led.
+        if ([IO.Path]::IsPathFullyQualified($target)) {
+            $cur = [IO.Path]::GetPathRoot($target)
+            & $push $target.Substring($cur.Length)
+        } elseif ($target -match '\A[/\\]') {
+            $cur = [IO.Path]::GetPathRoot($cur)
+            & $push $target
+        } elseif ([IO.Path]::IsPathRooted($target)) {
+            # A drive-relative target (C:dir): resolved against its drive.
             $target = [IO.Path]::GetFullPath($target)
             $cur = [IO.Path]::GetPathRoot($target)
             & $push $target.Substring($cur.Length)
-            continue
+        } else {
+            & $push $target
         }
-        if ($windows) {
-            $onDisk = @([IO.Directory]::GetFileSystemEntries($cur, $part))
-            if ($onDisk.Count -eq 1) { $next = $onDisk[0] }
-        }
-        $cur = $next
     }
     return $cur
 }
+
+# The session's project, by name only, so the daemon can show the lessons
+# that fit it (issue #1515): in a repository, the origin remote's repository
+# name when the origin is a remote URL (a scheme URL other than file://, or
+# scp-form host:path), else the main checkout's folder name (a worktree
+# gives its main checkout's); outside one, this folder's name. Never a path,
+# and '' from the home folder or a filesystem root, or for a repository
+# rooted at either (dotfiles at home). Same rule as session-start.sh and the
+# native client's `briefing` (rust/shim/src/cli/project_name.rs).
 function Test-UnnamedDir([string]$Path) {
     $physical = Resolve-PhysicalDir $Path
     $full = $physical.TrimEnd('/', '\')
     $root = [IO.Path]::GetPathRoot($physical).TrimEnd('/', '\')
     $homeDir = (Resolve-PhysicalDir $HOME).TrimEnd('/', '\')
-    $comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     return (-not $full -or [string]::Equals($full, $root, $comparison) -or [string]::Equals($full, $homeDir, $comparison))
 }
 

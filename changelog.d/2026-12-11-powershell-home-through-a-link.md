@@ -7,8 +7,8 @@
   a dotfiles repository at home entered that way. The hook now follows every
   junction and symbolic link along both paths before comparing them, as
   `session-start.sh` (`pwd -P`) and the native client (`canonicalize`)
-  already did, and takes each Windows folder name as it is on disk (the long
-  form of an 8.3 short name), so a differently spelled home still matches.
+  already did. A link it cannot read, or a loop of links, makes it send no
+  project name rather than one it could not check.
 - The plugin's `hooks.json` is unchanged, so Codex does not ask for hook
   approval again. Install and update need no new step: the script reaches
   clients with the next client update.
