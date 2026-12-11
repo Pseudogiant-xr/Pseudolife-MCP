@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "517c3b6e8a2c7b45",
+  "fingerprint": "220e2cc9ed058839",
+  "reason": "Each action is pinned to the full commit sha its tag resolved to on 12 December 2026 (read from the GitHub API), so the job runs the same action code. Its Python installs take the same packages at the versions this job resolved on master (run 48807637467), now by exact version and hash with --only-binary=:all: from rust/ci requirement files. Where a hashed file and the unhashed test, harness or eval files are both installed, they run as two pip commands in the same step, and pip is no longer upgraded first: it stays at setup-python's bundled version. No step, package or shard is added, so its cost holds. The install-step times before and after are in the pull request. The Tree-wide guards step also runs tests/test_workflow_pins.py, an offline parse of the workflows (191 tests in 1.4 s locally)."
+}

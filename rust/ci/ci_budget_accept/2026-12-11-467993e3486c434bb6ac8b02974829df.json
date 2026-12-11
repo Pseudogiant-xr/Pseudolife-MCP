@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "candidate-harness",
+  "before": "72a82014ba55c4ce",
+  "fingerprint": "94f7500db59b1142",
+  "reason": "Each action is pinned to the full commit sha its tag resolved to on 12 December 2026 (read from the GitHub API), so the job runs the same action code. Nothing else in the job changes, so its cost holds."
+}
