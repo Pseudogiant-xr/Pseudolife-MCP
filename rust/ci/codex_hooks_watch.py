@@ -39,6 +39,8 @@ from datetime import datetime, timedelta
 import real_codex_hooks
 
 WORKFLOW = "codex-hooks.yml"
+# The job that decides which legs run; when it fails no leg runs.
+PLAN_JOB = "Real Codex hooks / plan"
 LEGS = tuple(("pinned", system) for system in ("ubuntu-latest", "windows-latest"))
 # The nightly runs every 24 hours; 36 allows one late start.
 STALE_HOURS = 36
@@ -123,12 +125,15 @@ def failed_step(job: dict) -> str:
     return f"the job ended {plain(job.get('conclusion'), 20)} before any step failed"
 
 
-def classify(leg: str, system: str, run: dict, job: dict | None, result) -> Leg:
+def classify(leg: str, system: str, run: dict, job: dict | None, result, plan: dict | None = None) -> Leg:
     """One leg's state from its job and, if it failed, its result.json
-    (``result()`` fetches it on demand)."""
+    (``result()`` fetches it on demand). ``plan`` is the run's plan job, named
+    when it failed and so no leg ran."""
     found = Leg(leg, system, "did-not-run", int(run["id"]), str(run.get("html_url", "")))
     if job is None or job.get("conclusion") in (None, "skipped"):
         found.detail = f"run {run['id']} has no {job_name(leg, system)} job that ran"
+        if plan is not None and plan.get("conclusion") != "success":
+            found.detail += f": the plan job did not succeed ({failed_step(plan)})"
         return found
     found.job_url = str(job.get("html_url", ""))
     if job.get("conclusion") == "success":
@@ -230,7 +235,8 @@ def read_legs(github, repository: str, now: datetime, error: type[Exception],
                 return None
         return fetch
 
-    legs = [classify(leg, system, run, by_name.get(job_name(leg, system)), result_of(leg, system))
+    legs = [classify(leg, system, run, by_name.get(job_name(leg, system)), result_of(leg, system),
+                     by_name.get(PLAN_JOB))
             for leg, system in LEGS]
     return legs + [release()], f"{WORKFLOW}: run {run['id']} started {run['created_at']}"
 

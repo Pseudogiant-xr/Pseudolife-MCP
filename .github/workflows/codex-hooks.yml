@@ -19,7 +19,7 @@
 #
 # What a job here can and cannot do: it holds no secret, its token has no
 # write permission (contents: read), the checkout keeps no credential, and
-# the Codex under test sees a scratch home, a stripped environment and
+# the Codex under test sees a scratch home, an allowlisted environment and
 # loopback stubs for every PseudoLife and model endpoint. A process on the
 # runner can still write Actions caches in the run's own scope, through
 # the runner's token, which `permissions:` does not govern. The default
@@ -27,6 +27,8 @@
 # request's are restored only by runs on that branch or that pull request
 # (GitHub docs, "Dependency caching", "Restrictions for accessing a
 # cache"); that is why unpinned code never runs on the default branch.
+# A newest-leg dispatch on a branch can so write caches that a later
+# dispatch on the same branch (a stress run, say) restores.
 #
 # Accepted:
 # - The pinned Codex is a third-party binary run on the default branch
@@ -45,8 +47,9 @@
 # (rust/ci/ci_budget.py prices only the jobs a pull request can start).
 # Price, measured on its first hosted run (48817202452, 11 December 2026,
 # warm Rust cache): plan 0.3 min; pinned 3.2 min on ubuntu-latest and 4.6 on
-# windows-latest (a 1.7-minute build, a 1.6-minute scenario). The nightly
-# is the plan and the two pinned legs: about 8 runner minutes a night, more
+# windows-latest (a 1.7-minute build, a 1.6-minute scenario); the 20-run
+# windows-latest proof (48837204717) took 3.6 to 5.5 min a job. The nightly
+# is the plan and the two pinned legs: about 9 runner minutes a night, more
 # on the night a week's Rust cache is cold. A newest leg, run only by a
 # dispatch from a branch, costs 0.3-0.5 min while the newest release is the
 # pinned one and about as long as pinned once it is not. At most five jobs
@@ -113,10 +116,11 @@ jobs:
     name: Real Codex hooks / ${{ matrix.leg }} / ${{ matrix.os }} / ${{ matrix.iteration }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    # The slowest measured leg took 4.6 minutes with a warm Rust cache (run
-    # 48817202452, windows-latest). A cold weekly cache adds the full debug
-    # build, which ci.yml's installer lanes measure at several minutes more
-    # on Windows; 15 is about 40% over that estimate of 10 to 11 minutes.
+    # The slowest measured leg took 5.5 minutes with a warm Rust cache (run
+    # 48837204717, windows-latest, the slowest of 20). A cold weekly cache
+    # adds the full debug build, which ci.yml's installer lanes measure at
+    # several minutes more on Windows; 15 is about 30% over that estimate of
+    # 11 to 12 minutes.
     timeout-minutes: 15
     permissions:
       contents: read

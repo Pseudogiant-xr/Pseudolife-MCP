@@ -14,23 +14,27 @@ into a scratch Codex home and runs real `codex exec` turns:
    the hook's context reaches the session record;
 6. doctor reports the hooks approved. The file form is the real check that
    our `bundle_hash` equals the hash a real Codex computed and stored: with
-   no Codex to ask, doctor compares the stored hash with its own;
+   no Codex to ask, doctor compares the stored hash with its own. The form
+   with a Codex to ask cannot show that Codex answered (doctor prints the
+   files' "current" when it cannot ask), only that Codex did not disagree;
 7. change the installed plugin copy as an update would;
 8. a turn: Codex refuses the stale approval (every handler Failed, no
    context) -- the negative control: if this passes, nothing above proved
    anything;
 9. doctor reports needs-approval: from the files with the plugin-contents
    cause, and as Codex's own hooks/list answer (whose line the files'
-   fallback cannot produce);
-10. approve again; 11. a turn: the hooks run again; 12. doctor agrees.
+   fallback cannot produce): the run's only proof that doctor reached Codex;
+10. approve again: every handler's stored content hash changes;
+11. a turn: the hooks run again; 12. doctor agrees, as in step 6.
 
 A later step will cover #2321's flow (an update that approves the new
 copy); it slots in after step 9 in place of step 10.
 
 No request reaches a real bank, daemon or model. The Codex home, HOME, the
-profile and XDG directories are scratch; the environment drops every
-inherited variable that names a credential, a proxy, a Codex or PseudoLife
-setting or a home, and sends loopback past any proxy; the model
+profile and XDG directories are scratch; Codex inherits only the variables
+on an allowlist of what the OS, the shells and Codex need (no credential,
+proxy, Codex or PseudoLife setting, or home), and loopback goes past any
+proxy; the model
 endpoint is a loopback stub that refuses every request, and the daemon URL
 the hooks and installer see is a loopback stub that answers 503 to every
 request (a refused connection is not covered: see HOOKS_DAEMON_EXPECTED).
@@ -112,12 +116,22 @@ MAX_ITERATIONS = 20
 # first on the branch of the pull request that moves PINNED.
 NEWEST_ROUTE = ("a new Codex reaches the nightly only by a pull request that moves PINNED (#2324), "
                 "whose branch runs it by a dispatch of this workflow")
-# Seconds the driver keeps, before --deadline, for its own cleanup and the
-# workflow's artifact upload.
+# Seconds the driver keeps, before --deadline, for its own cleanup (the
+# workflow keeps the minute after --deadline for the artifact upload). After
+# the scenario's deadline at most one command is still being stopped, so the
+# waits that can follow it are: stop_tree's process query, the wait for the
+# stopped command's output, then close's process query and its file work
+# (2 x (20 + 5) + 15 + 20 = 85; rust/ci/test_real_codex_hooks.py checks).
 CLEANUP_SECONDS = 90
 # How long a stopped command's output may stay open before the driver stops
 # waiting for it.
-STOP_SECONDS = 30
+STOP_SECONDS = 15
+# The Windows process query (pwsh and CIM): cut after this, then this long to
+# be killed. It took 1 to 3 s on the Windows dev VM (12 December 2026).
+SNAPSHOT_SECONDS = 20
+KILL_SECONDS = 5
+# What close may spend on files: the stubs, the kept logs, the scratch home.
+FILES_SECONDS = 20
 # Marks a --work directory this driver made: the only kind it empties.
 WORK_MARK = ".real-codex-hooks-work"
 
@@ -639,6 +653,8 @@ class Scenario:
             "request_max_retries = 0\n"
             "stream_max_retries = 0\n", encoding="utf-8")
         self.env = scratch_environment(os.environ, self)
+        # Names only: which inherited variables Codex was given.
+        (self.logs / "environment.txt").write_text("\n".join(sorted(self.env)) + "\n", encoding="utf-8")
 
     def close(self, failed: bool = False) -> None:
         """Best effort, each part on its own: a part that fails is recorded
@@ -723,9 +739,10 @@ class Scenario:
                        encoding="utf-8")
         print(f"[{label}] exit {code} in {time.monotonic() - started:.1f}s", flush=True)
         if code is None and capped:
-            raise CouldNotRun(self.step, f"{label} to finish in the {timeout}s the job's deadline left "
-                                         f"(its own limit is {own}s)",
-                              "the job's bound came first: a slow runner or build, not a hang of the command")
+            # Only what was seen: whatever came before used up the job's
+            # time, and this command had not ended when the deadline came.
+            raise CouldNotRun(self.step, f"{label} to finish within its own limit of {own}s",
+                              f"cut by the job's deadline after {timeout}s: whether it was slow or hung is not known")
         return code, text
 
     def stop_tree(self, process: subprocess.Popen) -> None:
@@ -841,7 +858,11 @@ class Scenario:
         return any(text in path.read_text(encoding="utf-8", errors="replace")
                    for path in (self.copy / "hooks").iterdir() if path.is_file())
 
-    def approve(self, step: str, label: str) -> None:
+    def approve(self, step: str, label: str, replaced: dict | None = None) -> dict:
+        """Approve with the installer path; returns each approved handler's
+        trusted_content_hash. `replaced` is an earlier approval's: then every
+        handler's hash must have changed, since those entries are still in
+        config.toml and an approval that wrote nothing would pass a count."""
         self.step = step
         env = dict(self.env, CODEX_CLI_PATH=str(self.codex))
         code, text = self.run(label, [self.native, "installer", "codex-hooks", "--checkout", self.checkout,
@@ -856,21 +877,31 @@ class Scenario:
         if len(trusted) != want:
             raise Failed(step, f"{want} approved PseudoLife handlers in config.toml (the hooks.json handlers "
                                f"of the events Codex runs: {', '.join(sorted(CODEX_EVENTS))})",
-                         f"{len(trusted)}: {short(', '.join(trusted), 200)}")
+                         f"{len(trusted)}: {short(', '.join(sorted(trusted)), 200)}")
+        if replaced is not None:
+            if set(trusted) != set(replaced):
+                raise Failed(step, "the same handlers approved as before",
+                             short(f"new {sorted(set(trusted) - set(replaced))}, "
+                                   f"gone {sorted(set(replaced) - set(trusted))}", 240))
+            same = sorted(key for key in trusted if trusted[key] == replaced[key])
+            if same:
+                raise Failed(step, f"every one of the {len(trusted)} handlers' trusted_content_hash to change "
+                                   "from step 4's", f"{len(same)} unchanged: {short(', '.join(same), 200)}")
         asked = set(self.audit(step)[self.offline.name])
         if asked != INSTALLER_CALLS:
             raise Failed(step, f"the installer to ask the daemon {sorted(INSTALLER_CALLS)} only",
                          str(sorted(asked) or "nothing"))
+        return trusted
 
-    def trusted(self) -> list[str]:
+    def trusted(self) -> dict[str, str]:
         """The hooks.state entries for the plugin's handlers that carry both
-        hashes Codex 0.164 and later check."""
+        hashes Codex 0.164 and later check: key -> trusted_content_hash."""
         config = tomllib.loads((self.codex_home / "config.toml").read_text(encoding="utf-8"))
         state = (config.get("hooks") or {}).get("state") or {}
-        return sorted(key for key, value in state.items()
-                      if "pseudolife-memory@pseudolife-mcp" in key and isinstance(value, dict)
-                      and str(value.get("trusted_hash", "")).startswith("sha256:")
-                      and str(value.get("trusted_content_hash", "")).startswith("sha256:"))
+        return {key: str(value["trusted_content_hash"]) for key, value in state.items()
+                if "pseudolife-memory@pseudolife-mcp" in key and isinstance(value, dict)
+                and str(value.get("trusted_hash", "")).startswith("sha256:")
+                and str(value.get("trusted_content_hash", "")).startswith("sha256:")}
 
     def doctor(self, step: str, label: str, *, ask_codex: bool) -> str:
         """doctor's codex_hooks line. The file form (no Codex to ask) compares
@@ -899,23 +930,26 @@ class Scenario:
         step = "7 update the plugin copy"
         self.step = step
         release = self.copy / "release.json"
-        data = release.read_bytes()
+        # Codex installs a local marketplace's plugin by copying it; were the
+        # copy a link back to the checkout, this write would change the
+        # checkout. Write only inside the scratch Codex home.
+        home = self.codex_home.resolve()
+        resolved = release.resolve()
+        if not resolved.is_relative_to(home) or not self.copy.resolve().is_relative_to(home):
+            raise Failed(step, "the installed copy's release.json inside the scratch Codex home", str(resolved))
+        data = resolved.read_bytes()
         changed = data.replace(b'"version": "', b'"version": "9', 1)
         if changed == data:
             raise Failed(step, 'release.json to carry "version": "', short(data.decode("utf-8", "replace")))
-        release.write_bytes(changed)
+        resolved.write_bytes(changed)
 
     def scenario(self) -> None:
         self.start()
         self.install()
         self.turn("3 turn before approval", "turn-unapproved", None, 0)
-        self.approve("4 approve", "approve")
+        first = self.approve("4 approve", "approve")
         self.turn("5 turn after approval", "turn-approved", "Completed", 1)
-        for label, ask in (("doctor-file", False), ("doctor-codex", True)):
-            line = self.doctor("6 doctor after approval", label, ask_codex=ask)
-            if line != DOCTOR_CURRENT:
-                which = "asking Codex" if ask else "from the files: our bundle_hash against the hash Codex stored"
-                raise Failed("6 doctor after approval", f"codex_hooks current ({which})", short(line))
+        self.doctor_current("6 doctor after approval", "")
         self.change_copy()
         self.turn("8 turn after the update", "turn-stale", "Failed", 0)
         line = self.doctor("9 doctor after the update", "doctor-file-stale", ask_codex=False)
@@ -927,23 +961,51 @@ class Scenario:
             raise Failed("9 doctor after the update", f"Codex's own answer: {STALE_RUNTIME}", short(line))
         # The slot for #2321's flow: an update that approves the new copy
         # itself replaces step 10 here once it ships.
-        self.approve("10 approve again", "approve-again")
+        self.approve("10 approve again", "approve-again", replaced=first)
         self.turn("11 turn after approving again", "turn-reapproved", "Completed", 1)
-        for label, ask in (("doctor-file-again", False), ("doctor-codex-again", True)):
-            line = self.doctor("12 doctor after approving again", label, ask_codex=ask)
+        self.doctor_current("12 doctor after approving again", "-again")
+
+    def doctor_current(self, step: str, suffix: str) -> None:
+        """doctor reports the hooks approved, read from the files and with a
+        Codex to ask. The second cannot show that Codex answered: doctor
+        prints the files' "current" whenever Codex cannot be asked, so it
+        fails only when Codex answers otherwise. Step 9 shows doctor reaches
+        Codex."""
+        for label, ask, which in (
+                (f"doctor-file{suffix}", False, "from the files: our bundle_hash against the hash Codex stored"),
+                (f"doctor-codex{suffix}", True, "with a Codex doctor may ask, which fails only if Codex answers "
+                                                "otherwise (step 9 alone shows doctor reached Codex)")):
+            line = self.doctor(step, label, ask_codex=ask)
             if line != DOCTOR_CURRENT:
-                raise Failed("12 doctor after approving again", "codex_hooks current", short(line))
+                raise Failed(step, f"codex_hooks current {which}", short(line))
 
 
-def scratch_environment(inherited, scenario: Scenario) -> dict:
-    """The inherited environment minus anything that names a credential, a
-    Codex or PseudoLife setting, the CI runner's own variables or a home,
-    with every home pointing at scratch."""
-    drop = re.compile(r"(?i)token|secret|key|password|passwd|credential|auth|cookie|session|proxy|"
-                      r"pseudolife|codex|openai|anthropic|claude|^github_|^actions_|^runner_")
-    homes = {"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME",
-             "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TEMP", "TMP", "TMPDIR"}
-    env = {key: value for key, value in inherited.items() if not drop.search(key) and key.upper() not in homes}
+# The only inherited variables Codex, its hooks and our installer and doctor
+# are given: what the OS and its shells need to start programs. Everything
+# else (a database URL, a token under any name, a desktop bus, a proxy, any
+# Codex or PseudoLife setting, the runner's own variables) is dropped, since
+# Codex is third-party code with internet access. On Windows names are
+# matched without case, as Windows does; on Linux exactly.
+INHERITED = {
+    "posix": frozenset({"PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "TZ"}),
+    "nt": frozenset({"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS",
+                     "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+                     "NUMBER_OF_PROCESSORS", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+                     "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "PROGRAMDATA",
+                     "ALLUSERSPROFILE", "PUBLIC"}),
+}
+# What the driver sets: every home in scratch, and loopback past any proxy.
+SCRATCH_VARIABLES = ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                     "XDG_STATE_HOME", "XDG_CACHE_HOME", "TEMP", "TMP", "TMPDIR", "CODEX_HOME", "NO_COLOR",
+                     "NO_PROXY", "no_proxy")
+
+
+def scratch_environment(inherited, scenario: Scenario, *, nt: bool | None = None) -> dict:
+    """The allowlisted inherited variables, with every home pointing at
+    scratch and the hooks' daemon URL at the 503 stub."""
+    nt = os.name == "nt" if nt is None else nt
+    keep = INHERITED["nt" if nt else "posix"]
+    env = {key: value for key, value in inherited.items() if (key.upper() if nt else key) in keep}
     home, tmp = scenario.home, scenario.scratch / "tmp"
     env.update({
         "HOME": str(home), "USERPROFILE": str(home),
@@ -1083,13 +1145,26 @@ def snapshot() -> list[dict]:
                  "ppid = [int]$_.ParentProcessId; started = $(if ($_.CreationDate) { "
                  "$_.CreationDate.ToFileTimeUtc() } else { 0 }); command = [string]$_.CommandLine } } | "
                  "ConvertTo-Json -Compress")
-        done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
-                              timeout=60)
-        if done.returncode != 0:
+        # Popen rather than subprocess.run, whose wait after a timeout's kill
+        # has no bound on Windows: both waits here count against
+        # CLEANUP_SECONDS.
+        query_process = subprocess.Popen(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out, err = query_process.communicate(timeout=SNAPSHOT_SECONDS)
+        except subprocess.TimeoutExpired:
+            query_process.kill()
+            try:
+                query_process.communicate(timeout=KILL_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
             # Never read as "nothing left behind".
-            raise RuntimeError(f"the process query exited {done.returncode}: "
-                               f"{short(done.stderr.decode('utf-8', 'replace'), 200)}")
-        listed = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+            raise RuntimeError(f"the process query did not answer within {SNAPSHOT_SECONDS}s") from None
+        if query_process.returncode != 0:
+            # Never read as "nothing left behind".
+            raise RuntimeError(f"the process query exited {query_process.returncode}: "
+                               f"{short(err.decode('utf-8', 'replace'), 200)}")
+        listed = json.loads(out.decode("utf-8", "replace") or "[]")
         for row in listed if isinstance(listed, list) else [listed]:
             rows.append({"pid": int(row["pid"]), "ppid": int(row["ppid"]), "started": int(row["started"] or 0),
                          "command": row.get("command") or "", "env": ""})

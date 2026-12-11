@@ -458,6 +458,28 @@ def test_the_environment_keeps_no_credential_setting_or_home(tmp_path):
     assert env["NO_PROXY"] == env["no_proxy"] == "127.0.0.1,localhost"
 
 
+@pytest.mark.parametrize("nt", [True, False])
+def test_codex_gets_only_the_variables_it_is_known_to_need(tmp_path, nt):
+    # An allowlist: a hand run on a dev machine must not hand a database URL,
+    # a token under a name no pattern knows, or a desktop bus to Codex.
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
+    scenario.dead = "http://127.0.0.1:9"
+    known = ({"Path": "C:\\bin", "SystemRoot": "C:\\Windows", "ComSpec": "cmd.exe", "PATHEXT": ".EXE",
+              "ProgramFiles(x86)": "C:\\pf86", "NUMBER_OF_PROCESSORS": "4"} if nt
+             else {"PATH": "/usr/bin", "LANG": "C.UTF-8", "TERM": "xterm"})
+    unknown = {"DATABASE_URL": "postgres://u:p@db/bank", "PGPASSFILE": "x", "MY_SERVICE_PAT": "x",
+               "DBUS_SESSION_BUS_ADDRESS": "x", "DISPLAY": ":0", "PSModulePath": "x", "COMPUTERNAME": "x",
+               "USERDOMAIN": "x", "EDITOR": "vim", "SSL_CERT_FILE": "x"}
+    if not nt:
+        # A near miss: on Linux a variable's name is case-sensitive.
+        unknown.update({"path": "/opt/evil", "Lang": "x"})
+    env = driver.scratch_environment({**known, **unknown}, scenario, nt=nt)
+    for key, value in known.items():
+        assert env[key] == value, key
+    assert not set(unknown) & set(env)
+    assert set(env) - set(known) == set(driver.SCRATCH_VARIABLES) | {"PSEUDOLIFE_MCP_DAEMON_URL"}
+
+
 def test_doctors_file_form_cannot_find_a_codex_on_path(tmp_path):
     with_codex, without = tmp_path / "a", tmp_path / "b"
     with_codex.mkdir()
@@ -717,9 +739,13 @@ def test_a_command_that_outlives_its_own_limit_is_a_timeout_the_step_reports(tmp
 
 def test_a_command_cut_by_the_jobs_deadline_could_not_run(tmp_path, monkeypatch):
     scenario, stopped = fake_scenario(tmp_path, monkeypatch, deadline=driver.time.time() + 40)
-    with pytest.raises(driver.CouldNotRun, match="5 turn after approval: expected turn-approved to finish in the "
-                                                 r"\d+s the job's deadline left \(its own limit is 150s\)"):
+    with pytest.raises(driver.CouldNotRun) as raised:
         scenario.run("turn-approved", ["codex", "exec"], timeout=150)
+    # Only what was seen: the job's deadline cut it; slow or hung is unknown.
+    said = str(raised.value)
+    assert re.search(r"5 turn after approval: expected turn-approved to finish within its own limit of 150s; "
+                     r"got cut by the job's deadline after \d+s: whether it was slow or hung is not known", said), said
+    assert "not a hang" not in said and "slow runner" not in said
     assert stopped == [4242]
     assert "[timed out after" in next(scenario.logs.iterdir()).read_text(encoding="utf-8")
 
@@ -741,13 +767,50 @@ def test_a_timeout_stops_only_what_is_proven_and_the_leader_by_its_handle(tmp_pa
     assert driver.os.getpid() not in stops and marker
 
 
-def test_a_failed_process_query_is_an_error_not_a_clean_sweep(monkeypatch):
+class FakeQuery:
+    """The Windows process query: no real process is started."""
+    pid = 4343
+
+    def __init__(self, *args, returncode=0, stdout=b"[]", stderr=b"", hangs=False, **kwargs):
+        self.returncode, self.out, self.err, self.hangs, self.calls = returncode, stdout, stderr, hangs, []
+
+    def communicate(self, timeout=None):
+        self.calls.append(timeout)
+        if self.hangs:
+            raise driver.subprocess.TimeoutExpired("pwsh", timeout)
+        return self.out, self.err
+
+    def kill(self):
+        self.calls.append("kill")
+
+
+def windows_query(monkeypatch, **kwargs):
     if driver.os.name != "nt":
         pytest.skip("the process query is Windows's; Linux reads /proc")
-    monkeypatch.setattr(driver.subprocess, "run", lambda *a, **k: driver.subprocess.CompletedProcess(
-        a, 1, stdout=b"", stderr=b"Get-CimInstance: access denied"))
+    made = []
+    monkeypatch.setattr(driver.subprocess, "Popen", lambda *a, **k: made.append(FakeQuery(**kwargs)) or made[-1])
+    return made
+
+
+def test_a_failed_process_query_is_an_error_not_a_clean_sweep(monkeypatch):
+    windows_query(monkeypatch, returncode=1, stdout=b"", stderr=b"Get-CimInstance: access denied")
     with pytest.raises(RuntimeError, match="the process query exited 1: Get-CimInstance: access denied"):
         driver.snapshot()
+
+
+def test_a_process_query_that_hangs_is_cut_within_its_share_of_the_cleanup(monkeypatch):
+    made = windows_query(monkeypatch, hangs=True)
+    with pytest.raises(RuntimeError, match=f"the process query did not answer within {driver.SNAPSHOT_SECONDS}s"):
+        driver.snapshot()
+    assert made[0].calls == [driver.SNAPSHOT_SECONDS, "kill", driver.KILL_SECONDS]
+
+
+def test_the_cleanup_reserve_covers_every_wait_after_the_deadline():
+    # After the scenario's deadline at most one command is still being
+    # stopped: stop_tree's process query, the wait for its output, then
+    # close's process query and its files. Each query is cut and killed.
+    query = driver.SNAPSHOT_SECONDS + driver.KILL_SECONDS
+    assert 2 * query + driver.STOP_SECONDS + driver.FILES_SECONDS <= driver.CLEANUP_SECONDS
 
 
 @pytest.mark.parametrize("trouble", ["write", "interrupt"])
@@ -770,6 +833,121 @@ def test_cleanup_runs_when_the_verdict_cannot_be_written_or_the_run_is_interrupt
         with pytest.raises(KeyboardInterrupt):
             driver.run(run_options(tmp_path))
     assert closed and closed[0] is (trouble == "interrupt")
+
+
+# --- What each step can prove -------------------------------------------------------
+
+def approval_scenario(tmp_path, monkeypatch):
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
+    scenario.codex_home.mkdir(parents=True)
+    scenario.logs.mkdir(parents=True)
+    scenario.counts = driver.handlers(ROOT / "plugin/hooks/hooks.json")
+    scenario.env = {}
+    scenario.offline = FakeStub("hooks daemon", driver.HOOKS_DAEMON_EXPECTED, [])
+    scenario.stubs = [scenario.offline]
+
+    def installer(label, argv, env=None, timeout=0):
+        scenario.offline.requests.append(("GET", "/health"))
+        return 1, json.dumps(driver.INSTALLER_OUTCOME)
+    monkeypatch.setattr(scenario, "run", installer)
+    want = sum(count for event, count in scenario.counts.items() if event in driver.CODEX_EVENTS)
+    keys = [f"pseudolife-memory@pseudolife-mcp:hooks/hooks.json:{index}" for index in range(want)]
+
+    def approved(contents):
+        (scenario.codex_home / "config.toml").write_text("".join(
+            f'[hooks.state."{key}"]\ntrusted_hash = "sha256:same"\ntrusted_content_hash = "sha256:{content}"\n'
+            for key, content in zip(keys, contents)), encoding="utf-8")
+    return scenario, keys, approved
+
+
+def test_approving_again_must_replace_every_handlers_content_hash(tmp_path, monkeypatch):
+    # The approvals from step 4 are still in config.toml at step 10, so an
+    # approval that writes nothing would pass a count.
+    scenario, keys, approved = approval_scenario(tmp_path, monkeypatch)
+    approved(["old"] * len(keys))
+    first = scenario.approve("4 approve", "approve")
+    assert sorted(first) == sorted(keys)
+    with pytest.raises(driver.Failed, match=rf"10 approve again: expected every one of the {len(keys)} handlers' "
+                                            rf"trusted_content_hash to change from step 4's; got {len(keys)} unchanged"):
+        scenario.approve("10 approve again", "approve-again", replaced=first)
+    approved(["old"] + ["new"] * (len(keys) - 1))
+    with pytest.raises(driver.Failed, match="got 1 unchanged"):
+        scenario.approve("10 approve again", "approve-again", replaced=first)
+    approved(["new"] * len(keys))
+    scenario.approve("10 approve again", "approve-again", replaced=first)
+
+
+def test_the_copy_an_update_changes_must_resolve_inside_the_scratch_codex_home(tmp_path):
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
+    outside = tmp_path / "checkout" / "plugin"
+    outside.mkdir(parents=True)
+    original = b'{"version": "1.2.3"}'
+    (outside / "release.json").write_bytes(original)
+    for copy in (outside, scenario.codex_home / ".." / ".." / ".." / "checkout" / "plugin"):
+        scenario.copy = copy
+        with pytest.raises(driver.Failed, match="7 update the plugin copy: expected the installed copy's "
+                                                "release.json inside the scratch Codex home"):
+            scenario.change_copy()
+        assert (outside / "release.json").read_bytes() == original
+    inside = scenario.codex_home / "plugins" / "cache" / "x" / "local"
+    inside.mkdir(parents=True)
+    (inside / "release.json").write_bytes(original)
+    scenario.copy = inside
+    scenario.change_copy()
+    assert (inside / "release.json").read_bytes() == b'{"version": "91.2.3"}'
+
+
+@pytest.mark.parametrize("step, ask", [("6 doctor after approval", True), ("12 doctor after approving again", True),
+                                       ("6 doctor after approval", False)])
+def test_a_doctor_step_claims_only_what_its_line_can_show(monkeypatch, step, ask):
+    # doctor prints the files' verdict when Codex cannot be asked, and both
+    # print "current": steps 6 and 12 cannot show Codex answered; step 9 can.
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, Path("work"), "pinned", "0.177.1")
+    for name in ("start", "install", "change_copy"):
+        monkeypatch.setattr(scenario, name, lambda: None)
+    monkeypatch.setattr(scenario, "turn", lambda *args: None)
+    monkeypatch.setattr(scenario, "approve", lambda *args, **kwargs: {})
+
+    def doctor(at, label, *, ask_codex):
+        if at == step and ask_codex == ask:
+            return "disabled: whatever"
+        if at.startswith("9"):
+            return driver.STALE_RUNTIME if ask_codex else STALE_FILE
+        return driver.DOCTOR_CURRENT
+    monkeypatch.setattr(scenario, "doctor", doctor)
+    with pytest.raises(driver.Failed) as raised:
+        scenario.scenario()
+    said = str(raised.value)
+    assert said.startswith(step) and "asking Codex" not in said
+    if ask:
+        assert "step 9 alone shows doctor reached Codex" in said
+
+
+# Daemon paths the hook scripts name that only events the scenario never
+# reaches call (Stop, StopFailure, SubagentStart, SubagentStop): a turn the
+# model stub refuses ends before them.
+OTHER_EVENT_CALLS = {"park-gate", "subagent", "turn-end", "woke"}
+
+
+def test_every_daemon_path_a_hook_script_names_is_one_the_stub_expects_or_a_known_other_events():
+    # The reverse of the check above: a hook that gains a daemon call fails
+    # here, at review, not first in the nightly.
+    expected = {path.removeprefix("/api/hook/") for _, path in driver.HOOKS_DAEMON_EXPECTED
+                if path.startswith("/api/hook/")}
+    hooks = ROOT / "plugin/hooks"
+    for script in [*hooks.glob("*.sh"), hooks / "lifecycle.ps1"]:
+        named = set(re.findall(r"api/hook/([a-z-]+)", script.read_text(encoding="utf-8")))
+        assert named <= expected | OTHER_EVENT_CALLS, (script.name, sorted(named - expected - OTHER_EVENT_CALLS))
+    # The scripts the scenario's events run name only expected paths.
+    manifest = json.loads((hooks / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    for event in ("SessionStart", "UserPromptSubmit", "SessionEnd"):
+        for group in manifest[event]:
+            for handler in group["hooks"]:
+                script = re.search(r"hooks/([a-z-]+\.sh)", handler["command"]).group(1)
+                text = (hooks / script).read_text(encoding="utf-8")
+                for sourced in re.findall(r'^\. "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([a-z-]+\.sh)"', text, re.M):
+                    text += (hooks / sourced).read_text(encoding="utf-8")
+                assert set(re.findall(r"api/hook/([a-z-]+)", text)) <= expected, (event, script)
 
 
 def test_every_action_is_pinned_by_a_full_commit_sha():

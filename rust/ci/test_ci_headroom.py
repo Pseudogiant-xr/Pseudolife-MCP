@@ -762,7 +762,7 @@ def all_pass():
 def test_the_headroom_check_places_the_nightlys_jobs():
     bounds_now = Bounds.from_checkout()
     run = {"event": "schedule", "head_branch": "master"}
-    for name in (watch.job_name("pinned", "windows-latest"), "Real Codex hooks / plan"):
+    for name in (watch.job_name("pinned", "windows-latest"), watch.PLAN_JOB):
         shape, bound, _ = bounds_now.job(watch.WORKFLOW, name, run)
         assert bound and shape.job_id in ("hooks", "plan"), name
     # The job and artifact names the watch looks for are the workflow's.
@@ -829,6 +829,19 @@ def test_a_missing_job_or_a_stale_nightly_is_did_not_run():
     assert [leg.state for leg in legs[:2]] == ["did-not-run"] * 2 and "36 hours" in note
     assert not any("/jobs?" in call for call in stale.calls)
     assert len(stale.issues) == 2
+
+
+def test_a_failed_plan_is_named_in_every_leg_it_stopped():
+    plan = {"id": 9, "name": watch.PLAN_JOB, "conclusion": "failure", "html_url": "",
+            "steps": [{"name": "Plan the legs", "conclusion": "failure"}]}
+    legs, _, _ = nightly_sync(Nightly(runs=[nightly_run()], jobs=[plan]))
+    assert [leg.state for leg in legs[:2]] == ["did-not-run"] * 2
+    for leg in legs[:2]:
+        assert "the plan job did not succeed (step Plan the legs ended failure)" in leg.detail, leg.detail
+    # A plan that succeeded leaves the plain "no job" line.
+    plan.update(conclusion="success", steps=[])
+    legs, _, _ = nightly_sync(Nightly(runs=[nightly_run()], jobs=[plan]))
+    assert all("plan" not in leg.detail for leg in legs[:2])
 
 
 def test_only_scheduled_runs_of_this_repository_on_master_count():
