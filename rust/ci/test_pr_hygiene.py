@@ -90,6 +90,18 @@ def test_the_error_masks_the_address_and_names_the_fix():
     assert "users.noreply.github.com" in problem and "git rebase -r --exec" in problem
 
 
+def test_the_fix_pushes_with_force_with_lease():
+    # The shell guard blocks a plain --force, so the error names the push
+    # that works.
+    for problem in hygiene.author_problems([commit(author="dev@example.com"),
+                                            commit(committer="dev@example.com")]):
+        assert "push with `--force-with-lease`" in problem and "force-push" not in problem
+
+
+def test_the_documented_signal_uses_a_plain_hyphen():
+    assert hygiene.SIGNAL == "Changelog: none - <reason>"
+
+
 def test_the_author_rewrite_leaves_noreply_authors_alone(tmp_path):
     # Run the suggested command's --exec body on two commits: a co-author's
     # noreply authorship stays, only the private address is replaced.
@@ -120,7 +132,7 @@ def changes(*pairs: str) -> list[tuple[str, str]]:
 def test_a_behaviour_change_without_a_fragment_fails():
     (problem,) = hygiene.changelog_problems(changes("M rust/daemon/src/config.rs"), [commit()])
     assert "rust/daemon/src/config.rs" in problem
-    assert "changelog.d/" in problem and "Changelog: none — <reason>" in problem
+    assert "changelog.d/" in problem and "Changelog: none - <reason>" in problem
 
 
 def test_a_long_list_of_paths_is_cut_short():
@@ -198,7 +210,7 @@ def test_a_stated_reason_for_none_satisfies_it(line):
 def test_none_without_a_reason_is_refused_and_says_so(line):
     (problem,) = hygiene.changelog_problems(
         changes("M .github/workflows/ci.yml"), [commit(message=f"ci: tidy\n\n{line}\n")])
-    assert "no reason after a dash or colon" in problem and "Changelog: none — <reason>" in problem
+    assert "no reason after a dash or colon" in problem and "Changelog: none - <reason>" in problem
 
 
 def test_the_signal_must_start_a_line():
@@ -304,6 +316,40 @@ def test_main_still_checks_a_bots_addresses(merge_checkout, tmp_path, capsys):
     get, _ = compare({1: [commit(author="dev@example.com")]}, 1)
     assert hygiene.main(main_env(tmp_path, pr_event(user_type="Bot")), get=get, cwd=merge_checkout) == 1
     assert "not a GitHub noreply address" in capsys.readouterr().err
+
+
+def test_main_fails_a_real_address_on_a_branch_of_this_repository(merge_checkout, tmp_path, capsys):
+    message = "feat: a tool\n\nChangelog: none - a test\n"
+    get, _ = compare({1: [commit(author="dev@example.com", message=message)]}, 1)
+    assert hygiene.main(main_env(tmp_path, pr_event()), get=get, cwd=merge_checkout) == 1
+    captured = capsys.readouterr()
+    assert "not a GitHub noreply address" in captured.err and "::warning" not in captured.out
+
+
+@pytest.mark.parametrize("head_repo", ("someone/r", None))
+def test_main_only_warns_on_a_real_address_in_a_fork(merge_checkout, tmp_path, capsys, head_repo):
+    # A fork's contributor may commit under their own address
+    # (CONTRIBUTING.md); a deleted fork leaves the head repository null.
+    message = "feat: a tool\n\nChangelog: none - a test\n"
+    get, _ = compare({1: [commit(author="dev@example.com", message=message)]}, 1)
+    event = pr_event(head_repo=head_repo)
+    if head_repo is None:
+        event["pull_request"]["head"]["repo"] = None
+    assert hygiene.main(main_env(tmp_path, event), get=get, cwd=merge_checkout) == 0
+    captured = capsys.readouterr()
+    (line,) = [line for line in captured.out.splitlines() if line.startswith("::warning::")]
+    # Workflow-command escaping: the rewrite's %ae survives as text.
+    text = line.removeprefix("::warning::").replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%")
+    assert text.startswith("Warning, not a failure, because this pull request comes from a fork: Commit ")
+    assert "not a GitHub noreply address" in text and "%ae" in text and "%ae" not in line
+    assert "not a GitHub noreply address" not in captured.err
+
+
+def test_main_still_checks_a_forks_changelog_whatever_its_branch_is_called(merge_checkout, tmp_path, capsys):
+    get, _ = compare({1: [commit()]}, 1)
+    event = pr_event("integrate/2026-12-11-batch-1", head_repo="someone/r")
+    assert hygiene.main(main_env(tmp_path, event), get=get, cwd=merge_checkout) == 1
+    assert "ops/tool.py" in capsys.readouterr().err
 
 
 def test_main_names_the_cause_when_it_cannot_read(merge_checkout, tmp_path, capsys):

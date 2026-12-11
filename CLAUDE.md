@@ -38,8 +38,8 @@ each exists because it was violated at least once.
    schema or perf change adds `changelog.d/<YYYY-MM-DD>-<slug>.md` (format
    `changelog.d/README.md`, read before your first fragment; docs-only and
    test-only changes exempt), because direct edits conflict with every open
-   PR and `tests/test_changelog_fragments.py` checks only a fragment's
-   format, not that you added one.
+   PR; any other change that needs none says why in a commit message line
+   `Changelog: none - <reason>`, which CI's `guards` job reads.
 2. **Changes to the native schema DDL or startup plan and every schema bump follow the `schema-bump` skill**, and the Rust schema and Parity checks are green before merge.
 3. **Local validation before opening a PR:** run the touched and dependent
    tests ("Running tests") with the bench Postgres up and record head,
