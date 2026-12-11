@@ -13,7 +13,7 @@
 # scheduled run failed, could not run or did not run, and closes it when the
 # leg passes; and one while npm's latest Codex is newer than the nightly's
 # pin, read as metadata only (one bounded GET of the package document,
-# nothing installed or run; at most about two minutes if the registry stalls).
+# nothing installed or run; cut at 150 s if the registry stalls).
 #
 # The run is red only when the check itself cannot run; a near miss is the
 # issue, never a red run, because nothing reads a red scheduled run.

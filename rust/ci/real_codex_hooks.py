@@ -115,6 +115,9 @@ NEWEST_ROUTE = ("a new Codex reaches the nightly only by a pull request that mov
 # Seconds the driver keeps, before --deadline, for its own cleanup and the
 # workflow's artifact upload.
 CLEANUP_SECONDS = 90
+# How long a stopped command's output may stay open before the driver stops
+# waiting for it.
+STOP_SECONDS = 30
 # Marks a --work directory this driver made: the only kind it empties.
 WORK_MARK = ".real-codex-hooks-work"
 
@@ -679,7 +682,10 @@ class Scenario:
     def run(self, label: str, argv: list, *, env: dict | None = None, timeout: int) -> tuple[int | None, str]:
         """Run one command in its own process group, stopped by its own tree
         on a timeout; returns (exit code or None on a timeout, output). The
-        timeout is cut to what the deadline leaves."""
+        timeout is cut to what the deadline leaves, and a command that runs
+        out of what the deadline left could not run: the job's bound, not the
+        command, decided it."""
+        own = timeout
         timeout, capped = time_left(self.deadline, timeout, time.time(), self.step, label)
         self.limit = f"{timeout}s" + (" (all the job's deadline left)" if capped else "")
         self.counter += 1
@@ -699,8 +705,12 @@ class Scenario:
             out, _ = process.communicate(timeout=timeout)
             code = process.returncode
         except subprocess.TimeoutExpired:
-            stop_tree(process)
-            out, _ = process.communicate()
+            self.stop_tree(process)
+            try:
+                out, _ = process.communicate(timeout=STOP_SECONDS)
+            except subprocess.TimeoutExpired as late:
+                # Something outside the stopped tree still holds the pipe.
+                out = (late.output or b"") + f"\n[output still open {STOP_SECONDS}s after the stop]".encode()
             code = None
         if os.name != "nt":
             # Its process group is gone with its leader; what it left
@@ -712,7 +722,32 @@ class Scenario:
         log.write_text(f"$ {' '.join(str(a) for a in argv)}\n# exit {code}, {time.monotonic() - started:.1f}s\n{text}",
                        encoding="utf-8")
         print(f"[{label}] exit {code} in {time.monotonic() - started:.1f}s", flush=True)
+        if code is None and capped:
+            raise CouldNotRun(self.step, f"{label} to finish in the {timeout}s the job's deadline left "
+                                         f"(its own limit is {own}s)",
+                              "the job's bound came first: a slow runner or build, not a hang of the command")
         return code, text
+
+    def stop_tree(self, process: subprocess.Popen) -> None:
+        """A timed-out command's tree, while its leader still runs: on Linux
+        its process group (not reusable while the leader lives), then on both
+        whatever is proven this run's, the leader and its children included
+        (on Windows the leader is a root), then the leader by its own handle.
+        Nothing is stopped by a parent PID alone."""
+        if os.name != "nt":
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            self.swept.extend(sweep_leftovers(str(self.scratch), self.roots))
+        except Exception as error:  # noqa: BLE001 - recorded; the leader is still stopped below
+            self.cleanup_errors.append(short(f"stop {process.pid}'s tree: {type(error).__name__}: {error}", 240))
+        try:
+            process.kill()
+        except OSError:
+            pass
 
     def audit(self, step: str) -> dict:
         """Fail on any request a stub does not expect; record and return
@@ -1050,6 +1085,10 @@ def snapshot() -> list[dict]:
                  "ConvertTo-Json -Compress")
         done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
                               timeout=60)
+        if done.returncode != 0:
+            # Never read as "nothing left behind".
+            raise RuntimeError(f"the process query exited {done.returncode}: "
+                               f"{short(done.stderr.decode('utf-8', 'replace'), 200)}")
         listed = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
         for row in listed if isinstance(listed, list) else [listed]:
             rows.append({"pid": int(row["pid"]), "ppid": int(row["ppid"]), "started": int(row["started"] or 0),
@@ -1118,19 +1157,6 @@ def sweep_leftovers(marker: str, roots=()) -> list[str]:
     return swept
 
 
-def stop_tree(process: subprocess.Popen) -> None:
-    """A timed-out command's whole tree, while its leader still runs (its
-    PID and, on Linux, its process group cannot have been reused)."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
-    else:
-        import signal
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
 def remove_tree(path: Path) -> None:
     def writable(func, target, _error):
         os.chmod(target, 0o700)
@@ -1149,6 +1175,7 @@ def run(options) -> int:
                         deadline=None if options.deadline is None else options.deadline - CLEANUP_SECONDS)
     result = {"leg": options.leg, "os": system, "codex_version": options.version}
     error: Outcome | None = None
+    code = COULD_NOT_RUN
     try:
         try:
             scenario.prepare()
@@ -1163,6 +1190,12 @@ def run(options) -> int:
     except Exception as caught:  # noqa: BLE001 - anything the driver does not recognise is a failure
         error = Failed(scenario.step, "the driver to recognise what happened",
                        short(f"{type(caught).__name__}: {caught}"))
+    except BaseException:
+        # An interrupt: no verdict, but never a run that skips its cleanup.
+        try:
+            scenario.close(failed=True)
+        finally:
+            raise
     if error is None:
         code = PASSED
         result.update(outcome="passed", message=f"Real Codex hooks passed: {options.leg} Codex {options.version} "
@@ -1173,13 +1206,16 @@ def run(options) -> int:
         result.update(outcome=error.outcome, step=error.step, expected=error.expected, got=error.got, message=line)
         print(f"::error title=Real Codex hooks {error.outcome}::{line}", flush=True)
     print(result["message"], flush=True)
-    # The verdict is written before cleanup, so nothing cleanup does (or a
-    # job bound reached during it) can lose it; cleanup only adds to it.
-    write_result(options.result, result)
     try:
-        scenario.close(failed=code != PASSED)
-    except Exception as caught:  # noqa: BLE001 - close is best effort; never over the verdict
-        scenario.cleanup_errors.append(short(f"close: {type(caught).__name__}: {caught}", 240))
+        # The verdict is written before cleanup, so nothing cleanup does (or
+        # a job bound reached during it) can lose it; cleanup only adds to it.
+        write_result(options.result, result)
+    finally:
+        # Cleanup runs whatever happened above, an interrupt included.
+        try:
+            scenario.close(failed=code != PASSED)
+        except Exception as caught:  # noqa: BLE001 - close is best effort; never over the verdict
+            scenario.cleanup_errors.append(short(f"close: {type(caught).__name__}: {caught}", 240))
     if scenario.swept:
         result["swept"] = scenario.swept
     if scenario.cleanup_errors:

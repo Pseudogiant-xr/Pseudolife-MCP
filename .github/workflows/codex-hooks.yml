@@ -95,7 +95,7 @@ jobs:
       systems: ${{ steps.plan.outputs.systems }}
       iterations: ${{ steps.plan.outputs.iterations }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: List the legs to run
@@ -137,11 +137,11 @@ jobs:
         shell: bash
         run: echo "REAL_CODEX_HOOKS_DEADLINE=$(( $(date +%s) + 14 * 60 ))" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -159,7 +159,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python rust/ci/real_codex_hooks.py fetch --leg "$LEG" --dest "$RUNNER_TEMP/codex" --planned "$PLANNED" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --github-output "$GITHUB_OUTPUT"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: steps.fetch.outputs.same == 'false'
         with:
           toolchain: 1.94.0
@@ -193,7 +193,7 @@ jobs:
       # Read-only reuse of the Rust job's cache (rust.yml), as ci.yml's
       # installer lanes do: the same toolchain and CARGO* environment, or the
       # key never meets the Rust job's.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.fetch.outputs.same == 'false'
         env:
           CARGO_TERM_COLOR: always
@@ -231,7 +231,7 @@ jobs:
       # command's output for whoever reads the failure.
       - name: Keep the result and logs
         if: always() && steps.fetch.outputs.same == 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: real-codex-hooks-${{ matrix.leg }}-${{ matrix.os }}-${{ matrix.iteration }}
           path: |

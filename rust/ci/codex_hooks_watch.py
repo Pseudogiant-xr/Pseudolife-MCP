@@ -31,6 +31,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -48,6 +49,9 @@ STATE = re.compile(r"<!-- real-codex-hooks-state (\{.*?\}) -->", re.S)
 RESULT = "result.json"
 RESULT_BYTES = 64 * 1024
 ARTIFACT_BYTES = 32 * 1024 * 1024
+# The registry check's wall-clock bound: urllib's timeout is per socket
+# operation, so a registry trickling bytes is cut here instead.
+RELEASE_SECONDS = 150
 PLAIN = re.compile(r"[^A-Za-z0-9 ./(),:;'\"+=_#{}-]")
 
 
@@ -147,11 +151,24 @@ def read_release(newest=None) -> Leg:
     newest = newest or real_codex_hooks.newest_release
     pin = real_codex_hooks.PINNED
     found = Leg("newest", "registry", "passed", kind="release")
+    answer: dict = {}
+
+    def ask():
+        try:
+            answer["version"] = newest([platform for platform, _, _ in real_codex_hooks.PLATFORMS.values()],
+                                       attempts=2, timeout=60)
+        except Exception as error:  # noqa: BLE001 - any failure is could-not-check, never up to date
+            answer["error"] = error
+
+    # In a daemon thread with a wall-clock bound: a stalled registry costs
+    # the headroom check RELEASE_SECONDS at most and never holds up the legs.
+    worker = threading.Thread(target=ask, daemon=True)
+    worker.start()
+    worker.join(RELEASE_SECONDS)
     try:
-        # Two tries of at most 60 s each: a slow registry costs the headroom
-        # check about two minutes at most.
-        version = newest([platform for platform, _, _ in real_codex_hooks.PLATFORMS.values()],
-                         attempts=2, timeout=60)
+        if "version" not in answer:
+            raise answer.get("error") or TimeoutError(f"no answer from the registry within {RELEASE_SECONDS}s")
+        version = answer["version"]
         newer = real_codex_hooks.release_key(version) > real_codex_hooks.release_key(pin)
     except Exception as error:  # noqa: BLE001 - any failure is could-not-check, never up to date
         found.state = "could-not-check"
@@ -244,8 +261,18 @@ def render(found: Leg, now: datetime) -> str:
     lines += ["", "```", found.detail or "(no detail)", "```", "",
               f"This issue closes itself when {closes} (rust/ci/codex_hooks_watch.py, run by "
               f"ci-headroom.yml). Updated {now.strftime('%Y-%m-%d %H:%M')} UTC.",
-              f"<!-- real-codex-hooks-state {json.dumps({'run_id': found.run_id, 'state': found.state})} -->"]
+              f"<!-- real-codex-hooks-state {json.dumps(state_of(found))} -->"]
     return "\n".join(lines)
+
+
+def state_of(found: Leg) -> dict:
+    """What an issue records to tell an unchanged report from a new one: a
+    leg's run and state; the registry check's state and diagnostic too, since
+    it has no run."""
+    state = {"run_id": found.run_id, "state": found.state}
+    if found.kind == "release":
+        state["detail"] = found.detail
+    return state
 
 
 def recorded(body: str) -> dict | None:
@@ -275,7 +302,7 @@ def sync(github, repository: str, author: str, legs: list[Leg], now: datetime) -
             if issue is None:
                 done.append(f"{name}: passed")
                 continue
-            said = (f"The test pin ({real_codex_hooks.PINNED}) is the newest Codex release again. Closing."
+            said = (f"The registry's newest Codex release is the test pin ({real_codex_hooks.PINNED}). Closing."
                     if found.kind == "release" else
                     f"The {found.leg} Codex leg on {found.system} passed in {found.run_url or found.run_id}. Closing.")
             github.json(f"repos/{repository}/issues/{issue['number']}/comments", method="POST",
@@ -291,7 +318,7 @@ def sync(github, repository: str, author: str, legs: list[Leg], now: datetime) -
             done.append(f"{name}: {LABELS[found.state]}; opened #{created['number']}")
             continue
         if (issue.get("title") == found.title
-                and recorded(issue.get("body", "")) == {"run_id": found.run_id, "state": found.state}):
+                and recorded(issue.get("body", "")) == state_of(found)):
             done.append(f"{name}: {LABELS[found.state]}; #{issue['number']} unchanged")
             continue
         github.json(f"repos/{repository}/issues/{issue['number']}", method="PATCH",

@@ -770,7 +770,7 @@ def test_the_headroom_check_places_the_nightlys_jobs():
     hooks = yaml.safe_load((ci_headroom.WORKFLOWS / watch.WORKFLOW).read_text(encoding="utf-8"))["jobs"]["hooks"]
     assert hooks["name"].replace("${{ matrix.leg }}", "pinned").replace("${{ matrix.os }}", "windows-latest") \
         .replace("${{ matrix.iteration }}", "1") == watch.job_name("pinned", "windows-latest")
-    upload = next(step for step in hooks["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+    upload = next(step for step in hooks["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
     assert upload["with"]["name"].replace("${{ matrix.leg }}", "pinned").replace("${{ matrix.os }}", "windows-latest") \
         .replace("${{ matrix.iteration }}", "1") == watch.artifact_name("pinned", "windows-latest")
     assert "result.json" in upload["with"]["path"]
@@ -924,7 +924,7 @@ def test_a_newer_codex_release_keeps_one_issue_until_the_pin_catches_up():
     _, _, done = nightly_sync(github, latest=pin)
     assert issue["state"] == "closed" and "closed" in done[-1]
     comments = [w for w in github.writes if w[1].endswith("/comments")]
-    assert len(comments) == 1 and "newest Codex release again" in comments[0][2]["body"]
+    assert len(comments) == 1 and "newest Codex release is the test pin" in comments[0][2]["body"]
 
 
 def test_a_registry_it_cannot_read_is_could_not_check_not_up_to_date():
@@ -987,3 +987,22 @@ def test_a_hostile_result_artifact_is_unreadable_never_a_crash():
     assert watch.read_result(stored_zip(b'{"outcome": "failed"}', method=99)) is None
     assert watch.read_result(stored_zip(b'{"outcome": "failed"}')) == {"outcome": "failed"}
     assert watch.read_result(stored_zip(b"[1, 2]")) is None
+
+
+def test_a_changed_registry_failure_updates_its_issue_and_a_stalled_registry_is_cut(monkeypatch):
+    github = Nightly(runs=[nightly_run()], jobs=all_pass())
+    nightly_sync(github, latest=real_codex_hooks.CouldNotRun("fetch", "a response", "URLError: timed out"))
+    (issue,) = github.issues
+    writes = len(github.writes)
+    nightly_sync(github, latest=real_codex_hooks.CouldNotRun("fetch", "a response", "URLError: timed out"))
+    assert len(github.writes) == writes                      # the same failure: unchanged
+    _, _, done = nightly_sync(github, latest=real_codex_hooks.CouldNotRun(
+        "fetch", "dist-tags.win32-x64 9.0.0-win32-x64", "None"))
+    assert "updated" in done[-1] and "win32-x64" in issue["body"] and "URLError" not in issue["body"]
+    # A registry that never answers costs RELEASE_SECONDS, then could-not-check.
+    import threading
+    stalled = threading.Event()
+    monkeypatch.setattr(watch, "RELEASE_SECONDS", 0.2)
+    found = watch.read_release(lambda platforms, **_: stalled.wait(30) or "9.0.0")
+    stalled.set()
+    assert found.state == "could-not-check" and "within 0.2s" in found.detail

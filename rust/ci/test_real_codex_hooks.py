@@ -660,7 +660,7 @@ def test_only_a_process_proven_this_runs_is_a_leftover():
     assert found == {10, 11, 12, 20, 30}
 
 
-def test_a_stop_rechecks_the_start_time():
+def test_start_times_compare_at_each_platforms_precision():
     assert driver.same_start(1_000_000, 1_000_000) and not driver.same_start(1_000_000, 2_000_000)
     if driver.os.name == "nt":
         # CIM reports microseconds, GetProcessTimes 100 ns.
@@ -676,3 +676,108 @@ def test_the_scenario_leaves_the_cleanup_its_time(tmp_path, monkeypatch):
     options.deadline = 10_000.0
     assert driver.run(options) == driver.PASSED
     assert seen == [10_000.0 - driver.CLEANUP_SECONDS] and driver.CLEANUP_SECONDS >= 60
+
+
+class FakeProcess:
+    """A command that never ends by itself: no real process is started."""
+    pid = 4242
+    returncode = None
+
+    def __init__(self, *args, **kwargs):
+        self.calls = []
+
+    def communicate(self, timeout=None):
+        self.calls.append(timeout)
+        if len(self.calls) == 1:
+            raise driver.subprocess.TimeoutExpired("codex", timeout)
+        return b"partial output", None
+
+    def kill(self):
+        self.calls.append("kill")
+
+
+def fake_scenario(tmp_path, monkeypatch, deadline):
+    monkeypatch.setattr(driver.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(driver, "process_started", lambda process: None)
+    stopped = []
+    monkeypatch.setattr(driver.Scenario, "stop_tree", lambda self, process: stopped.append(process.pid))
+    monkeypatch.setattr(driver, "sweep_leftovers", lambda marker, roots=(): [])
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1",
+                               deadline=deadline)
+    scenario.logs.mkdir(parents=True)
+    scenario.cwd, scenario.env, scenario.step = tmp_path, {}, "5 turn after approval"
+    return scenario, stopped
+
+
+def test_a_command_that_outlives_its_own_limit_is_a_timeout_the_step_reports(tmp_path, monkeypatch):
+    scenario, stopped = fake_scenario(tmp_path, monkeypatch, deadline=None)
+    code, text = scenario.run("turn-approved", ["codex", "exec"], timeout=150)
+    assert code is None and text.startswith("[timed out after 150s]") and stopped == [4242]
+
+
+def test_a_command_cut_by_the_jobs_deadline_could_not_run(tmp_path, monkeypatch):
+    scenario, stopped = fake_scenario(tmp_path, monkeypatch, deadline=driver.time.time() + 40)
+    with pytest.raises(driver.CouldNotRun, match="5 turn after approval: expected turn-approved to finish in the "
+                                                 r"\d+s the job's deadline left \(its own limit is 150s\)"):
+        scenario.run("turn-approved", ["codex", "exec"], timeout=150)
+    assert stopped == [4242]
+    assert "[timed out after" in next(scenario.logs.iterdir()).read_text(encoding="utf-8")
+
+
+def test_a_timeout_stops_only_what_is_proven_and_the_leader_by_its_handle(tmp_path, monkeypatch):
+    scenario = driver.Scenario(Path("codex"), Path("native"), ROOT, tmp_path / "work", "pinned", "0.177.1")
+    marker = str(scenario.scratch)
+    scenario.roots = [(4242, 1000)]
+    rows = [row(4242, 1, 1000, "codex exec"), row(4243, 4242, 1100, "pwsh hook"),
+            row(4244, 4242, 900, "an older process whose parent PID was 4242 before"),
+            row(5000, 1, 1200, "someone else")]
+    stops = []
+    monkeypatch.setattr(driver, "snapshot", lambda: rows)
+    monkeypatch.setattr(driver, "stop_process", lambda pid, started: stops.append(pid) or True)
+    monkeypatch.setattr(driver.os, "killpg", lambda *args: None, raising=False)
+    leader = FakeProcess()
+    scenario.stop_tree(leader)
+    assert sorted(stops) == [4242, 4243] and leader.calls == ["kill"]
+    assert driver.os.getpid() not in stops and marker
+
+
+def test_a_failed_process_query_is_an_error_not_a_clean_sweep(monkeypatch):
+    if driver.os.name != "nt":
+        pytest.skip("the process query is Windows's; Linux reads /proc")
+    monkeypatch.setattr(driver.subprocess, "run", lambda *a, **k: driver.subprocess.CompletedProcess(
+        a, 1, stdout=b"", stderr=b"Get-CimInstance: access denied"))
+    with pytest.raises(RuntimeError, match="the process query exited 1: Get-CimInstance: access denied"):
+        driver.snapshot()
+
+
+@pytest.mark.parametrize("trouble", ["write", "interrupt"])
+def test_cleanup_runs_when_the_verdict_cannot_be_written_or_the_run_is_interrupted(tmp_path, monkeypatch, trouble):
+    closed = []
+    monkeypatch.setattr(driver.Scenario, "prepare", lambda self: None)
+    monkeypatch.setattr(driver.Scenario, "close", lambda self, failed=False: closed.append(failed))
+    if trouble == "write":
+        monkeypatch.setattr(driver.Scenario, "scenario", lambda self: None)
+
+        def full(path, result):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(driver, "write_result", full)
+        with pytest.raises(OSError, match="No space left"):
+            driver.run(run_options(tmp_path))
+    else:
+        def interrupted(self):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(driver.Scenario, "scenario", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            driver.run(run_options(tmp_path))
+    assert closed and closed[0] is (trouble == "interrupt")
+
+
+def test_every_action_is_pinned_by_a_full_commit_sha():
+    # Each `uses:` names a 40-character commit with its tag or branch in a
+    # trailing comment, resolved through the GitHub API (the pull request
+    # records the table); a tag or branch can move, a commit cannot.
+    lines = [line.strip() for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
+             if re.match(r"\s*-?\s*uses:", line)]
+    assert lines
+    for line in lines:
+        assert re.fullmatch(r"-?\s*uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # [\w.-]+", line), line
