@@ -299,9 +299,7 @@ jobs:
       # The test tooling only (rust/ci/requirements-tests.txt).
       - name: Install the test tooling
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
-        run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt
+        run: pip install -r rust/ci/requirements-tests.txt
 
       - name: Tree-wide guards
         if: ${{ needs.scope.outputs.docs != 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
@@ -425,9 +423,7 @@ jobs:
       # tooling, and the retained evals' tests need scikit-learn. The few
       # tests that still need the frozen package run in their own step below.
       - name: Install the test tooling
-        run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
+        run: pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 
       # The installer tests run a native client built from this commit:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
@@ -552,9 +548,12 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.
@@ -820,9 +819,11 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Check the shell under test is macOS's bash 3.2
         # The hooks run under the system bash, which macOS ships as 3.2. A
@@ -956,9 +957,12 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes -r rust/ci/requirements-postgres.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.

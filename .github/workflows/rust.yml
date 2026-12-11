@@ -308,7 +308,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PSEUDOLIFE_MCP_PYTHON=$selectedPython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install the Python SDK fixture dependency
-        run: python -m pip install "mcp==2.2.0"
+        working-directory: .
+        run: python -m pip install --require-hashes -r rust/ci/requirements-mcp.txt
       # Linux only since 30 November 2026 (maintainer ruling): an ordinary
       # PR replays no golden on Windows, where the replay and its setup took
       # 17.4 hosted minutes on #2076's run 46256278905 (job 141325572914:
@@ -342,7 +343,7 @@ jobs:
         working-directory: .
         shell: pwsh
         run: |
-          python -m pip install pytest pyyaml "psycopg[binary]" psutil
+          python -m pip install --require-hashes -r rust/ci/requirements-rust-checks.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_w2e_recall_llm.py rust/daemon/harness/test_real_bank_timer_env.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_w2d_trace_compare.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -528,12 +529,14 @@ jobs:
           python -m venv --system-site-packages $runtime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $python = Join-Path $runtime $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
-          & $python -m pip install --no-compile httpx
+          & $python -m pip install --no-compile --require-hashes -r rust/ci/requirements-precheck.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:PRECHECK_FULL_RUNTIME -ceq 'true') {
             # Database-backed rows use the parity seeders' tooling, the
             # embedded PostgreSQL and the harness's own dependencies.
-            & $python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt -r rust/ci/requirements-harness.txt
+            & $python -m pip install --no-compile --require-hashes -r rust/ci/requirements-postgres.txt
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-harness.txt
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           "python=$python" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -1149,11 +1152,16 @@ jobs:
       # package or torch: no harness row runs the package. --no-compile:
       # the same packages, without byte-compiling every file at install
       # time (Python compiles what a shard imports, on first import).
+      # The hashed file first, in a pip command of its own: one hash puts the
+      # whole command in hash-checking mode.
       - name: Install checkout and test dependencies
         timeout-minutes: 10
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt -r rust/ci/requirements-harness.txt
+          python -m pip install --no-compile --require-hashes -r rust/ci/requirements-postgres.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-harness.txt
+          exit $LASTEXITCODE
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: rust-shim-${{ runner.os }}
@@ -1212,7 +1220,7 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: |
-          python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
+          python -m pip install --require-hashes -r rust/ci/requirements-onnx-fixture.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $binaryName = if ($IsWindows) { 'pseudolife-daemon.exe' } else { 'pseudolife-daemon' }
           python -m pytest -q rust/daemon/harness/test_embedding.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/offline-embedding-golden-and-mutant-row.xml')
@@ -1470,7 +1478,7 @@ jobs:
       - name: Install the startup model fixture dependencies
         id: startup_setup
         if: matrix.suite == 'cli-startup'
-        run: python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
+        run: python -m pip install --require-hashes -r rust/ci/requirements-onnx-fixture.txt
       - name: Daemon schema startup parity
         if: matrix.suite == 'cli-startup'
         timeout-minutes: 10
@@ -1523,7 +1531,7 @@ jobs:
         env:
           PL_BOARD_BOUNDARY_TEST_BIN: rust/target/storage-test/pseudolife-daemon-storage-test
         run: |
-          python -m pip install "onnx==1.22.0" "onnxruntime==1.27.0"
+          python -m pip install --require-hashes -r rust/ci/requirements-onnx-fixture.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           chmod +x $env:PL_BOARD_BOUNDARY_TEST_BIN
           python -m pytest -q -p no:cacheprovider rust/daemon/harness/board/test_boundary_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/board-database-regressions.xml')
@@ -1781,7 +1789,7 @@ jobs:
       - name: Prove network-disabled model reads after a cold restart
         if: steps.image-inputs.outputs.needed == 'true'
         run: |
-          python -m pip install --no-compile 'psycopg[binary]>=3.2.4'
+          python -m pip install --no-compile --require-hashes -r rust/ci/requirements-image-proof.txt
           # The daemon account reads the owner-only model tree; hand it back after.
           sudo chown -R 10001:10001 "$RUNNER_TEMP/daemon-models"
           trap 'sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/daemon-models"' EXIT
@@ -2180,17 +2188,17 @@ jobs:
       # replay with (the library ORT_DYLIB_PATH names), and PostgreSQL.
       - name: Install the Python SDK fixture dependency
         if: env.STRESS_KIND == 'cargo'
-        run: python -m pip install "mcp==2.2.0"
+        run: python -m pip install --require-hashes -r rust/ci/requirements-mcp.txt
       - name: Install checkout and test dependencies
         if: env.STRESS_KIND != 'cargo' || needs.stress-plan.outputs.postgres == 'true'
         timeout-minutes: 15
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --no-compile --require-hashes -r rust/ci/requirements-postgres.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt -r rust/ci/requirements-harness.txt
+          python -m pip install --no-compile -r rust/ci/requirements-tests.txt -r rust/ci/requirements-harness.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --no-compile "onnx==1.22.0" "onnxruntime==1.27.0" "pydantic==2.14.0" "pydantic-core==2.50.0"
+          python -m pip install --no-compile --require-hashes -r rust/ci/requirements-stress-fixtures.txt
           exit $LASTEXITCODE
       # Only the builds the plan asked for exist; stress.py run refuses an
       # iteration whose binaries are missing, naming the build.
