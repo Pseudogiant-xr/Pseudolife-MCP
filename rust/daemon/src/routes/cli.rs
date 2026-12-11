@@ -198,6 +198,7 @@ async fn episode_start(req: &mut Request<'_>) -> Response {
             via: crate::session_register::RegisteredVia::Api,
             principal: principal.as_deref(),
             policy_variant: None,
+            project: None,
         };
         crate::session_register::episode_start_session(&ready, key.as_deref(), title, hint, reg)
             .await

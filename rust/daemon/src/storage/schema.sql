@@ -1,4 +1,4 @@
--- schema_version 61
+-- schema_version 62
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -461,6 +461,16 @@ CREATE TABLE IF NOT EXISTS client_sessions (
 );
 CREATE INDEX IF NOT EXISTS client_sessions_started_idx
   ON client_sessions (started_at);
+-- v62: the session's project (issue #2269): the name the session-start hook
+-- sent, case-folded and never a path (`briefing::stored_project`), stored
+-- only for an authorized hook registration and, like principal, keeping its
+-- first non-NULL value. The briefing admits a lesson to that project's later
+-- sessions when the lesson's `episode:` provenance reaches one of the row's
+-- episode_ids. NULL on rows from before v62 and for clients that send no
+-- project. Never logged, and not exported (transfer excludes this table).
+ALTER TABLE client_sessions ADD COLUMN IF NOT EXISTS project TEXT;
+CREATE INDEX IF NOT EXISTS client_sessions_project_idx
+  ON client_sessions (project) WHERE project IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS coordination_agents (
     agent_id TEXT PRIMARY KEY,

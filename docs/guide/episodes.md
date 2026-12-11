@@ -12,9 +12,11 @@ reliably — without the agent having to remember:
 1. **SessionStart briefing.** `pseudolife-mcp briefing` prints a compact
    block: **what your memory is unsure about** (surprising graph links +
    open questions), **lessons from past work** (avoid / prefer; with a
-   known project only those that fit it, possibly none, and without one the
-   most recently confirmed, see `memory.lessons.briefing_min_score` in
-   [Configuration](configuration.md)),
+   known project, those learned in its earlier sessions and those that fit
+   its name, possibly none, and without one the most recently confirmed,
+   see `memory.lessons.briefing_min_score` in
+   [Configuration](configuration.md) and
+   [The session's project](#the-sessions-project)),
    **verified world facts** (fresh, cited, age-ranked), and **where we left
    off** (a one-line recap of your last closed session). Empty sections are
    omitted, so a cold bank prints nothing. As a hook (`--hook-json`, or the
@@ -187,7 +189,9 @@ The row holds:
 - the startup memory-policy variant the hook assigned (for
   `full_separate_hook`, a plugin without the separate memory-policy hook
   never delivers it);
-- every root episode id the session was given.
+- every root episode id the session was given;
+- the session's project name, when the hook sent one (schema v62; see
+  [The session's project](#the-sessions-project)).
 
 A session that only searched or logged outcomes loses its root at the end
 but keeps this row, so its searches (by session key) and outcomes (by
@@ -197,6 +201,52 @@ key that never registered gets no row, and an operator's manual prune of an
 open root (`include_open`) leaves that session open on record. Postgres
 only; operational data, left out of `pseudolife-mcp export` like the
 retrieval log.
+
+### The session's project
+
+The SessionStart hooks send the name of the session's project: in a
+repository, the origin remote's repository name, else the main checkout's
+folder name; outside one, the folder's own name. They never send a path,
+and they send nothing from the home folder or a drive root. From schema
+v62 the daemon keeps that name on the session's `client_sessions` row,
+as the hook sent it but case-folded, so `Pseudolife-MCP` and `pseudolife-mcp` are one
+project. A later registration of the same session keeps the first name it
+recorded. The briefing uses it to find the lessons a project learned: a
+lesson whose `episode:` provenance names one of that project's sessions
+(or an episode under one) is shown to the project's later sessions
+whatever its similarity score.
+
+The link is only as precise as the label, and where it is not, the lesson
+falls back to its similarity score rather than being shown in a project it
+did not come from:
+
+- **It works today for Claude Code sessions.** Any other client (Codex,
+  the Desktop app) is linked only when the agent passes its episode handle
+  to `memory_outcome`: without it the outcome lands on the shim's own
+  session, which has no project
+  ([#2288](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2288)).
+  Those clients' lessons rank exactly as before.
+- A lesson a dream learned from a batch of outcomes names every outcome in
+  the batch, so it counts as a project's only when the whole batch came
+  from that project. With sessions in several projects feeding one dream,
+  that is often not the case, and the link then mostly helps lessons from
+  a single outcome. An outcome recorded with no episode is from an unknown
+  project, so a batch holding one is no project's own; nor is any batch
+  lesson learned before v62, since the dream did not yet record whether
+  every outcome named its episode.
+- The name is the repository's name, not its owner, so two repositories
+  with the same name (two `api` repositories) count as one project, and
+  each one's lessons are shown in the other.
+
+What is kept, and for how long:
+
+- only the name the hook sent, never a path, and nothing when it sent none
+  (an older plugin, the `api` registration, a session at home); a session
+  registered before v62 gets one the next time its hook registers it;
+- it is not logged, not shown in the Console or any tool answer, and left
+  out of `pseudolife-mcp export` with the rest of the session record;
+- it stays as long as the session's `client_sessions` row, which nothing
+  prunes. There is no command to remove it: deleting the bank removes it.
 
 ### Session handoff (Rust daemon)
 

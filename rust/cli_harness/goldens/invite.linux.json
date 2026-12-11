@@ -1974,11 +1974,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICAwUTg3LTFGQ0gtRzlNRiAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSAwUTg3LTFGQ0gtRzlNRgogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24K",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBYMjI5LTdQSkMtVkFKQiAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBYMjI5LTdQSkMtVkFKQgogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24K",
    "stderr": "",
    "window": [
-    1796857228.668749,
-    1796857228.679634
+    1796959987.1374202,
+    1796959987.1479616
    ],
    "requests": [
     {
@@ -1995,7 +1995,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "35419",
+   "argv_port": "49517",
    "ttl": 900,
    "seed_rows": [
     {
@@ -2064,16 +2064,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857228.678668, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959987.147201, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"e4a5d74c1876d618de1ac588f0fe565b2e5895a6e88bf2ad4a2150bf9b1a6d32\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857228.678353, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858128.678351, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"c93db2c65c44ec1e5b0909570f06a8c278b3dcc6c06ce6e0b07ebe4c0d838eeb\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959987.146851, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960887.146849, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -2254,6 +2254,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -6808,6 +6816,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -9399,11 +9412,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIgogIF0sCiAgImV4aXQiOiAwLAogICJkYWVtb24iOiB7CiAgICAiYXV0aCI6IHRydWUsCiAgICAic2NoZW1hIjogNTUsCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIgogIH0sCiAgInByaW5jaXBhbCI6ICJ6dWx1LjEiLAogICJzdGF0ZSI6ICJuZXciLAogICJjb2RlIjogIlJSMkctQUtCUC1KRzNZIiwKICAiZXhwaXJlc19hdCI6IDE3OTY4NTgxMjkuOTI3NDQzLAogICJ0aWVyIjogbnVsbCwKICAiYm9hcmQiOiB0cnVlLAogICJvd25lZCI6IHRydWUsCiAgInVybCI6ICJodHRwOi8vZXhhbXBsZS5jb20iLAogICJwYWlyX2NvbW1hbmQiOiAicHNldWRvbGlmZS1tY3AgcGFpciBodHRwOi8vZXhhbXBsZS5jb20gUlIyRy1BS0JQLUpHM1kiCn0K",
+   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uIgogIF0sCiAgImV4aXQiOiAwLAogICJkYWVtb24iOiB7CiAgICAiYXV0aCI6IHRydWUsCiAgICAic2NoZW1hIjogNTUsCiAgICAiYmFuayI6ICI3Zjg0MDIyMzgzOTczNjVjIgogIH0sCiAgInByaW5jaXBhbCI6ICJ6dWx1LjEiLAogICJzdGF0ZSI6ICJuZXciLAogICJjb2RlIjogIlRUVlgtQU1XMy1QRkFLIiwKICAiZXhwaXJlc19hdCI6IDE3OTY5NjA4ODguMDYwMzQsCiAgInRpZXIiOiBudWxsLAogICJib2FyZCI6IHRydWUsCiAgIm93bmVkIjogdHJ1ZSwKICAidXJsIjogImh0dHA6Ly9leGFtcGxlLmNvbSIsCiAgInBhaXJfY29tbWFuZCI6ICJwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBUVFZYLUFNVzMtUEZBSyIKfQo=",
    "stderr": "",
    "window": [
-    1796857229.9175618,
-    1796857229.928892
+    1796959988.0489466,
+    1796959988.0615237
    ],
    "requests": [
     {
@@ -9420,7 +9433,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "33699",
+   "argv_port": "34147",
    "ttl": 900,
    "seed_rows": [
     {
@@ -9489,16 +9502,16 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857229.927778, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959988.060751, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
       "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"baf62c13bbf1c48b81f05896d8b4980a18aeb31408e94d9a7a64059024ede47d\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1793000400, \"paired_code_hash\": null}",
-      "{\"tier\": null, \"board\": true, \"code_hash\": \"6125ed134b672fdc2cc5f631ad538b6ce2d6fa78f1245ce4a5551a639c313042\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857229.927445, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858129.927443, \"paired_code_hash\": null}",
+      "{\"tier\": null, \"board\": true, \"code_hash\": \"8b7ba5930c7114a659d2a944bcd636cd6be4a0425ada72b95b61af3d267429aa\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959988.060343, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960888.06034, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -9679,6 +9692,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -14233,6 +14254,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -16824,11 +16850,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYKICBjb2RlICAgICBYQlBKLUhDWjAtV1M3RSAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBYQlBKLUhDWjAtV1M3RQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24K",
+   "stdout": "YnJhdm86IHJlLWludml0ZWQgKHRoZSBlYXJsaWVyIGNvZGUgbm8gbG9uZ2VyIHdvcmtzKTsgdGllciBjb3JlLCBhZ2VudCBib2FyZCBvZmYKICBjb2RlICAgICA1OUpGLUdWRU0tUUIySiAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSA1OUpGLUdWRU0tUUIySgogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24K",
    "stderr": "",
    "window": [
-    1796857231.1767702,
-    1796857231.1879616
+    1796959988.948586,
+    1796959988.959319
    ],
    "requests": [
     {
@@ -16845,7 +16871,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "53475",
+   "argv_port": "43641",
    "ttl": 900,
    "seed_rows": [
     {
@@ -16914,15 +16940,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857231.186924, \"principal\": \"bravo\"}"
+      "{\"at\": 1796959988.958418, \"principal\": \"bravo\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"dcbbb6901c22708fdbf38e7d75a3917f85f41c50eb72afde4d252d461a7b7e27\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858131.186602, \"paired_code_hash\": null}",
+      "{\"tier\": \"core\", \"board\": false, \"code_hash\": \"7d09559ffa1a9d457f8c108593cafc5f216287ff0ef1cae8eda831f210af0d18\", \"paired_at\": null, \"principal\": \"bravo\", \"created_at\": 1793000100, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960888.958097, \"paired_code_hash\": null}",
       "{\"tier\": null, \"board\": true, \"code_hash\": null, \"paired_at\": 1793000060, \"principal\": \"alpha\", \"created_at\": 1793000000, \"revoked_at\": null, \"token_hash\": \"971d937fc02de9d2a57363670d218df29e8ba4c97bbc19c9463ae63588275f11\", \"code_expires_at\": null, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
@@ -17103,6 +17129,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -21657,6 +21691,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -24485,11 +24524,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsCiAgICAiYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24iCiAgXSwKICAiZXhpdCI6IDAsCiAgImRhZW1vbiI6IHsKICAgICJhdXRoIjogdHJ1ZSwKICAgICJzY2hlbWEiOiA1NSwKICAgICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiCiAgfSwKICAicHJpbmNpcGFsIjogInp1bHUuMSIsCiAgInN0YXRlIjogIm5ldyIsCiAgImNvZGUiOiAiRlkyQy1ZOFFSLUJHR1YiLAogICJleHBpcmVzX2F0IjogMTc5Njg1ODEzNC41NTE4ODIsCiAgInRpZXIiOiBudWxsLAogICJib2FyZCI6IHRydWUsCiAgIm93bmVkIjogdHJ1ZSwKICAidXJsIjogImh0dHA6Ly9leGFtcGxlLmNvbSIsCiAgInBhaXJfY29tbWFuZCI6ICJwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBGWTJDLVk4UVItQkdHViIKfQo=",
+   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsCiAgICAiYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24iCiAgXSwKICAiZXhpdCI6IDAsCiAgImRhZW1vbiI6IHsKICAgICJhdXRoIjogdHJ1ZSwKICAgICJzY2hlbWEiOiA1NSwKICAgICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiCiAgfSwKICAicHJpbmNpcGFsIjogInp1bHUuMSIsCiAgInN0YXRlIjogIm5ldyIsCiAgImNvZGUiOiAiRlkyQi1EMDA1LUVLREUiLAogICJleHBpcmVzX2F0IjogMTc5Njk2MDg5MS45NzkwODQsCiAgInRpZXIiOiBudWxsLAogICJib2FyZCI6IHRydWUsCiAgIm93bmVkIjogdHJ1ZSwKICAidXJsIjogImh0dHA6Ly9leGFtcGxlLmNvbSIsCiAgInBhaXJfY29tbWFuZCI6ICJwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBGWTJCLUQwMDUtRUtERSIKfQo=",
    "stderr": "",
    "window": [
-    1796857234.5418916,
-    1796857234.553241
+    1796959991.9692779,
+    1796959991.980254
    ],
    "requests": [
     {
@@ -24506,7 +24545,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "53541",
+   "argv_port": "34773",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -24550,15 +24589,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857234.552178, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959991.979392, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"f9cc9721c895fabbf6e3008d66bf3996057a40528dabd19c0d3e02b0690008c5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857234.551885, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858134.551882, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"445042052bfcb6598e64aa2023554939bffe86ba6a1919084c02ca66534b31d5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959991.979086, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960891.979084, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -24738,6 +24777,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -29300,6 +29347,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -31896,11 +31948,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBGQ0RaLTk0S0ctSjdUNiAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBGQ0RaLTk0S0ctSjdUNgogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBaUTZaLTNNREMtMEI4MyAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBaUTZaLTNNREMtMEI4MwogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
    "stderr": "",
    "window": [
-    1796857235.7940347,
-    1796857235.8054864
+    1796959992.886228,
+    1796959992.8968825
    ],
    "requests": [
     {
@@ -31960,15 +32012,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857235.804311, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959992.895904, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"4a3dd7e520873afd9015f19904a98c1adf2b94bf774ac2fe0c85fb878103ccf7\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857235.803959, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858135.803957, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"3b2a5b3fee5971a4c823d09ea343c58b0c9c1cd060c3992fa3c0f638344084de\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959992.895603, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960892.895601, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -32148,6 +32200,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -36710,6 +36770,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -39306,11 +39371,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsCiAgICAiYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24iCiAgXSwKICAiZXhpdCI6IDAsCiAgImRhZW1vbiI6IHsKICAgICJhdXRoIjogdHJ1ZSwKICAgICJzY2hlbWEiOiA1NSwKICAgICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiCiAgfSwKICAicHJpbmNpcGFsIjogInp1bHUuMSIsCiAgInN0YXRlIjogIm5ldyIsCiAgImNvZGUiOiAiMjJBRy1FOFZGLUQyWjAiLAogICJleHBpcmVzX2F0IjogMTc5Njg1ODEzNy4wNjMzNDUsCiAgInRpZXIiOiBudWxsLAogICJib2FyZCI6IHRydWUsCiAgIm93bmVkIjogdHJ1ZSwKICAidXJsIjogImh0dHA6Ly9leGFtcGxlLmNvbSIsCiAgInBhaXJfY29tbWFuZCI6ICJwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSAyMkFHLUU4VkYtRDJaMCIKfQo=",
+   "stdout": "ewogICJlcnJvciI6IG51bGwsCiAgIm5vdGVzIjogWwogICAgImZvciBhIG1hY2hpbmUgdGhhdCBpcyBub3QgeW91cnMsIGFkZCAtLXNvbWVvbmUtZWxzZSAoYW4gb2xkZXIgcHNldWRvbGlmZS1tY3AgcmVmdXNlcyBpdDogdXBkYXRlIGl0IGZpcnN0KSIsCiAgICAiYW4gaW52aXRlZCBtYWNoaW5lIGNhbiByZWFkIGFuZCB3cml0ZSB0aGUgd2hvbGUgYmFuayBhbmQgdXNlIHRoZSBhZ2VudCBib2FyZCwgYnV0IG5vdCBjaGFuZ2UgdGhlIGRhZW1vbidzIGNvbmZpZ3VyYXRpb24iCiAgXSwKICAiZXhpdCI6IDAsCiAgImRhZW1vbiI6IHsKICAgICJhdXRoIjogdHJ1ZSwKICAgICJzY2hlbWEiOiA1NSwKICAgICJiYW5rIjogIjdmODQwMjIzODM5NzM2NWMiCiAgfSwKICAicHJpbmNpcGFsIjogInp1bHUuMSIsCiAgInN0YXRlIjogIm5ldyIsCiAgImNvZGUiOiAiSjNFRC05NTQ0LUVKVk4iLAogICJleHBpcmVzX2F0IjogMTc5Njk2MDg5My44MTU3NTksCiAgInRpZXIiOiBudWxsLAogICJib2FyZCI6IHRydWUsCiAgIm93bmVkIjogdHJ1ZSwKICAidXJsIjogImh0dHA6Ly9leGFtcGxlLmNvbSIsCiAgInBhaXJfY29tbWFuZCI6ICJwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBKM0VELTk1NDQtRUpWTiIKfQo=",
    "stderr": "",
    "window": [
-    1796857237.0532794,
-    1796857237.0650911
+    1796959993.8062305,
+    1796959993.8169122
    ],
    "requests": [
     {
@@ -39370,15 +39435,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857237.063759, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959993.816057, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"69e43fec93d4bd42375d0f96fe0e14654e9f4a115baa8865b53f3a708cef82e5\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857237.063348, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858137.063345, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"53bfe2dc424f50211af9463419623a547ef62db0dcd7f6dc73fcdfd1a42811f1\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959993.815761, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960893.815759, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -39558,6 +39623,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -44120,6 +44193,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -46716,11 +46794,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBGNURDLTJEN1ktMlZGOSAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBGNURDLTJEN1ktMlZGOQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
+   "stdout": "enVsdS4xOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICA0QUZSLU0zNEYtV1MwViAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSA0QUZSLU0zNEYtV1MwVgogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
    "stderr": "",
    "window": [
-    1796857238.3277,
-    1796857238.3385022
+    1796959994.7098217,
+    1796959994.721099
    ],
    "requests": [
     {
@@ -46737,7 +46815,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "53723",
+   "argv_port": "33201",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -46781,15 +46859,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857238.337456, \"principal\": \"zulu.1\"}"
+      "{\"at\": 1796959994.720265, \"principal\": \"zulu.1\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"c660dfdc3eb24be695cd8e7e35f3f1e112cdab73215054a7ee42ca4060099f0d\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796857238.337183, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858138.33718, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"6e14bc9751e4c1ec9fa8bcd64a6939b9554f1e3298207770db066bb5e72dc3f0\", \"paired_at\": null, \"principal\": \"zulu.1\", \"created_at\": 1796959994.719936, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960894.719934, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -46969,6 +47047,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -51531,6 +51617,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -55309,11 +55400,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICAyNVZNLU5WVDctMDhTVCAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9vdGhlci5leGFtcGxlLmNvbSAyNVZNLU5WVDctMDhTVAogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICA3NzA4LVY5RzItTUZTOCAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9vdGhlci5leGFtcGxlLmNvbSA3NzA4LVY5RzItTUZTOAogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
    "stderr": "",
    "window": [
-    1796857244.2462034,
-    1796857244.2575552
+    1796960000.3206103,
+    1796960000.3315988
    ],
    "requests": [
     {
@@ -55330,7 +55421,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "42437",
+   "argv_port": "41873",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -55374,15 +55465,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857244.256303, \"principal\": \"laptop\"}"
+      "{\"at\": 1796960000.330637, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"284dc1078893317107a14fe67e328d4c419a321bb75e7fcecd7157aafb67d1a7\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796857244.25601, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858144.256007, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"5307b991125eb8b67d446a61a5fc32aae7b008cbff48315f036916969cdaab20\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796960000.330322, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960900.33032, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -55562,6 +55653,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -60124,6 +60223,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -62720,11 +62824,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBXUjZDLVcyM1ctSlhHMSAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBXUjZDLVcyM1ctSlhHMQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBYNjkyLUE3OUctSkYyRSAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBYNjkyLUE3OUctSkYyRQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
    "stderr": "",
    "window": [
-    1796857245.6030023,
-    1796857245.6142387
+    1796960001.2406137,
+    1796960001.2514427
    ],
    "requests": [
     {
@@ -62741,7 +62845,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "39785",
+   "argv_port": "40939",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -62785,15 +62889,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857245.613264, \"principal\": \"laptop\"}"
+      "{\"at\": 1796960001.250493, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"bcbcdcc55c8948d3e5504b076ad9bf71103498fb4f17458eb2cdbc929786cf19\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796857245.612962, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858145.612944, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"9253deabdb8dc09fd61affd7a7f8c78d669c55050f01c0aacf86b08ccfe4e2e3\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796960001.25015, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960901.250148, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -62973,6 +63077,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -67535,6 +67647,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -70131,11 +70248,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBFQTczLU1UNzEtRTlDSyAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTA5IDIzOjE1IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBFQTczLU1UNzEtRTlDSwogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
+   "stdout": "bGFwdG9wOiBpbnZpdGVkOyB0aWVyIHRoZSBkYWVtb24gZGVmYXVsdCwgYWdlbnQgYm9hcmQgb24KICBjb2RlICAgICBBOVQxLUdHUTItSEVNMSAgIHNpbmdsZSB1c2UsIGV4cGlyZXMgaW4gMTUgbWluICgyMDI2LTEyLTExIDAzOjQ4IFVUQykKICBvbiB0aGUgbmV3IG1hY2hpbmU6ICBwc2V1ZG9saWZlLW1jcCBwYWlyIGh0dHA6Ly9leGFtcGxlLmNvbSBBOVQxLUdHUTItSEVNMQogIG9yIHJ1biB0aGUgaW5zdGFsbGVyIHRoZXJlIGFuZCBhbnN3ZXIgMiwgZ2l2aW5nIHRoaXMgY29kZSB3aGVyZSBpdCBhc2tzIGZvciB0aGUgdG9rZW4KZm9yIGEgbWFjaGluZSB0aGF0IGlzIG5vdCB5b3VycywgYWRkIC0tc29tZW9uZS1lbHNlIChhbiBvbGRlciBwc2V1ZG9saWZlLW1jcCByZWZ1c2VzIGl0OiB1cGRhdGUgaXQgZmlyc3QpCmFuIGludml0ZWQgbWFjaGluZSBjYW4gcmVhZCBhbmQgd3JpdGUgdGhlIHdob2xlIGJhbmsgYW5kIHVzZSB0aGUgYWdlbnQgYm9hcmQsIGJ1dCBub3QgY2hhbmdlIHRoZSBkYWVtb24ncyBjb25maWd1cmF0aW9uCg==",
    "stderr": "",
    "window": [
-    1796857246.8830566,
-    1796857246.8942218
+    1796960002.1570952,
+    1796960002.1674037
    ],
    "requests": [
     {
@@ -70152,7 +70269,7 @@
    "before_modes": {
     "cwd": "0o755"
    },
-   "argv_port": "40447",
+   "argv_port": "54039",
    "ttl": 900,
    "seed_rows": [],
    "db": {
@@ -70196,15 +70313,15 @@
      "merge_decisions": [],
      "meta": [
       "{\"key\": \"coordination_bank_id\", \"value\": \"fixture-invite-bank\"}",
-      "{\"key\": \"schema_version\", \"value\": 61}"
+      "{\"key\": \"schema_version\", \"value\": 62}"
      ],
      "outcome_signals": [],
      "pl_cf_clock": [
-      "{\"at\": 1796857246.893169, \"principal\": \"laptop\"}"
+      "{\"at\": 1796960002.166538, \"principal\": \"laptop\"}"
      ],
      "principal_activity": [],
      "principals": [
-      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"1e9c97580024f9c5f9561badea8af0e48fda918a007b92dd61c83e73c59beb55\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796857246.892848, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796858146.892846, \"paired_code_hash\": null}"
+      "{\"tier\": null, \"board\": true, \"owned\": true, \"code_hash\": \"9ea7782e731ff363abbad2b45c3b26985f0514b90a5c224cae0a06a1a65e0cd8\", \"paired_at\": null, \"principal\": \"laptop\", \"created_at\": 1796960002.166257, \"revoked_at\": null, \"token_hash\": null, \"code_expires_at\": 1796960902.166255, \"paired_code_hash\": null}"
      ],
      "reference_chunks": [],
      "rejected_bearers": [],
@@ -70384,6 +70501,14 @@
      [
       "client_sessions",
       "principal",
+      "text",
+      "text",
+      "YES",
+      null
+     ],
+     [
+      "client_sessions",
+      "project",
       "text",
       "text",
       "YES",
@@ -74946,6 +75071,11 @@
       "client_sessions",
       "client_sessions_pkey",
       "CREATE UNIQUE INDEX client_sessions_pkey ON public.client_sessions USING btree (session_key)"
+     ],
+     [
+      "client_sessions",
+      "client_sessions_project_idx",
+      "CREATE INDEX client_sessions_project_idx ON public.client_sessions USING btree (project) WHERE (project IS NOT NULL)"
      ],
      [
       "client_sessions",
@@ -77553,16 +77683,16 @@
    "candidate_sha256": "2b00e468ca8d014be00f2a305568e075fc38d57b0512d7c1c8e887f009bdc0ec"
   },
   "defer-env-port-spelling": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "defer-equals-spelling": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "defer-expires-too-short": {
    "commit": "f91ec40712985cca84d7a7a4af4835251b17ed02",
@@ -77589,10 +77719,10 @@
    "candidate_sha256": "ba281f370a09969bd67c9ca4d338cbb4d5ee0657ab32be7a4e220e78dcafaaa3"
   },
   "defer-repeated-option": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "defer-unknown-tier": {
    "commit": "f91ec40712985cca84d7a7a4af4835251b17ed02",
@@ -77637,46 +77767,46 @@
    "candidate_sha256": "2b00e468ca8d014be00f2a305568e075fc38d57b0512d7c1c8e887f009bdc0ec"
   },
   "invite-empty-bank": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "invite-forwarded": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "invite-v021-forward": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "invite-v021-forward-json": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "prev59-invite": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "prev59-invite-json": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "prev59-reinvite": {
-   "commit": "3810106ebc0a27d66e783bfa2d80d248478b2463",
+   "commit": "d11d750d79c0302268765bf3c89f9a914fd2d5ea",
    "rust_tree": "clean",
    "platform": "linux",
-   "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+   "candidate_sha256": "9e051fc358ce08bcbe1cbf19094e5024fb32494ee516a0b190beedb5136bf87f"
   },
   "usage-bad-name": {
    "commit": "f91ec40712985cca84d7a7a4af4835251b17ed02",
