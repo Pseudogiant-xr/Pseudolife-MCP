@@ -545,6 +545,7 @@ pub(super) fn pin_only(
 /// failure that upgrade would follow the old ref, the default branch
 /// included. A marketplace the pin left as the user set it (a branch, a
 /// fork) keeps the guarded upgrade, which refuses a changed hook definition.
+#[cfg(test)]
 pub(super) fn step_with(
     home: &Path,
     repo: Option<&Path>,
