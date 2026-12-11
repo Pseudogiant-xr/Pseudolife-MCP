@@ -487,9 +487,16 @@ def test_every_requirement_file_spelling_is_read(tree, spelling):
     assert recipe(tree).requirements == ("onnx==1.22.0",)
 
 
+def test_a_requirement_file_the_head_lacks_refuses_and_names_it(tree):
+    onnx_unit(tree)
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    with pytest.raises(selection.SelectionError, match="installs rust/ci/requirements-onnx-fixture.txt, which the batch head lacks"):
+        recipe(tree)
+
+
 def test_an_unhashed_requirement_file_installed_first_is_not_a_fixture_pin(tree):
-    """requirements-harness.txt pins onnxruntime 1.32.0, and the hashed
-    fixture file installed after it 1.27.0: the later, hashed one is the pin."""
+    """requirements-harness.txt pins onnxruntime 1.32.0, and the fixture file
+    installed after it 1.27.0: the later install is what the job leaves."""
     value = json.loads(tree[selection.CLASSIFICATION])
     value["files"]["rust/test_extra.py"]["requirements"] = ["onnxruntime"]
     tree[selection.CLASSIFICATION] = json.dumps(value)
@@ -500,19 +507,143 @@ def test_an_unhashed_requirement_file_installed_first_is_not_a_fixture_pin(tree)
     assert recipe(tree).requirements == ("onnxruntime==1.27.0",)
 
 
-def test_a_requirement_file_the_head_lacks_refuses_and_names_it(tree):
+def test_an_unhashed_install_after_the_hashed_one_is_the_pin(tree):
+    """Install order decides, not hash mode: pip leaves the later version."""
     onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    tree["rust/ci/requirements-harness.txt"] = "onnx==1.23.0\n"
     workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
-    with pytest.raises(selection.SelectionError, match="installs rust/ci/requirements-onnx-fixture.txt, which the batch head lacks"):
-        recipe(tree)
+    workflow(tree, "parity-checks", "python -m pip install -r rust/ci/requirements-harness.txt")
+    assert recipe(tree).requirements == ("onnx==1.23.0",)
 
 
-def test_a_pin_both_inline_and_in_a_requirement_file_at_two_versions_refuses(tree):
+def test_a_later_inline_pin_replaces_a_requirement_file_pin(tree):
     onnx_unit(tree)
     tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
     workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
     workflow(tree, "parity-checks", 'python -m pip install "onnx==1.23.0"')
+    assert recipe(tree).requirements == ("onnx==1.23.0",)
+
+
+def test_parity_jobs_that_end_on_two_versions_refuse(tree):
+    onnx_unit(tree)
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"]["parity-selfhosted"] = {"steps": [{"run": 'python -m pip install "onnx==1.23.0"'}]}
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    workflow(tree, "parity-checks", 'python -m pip install "onnx==1.22.0"')
     with pytest.raises(selection.SelectionError, match=r"found 2: onnx==1.22.0, onnx==1.23.0"):
+        recipe(tree)
+
+
+def test_one_install_that_pins_a_fixture_dependency_twice_refuses(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f'python -m pip install --require-hashes -r {ONNX_FIXTURE} "onnx==1.23.0"')
+    with pytest.raises(selection.SelectionError, match="one exact workflow pin per install"):
+        recipe(tree)
+
+
+@pytest.mark.parametrize("line", ["onnx==1.22.*", "onnx>=1.22", 'onnx==1.22.0 ; python_version >= "3.10"',
+                                  "onnx===1.22.0", "onnx @ https://example.com/onnx.whl", "onnx"])
+def test_a_fixture_dependency_pinned_inexactly_or_conditionally_refuses(tree, line):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"{line} \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    with pytest.raises(selection.SelectionError, match="exact workflow pin"):
+        recipe(tree)
+    tree.pop(ONNX_FIXTURE)
+    tree[selection.WORKFLOW] = tree[selection.WORKFLOW].replace(f"--require-hashes -r {ONNX_FIXTURE}", "'" + line.replace("'", "") + "'")
+    with pytest.raises(selection.SelectionError, match="exact workflow pin"):
+        recipe(tree)
+
+
+def test_a_conditional_pin_of_another_package_is_not_read(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = (f"onnx==1.22.0 \\\n    {HASH}\n"
+                          f'onnxruntime==1.27.0 ; python_version >= "3.10" \\\n    {HASH}\n')
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+
+
+def test_project_names_are_compared_as_pip_normalises_them(tree):
+    value = json.loads(tree[selection.CLASSIFICATION])
+    value["files"]["rust/test_extra.py"]["requirements"] = ["typing_extensions"]
+    tree[selection.CLASSIFICATION] = json.dumps(value)
+    tree[ONNX_FIXTURE] = f"Typing.Extensions==4.16.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    assert recipe(tree).requirements == ("typing_extensions==4.16.0",)
+
+
+def test_a_nested_requirement_file_is_followed_relative_to_its_parent(tree):
+    onnx_unit(tree)
+    tree["rust/ci/requirements-outer.txt"] = "-r fixture/inner.txt\n"
+    tree["rust/ci/fixture/inner.txt"] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", "python -m pip install --require-hashes -r rust/ci/requirements-outer.txt")
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+    tree.pop("rust/ci/fixture/inner.txt")
+    with pytest.raises(selection.SelectionError, match="installs rust/ci/fixture/inner.txt, which the batch head lacks"):
+        recipe(tree)
+
+
+@pytest.mark.parametrize("line,error", [("-c constraints.txt", "unclassified option line"),
+                                        ("-e .", "unclassified option line"),
+                                        ("-r requirements-onnx-fixture.txt", "includes itself")])
+def test_a_requirement_file_option_line_not_classified_refuses(tree, line, error):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"{line}\nonnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install --require-hashes -r {ONNX_FIXTURE}")
+    with pytest.raises(selection.SelectionError, match=error):
+        recipe(tree)
+
+
+@pytest.mark.parametrize("arguments,error", [
+    ("-r", "names no requirement file"),
+    ("--requirement=", "names no file"),
+    ("-r rust/ci", "lacks as a file"),
+    ("-r /etc/requirements.txt", "not a literal relative path"),
+    ("-r ../outside.txt", "outside the repository"),
+    ("-r rust/ci/$NAME.txt", "not a literal relative path"),
+    ("-c rust/ci/constraints.txt", "unclassified pip option '-c'"),
+    ("--log '-run.log' onnx==1.22.0", "unclassified pip option '--log'"),
+    (f"-qr {ONNX_FIXTURE}", "unclassified pip option '-qr'"),
+])
+def test_a_requirement_option_pip_would_read_differently_refuses(tree, arguments, error):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install {arguments}")
+    with pytest.raises(selection.SelectionError, match=error):
+        recipe(tree)
+
+
+def test_a_requirement_named_only_in_a_trailing_comment_is_not_read(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    workflow(tree, "parity-checks", f"python -m pip install -r {ONNX_FIXTURE} # -r rust/ci/old.txt onnx==1.0")
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+
+
+def test_a_requirement_file_is_resolved_from_the_steps_working_directory(tree):
+    onnx_unit(tree)
+    tree[ONNX_FIXTURE] = f"onnx==1.22.0 \\\n    {HASH}\n"
+    value = yaml.safe_load(tree[selection.WORKFLOW])
+    value["jobs"]["parity-checks"]["steps"].append({
+        "working-directory": "rust", "run": "python -m pip install -r ci/requirements-onnx-fixture.txt"})
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    assert recipe(tree).requirements == ("onnx==1.22.0",)
+    value["jobs"]["parity-checks"]["steps"][-1] = {
+        "run": "cd rust\npython -m pip install -r ci/requirements-onnx-fixture.txt"}
+    tree[selection.WORKFLOW] = yaml.safe_dump(value)
+    with pytest.raises(selection.SelectionError, match="after cd or Set-Location"):
+        recipe(tree)
+
+
+@pytest.mark.parametrize("command", ["pip install onnx==1.30.0", "pip3 install onnx==1.30.0",
+                                     "python -m pip uninstall -y onnx", "py -m pip install onnx==1.30.0"])
+def test_a_pip_call_the_reader_cannot_order_refuses(tree, command):
+    onnx_unit(tree)
+    workflow(tree, "parity-checks", 'python -m pip install "onnx==1.22.0"')
+    workflow(tree, "parity-checks", command)
+    with pytest.raises(selection.SelectionError, match="unsupported pip call|unsupported Python launcher|unclassified Rust script"):
         recipe(tree)
 
 
@@ -549,7 +680,7 @@ def test_missing_selected_file_refuses_before_remote_work(tree):
 
 def test_the_repository_recipe_includes_mocked_startup_and_all_rust_job_paths():
     root = Path(__file__).resolve().parents[1]
-    paths = tuple(p.relative_to(root).as_posix() for p in (root / "rust").rglob("test_*.py"))
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, encoding="utf-8").rstrip("\0").split("\0")
     # Read-only parsing: no import or test collection from the harness tree.
     result = selection.recipe(lambda path: (root / path).read_text(encoding="utf-8"), paths)
     assert any("rust/daemon/harness/test_startup_fidelity.py" in command.paths
