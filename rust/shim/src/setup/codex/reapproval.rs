@@ -33,6 +33,13 @@
 //!   the retry entry is bound to the release, the Codex home and the old
 //!   copy's hash.
 //!
+//! Accepted gaps: a process that can already write the user's home; a
+//! release built from bad content, or a release tag moved after the
+//! release (nothing records the release's commit yet, #2307); the skills
+//! Codex generates are allowed by path, their content unchecked; and a yes
+//! means trusting each later release's hook scripts, which the consent
+//! text says.
+//!
 //! The work is split around the pin: [`prepare`] runs every read-only check
 //! (and writes the retry entry) before Codex's copy moves, and [`finish`]
 //! verifies the new copy and writes the approval after. Every refusal is a
