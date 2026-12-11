@@ -1256,6 +1256,79 @@ fn native_update_option_refusals_precede_effects() {
         );
     }
 }
+/// `--codex-hook-trust yes|no` is a release-mode answer: recorded before
+/// the run, refused in checkout mode, with --check, twice, or with any
+/// other value; without it nothing is recorded.
+#[test]
+fn codex_hook_trust_is_a_release_mode_answer() {
+    use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
+    let parse = |args: &[&str]| Options::parse(args.iter().map(OsString::from).collect());
+    assert_eq!(parse(&[]).unwrap().codex_hook_trust, None);
+    assert_eq!(
+        parse(&["--codex-hook-trust", "yes"])
+            .unwrap()
+            .codex_hook_trust,
+        Some(Consent::Yes)
+    );
+    assert_eq!(
+        parse(&["--codex-hook-trust=no", "--tag", "1.2.3"])
+            .unwrap()
+            .codex_hook_trust,
+        Some(Consent::No)
+    );
+    for args in [
+        vec!["--codex-hook-trust", "YES"],
+        vec!["--codex-hook-trust", "ask"],
+        vec!["--codex-hook-trust"],
+        vec!["--codex-hook-trust", "yes", "--codex-hook-trust", "no"],
+        vec!["--codex-hook-trust", "yes", "--checkout", "repo"],
+        vec!["--codex-hook-trust", "yes", "--check"],
+    ] {
+        let error = parse(&args).unwrap_err();
+        assert_eq!(error.exit_code, 2, "{args:?}");
+        assert!(
+            error.message.contains("--codex-hook-trust"),
+            "{args:?}: {}",
+            error.message
+        );
+    }
+    let temp = Temp::new();
+    let line = record_codex_hook_trust(&temp.0, Consent::Yes).unwrap();
+    assert!(
+        line.starts_with("Recorded --codex-hook-trust yes"),
+        "{line}"
+    );
+    assert!(matches!(
+        consent::read(&temp.0),
+        Recorded::Answer(Consent::Yes)
+    ));
+    let line = record_codex_hook_trust(&temp.0, Consent::No).unwrap();
+    assert!(line.starts_with("Recorded --codex-hook-trust no"), "{line}");
+    assert!(matches!(
+        consent::read(&temp.0),
+        Recorded::Answer(Consent::No)
+    ));
+    // A home where the record cannot be written refuses, naming the fix.
+    let file = temp.0.join("not-a-folder");
+    std::fs::write(&file, b"x").unwrap();
+    let error = record_codex_hook_trust(&file, Consent::No).unwrap_err();
+    assert!(error.contains("Nothing was changed"), "{error}");
+    // ...and the update stops there with exit 2, after saying why; a
+    // recorded answer, or none given, lets it run.
+    let said = std::cell::RefCell::new(Vec::<String>::new());
+    let print = |line: &str| said.borrow_mut().push(line.to_owned());
+    assert_eq!(
+        super::record_flag(&file, Some(Consent::No), &print),
+        Some(2)
+    );
+    assert!(said.borrow()[0].contains("Nothing was changed"));
+    assert_eq!(
+        super::record_flag(&temp.0, Some(Consent::Yes), &print),
+        None
+    );
+    assert_eq!(super::record_flag(&file, None, &print), None);
+    assert_eq!(said.borrow().len(), 2);
+}
 #[test]
 fn native_update_engine_is_opt_in() {
     assert!(Options::default().engine.is_none());

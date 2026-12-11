@@ -6185,7 +6185,11 @@ still needs the plugin approval above):
 - A release update pins Codex's PseudoLife marketplace to its release and
   moves the plugin copy there, even when the release changed a hook
   definition; Codex then asks for the approvals below, and the update says
-  so ([the pin](providers.md#plugin-hooks-what-an-update-refreshes)). A
+  so ([the pin](providers.md#plugin-hooks-what-an-update-refreshes)), unless
+  you said yes to Codex hook trust: then the update approves the handlers
+  you had approved again for the release it installed, after checking the
+  copy against its own clone of the release
+  ([approvals after a move](providers.md#plugin-hooks-what-an-update-refreshes)). A
   failed pin puts the previous ref back, says so in one line and never
   fails the update.
 - A marketplace you set to a branch or fork is left alone. Its plugin copy

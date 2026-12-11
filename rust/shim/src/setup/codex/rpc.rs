@@ -47,9 +47,38 @@ pub struct Client {
     status: Option<std::process::ExitStatus>,
     /// The app-server command the recovery tells the user to run.
     started: String,
+    /// The `userAgent` the app-server reported at `initialize`.
+    user_agent: Option<String>,
 }
 
 const TIMEOUT: SetupError = SetupError("Codex did not respond within the setup timeout.");
+
+/// The client name sent at `initialize`, which Codex echoes at the start of
+/// its `userAgent` (`<client name>/<Codex version> (...)`).
+const CLIENT_NAME: &str = "pseudolife_hook_setup";
+
+/// The Codex version in an app-server `userAgent`: the text between
+/// `<CLIENT_NAME>/` and the first space, when it is exactly
+/// `<major>.<minor>.<patch>` in digits (Codex 0.175.0 reports
+/// `pseudolife_hook_setup/0.175.0 (Windows 10.0.26300; x86_64) ...`).
+/// Anything else, a pre-release included, is `None`.
+pub fn codex_version(user_agent: &str) -> Option<(u64, u64, u64)> {
+    let rest = user_agent.strip_prefix(CLIENT_NAME)?.strip_prefix('/')?;
+    let version = rest.split(' ').next()?;
+    let parts: Vec<&str> = version.split('.').collect();
+    if parts.len() != 3
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some((
+        parts[0].parse().ok()?,
+        parts[1].parse().ok()?,
+        parts[2].parse().ok()?,
+    ))
+}
 // The client never reads the app-server's stderr (its error output can quote
 // config.toml lines, a literal token included), so this names no cause: the
 // next step is to run the app-server command where its own error is shown.
@@ -253,17 +282,28 @@ impl Client {
             event_bytes: 0,
             status: None,
             started,
+            user_agent: None,
         };
-        let initialized = client.call("initialize", json!({"clientInfo":{"name":"pseudolife_hook_setup","version":"1"},"capabilities":{"experimentalApi":true}})).await;
-        if let Err(error) = initialized {
-            client.close().await;
-            return Err(client.exited_early(error));
+        let initialized = client.call("initialize", json!({"clientInfo":{"name":CLIENT_NAME,"version":"1"},"capabilities":{"experimentalApi":true}})).await;
+        match initialized {
+            Ok(result) => {
+                client.user_agent = result["userAgent"].as_str().map(str::to_owned);
+            }
+            Err(error) => {
+                client.close().await;
+                return Err(client.exited_early(error));
+            }
         }
         if let Err(error) = client.send(&json!({"method":"initialized"})).await {
             client.close().await;
             return Err(client.exited_early(error));
         }
         Ok(client)
+    }
+
+    /// The `userAgent` this app-server reported at `initialize`, if any.
+    pub fn user_agent(&self) -> Option<&str> {
+        self.user_agent.as_deref()
     }
 
     /// An app-server that exited during the handshake: its exit status is
