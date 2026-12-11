@@ -23,6 +23,7 @@ impl Drop for Scratch {
 }
 
 const URL: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+const RETRY: &str = "rerun the update";
 
 #[test]
 fn every_spelling_codex_records_for_this_repository_is_ours() {
@@ -154,6 +155,17 @@ struct FakeCodex {
     upgrade_error: bool,
     /// The release the upgrade installs instead of the ref's.
     upgrade_installs: Option<String>,
+    /// The ref the upgrade's install record names instead of the
+    /// configured one (`Some(None)`: the default branch).
+    upgrade_records: Option<Option<String>>,
+    /// The upgrade leaves the installed copy unreplaced (a file in use).
+    stale_cache: bool,
+    /// While the upgrade runs, the user points the marketplace at this source.
+    user_moves_source: Option<String>,
+    /// A write lands but its reply is lost.
+    lose_write_reply: bool,
+    /// Someone else writes config.toml just before each write.
+    conflict_on_write: bool,
     reject_writes: bool,
     /// The bound each `rpc_within` call asked for, by method.
     bounds: Vec<(String, std::time::Duration)>,
@@ -172,6 +184,11 @@ impl FakeCodex {
             calls: Vec::new(),
             upgrade_error: false,
             upgrade_installs: None,
+            upgrade_records: None,
+            stale_cache: false,
+            user_moves_source: None,
+            lose_write_reply: false,
+            conflict_on_write: false,
             reject_writes: false,
             bounds: Vec::new(),
         }
@@ -179,14 +196,12 @@ impl FakeCodex {
     fn reference(&self) -> Option<&str> {
         self.user["marketplaces"][MARKETPLACE]["ref"].as_str()
     }
+    /// Codex's files after a refresh at `reference` that installed `version`.
+    fn install_at(&self, reference: Option<&str>, version: &str) {
+        fake_install(&self.home, reference, version);
+    }
     fn install(&self, version: &str) {
-        let installed = self.home.join(INSTALLED);
-        std::fs::create_dir_all(&installed).unwrap();
-        std::fs::write(
-            installed.join("release.json"),
-            format!("{{\"version\": \"{version}\"}}"),
-        )
-        .unwrap();
+        self.install_at(self.reference(), version);
     }
     fn writes(&self) -> usize {
         self.calls
@@ -221,6 +236,9 @@ impl Rpc for FakeCodex {
                             "version": format!("v{}", self.version), "config": self.user}],
             })),
             "config/batchWrite" => {
+                if self.conflict_on_write {
+                    self.version += 1;
+                }
                 if self.reject_writes
                     || params["expectedVersion"] != json!(format!("v{}", self.version))
                 {
@@ -241,6 +259,10 @@ impl Rpc for FakeCodex {
                     }
                 }
                 self.version += 1;
+                if self.lose_write_reply {
+                    self.lose_write_reply = false;
+                    return Err(SetupError("Codex closed before it answered."));
+                }
                 Ok(json!({"status": "ok", "version": format!("v{}", self.version)}))
             }
             "marketplace/upgrade" => {
@@ -251,6 +273,10 @@ impl Rpc for FakeCodex {
                         "errors": [{"marketplaceName": MARKETPLACE, "message": "git ls-remote timed out"}]}),
                     );
                 }
+                if let Some(source) = self.user_moves_source.take() {
+                    self.user["marketplaces"][MARKETPLACE]["source"] = json!(source);
+                    self.version += 1;
+                }
                 let installs = self
                     .upgrade_installs
                     .clone()
@@ -260,7 +286,18 @@ impl Rpc for FakeCodex {
                             .map(str::to_owned)
                     })
                     .unwrap_or_else(|| "0.30.0-master".into());
-                self.install(&installs);
+                let recorded = self
+                    .upgrade_records
+                    .clone()
+                    .unwrap_or_else(|| self.reference().map(str::to_owned));
+                let installed = self.home.join(INSTALLED);
+                let kept = self.stale_cache.then(|| {
+                    std::fs::read(installed.join("hooks/session-start.sh")).unwrap_or_default()
+                });
+                self.install_at(recorded.as_deref(), &installs);
+                if let Some(kept) = kept {
+                    std::fs::write(installed.join("hooks/session-start.sh"), kept).unwrap();
+                }
                 Ok(
                     json!({"selectedMarketplaces": [MARKETPLACE], "upgradedRoots": ["root"], "errors": []}),
                 )
@@ -288,7 +325,7 @@ async fn a_default_branch_marketplace_is_pinned_to_the_installed_release() {
     let scratch = Scratch::new();
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], PINNED, "{result}");
     assert_eq!(result["ref"], "v0.29.0");
     assert_eq!(codex.reference(), Some("v0.29.0"));
@@ -312,7 +349,7 @@ async fn an_older_release_pin_moves_to_the_installed_release() {
     let scratch = Scratch::new();
     let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.27.0")));
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], PINNED, "{result}");
     assert!(
         result["detail"]
@@ -329,7 +366,7 @@ async fn a_rerun_on_a_pinned_host_writes_nothing() {
     let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.29.0")));
     codex.install("0.29.0");
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], CURRENT, "{result}");
     assert_eq!(codex.writes(), 0);
     assert_eq!(backups(&home), 0);
@@ -342,7 +379,7 @@ async fn a_failed_refresh_puts_the_default_branch_back() {
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
     codex.upgrade_error = true;
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], FAILED, "{result}");
     assert_eq!(codex.reference(), None, "the absent ref is restored");
     let detail = result["detail"].as_str().unwrap();
@@ -356,7 +393,7 @@ async fn a_refresh_that_installs_another_release_puts_the_old_pin_back() {
     let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.28.1")));
     codex.upgrade_installs = Some("0.28.1".into());
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], FAILED, "{result}");
     assert_eq!(codex.reference(), Some("v0.28.1"));
 }
@@ -367,7 +404,7 @@ async fn a_refused_write_changes_nothing_and_refreshes_nothing() {
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
     codex.reject_writes = true;
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], FAILED, "{result}");
     assert!(
         result["detail"]
@@ -384,7 +421,7 @@ async fn a_branch_the_user_chose_is_left_alone_with_one_line() {
     let scratch = Scratch::new();
     let mut codex = FakeCodex::new(&scratch, table(URL, Some("master")));
     let home = codex.home.clone();
-    let result = pin(&mut codex, &home, &home, "0.29.0").await;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
     assert_eq!(result["state"], LEFT, "{result}");
     assert!(
         result["detail"]
@@ -402,12 +439,12 @@ async fn no_marketplace_and_a_non_release_version_change_nothing() {
     let mut codex = FakeCodex::new(&scratch, json!({}));
     let home = codex.home.clone();
     assert_eq!(
-        pin(&mut codex, &home, &home, "0.29.0").await["state"],
+        pin(&mut codex, &home, &home, "0.29.0", RETRY).await["state"],
         ABSENT
     );
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
     assert_eq!(
-        pin(&mut codex, &home, &home, "0.29.0-dev").await["state"],
+        pin(&mut codex, &home, &home, "0.29.0-dev", RETRY).await["state"],
         LEFT
     );
     assert_eq!(codex.writes() + codex.upgrades(), 0);
@@ -423,7 +460,7 @@ async fn the_refresh_is_allowed_the_long_bound() {
     let mut codex = FakeCodex::new(&scratch, table(URL, None));
     let home = codex.home.clone();
     assert_eq!(
-        pin(&mut codex, &home, &home, "0.29.0").await["state"],
+        pin(&mut codex, &home, &home, "0.29.0", RETRY).await["state"],
         PINNED
     );
     assert_eq!(
@@ -433,52 +470,173 @@ async fn the_refresh_is_allowed_the_long_bound() {
     assert!(REFRESH_TIMEOUT >= std::time::Duration::from_secs(300));
 }
 
-/// The files alone say the pin is in place only for our source, the target
-/// tag and the installed release; anything else starts Codex to decide.
+/// The files alone decide the pin when the user's table is not ours
+/// (left) or when it follows the target and Codex's copy verifies as that
+/// release (current); anything else starts Codex to decide.
 #[test]
-fn the_files_settle_the_pin_only_when_everything_matches() {
+fn the_files_decide_the_pin_only_when_they_can() {
     let scratch = Scratch::new();
     let home = &scratch.0;
-    let write = |source: &str, reference: &str, installed: &str| {
+    let config = |source: &str, reference: &str| {
         std::fs::write(
             home.join("config.toml"),
             format!("[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\nref = \"{reference}\"\n"),
         )
         .unwrap();
-        let local = home.join(INSTALLED);
-        std::fs::create_dir_all(&local).unwrap();
-        std::fs::write(
-            local.join("release.json"),
-            format!("{{\"version\":\"{installed}\"}}"),
-        )
-        .unwrap();
     };
     assert!(!wanted(home), "no config.toml");
-    write(URL, "v0.29.0", "0.29.0");
+    config(URL, "v0.29.0");
     assert!(wanted(home));
+    assert_eq!(settled(home, "0.29.0"), None, "no copy yet");
+    fake_install(home, Some("v0.29.0"), "0.29.0");
     assert_eq!(settled(home, "0.29.0").unwrap()["state"], CURRENT);
-    for (source, reference, installed, version) in [
-        (URL, "v0.29.0", "0.28.1", "0.29.0"),
-        (URL, "v0.28.1", "0.29.0", "0.29.0"),
-        (
-            "https://github.com/someone/Pseudolife-MCP.git",
-            "v0.29.0",
-            "0.29.0",
-            "0.29.0",
-        ),
-        (URL, "v0.29.0", "0.29.0", "0.29.0-dev"),
+    // A copy of the default branch carries the last release's version.
+    fake_install(home, None, "0.29.0");
+    assert_eq!(
+        settled(home, "0.29.0"),
+        None,
+        "a default-branch copy is not the release"
+    );
+    fake_install(home, Some("v0.29.0"), "0.28.1");
+    assert_eq!(settled(home, "0.29.0"), None, "another release's copy");
+    fake_install(home, Some("v0.29.0"), "0.29.0");
+    config(URL, "v0.28.1");
+    assert_eq!(settled(home, "0.29.0"), None, "an older pin moves");
+    for (source, reference) in [
+        ("https://github.com/someone/Pseudolife-MCP.git", "v0.29.0"),
+        (URL, "main"),
+        (URL, ""),
     ] {
-        write(source, reference, installed);
+        config(source, reference);
         assert_eq!(
-            settled(home, version),
-            None,
-            "{source} {reference} {installed} {version}"
+            settled(home, "0.29.0").unwrap()["state"],
+            LEFT,
+            "{source} {reference}"
         );
     }
+    config(URL, "v0.29.0");
+    assert_eq!(settled(home, "0.29.0-dev").unwrap()["state"], LEFT);
     std::fs::write(
         home.join("config.toml"),
         "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n",
     )
     .unwrap();
     assert!(!wanted(home), "no marketplace table");
+}
+
+/// A refresh that reports success with a default-branch copy in place does
+/// not pass as the release, even with the same release.json version.
+#[tokio::test]
+async fn a_default_branch_copy_with_the_release_version_is_not_the_release() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.upgrade_records = Some(None);
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("names the default branch"),
+        "{result}"
+    );
+    assert_eq!(codex.reference(), None, "the absent ref is restored");
+}
+
+/// A copy Codex did not replace (a file in use) fails, and a pinned host
+/// whose copy is stale is told how to reinstall it.
+#[tokio::test]
+async fn a_copy_codex_did_not_replace_is_reported_with_the_reinstall() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.install_at(None, "0.29.0");
+    codex.stale_cache = true;
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("was not replaced"),
+        "{result}"
+    );
+    assert_eq!(codex.reference(), None);
+
+    let mut codex = FakeCodex::new(&scratch, table(URL, Some("v0.29.0")));
+    codex.install_at(None, "0.29.0");
+    codex.stale_cache = true;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("codex plugin add pseudolife-memory@pseudolife-mcp"),
+        "{detail}"
+    );
+    assert!(detail.contains("rerun the update"), "{detail}");
+}
+
+/// The restore puts back only what the pin made: a marketplace the user
+/// pointed elsewhere during the refresh keeps their change.
+#[tokio::test]
+async fn a_restore_leaves_a_marketplace_the_user_changed_meanwhile() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.upgrade_error = true;
+    codex.user_moves_source = Some("https://github.com/someone/Pseudolife-MCP.git".into());
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("changed by someone else meanwhile"),
+        "{result}"
+    );
+    assert_eq!(
+        codex.reference(),
+        Some("v0.29.0"),
+        "the user's table is not rewritten"
+    );
+}
+
+/// A write whose reply was lost but which landed goes on to the refresh; a
+/// write refused because config.toml changed meanwhile says so.
+#[tokio::test]
+async fn a_lost_write_reply_is_checked_before_anything_is_claimed() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.lose_write_reply = true;
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], PINNED, "{result}");
+    assert_eq!(codex.upgrades(), 1);
+
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.conflict_on_write = true;
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert_eq!(result["state"], FAILED, "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("config.toml changed while"), "{detail}");
+    assert!(detail.contains("nothing changed"), "{detail}");
+    assert_eq!(codex.upgrades(), 0);
+}
+
+/// Codex's own refresh error reaches the user.
+#[tokio::test]
+async fn codexs_refresh_error_is_kept() {
+    let scratch = Scratch::new();
+    let mut codex = FakeCodex::new(&scratch, table(URL, None));
+    codex.upgrade_error = true;
+    let home = codex.home.clone();
+    let result = pin(&mut codex, &home, &home, "0.29.0", RETRY).await;
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("git ls-remote timed out"),
+        "{result}"
+    );
 }

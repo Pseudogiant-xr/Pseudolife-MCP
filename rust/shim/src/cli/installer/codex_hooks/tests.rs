@@ -310,6 +310,8 @@ struct FakeHost {
     daemon: RefCell<Option<FakeDaemon>>,
     env: BTreeMap<String, String>,
     connected: RefCell<Option<(String, Option<String>)>>,
+    /// Why the checkout's plugin folder is not the release's, if it is not.
+    not_release: RefCell<Option<String>>,
 }
 
 impl Host for FakeHost {
@@ -324,6 +326,9 @@ impl Host for FakeHost {
     }
     fn var(&self, key: &str) -> Option<String> {
         self.env.get(key).cloned()
+    }
+    fn release_checkout(&self, _checkout: &Path, _version: &str) -> Result<(), String> {
+        self.not_release.borrow().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -385,6 +390,7 @@ impl World {
             daemon: RefCell::new(Some(daemon)),
             env,
             connected: RefCell::new(None),
+            not_release: RefCell::new(None),
         };
         let world = Self {
             _temp: temp,
@@ -830,6 +836,41 @@ async fn the_installer_pins_codexs_marketplace_first_in_its_own_process() {
     let report = world.run("auto", "yes", "auto").await;
     assert_eq!(report.marketplace.unwrap()["state"], "current");
     assert_eq!(plugins_off(&world), 1);
+}
+
+/// From a checkout whose plugin folder is not the release's, the installer
+/// leaves Codex's marketplace where it is and says why, since the hooks are
+/// vetted against that checkout right after.
+#[tokio::test]
+async fn a_checkout_that_is_not_the_release_does_not_move_the_marketplace() {
+    let world = World::new();
+    world.codex().hooks = world.plugin();
+    let source = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+    let config = world.home.join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[plugins.\"{PLUGIN_ID}\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\n"
+    ));
+    fs::write(&config, &text).unwrap();
+    *world.host.not_release.borrow_mut() =
+        Some("this checkout's plugin folder differs from release v0.29.0".into());
+    let report = world.run("auto", "yes", "auto").await;
+    let pin = report.marketplace.clone().unwrap();
+    assert_eq!(pin["state"], "left", "{pin}");
+    let detail = pin["detail"].as_str().unwrap();
+    assert!(detail.contains("differs from release"), "{detail}");
+    assert!(detail.contains("git checkout v"), "{detail}");
+    assert!(
+        world
+            .host
+            .shared
+            .opened
+            .borrow()
+            .iter()
+            .all(|(overrides, _)| *overrides != json!({"features.plugins": false})),
+        "no app-server is started for the pin"
+    );
+    assert!(!world.methods().iter().any(|m| m == "marketplace/upgrade"));
 }
 
 /// Codex 0.164.0 and later lists a plugin hook's hash as

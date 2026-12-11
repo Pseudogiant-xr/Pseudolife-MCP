@@ -338,9 +338,10 @@ and its copy changed with almost every merge. Codex 0.164.0 and later tie a
 plugin hook's approval to the whole copy, so each of those changes stopped
 the hooks until they were approved again.
 
-**Pinned to the release.** The installer, on a host where the plugin is
-already set up, and a release update (`pseudolife-mcp update`, the
-unattended run included) pin the marketplace to the release they installed:
+**Pinned to the release.** The installer, run from a release checkout on a
+host where the plugin is already set up, and a release update
+(`pseudolife-mcp update`, the unattended run included) whose shim step
+reports the release it installed pin the marketplace to that release:
 `ref = "vX.Y.Z"`. Codex's own refresh then finds the tag unchanged (one
 `git ls-remote` per start) and leaves the copy alone. The copy, and with it
 the approval, changes only when an update moves it to the next release. To
@@ -350,22 +351,34 @@ pin, the update:
   refused if `config.toml` changed meanwhile), after a private backup of
   `config.toml`; it never edits the file itself;
 - runs Codex's refresh (`marketplace/upgrade`) in an app-server of its own,
-  started with plugins off before any other Codex process of the run,
+  started with plugins off while no other Codex process of the run is open,
   because Codex's startup refresh would otherwise clone the default branch
   into the same folders at the same time;
-- checks that the installed copy is the release (its `release.json`) and
-  otherwise puts the previous ref back; a failed pin never fails the update,
-  and one line says what happened;
+- checks that the refresh landed: Codex's install record names the release
+  tag and this repository, every file of the clone's `plugin/` folder is
+  identical in the installed copy, and its `release.json` names the
+  release; otherwise it puts the previous ref back (unless someone changed
+  the marketplace meanwhile), and Codex's next start then refreshes the copy
+  for that ref; a failed pin never fails the update, and one line says what
+  happened and keeps Codex's own error;
 - starts no Codex at all when `config.toml` already names the release and
-  the copy is that release.
+  the copy passes that check.
+
+When the ref already names the release but Codex did not replace a file it
+had open, the line says so: with Codex closed, reinstall the plugin
+(`codex plugin add pseudolife-memory@pseudolife-mcp`), then rerun.
 
 It pins only what is ours: this repository's marketplace, in any spelling
 of its GitHub URL, with no `ref` or a release tag. A branch, a commit, a
 fork or a local folder you set is left alone, with one line saying so; to
 follow a branch, set `ref` to it and every update keeps it. A checkout-mode
-update never moves the ref. The installer adds no marketplace on a new
-host; once the plugin is installed through Codex's plugin manager, the next
-update or installer run pins it.
+update never moves the ref, and neither does a release update whose shim
+step reports no installed release (one line says so). The installer pins
+only when the checkout's `plugin/` folder equals its release tag's,
+because it checks the hooks against that checkout right after; from any
+other checkout it leaves the ref and names the `git checkout vX.Y.Z` to
+use. It adds no marketplace on a new host; once the plugin is installed
+through Codex's plugin manager, the next update or installer run pins it.
 
 **Approvals after a move.** Moving the copy to a new release changes it, so
 on Codex 0.164.0 and later the update reports `needs-approval` with the

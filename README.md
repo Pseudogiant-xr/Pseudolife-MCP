@@ -904,7 +904,7 @@ through a launcher whose commands never change), and an update from a
 checkout refreshes those copies itself. Where Codex runs the plugin's hooks,
 Codex 0.164.0 and later tie a plugin hook's approval to the whole plugin
 copy, so they ask for one approval in `/hooks` after any change to it. The
-installer and every release update therefore pin Codex's PseudoLife
+installer (from a release checkout) and a release update therefore pin Codex's PseudoLife
 marketplace to the release they installed, so that copy changes only at a
 release instead of with every merge, and they leave a branch or fork you
 chose alone

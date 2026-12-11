@@ -248,11 +248,11 @@ fn plugin_hooks(home: &Path) -> PathBuf {
             .join("plugin/hooks")
     }
 }
-fn reference(repo: Option<&Path>, daemon_digest: Option<&str>) -> Option<PathBuf> {
+fn reference(repo: Option<&Path>, daemon_digest: Option<&str>, plugins: &Path) -> Option<PathBuf> {
     if let Some(repo) = repo {
         return Some(repo.join("plugin/hooks"));
     }
-    let record = plugin::plugin_record(&plugins_root()).ok()??;
+    let record = plugin::plugin_record(plugins).ok()??;
     let path = PathBuf::from(record["installPath"].as_str()?).join("hooks");
     (digest(&path, SCRIPTS).as_deref() == daemon_digest && daemon_digest.is_some()).then_some(path)
 }
@@ -502,59 +502,68 @@ pub(super) fn shim_release(shim: &Value) -> Option<String> {
 /// marketplace to `release`, the version the shim step reported (#2290;
 /// `setup::codex::marketplace`), then checks the hooks against what Codex
 /// installed. Checkout mode never moves the ref.
-pub fn codex_step(
-    repo: Option<&Path>,
-    daemon_digest: Option<&str>,
-    release: Option<&str>,
-) -> Value {
+pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value) -> Value {
     step_with(
         &registrations::codex_home(),
         repo,
         daemon_digest,
-        release,
+        shim,
+        &plugins_root(),
         &NativeRunner,
         &pin_in_codex,
     )
 }
 
-/// [`codex_step`] over the Codex home `home`, with `pin` standing in for
-/// the pin in a Codex app-server.
+/// [`codex_step`] over the Codex home `home` and Claude Code's plugin root
+/// `plugins`, with `pin` standing in for the pin in a Codex app-server.
 ///
 /// The pin runs only in release mode, when no manual hook copies are in use
 /// and the user's configuration names the PseudoLife plugin and
-/// marketplace; Codex is not started when the files show it in place. After
-/// a pin that moved or verified the copy, or that failed and put the old ref
-/// back, the check does not refresh through `codex plugin marketplace
-/// upgrade`: the copy is already at the release, and after a failure that
-/// upgrade would follow the old ref, the default branch included. A
-/// marketplace the pin left as the user set it (a branch, a fork) keeps the
-/// guarded upgrade, which refuses a changed hook definition.
+/// marketplace, to the release the shim step reported (`shim`); without one
+/// it says so and pins nothing. Codex is not started when the files decide
+/// it. After a pin that moved or verified the copy, or that failed and put
+/// the old ref back, the check does not refresh through `codex plugin
+/// marketplace upgrade`: the copy is already at the release, and after a
+/// failure that upgrade would follow the old ref, the default branch
+/// included. A marketplace the pin left as the user set it (a branch, a
+/// fork) keeps the guarded upgrade, which refuses a changed hook definition.
 pub(super) fn step_with(
     home: &Path,
     repo: Option<&Path>,
     daemon_digest: Option<&str>,
-    release: Option<&str>,
+    shim: &Value,
+    plugins: &Path,
     runner: &impl Runner,
     pin: &dyn Fn(&Path, &str) -> Value,
 ) -> Value {
     use crate::setup::codex::marketplace;
-    let pinned = release
-        .filter(|_| {
-            repo.is_none() && !home.join("pseudolife/hooks").is_dir() && marketplace::wanted(home)
-        })
-        .map(|version| marketplace::settled(home, version).unwrap_or_else(|| pin(home, version)));
+    let applies =
+        repo.is_none() && !home.join("pseudolife/hooks").is_dir() && marketplace::wanted(home);
+    let pinned = applies.then(|| match shim_release(shim) {
+        Some(version) => {
+            marketplace::settled(home, &version).unwrap_or_else(|| pin(home, &version))
+        }
+        None => marketplace::report(
+            marketplace::LEFT,
+            format!(
+                "Codex's PseudoLife marketplace was not pinned: the shim step reported no installed release ({}), and the pin follows only that release",
+                shim["state"].as_str().unwrap_or("no shim step")
+            ),
+        ),
+    });
     let at_release = pinned.as_ref().is_some_and(|p| {
         matches!(
             p["state"].as_str(),
             Some(marketplace::PINNED | marketplace::CURRENT)
         )
     });
-    let mut report = check_with(
+    let mut report = check_in(
         home,
         repo,
         daemon_digest,
         refreshes_after(pinned.as_ref()),
         runner,
+        plugins,
     );
     if at_release && matches!(report["state"].as_str(), Some("behind" | "stale")) {
         let reference = pinned.as_ref().unwrap()["ref"]
@@ -605,7 +614,9 @@ fn pin_in_codex(home: &Path, version: &str) -> Value {
             .await
         {
             Ok(mut client) => {
-                let pinned = marketplace::pin(&mut client, home, &scratch, version).await;
+                let pinned =
+                    marketplace::pin(&mut client, home, &scratch, version, "rerun the update")
+                        .await;
                 client.close().await;
                 pinned
             }
@@ -634,6 +645,19 @@ pub(super) fn check_with(
     refresh: bool,
     runner: &impl Runner,
 ) -> Value {
+    check_in(home, repo, daemon_digest, refresh, runner, &plugins_root())
+}
+
+/// [`check_with`] with Claude Code's plugin root `plugins`, where a release
+/// update finds the daemon's scripts to compare with.
+fn check_in(
+    home: &Path,
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    refresh: bool,
+    runner: &impl Runner,
+    plugins: &Path,
+) -> Value {
     let outcome = (|| -> Result<Value, String> {
         let manual = home.join("pseudolife/hooks");
         if manual.is_dir() {
@@ -659,7 +683,7 @@ pub(super) fn check_with(
             ));
         }
         let installed = plugin_hooks(home);
-        let reference = reference(repo, daemon_digest);
+        let reference = reference(repo, daemon_digest, plugins);
         let current = repo
             .and_then(|r| digest(&r.join("plugin/hooks"), SCRIPTS))
             .or_else(|| daemon_digest.map(str::to_owned));
@@ -683,7 +707,14 @@ pub(super) fn check_with(
             .is_none_or(|r| definitions_match(&installed, r));
         if digest(&installed, SCRIPTS).as_deref() == Some(&current) && definitions {
             if refresh && changed.as_ref().is_some_and(|v| !v.is_empty()) {
-                return Ok(upgrade(home, repo, daemon_digest, changed.unwrap(), runner));
+                return Ok(upgrade(
+                    home,
+                    repo,
+                    daemon_digest,
+                    changed.unwrap(),
+                    runner,
+                    plugins,
+                ));
             }
             let Some(definition) = definition else {
                 return Ok(
@@ -716,7 +747,14 @@ pub(super) fn check_with(
         }
         if definitions && changed.as_ref().is_some_and(|v| !v.is_empty()) {
             if refresh {
-                return Ok(upgrade(home, repo, daemon_digest, changed.unwrap(), runner));
+                return Ok(upgrade(
+                    home,
+                    repo,
+                    daemon_digest,
+                    changed.unwrap(),
+                    runner,
+                    plugins,
+                ));
             }
             return Ok(
                 json!({"state":"behind","source":"plugin","changed_files":changed,"detail":"Codex's plugin scripts are behind; the installed approved definitions are equivalent"}),
@@ -839,6 +877,7 @@ fn upgrade(
     daemon_digest: Option<&str>,
     changed: Vec<String>,
     runner: &impl Runner,
+    plugins: &Path,
 ) -> Value {
     let stays = |detail: &str| json!({"state":"behind","source":"plugin","changed_files":changed,"detail":detail});
     let Some(codex) = codex_executable(home) else {
@@ -877,7 +916,7 @@ fn upgrade(
             "Codex marketplace upgrade did not verify; installed hooks were not marked current; rerun codex plugin marketplace upgrade pseudolife-mcp",
         );
     }
-    let after = check_with(home, repo, daemon_digest, false, runner);
+    let after = check_in(home, repo, daemon_digest, false, runner, plugins);
     if after["state"] == "current"
         && report
             .as_ref()

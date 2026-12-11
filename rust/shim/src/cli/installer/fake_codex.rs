@@ -296,17 +296,8 @@ impl FakeCodex {
                     return Ok(json!({"selectedMarketplaces": [name], "upgradedRoots": [],
                         "errors": [{"marketplaceName": name, "message": "fixture: no release ref"}]}));
                 };
-                let root = home
-                    .join("plugins/cache")
-                    .join(name)
-                    .join("pseudolife-memory/local");
-                std::fs::create_dir_all(&root).unwrap();
-                std::fs::write(
-                    root.join("release.json"),
-                    json!({"version": version}).to_string(),
-                )
-                .unwrap();
-                Ok(json!({"selectedMarketplaces": [name], "upgradedRoots": [root], "errors": []}))
+                crate::setup::codex::marketplace::fake_install(&home, reference, version);
+                Ok(json!({"selectedMarketplaces": [name], "upgradedRoots": ["root"], "errors": []}))
             }
             "thread/start" => Ok(json!({"thread": {"id": THREAD}})),
             "turn/start" => {

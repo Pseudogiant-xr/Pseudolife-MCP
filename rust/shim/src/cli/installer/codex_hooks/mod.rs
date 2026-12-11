@@ -318,6 +318,10 @@ pub trait Host {
     fn codex(&self, home: &Path, cwd: &Path) -> Result<Self::Codex, Fail>;
     fn daemon(&self, url: String, token: Option<String>) -> Self::Daemon;
     fn var(&self, key: &str) -> Option<String>;
+    /// Whether `checkout`'s plugin folder is release `version`'s, so moving
+    /// Codex's copy to that release keeps it equal to what this run vets;
+    /// the reason when it is not or cannot be told.
+    fn release_checkout(&self, checkout: &Path, version: &str) -> Result<(), String>;
 }
 
 const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
@@ -464,9 +468,18 @@ pub async fn setup<H: Host>(
 /// The marketplace pin for this installer's release, in its own app-server
 /// with plugins off, or `None` when there is nothing to pin (no PseudoLife
 /// plugin or marketplace in the user's configuration). Codex is not started
-/// when the files show the pin already in place.
-async fn pin_marketplace<C: verify::Codex>(codex: &C, home: &Path, cwd: &Path) -> Option<Value> {
+/// when the files decide it. A move happens only from a checkout whose
+/// plugin folder is the release's, since the hooks are vetted against the
+/// checkout right after.
+async fn pin_marketplace<H: Host>(
+    host: &H,
+    codex: &H::Codex,
+    home: &Path,
+    cwd: &Path,
+    checkout: &Path,
+) -> Option<Value> {
     use crate::setup::codex::marketplace;
+    const RETRY: &str = "rerun the installer";
     let version = env!("CARGO_PKG_VERSION");
     if !marketplace::wanted(home) {
         return None;
@@ -474,16 +487,24 @@ async fn pin_marketplace<C: verify::Codex>(codex: &C, home: &Path, cwd: &Path) -
     if let Some(settled) = marketplace::settled(home, version) {
         return Some(settled);
     }
+    if let Err(reason) = host.release_checkout(checkout, version) {
+        return Some(marketplace::report(
+            marketplace::LEFT,
+            format!(
+                "Codex's PseudoLife marketplace was not pinned to v{version}: {reason}, and the hooks are checked against this checkout; run the installer from the release checkout (git checkout v{version}) to pin it"
+            ),
+        ));
+    }
     Some(match codex.open(&marketplace::overrides(), &[]).await {
         Ok(mut client) => {
-            let pinned = marketplace::pin(&mut client, home, cwd, version).await;
+            let pinned = marketplace::pin(&mut client, home, cwd, version, RETRY).await;
             client.close().await;
             pinned
         }
         Err(error) => marketplace::report(
             marketplace::FAILED,
             format!(
-                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; rerun to retry"
+                "Codex could not be started to pin its PseudoLife marketplace ({error}); nothing changed; {RETRY} to retry"
             ),
         ),
     })
@@ -508,7 +529,7 @@ async fn hook_setup<H: Host>(
     // failure is reported, never fatal: the old ref is put back and vetting
     // judges what is there.
     if options.source != "manual" {
-        report.marketplace = pin_marketplace(&codex, home, &cwd).await;
+        report.marketplace = pin_marketplace(host, &codex, home, &cwd, &options.checkout).await;
     }
     let (config, hooks) = {
         let mut client = codex.open(&json!({}), &[]).await?;
@@ -705,6 +726,34 @@ impl Host for RealHost {
     }
     fn var(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
+    }
+    fn release_checkout(&self, checkout: &Path, version: &str) -> Result<(), String> {
+        use crate::cli::update::clients::{NativeRunner, Runner};
+        let git = crate::runtime::registrations::absolute_command("git").ok_or(
+            "git was not found on an absolute PATH entry to compare this checkout with the release",
+        )?;
+        let checkout = checkout
+            .to_str()
+            .ok_or("this checkout's path is not Unicode")?;
+        let tag = format!("refs/tags/v{version}");
+        // The working tree's plugin folder against the release tag: 0 equal,
+        // 1 different, anything else no such tag or no repository.
+        let output = NativeRunner.run(
+            &git,
+            &["-C", checkout, "diff", "--quiet", &tag, "--", "plugin"],
+            None,
+            std::time::Duration::from_secs(30),
+            &[],
+        );
+        match output.code {
+            0 => Ok(()),
+            1 => Err(format!(
+                "this checkout's plugin folder differs from release v{version}"
+            )),
+            _ => Err(format!(
+                "this checkout has no release tag v{version} to compare its plugin folder with"
+            )),
+        }
     }
 }
 
