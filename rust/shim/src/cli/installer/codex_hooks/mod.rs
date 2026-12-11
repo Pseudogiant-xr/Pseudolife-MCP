@@ -31,6 +31,7 @@ mod trust;
 mod verify;
 
 use crate::setup::codex::{Rpc, SetupError};
+use crate::setup::codex_hook_consent::Consent;
 use serde_json::{Map, Value, json};
 use std::{
     fmt,
@@ -235,55 +236,104 @@ fn parse(arguments: &[String]) -> Result<Option<Options>, String> {
     }))
 }
 
+// The consent the installer asks for, in its two forms, and the menu's
+// default: kept here together so the wording and the default change in one
+// place. A yes is also recorded for later updates
+// (`setup::codex_hook_consent`), which then approve the hooks again for each
+// release they install; the text says so.
+const HOOKS_PROMPT: &str = "PseudoLife's Codex hooks (briefing, reminders, cleanup, agent-board check-in, new-mail hint) run outside the sandbox, and its memory_message tool handles board mail. Approve both, and let each PseudoLife update approve the hooks again for the release it installs? Otherwise Codex asks after every update. [y/N] ";
+const MENU_PROMPT: &str = "PseudoLife memory setup:\n  1. Enable automatic briefings, reminders, and session cleanup (recommended).\n     Where the agent board is on, also an agent-board check-in at session start\n     and a new-mail hint when a peer's message is waiting.\n     Approves only PseudoLife's hooks to run outside the sandbox, and its\n     memory_message tool for board mail. Each PseudoLife update approves the\n     hooks again for the release it installs; otherwise Codex asks after every\n     update. Adds standing memory instructions if verification fails.\n  2. Standing memory instructions only.\n  3. Skip both.\nChoose [1/2/3, default 1]: ";
+/// The menu choice a bare Enter makes.
+const MENU_DEFAULT: &str = "1";
+
 /// `(approved, fallback_allowed)`, asking only on a terminal; the menu may
 /// turn the run into "instructions only" or "skip both".
+#[cfg(test)]
 fn consent(
     options: &mut Options,
     terminal: bool,
     input: &mut dyn BufRead,
     prompt: &mut dyn Write,
 ) -> (bool, bool) {
+    let (approved, fallback, _) = consent_answer(options, terminal, input, prompt);
+    (approved, fallback)
+}
+
+/// [`consent`], with the answer to record for later updates: yes or no
+/// when the user gave one (`--trust yes|no`, a typed y, or n or Enter at
+/// the y/N prompt, whose stated default is N; a menu choice of 1 or Enter,
+/// its default, 2 or 3), `None` when they were not asked or gave no answer
+/// (no terminal, end of input, anything else typed).
+fn consent_answer(
+    options: &mut Options,
+    terminal: bool,
+    input: &mut dyn BufRead,
+    prompt: &mut dyn Write,
+) -> (bool, bool, Option<Consent>) {
+    let flag = match options.trust.as_str() {
+        "yes" => Some(Consent::Yes),
+        "no" => Some(Consent::No),
+        _ => None,
+    };
     if options.source == "skip" {
-        return (false, options.instructions == "append");
+        return (false, options.instructions == "append", flag);
     }
     if options.trust == "yes" {
-        return (true, true);
+        return (true, true, flag);
     }
     if options.trust == "no" || options.non_interactive || !terminal {
-        return (false, options.instructions == "append");
+        return (false, options.instructions == "append", flag);
     }
     let mut answer = String::new();
     if options.instructions != "auto" {
-        let _ = write!(
-            prompt,
-            "Approve PseudoLife's hooks (briefing, reminders, cleanup, agent-board check-in, new-mail hint) to run outside the sandbox, including the scripts later PseudoLife updates install, and its memory_message tool (board mail: receive, ack, send) so a thread woken by mail does not stall on an approval prompt? [y/N] "
-        );
+        let _ = write!(prompt, "{HOOKS_PROMPT}");
         let _ = prompt.flush();
-        let _ = input.read_line(&mut answer);
-        let approved = matches!(answer.trim().to_lowercase().as_str(), "y" | "yes");
-        return (approved, options.instructions == "append");
+        if input.read_line(&mut answer).unwrap_or(0) == 0 {
+            // End of input is no answer at all.
+            return (false, options.instructions == "append", None);
+        }
+        // Enter takes the stated default, N, which is an answer too.
+        let (approved, recorded) = match answer.trim().to_lowercase().as_str() {
+            "y" | "yes" => (true, Some(Consent::Yes)),
+            "" | "n" | "no" => (false, Some(Consent::No)),
+            _ => (false, None),
+        };
+        return (approved, options.instructions == "append", recorded);
     }
-    let _ = write!(
-        prompt,
-        "PseudoLife memory setup:\n  1. Enable automatic briefings, reminders, and session cleanup (recommended).\n     Where the agent board is on, also an agent-board check-in at session start\n     and a new-mail hint when a peer's message is waiting.\n     Approves only PseudoLife's hooks to run outside the sandbox, including the\n     scripts later PseudoLife updates install, and its memory_message tool\n     (board mail: receive, ack, send) so a thread woken by mail does not stall\n     on an approval prompt; adds standing memory instructions if verification fails.\n  2. Standing memory instructions only.\n  3. Skip both.\nChoose [1/2/3, default 1]: "
-    );
+    let _ = write!(prompt, "{MENU_PROMPT}");
     let _ = prompt.flush();
     if input.read_line(&mut answer).unwrap_or(0) == 0 {
         // End of input is not approval.
-        return (false, false);
+        return (false, false, None);
     }
-    match answer.trim() {
-        "" | "1" => (true, true),
+    let choice = match answer.trim() {
+        "" => MENU_DEFAULT,
+        other => other,
+    };
+    match choice {
+        "1" => (true, true, Some(Consent::Yes)),
         "2" => {
             options.source = "skip".into();
-            (false, true)
+            (false, true, Some(Consent::No))
         }
-        _ => {
+        other => {
             options.source = "skip".into();
             options.instructions = "skip".into();
-            (false, false)
+            (false, false, (other == "3").then_some(Consent::No))
         }
     }
+}
+
+/// Records `answer` under the Codex home for later updates; a failure is a
+/// line for stderr, never a failed setup.
+fn record_answer(home: &Path, answer: Consent) -> Option<String> {
+    crate::setup::codex_hook_consent::write(home, answer)
+        .err()
+        .map(|error| {
+            format!(
+                "Your answer about Codex hook approval could not be recorded for later updates ({error}); rerun the installer to record it."
+            )
+        })
 }
 
 pub async fn inventory(client: &mut impl Rpc, cwd: &Path) -> Result<(Value, Vec<Hook>), Fail> {
@@ -826,16 +876,19 @@ pub(super) fn run(arguments: &[String]) -> u8 {
         Err(message) => return super::codex_config::usage(&message, USAGE),
     };
     let terminal = io::stdin().is_terminal();
-    let (approved, fallback_allowed) = consent(
+    let (approved, fallback_allowed, answer) = consent_answer(
         &mut options,
         terminal,
         &mut io::stdin().lock(),
         &mut io::stderr().lock(),
     );
-    let report = match (
-        super::codex_config::codex_home(),
-        super::codex_config::runtime(),
-    ) {
+    let home = super::codex_config::codex_home();
+    if let (Ok(home), Some(answer)) = (&home, answer)
+        && let Some(line) = record_answer(home, answer)
+    {
+        let _ = writeln!(io::stderr().lock(), "{line}");
+    }
+    let report = match (home, super::codex_config::runtime()) {
         (Ok(home), Some(runtime)) => runtime.block_on(setup(
             &options,
             &home,

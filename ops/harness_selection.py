@@ -5,6 +5,7 @@ import ast
 from dataclasses import dataclass
 import fnmatch
 import json
+import posixpath
 from pathlib import PurePosixPath
 import re
 import shlex
@@ -21,10 +22,10 @@ NATIVE_PROGRAMS = frozenset({
     "rust/daemon/harness/gen_graph_unicode.py",
 })
 PARITY_JOBS = ("parity-checks", "parity-selfhosted")
-# Setup actions run no test. Each is pinned by a full commit sha
-# (rust/ci/workflow_pins.py guards the pin), so the action name decides; the
-# tags they were pinned from are still read, so a controller with this file
-# also gates a head from before the pins.
+# Setup actions run no test. One pinned by a full commit sha is read by its
+# name. The tags these actions were referenced by before the pins are read
+# too, so a controller with this file gates a head from before or after the
+# pins; a later change drops them once the pins are on master.
 SETUP_ACTIONS = frozenset({
     "actions/checkout", "actions/setup-python", "actions/cache",
     "actions/upload-artifact", "actions/download-artifact",
@@ -151,7 +152,10 @@ def _default_directory(value, inherited):
     return defaults.get("run", {}).get("working-directory", inherited)
 
 
-def _numbered_lines(step):
+def _numbered_lines(step, *, installs=False):
+    """Each shell command of a step. With ``installs`` (the parity jobs, whose
+    pip installs fix a fixture's version) a line that names pip must parse,
+    because a skipped install would hide a pin."""
     if not isinstance(step, dict):
         raise SelectionError("a workflow step is not a mapping")
     run = step.get("run", "")
@@ -177,9 +181,9 @@ def _numbered_lines(step):
             except ValueError as error:
                 # Run bodies can be Python or another language. A shell
                 # lexer failure without a test token is a classified skip.
-                if _test_bearing(line):
+                if _test_bearing(line) or (installs and PIP_TEXT.search(line)):
                     raise SelectionError(f"line {start}: cannot parse workflow command: {error}") from None
-    if pending and _test_bearing(pending):
+    if pending and (_test_bearing(pending) or (installs and PIP_TEXT.search(pending))):
         raise SelectionError(f"line {start}: unfinished workflow command continuation")
 
 
@@ -328,7 +332,7 @@ def _audit_jobs(workflow):
                 directory = step.get("working-directory", _default_directory(
                     value, _default_directory(workflow, ".")))
                 _classify_windows_import_guard(job, step, directory)
-                for number, text, words in _numbered_lines(step):
+                for number, text, words in _numbered_lines(step, installs=job in PARITY_JOBS):
                     location = f"{where}, line {number}"
                     try:
                         if words[:1] and words[0].lower() in {"cd", "pushd", "set-location", "push-location"}:
@@ -336,7 +340,7 @@ def _audit_jobs(workflow):
                         _classify_line(job, text, words, directory=directory)
                     except SelectionError as error:
                         raise SelectionError(f"{location}: {error}: {text}") from None
-                    result[job].append((location, words))
+                    result[job].append((location, words, directory))
             except SelectionError as error:
                 if str(error).startswith("rust.yml job "):
                     raise
@@ -500,35 +504,159 @@ def _unittest_from_wrapper(path, source, tree_paths):
     return commands
 
 
-def _requirement_paths(arguments):
-    """The files of -r FILE, -rFILE, --requirement FILE and --requirement=FILE."""
-    paths = []
-    for index, word in enumerate(arguments):
+PIP_INSTALL = (["python", "-m", "pip", "install"], ["python3", "-m", "pip", "install"])
+# pip's program names, as a word or the last part of a path: pip, pip3,
+# pip3.12, pip.exe, -mpip, pip.__main__, pipx, pipenv (and so uv pip). A word
+# that only starts with pip (pipefail, pipeline_check.py, --pipe, piping) is
+# not one. In a parity job only PIP_INSTALL may carry one, so an install the
+# reader cannot order is refused, not skipped. Installers that never say pip
+# (conda, a subprocess call inside a Python script) are outside what a
+# workflow reader can see.
+PIP_PROGRAM = re.compile(r"(?:-m)?pip(?:[0-9]+(?:\.[0-9]+)*)?(?:x|env)?(?:\.exe|\.__main__)?", re.I)
+# The same names in a line the shell lexer cannot split into words.
+PIP_TEXT = re.compile(r"(?<![\w.-])(?:-m\s*)?pip(?:[0-9]+(?:\.[0-9]+)*)?(?:x|env)?(?:\.exe|\.__main__)?(?![\w.-])",
+                      re.I)
+
+
+def _names_pip(words):
+    return any(PIP_PROGRAM.fullmatch(re.split(r"[/\\]", word)[-1]) for word in words)
+# Text pip reads as a file, a URL or a VCS source rather than a project
+# name and version: whatever it holds would be installed.
+NOT_A_NAME = re.compile(r"[/:\\]|\.(?:whl|zip|tar\.gz|tar\.bz2|tgz)$", re.I)
+OPERATORS = ("===", "==", "!=", "<=", ">=", "~=", "<", ">", ";", "@")
+NESTING = 8
+# The options a parity install may carry. Any other option is refused, so one
+# that changes which version installs (a constraint file, an editable
+# install) or takes a value that would be misread as a requirement is never
+# read as something else.
+PIP_FLAGS = frozenset({"--no-compile", "--require-hashes", "--upgrade", "-U", "-q", "--quiet",
+                       "--no-deps", "--no-cache-dir", "--disable-pip-version-check"})
+PIP_VALUE_OPTIONS = frozenset({"--only-binary"})
+REQUIREMENT = re.compile(r"(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(?P<spec>.*)")
+EXACT = re.compile(r"==\s*(?P<version>[A-Za-z0-9][A-Za-z0-9.+!-]*)")
+
+
+def _normal(name):
+    """PEP 503: pip treats these spellings as one project."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _install_arguments(arguments):
+    """The requirement files and inline requirements of a parity install's
+    words after ``install``, in the order pip reads them."""
+    files, inline = [], []
+    words = iter(arguments)
+    for word in words:
+        if word.startswith("#"):
+            break  # A shell comment ends the command in bash and PowerShell.
         if word in ("-r", "--requirement"):
-            if index + 1 < len(arguments):
-                paths.append(arguments[index + 1])
+            value = next(words, None)
+            if value is None:
+                raise SelectionError(f"{word} names no requirement file")
+            files.append(value)
         elif word.startswith("--requirement="):
-            paths.append(word.split("=", 1)[1])
-        elif word.startswith("-r") and not word.startswith("--") and len(word) > 2:
-            paths.append(word[2:])
-    return paths
+            files.append(word.split("=", 1)[1])
+        elif word.startswith("-r") and not word.startswith("--"):
+            files.append(word[2:])
+        elif word in PIP_FLAGS:
+            continue
+        elif word in PIP_VALUE_OPTIONS:
+            if next(words, None) is None:
+                raise SelectionError(f"{word} has no value")
+        elif "=" in word and word.split("=", 1)[0] in PIP_VALUE_OPTIONS:
+            continue
+        elif word.startswith("-"):
+            raise SelectionError(f"unclassified pip option {word!r} in a parity install; "
+                                 "classify it in ops/harness_selection.py before gating")
+        else:
+            inline.append(word)
+    if any(not file for file in files):
+        raise SelectionError("a requirement option names no file")
+    return files, inline
 
 
-def _requirement_pins(path, read):
-    """The ``name==version`` pins of a requirement file in the batch head,
-    hash lines and markers dropped. A missing or unreadable file is refused:
-    a fixture pin is never assumed."""
+def _requirement(text):
+    """(normalised name, exact version or None) of one requirement. None is
+    anything but an unconditional ``==`` pin: a range, a wildcard, ``===``, a
+    marker, a direct reference. A requirement that is not a project name
+    followed by a version specifier, a marker or ``@`` (a wheel or archive
+    path, a URL, a VCS source) is refused, whatever it names, because pip
+    installs whatever it holds. Hash options choose no version and are
+    dropped."""
+    text = re.sub(r"(?:^|\s)--hash[=\s]\S+", " ", text).strip()
+    match = REQUIREMENT.fullmatch(text)
+    if not match:
+        raise SelectionError(f"unreadable requirement {text!r}")
+    spec = match["spec"].strip()
+    if NOT_A_NAME.search(text) or (spec and not spec.startswith(OPERATORS)):
+        raise SelectionError(f"requirement {text!r} is a file, URL or VCS source, not a project name "
+                             "and version; install the fixture's packages by name and version")
+    exact = EXACT.fullmatch(spec)
+    return _normal(match["name"]), exact["version"] if exact else None
+
+
+def _requirement_path(value, base):
+    """A requirement file's path in the batch head, from the directory pip
+    resolves it against."""
+    if base is None:
+        raise SelectionError(f"requirement file {value} is installed after cd or Set-Location, "
+                             "so its directory is unknown; install it from a root-directory step")
+    if not isinstance(base, str):
+        raise SelectionError(f"requirement file {value} is installed from a working-directory that is not text")
+    if base in ("./", "${{ github.workspace }}"):
+        base = "."
+    if any(symbol in value + base for symbol in "$`{}\\") or value.startswith("/") or base.startswith("/"):
+        raise SelectionError(f"requirement file {value} is not a literal relative path")
+    path = posixpath.normpath(posixpath.join(base, value))
+    if path == ".." or path.startswith("../"):
+        raise SelectionError(f"requirement file {value} is outside the repository")
+    return path
+
+
+def _add_pin(pins, name, version, source):
+    if pins.get(name, version) != version:
+        raise SelectionError(f"fixture dependency {name} needs one exact workflow pin per install "
+                             f"(found {name}=={pins[name]} and {name}=={version}; {source})")
+    pins[name] = version
+
+
+def _requirement_pins(path, read, available, needed, seen=()):
+    """The exact pins of the needed names in a requirement file of the batch
+    head, following nested ``-r`` lines relative to the file as pip does. A
+    file the head lacks, an option line not classified here or a needed name
+    without one unconditional ``==`` pin is refused: a fixture pin is never
+    assumed."""
+    if path in seen:
+        raise SelectionError(f"requirement file {path} includes itself")
+    if len(seen) >= NESTING:
+        raise SelectionError(f"requirement file {path} is nested more than {NESTING} files deep")
+    if path not in available:
+        raise SelectionError(f"parity-checks installs {path}, which the batch head lacks as a file; "
+                             "its fixture pins are unknown")
     try:
         text = read(path)
     except (OSError, KeyError, SelectionError) as error:
-        raise SelectionError(f"parity-checks installs {path}, which the batch head lacks or cannot read "
+        raise SelectionError(f"parity-checks installs {path}, which the batch head cannot read "
                              f"({error}); its fixture pins are unknown") from None
-    pins = []
-    for line in re.sub(r"\\\n", " ", text).splitlines():
-        line = re.sub(r"(^|\s)#.*$", "", line).strip()
-        match = re.match(r"([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]*\])?==([A-Za-z0-9][A-Za-z0-9.+!-]*)", line)
-        if match:
-            pins.append(f"{match[1]}=={match[2]}")
+    pins = {}
+    for line in re.sub(r"\\\r?\n", " ", text).splitlines():
+        line = re.sub(r"(?:^|\s)#.*$", "", line).strip()
+        if not line:
+            continue
+        if line.startswith("-"):
+            nested = re.fullmatch(r"(?:-r|--requirement)(?:\s*=\s*|\s+|(?<=-r))(\S+)", line)
+            if not nested:
+                raise SelectionError(f"unclassified option line {line!r} in {path}")
+            for name, version in _requirement_pins(_requirement_path(nested[1], posixpath.dirname(path) or "."),
+                                                   read, available, needed, (*seen, path)).items():
+                _add_pin(pins, name, version, path)
+            continue
+        name, version = _requirement(line)
+        if name in needed:
+            if version is None:
+                raise SelectionError(f"fixture dependency {name} needs one exact workflow pin: {path} has "
+                                     f"{line!r}, which is not an unconditional == pin")
+            _add_pin(pins, name, version, path)
     return pins
 
 
@@ -542,7 +670,7 @@ def recipe(read, tree_paths):
     audited = _audit_jobs(workflow)
     rust_paths = set()
     rust_locations = {}
-    for where, words in audited.get("rust", []):
+    for where, words, _ in audited.get("rust", []):
         if _is_pytest(words):
             for path in _pytest(words):
                 rust_paths.add(path)
@@ -610,27 +738,44 @@ def recipe(read, tree_paths):
     # environment or a second set of versions in the controller.
     needed = {name for command in commands for path in command.paths
               for name in classifications.get(_path(path), {}).get("requirements", [])}
+    # Every install of a needed package in any parity job must name the same
+    # version, inline or in any requirement file it reads (hashed or not,
+    # nested -r included): the installs sit in if:-gated steps, and a static
+    # reader cannot tell which of them runs before the fixture.
+    names = {_normal(name): name for name in needed}
+    available = set(tree_paths)
     pins = {name: set() for name in needed}
-    for step in parity_steps:
-        for words in _lines(step):
-            if words[:4] not in (["python", "-m", "pip", "install"], ["python3", "-m", "pip", "install"]):
+    for job in PARITY_JOBS:
+        for where, words, directory in audited.get(job, []):
+            if _names_pip(words) \
+                    and words[:4] not in PIP_INSTALL:
+                raise SelectionError(f"{where}: unsupported pip call in a parity job; install with "
+                                     "python -m pip install so its pins can be read")
+            if words[:4] not in PIP_INSTALL:
                 continue
-            pinned = list(words[4:])
-            # A hash-checked install names its pins in a requirement file of
-            # the same head (rust/ci/requirements-onnx-fixture.txt). Only those
-            # are read: an unhashed -r file (requirements-harness.txt) is
-            # installed before them, so its pins are not the fixture's.
-            if "--require-hashes" in words:
-                pinned.extend(pin for path in _requirement_paths(words[4:])
-                              for pin in _requirement_pins(path, read))
-            for word in pinned:
-                match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]*)==([A-Za-z0-9][A-Za-z0-9.+!-]*)", word)
-                if match and match[1] in pins:
-                    pins[match[1]].add(word)
+            try:
+                files, inline = _install_arguments(words[4:])
+                installed = {}
+                for word in inline:
+                    name, version = _requirement(word)
+                    if name in names:
+                        if version is None:
+                            raise SelectionError(f"fixture dependency {name} needs one exact workflow pin: "
+                                                 f"{word!r} is not an unconditional == pin")
+                        _add_pin(installed, name, version, "inline")
+                for value in files:
+                    for name, version in _requirement_pins(_requirement_path(value, directory), read,
+                                                           available, names).items():
+                        _add_pin(installed, name, version, value)
+            except SelectionError as error:
+                raise SelectionError(f"{where}: {error}") from None
+            for name, version in installed.items():
+                pins[names[name]].add(version)
     for name, choices in pins.items():
         if len(choices) != 1:
+            found = ", ".join(f"{name}=={version}" for version in sorted(choices)) or "none"
             raise SelectionError(f"fixture dependency {name} needs one exact workflow pin in parity-checks "
-                                 f"(found {len(choices)}: {', '.join(sorted(choices)) or 'none'}); pin it once, "
-                                 "inline or in a requirement file a parity step installs with --require-hashes -r")
-    requirements = tuple(sorted(next(iter(choices)) for choices in pins.values()))
+                                 f"(found {len(choices)}: {found}); every install of it in a parity job, "
+                                 "inline or in a requirement file, must name that one version")
+    requirements = tuple(sorted(f"{name}=={next(iter(choices))}" for name, choices in pins.items()))
     return Recipe(tuple(commands), requirements)

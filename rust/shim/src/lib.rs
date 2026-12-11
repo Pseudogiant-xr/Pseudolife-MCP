@@ -28,6 +28,7 @@ pub mod setup;
 mod subscriptions;
 mod upstream;
 mod windows_powershell;
+mod wire_bootstrap;
 mod wire_compatibility;
 mod wire_ids;
 mod wire_json;
@@ -547,6 +548,7 @@ pub async fn serve_after_first_frame(
 ) -> Result<(), &'static str> {
     let (output_read, output_write) = tokio::io::duplex(64 * 1024);
     let ids = wire_ids::Ids::default();
+    let versions = handler.supported_protocol_versions();
     let output = tokio::spawn(wire_json::output_after_first_frame(
         output_read,
         tokio::io::stdout(),
@@ -555,7 +557,7 @@ pub async fn serve_after_first_frame(
     ));
     let transport = owned_transport::OwnedTransport {
         inner: AsyncRwTransport::new_server(
-            wire_ids::Input::new(tokio::io::stdin(), ids.clone()),
+            wire_ids::Input::new(tokio::io::stdin(), ids.clone(), versions),
             output_write,
         ),
         ownership: ownership.clone(),

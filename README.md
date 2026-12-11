@@ -909,9 +909,14 @@ marketplace to the release they installed, so that copy changes only at a
 release instead of with every merge, and they leave a branch or fork you
 chose alone
 ([Codex specifics](docs/guide/providers.md#plugin-hooks-what-an-update-refreshes)).
-After a move every update path, `pseudolife-mcp doctor` and the Codex
-session itself say when an approval is due, as they do for a changed
-`hooks.json`. See
+If you said yes to Codex hook trust (the installer's prompt or
+`--codex-hook-trust yes`, or `pseudolife-mcp update --codex-hook-trust
+yes`), a release update approves the handlers you had approved again for
+the release it installed, after checking Codex's copy against its own
+clone of that release; a yes trusts each later release's hook scripts, and
+`--codex-hook-trust no` turns it off. Otherwise, after a move every update
+path, `pseudolife-mcp doctor` and the Codex session itself say when an
+approval is due, as they do for a changed `hooks.json`. See
 [Updating](docs/guide/configuration.md#updating-pseudolife-mcp-update).
 
 ### Update from a checkout

@@ -104,12 +104,19 @@ pub(crate) struct Input<R> {
     ready: Vec<u8>,
     offset: usize,
     eof: bool,
+    hold: crate::wire_bootstrap::BootstrapHold,
 }
 impl<R: AsyncRead> Input<R> {
-    pub(crate) fn new(read: R, ids: Ids) -> Self {
+    /// `versions` are the protocol versions the served handler negotiates.
+    pub(crate) fn new(
+        read: R,
+        ids: Ids,
+        versions: std::borrow::Cow<'static, [rmcp::model::ProtocolVersion]>,
+    ) -> Self {
         Self {
             reader: BufReader::new(read),
             ids,
+            hold: crate::wire_bootstrap::BootstrapHold::new(versions),
             line: Vec::new(),
             ready: Vec::new(),
             offset: 0,
@@ -173,8 +180,15 @@ impl<R: AsyncRead + Unpin> AsyncRead for Input<R> {
                         continue;
                     }
                     this.ids.input(&mut value);
-                    this.ready = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
-                    this.ready.push(b'\n');
+                    let mut frame = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
+                    frame.push(b'\n');
+                    this.ready = this.hold.frame(&value, frame);
+                } else {
+                    let frame = std::mem::take(&mut this.ready);
+                    this.ready = this.hold.unparsed(frame);
+                    if this.ready.is_empty() {
+                        continue;
+                    }
                 }
             }
         }
@@ -293,7 +307,11 @@ mod tests {
             finished.clone(),
         ));
         let transport = rmcp::transport::async_rw::AsyncRwTransport::new_server(
-            Input::new(input, ids.clone()),
+            Input::new(
+                input,
+                ids.clone(),
+                std::borrow::Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS),
+            ),
             write,
         );
         let server = tokio::spawn(async move {
@@ -358,6 +376,49 @@ mod tests {
             .unwrap();
         writer.await.unwrap().unwrap();
         assert_eq!(ids.retained_bytes(), retained);
+    }
+    #[tokio::test]
+    async fn held_frames_reach_the_reader_whole_across_small_reads() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let envelope = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
+        let discover = json!({"jsonrpc":"2.0","id":"probe","method":"server/discover","params":{"_meta":envelope}});
+        let initialize = json!({"jsonrpc":"2.0","id":"open","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"reads","version":"1"}}});
+        // Together past the 8 KiB a buffered reader takes in one read.
+        let held: Vec<Value> = (0..24)
+            .map(|n| json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"n":n,"pad":"x".repeat(500)}}))
+            .collect();
+        let (mut send, input) = tokio::io::duplex(256 * 1024);
+        for frame in std::iter::once(&discover)
+            .chain(&held)
+            .chain(std::iter::once(&initialize))
+        {
+            send.write_all(format!("{frame}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        drop(send);
+        let mut input = Input::new(
+            input,
+            Ids::default(),
+            std::borrow::Cow::Borrowed(rmcp::model::ProtocolVersion::KNOWN_VERSIONS),
+        );
+        let mut out = Vec::new();
+        let mut chunk = [0; 97];
+        loop {
+            let count = input.read(&mut chunk).await.unwrap();
+            if count == 0 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..count]);
+        }
+        let frames: Vec<Value> = out
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        let mut expected = vec![discover, initialize];
+        expected.extend(held);
+        assert_eq!(frames, expected);
     }
     #[test]
     fn private_alias_collision_does_not_steal_a_legitimate_client_id() {
