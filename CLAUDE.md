@@ -475,12 +475,12 @@ prove are yours.
   the next example for the next round.
 - **Perf, cache and index changes get an independent review before
   commit** (`/code-review` medium or a reviewer subagent).
-- **Codex approves hooks by their `plugin/hooks/hooks.json` definition**
-  (command, commandWindows, timeout, async, statusMessage, matcher), so
-  changing those or adding a handler can make every Codex user re-approve: put
-  new behaviour in an existing handler's script, and if unavoidable update
-  the pin in `tests/test_codex_hook_launcher.py` and say so in the changelog
-  fragment.
+- **Codex ties a plugin hook's approval to the whole plugin bundle** (every
+  file under `plugin/`, since Codex 0.164), so any `plugin/` change that
+  reaches a Codex user stops their hooks until they approve again: say so in
+  the changelog fragment, and keep the `hooks.json` pin in
+  `tests/test_codex_hook_launcher.py` current, because hooks copied by hand
+  are still approved by that definition.
 - **New behaviour has a test watched RED before the fix;** for invalidation
   contracts, disable each hook and confirm the test goes red (one that never
   does is decoration: say so).
