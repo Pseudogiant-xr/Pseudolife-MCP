@@ -535,25 +535,30 @@ async fn restore(
         return "the marketplace was changed by someone else meanwhile, so it was left as it is";
     }
     let previous = before.get("ref").and_then(Value::as_str);
-    if write_ref(client, &user.path, &user.version, previous)
+    let written = write_ref(client, &user.path, &user.version, previous)
         .await
-        .is_ok()
-    {
-        return "the previous ref was put back";
-    }
-    // The reply may be lost while the write landed: read it back.
-    let landed = match client
+        .is_ok();
+    // Whether or not Codex acknowledged it, only the table read back and
+    // equal to the one from before the pin is put back: a lost reply may
+    // hide a write that landed, and someone may change the table meanwhile.
+    let after = match client
         .rpc("config/read", json!({"includeLayers": true, "cwd": cwd}))
         .await
     {
         Ok(read) => user_config(&read, home)
-            .is_ok_and(|user| user.config["marketplaces"][MARKETPLACE]["ref"].as_str() == previous),
-        Err(_) => false,
+            .ok()
+            .map(|user| without_bookkeeping(&user.config["marketplaces"][MARKETPLACE])),
+        Err(_) => None,
     };
-    if landed {
-        "the previous ref was put back"
-    } else {
-        "the previous ref could not be put back; a private backup of config.toml is beside it"
+    match after {
+        Some(table) if table == without_bookkeeping(before) => "the previous ref was put back",
+        Some(_) if written => {
+            "the previous ref was written back, but the marketplace now differs from before the pin (it was changed meanwhile), so check it; a private backup of config.toml is beside it"
+        }
+        None if written => {
+            "the previous ref was written back, but Codex's configuration could not be read again to confirm it; a private backup of config.toml is beside it"
+        }
+        _ => "the previous ref could not be put back; a private backup of config.toml is beside it",
     }
 }
 

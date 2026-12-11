@@ -2263,6 +2263,16 @@ fn the_release_gate_names_what_happened() {
     )
     .unwrap_err();
     assert!(error.contains("dubious ownership"), "{error}");
+    let error = gate(
+        (
+            128,
+            "fatal: not a git repository (or any of the parent directories): .git\n",
+        ),
+        (0, ""),
+    )
+    .unwrap_err();
+    assert!(error.contains("not a git repository"), "{error}");
+    assert!(!error.contains("differs"), "{error}");
     let error = gate((124, ""), (0, "")).unwrap_err();
     assert!(error.contains("did not finish"), "{error}");
     let error = gate(tagged, (1, "")).unwrap_err();

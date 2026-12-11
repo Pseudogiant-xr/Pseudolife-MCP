@@ -1681,6 +1681,19 @@ def test_client_only_current_registration_with_refused_token_is_incomplete(bash,
     assert any(call.startswith("gemini|mcp add -s user") for call in calls)
 
 
+# The marketplace pin's line (#2290) rides along: printed for pinned, left and
+# failed (a multi-line detail on one line), not for a pinned host's rerun.
+_PIN_BY_STATE = {
+    "after-registration": ({"state": "pinned", "detail": "fixture: now follows release v0.29.0"},
+                           "    fixture: now follows release v0.29.0"),
+    "set": ({"state": "left", "detail": "fixture: it follows main, which you chose"},
+            "    fixture: it follows main, which you chose"),
+    "already": ({"state": "failed", "detail": "fixture: not moved\nthe previous ref was put back"},
+                "    fixture: not moved the previous ref was put back"),
+    "declined": ({"state": "current", "detail": "fixture: already follows v0.29.0"}, None),
+}
+
+
 @pytest.mark.parametrize(("state", "switch"), [("after-registration", True), ("set", False),
                                                ("already", False), ("declined", False)])
 @BASH
@@ -1688,11 +1701,16 @@ def test_a_deferred_memory_message_approval_follows_the_registration(bash, tmp_p
     """Issue #1903: the hook step runs before `codex mcp add`, so with
     consent it defers the memory_message approval ("after-registration");
     the runtime-defaults step right after the registration applies it."""
+    pin, line = _PIN_BY_STATE[state]
     report = json.dumps({"status": "ready", "source": "manual", "instructions": "covered-by-hooks",
-                         "recovery": None, "mailbox_approval": state})
+                         "recovery": None, "mailbox_approval": state, "marketplace": pin})
     shell = _Shell(bash, tmp_path)
     proc, adds = _codex_wiring(shell, hook_report=report, log_runtime=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    printed = proc.stdout.splitlines()
+    if line:
+        assert line in printed, proc.stdout
+    assert not any("fixture: already follows" in text for text in printed), proc.stdout
     assert len(adds) == 1
     calls = [call for call in shell.logged()
              if call.startswith("runtime-defaults|") or (call.startswith("codex|mcp add") and "--help" not in call)]
