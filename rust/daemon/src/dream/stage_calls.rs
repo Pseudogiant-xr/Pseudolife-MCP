@@ -362,14 +362,14 @@ fn collapse_ws(s: &str) -> String {
 /// `_parse_digest(content, context_text=...)`: None = malformed or blank
 /// (retryable), or a digest echoing the prompt's own phrases that the
 /// session record does not carry. The content is read by [`pass_reply`]
-/// under `digest`, a chatty object taken only when its digest is a
-/// non-blank string.
+/// under `digest`, a chatty object taken only when its digest is a string
+/// (a blank one is refused below either way, so the gate need not check).
 pub fn parse_digest(content: &str, context: Option<&str>) -> Result<Option<String>, Uncaught> {
     if !has_object_span(content) {
         return Ok(None);
     }
     let read = pass_reply(content, &["digest"], |v| {
-        matches!(v.get("digest"), Some(Value::String(d)) if !py_strip(d).is_empty())
+        matches!(v.get("digest"), Some(Value::String(_)))
     });
     let Some(parsed) = value_error(read)? else {
         return Ok(None);
@@ -1150,12 +1150,12 @@ mod tests {
                     Err(e) => return shown::<(), _>(Err(e)),
                 };
                 shown(
-                    lesson_claims(&raw(&parsed, "lessons"), stage == "rules").map_err(|e| {
-                        match e {
+                    lesson_claims(&raw(&parsed, "lessons"), stage == "rules").map_err(
+                        |e| match e {
                             ClaimsError::Rule(x) => ExtractFailure::Extractor(x),
                             ClaimsError::Uncaught(u) => ExtractFailure::Uncaught(u),
-                        }
-                    }),
+                        },
+                    ),
                 )
             }
             "outcomes" => {
@@ -1250,10 +1250,11 @@ mod tests {
     }
 
     /// A fenced answer object, then prose that holds a `}`: for the list
-    /// stages a quoted empty example, for the digest a placeholder.
+    /// stages a quoted empty example, for the digest placeholders (an empty
+    /// `{}` among them, which only the digest's gate tells from an answer).
     fn chatty(stage: &str, rows: &Value) -> String {
         let quoted = if stage == "digest" {
-            "kept it to one paragraph and left out the {session} placeholder".to_string()
+            "kept it to one paragraph and left out the {session} and {} placeholders".to_string()
         } else {
             format!(
                 "would have answered `{{\"{}\": []}}` if nothing had qualified",
@@ -1305,8 +1306,14 @@ mod tests {
         let mut out = vec![
             ("a list wrapping the answer object", format!("[{wa}]")),
             ("a cited list before the answer object", format!("[1] {wa}")),
-            ("another key holding the list", format!("{{\"items\": [{a}]}}")),
-            ("two answer objects that both give rows", format!("{wa}\n{wb}")),
+            (
+                "another key holding the list",
+                format!("{{\"items\": [{a}]}}"),
+            ),
+            (
+                "two answer objects that both give rows",
+                format!("{wa}\n{wb}"),
+            ),
             (
                 "an example, then an empty answer on its own line",
                 format!("Example:\n{wa}\n{{\"{k}\": []}}"),
@@ -1319,15 +1326,24 @@ mod tests {
                 "a quoted empty example before the real answer",
                 format!("If nothing qualified I would answer {{\"{k}\": []}}. Mine:\n{wa}"),
             ),
-            ("a truncated answer object", format!("{{\"{k}\": [{a}, {cut_b}")),
+            (
+                "a truncated answer object",
+                format!("{{\"{k}\": [{a}, {cut_b}"),
+            ),
             (
                 "a bare list, then an answer cut off before it closes",
                 format!("[{a}]\nActual answer: [{cut_b}"),
             ),
             ("two bare lists", format!("[{a}] [{b}]")),
             ("a decode error", format!("{{\"{k}\": [1 2]}}")),
-            ("prose with no JSON", "I could not find anything to report.".into()),
-            ("a list of the wrong row shape", r#"[{"foo": 1}, {"bar": [2]}]"#.into()),
+            (
+                "prose with no JSON",
+                "I could not find anything to report.".into(),
+            ),
+            (
+                "a list of the wrong row shape",
+                r#"[{"foo": 1}, {"bar": [2]}]"#.into(),
+            ),
             ("one row of the wrong shape", r#"[{"foo": 1}]"#.into()),
         ];
         if JUDGES.contains(&stage) {
@@ -1341,7 +1357,10 @@ mod tests {
                 "a digest, then a quoted digest example",
                 format!("```json\n{wa}\n```\nA shorter one would be {{\"{k}\": \"\"}}."),
             ));
-            out.push(("a bare string", "\"In this session the user deployed.\"".into()));
+            out.push((
+                "a bare string",
+                "\"In this session the user deployed.\"".into(),
+            ));
             out.push(("a bare list of strings", "[\"In this session.\"]".into()));
         }
         out
