@@ -367,9 +367,10 @@ jobs:
 
       - name: Pull request checks (changelog fragment, noreply addresses)
         # Every pull request, docs-only ones and forks included; the script
-        # skips an integrate/* batch of this repository, whose members were
-        # checked on their own pull requests (rust/ci/pr_hygiene.py says what
-        # each check accepts). Last and !cancelled(), so a red guard above
+        # skips an integrate/* batch of this repository, whose members
+        # `ops/integrate.py build` checked before merging them
+        # (rust/ci/pr_hygiene.py says what each check accepts). Last and
+        # !cancelled(), so a red guard above
         # does not hide these results: every failure shows in one run.
         if: ${{ !cancelled() && github.event_name == 'pull_request' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         env:
