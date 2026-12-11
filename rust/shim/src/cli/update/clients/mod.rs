@@ -13,6 +13,7 @@ mod tests;
 
 use crate::extractor_shim::restart;
 use crate::runtime::{self, registrations};
+pub(crate) use codex::stale_hook_approval_notice;
 pub(crate) use command::{NativeRunner, Output, Runner, WindowlessRunner};
 use serde_json::{Value, json};
 use std::{

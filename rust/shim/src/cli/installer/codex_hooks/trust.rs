@@ -1,20 +1,62 @@
-//! Approving the selected hooks (`hooks.state.<key>.trusted_hash` set to
-//! the hash Codex itself computed) and board mail's `memory_message` tool,
+//! Approving the selected hooks (`hooks.state.<key>.trusted_hash`, and for a
+//! plugin hook on Codex 0.164.0 or later `trusted_content_hash`, set to the
+//! hashes Codex itself computed) and board mail's `memory_message` tool,
 //! through Codex's versioned configuration API.
+//!
+//! This writes past Codex's own approval prompt, with the user's consent
+//! (`--codex-hook-trust yes`, or yes at the installer's question), for the
+//! hooks the caller has already vetted as this installation's. It must
+//! never approve a handler or a plugin bundle other than the one Codex just
+//! reported for the bundle on disk, never approve a handler the user
+//! disabled, and never write for a hash form it does not recognise; any of
+//! those refuses the whole approval, so nothing is half written.
 use super::{Fail, Hook, Report};
 use crate::setup::codex::{Edit, Rpc, SERVER, WritePlan, user_config};
+use crate::setup::codex_hook_trust::{bundle_hash, split_current_hash};
 use serde_json::{Value, json};
 use std::path::Path;
 
 pub const MAILBOX_TOOL: &str = "memory_message";
 
-fn hash_ok(hash: &str) -> bool {
-    hash.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+const UNSUPPORTED_HASH: &str =
+    "Unsupported Codex hook hash format; approve the hooks in Codex /hooks.";
+
+/// The plugin root Codex fingerprints for a plugin hook listed from
+/// `<root>/hooks/hooks.json`.
+fn plugin_root(hook: &Hook) -> Option<&Path> {
+    let source = Path::new(&hook.source_path);
+    (source.file_name()? == "hooks.json" && source.parent()?.file_name()? == "hooks")
+        .then(|| source.parent()?.parent())
+        .flatten()
+}
+
+/// The edits approving `hook` at the hashes Codex reported for it.
+fn approval_edits(hook: &Hook) -> Result<Vec<Edit>, Fail> {
+    let (declaration, content) =
+        split_current_hash(&hook.current_hash).ok_or_else(|| Fail::new(UNSUPPORTED_HASH))?;
+    let mut edits = vec![Edit::new(
+        &["hooks", "state", &hook.key, "trusted_hash"],
+        json!(declaration),
+    )];
+    if let Some(content) = content {
+        // Codex binds only plugin hooks to their bundle. The bundle hash is
+        // written only when the bundle on disk hashes to exactly what Codex
+        // reported, so the approval covers the files this installer vetted.
+        let root = (hook.source == "plugin")
+            .then(|| plugin_root(hook))
+            .flatten()
+            .ok_or_else(|| Fail::new(UNSUPPORTED_HASH))?;
+        if bundle_hash(root).ok().as_deref() != Some(content) {
+            return Err(Fail::new(
+                "The PseudoLife plugin's files changed while setup was approving its hooks, or Codex reported a plugin copy setup cannot confirm; rerun the installer, or review the hooks in Codex /hooks.",
+            ));
+        }
+        edits.push(Edit::new(
+            &["hooks", "state", &hook.key, "trusted_content_hash"],
+            json!(content),
+        ));
+    }
+    Ok(edits)
 }
 
 pub async fn trust_hooks(
@@ -27,7 +69,8 @@ pub async fn trust_hooks(
 ) -> Result<(), Fail> {
     let mut edits = Vec::new();
     for hook in hooks {
-        if hook.trust_status == "trusted" {
+        // A handler the user disabled stays exactly as they left it.
+        if hook.trust_status == "trusted" || !hook.enabled {
             continue;
         }
         if hook.is_managed || !matches!(hook.trust_status.as_str(), "untrusted" | "modified") {
@@ -35,15 +78,7 @@ pub async fn trust_hooks(
                 "Codex policy or an unsupported trust state prevents automatic approval; approve the hooks in Codex /hooks.",
             ));
         }
-        if !hash_ok(&hook.current_hash) {
-            return Err(Fail::new(
-                "Unsupported Codex hook hash format; approve the hooks in Codex /hooks.",
-            ));
-        }
-        edits.push(Edit::new(
-            &["hooks", "state", &hook.key, "trusted_hash"],
-            json!(hook.current_hash),
-        ));
+        edits.extend(approval_edits(hook)?);
     }
     if edits.is_empty() {
         return Ok(());

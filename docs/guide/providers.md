@@ -286,6 +286,11 @@ Codex approves a hook by its definition (the command, timeout, `async` and
 `statusMessage`), not by the script the command runs. Measured on Codex
 0.158.0, editing a script leaves the approval in place and editing the
 command asks again.
+This is still true of manual copies on later Codex releases (checked on
+Codex 0.175.0). Plugin hooks differ: from Codex 0.164.0 their approval also
+covers a hash of the whole installed plugin copy, so any change to the
+plugin's files needs one approval in `/hooks` again
+([configuration](configuration.md)).
 
 The manual copy therefore runs through a launcher,
 `~/.codex/pseudolife/hooks/run.sh` (`run.ps1` on Windows), whose commands
