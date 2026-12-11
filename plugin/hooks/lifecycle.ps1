@@ -467,7 +467,7 @@ function Get-PseudolifeConnection {
 # answer in time, another error, the option unsupported, anything thrown, a
 # proxied request, a platform other than Windows) returns false, and the
 # caller makes its request as before.
-function Test-LoopbackRefused([Uri]$Url) {
+function Test-LoopbackRefused([string]$RequestUri) {
     if (-not $IsWindows) { return $false }
     # How long the whole probe may take before the hook stops asking and
     # makes its request instead; it only matters when neither an accept nor
@@ -478,6 +478,7 @@ function Test-LoopbackRefused([Uri]$Url) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     $probeMilliseconds = 250
     try {
+        $Url = [Uri]::new($RequestUri)
         $literal = $null
         if ([Net.IPAddress]::TryParse($Url.DnsSafeHost, [ref]$literal)) {
             $addresses = @($literal)
@@ -686,14 +687,6 @@ try {
         $parsedUrl.AbsolutePath -ne '/') {
         throw 'The configured memory daemon URL is invalid.'
     }
-    # The two hooks with the tightest budgets skip their request when no
-    # daemon listens at a loopback URL, and end as they would have after a
-    # refused request: silently. The session-start hooks, SubagentStop and
-    # Stop keep their request, which may still reach a daemon the shim is
-    # starting at that moment, inside budgets the refusal fits (#2333).
-    # A SessionEnd without a session id makes no request, so it is not probed.
-    if (($Event -eq 'UserPromptSubmit' -or ($Event -eq 'SessionEnd' -and $sessionId)) -and
-        (Test-LoopbackRefused $parsedUrl)) { exit 0 }
     $tokenFile = if ($explicitTokenFile) {
         $explicitTokenFile
     } elseif ($connection) {
@@ -752,7 +745,16 @@ try {
         if ($since -cmatch '^[0-9.]{1,22}\z') { $query += '&since=' + $since }
         $agentId = Get-SessionAgent $sessionId
         if ($agentId) { $query += '&agent=' + $agentId }
-        $response = Invoke-WebRequest -Uri "$daemonUrl/api/hook/memory-changes$query" -Headers $headers -TimeoutSec 2 -MaximumRedirection 0
+        # The two hooks with the tightest budgets skip their request when no
+        # daemon listens at a loopback URL, and end as they would have after
+        # a refused request: silently. The probe is given the request's own
+        # URL, so a proxy decision (a PAC script may look at the path) is the
+        # request's. The session-start hooks, SubagentStop and Stop keep
+        # their request, which may still reach a daemon the shim is starting
+        # at that moment, inside budgets the refusal fits (#2333).
+        $promptUri = "$daemonUrl/api/hook/memory-changes$query"
+        if (Test-LoopbackRefused $promptUri) { exit 0 }
+        $response = Invoke-WebRequest -Uri $promptUri -Headers $headers -TimeoutSec 2 -MaximumRedirection 0
         $text = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
         $lines = $text -split "`n", 2
         $token = $lines[0].TrimEnd("`r")
@@ -832,7 +834,10 @@ try {
         # Codex caps SessionEnd at three seconds. No retry; idle reaping is
         # the backstop if this two-second request misses a busy daemon.
         $body = @{session_id = $sid} | ConvertTo-Json -Compress
-        Invoke-RestMethod -Uri "$daemonUrl/api/hook/session-end" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
+        # Skipped when no daemon listens at a loopback URL, as the prompt's.
+        $endUri = "$daemonUrl/api/hook/session-end"
+        if (Test-LoopbackRefused $endUri) { exit 0 }
+        Invoke-RestMethod -Uri $endUri -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
     }
 } catch {
     if ($Event -eq 'SessionStart') {
