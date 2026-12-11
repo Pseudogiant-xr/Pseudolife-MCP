@@ -149,3 +149,7 @@ impl<H: ServerHandler> Service<RoleServer> for WireCompatibility<H> {
         self.0.supported_protocol_versions()
     }
 }
+
+#[cfg(test)]
+#[path = "wire_compatibility_tests.rs"]
+mod tests;
