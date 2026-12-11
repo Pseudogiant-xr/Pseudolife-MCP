@@ -6227,7 +6227,9 @@ the complete steps:
    the Claude plugin cache when that holds the daemon's scripts);
 2. the refresh, by what the update did with Codex's marketplace: none
    after it pinned the copy to the release (or found it there); after a
-   pin that failed, rerun the update, which pins it and refreshes the copy
+   pin that failed, rerun the clients' update (`pseudolife-mcp update --clients-only`; a plain
+   update stops at "nothing to do" once the daemon runs the release), which
+   pins it and refreshes the copy
    (Codex's own marketplace refresh would follow the previous ref, the
    default branch included); for a marketplace you set to a branch or fork,
    or one the update does not pin (checkout mode), Codex's plugin manager or
