@@ -103,9 +103,10 @@ impl ResolveArgs {
         format!(
             "The slot holds a set, so a contender cannot replace its value. To keep the \
              parked value, add it as a member, which settles it: memory_set_add({slot}, \
-             member={}). To drop it: memory_fact_resolve({slot}, accept=False). If the add \
-             answers member_confirmed (a near-identical member is already there) or \
-             member_capped (the set is full), the contender stays parked until discarded.",
+             member={}). To drop it: memory_fact_resolve({slot}, accept=False). An add that \
+             answers member_confirmed (a near-identical member already holds the value) \
+             leaves the contender parked, so discard it; one that answers member_capped (the \
+             set is full) leaves it parked until a member is removed or it is discarded.",
             py_repr(value)
         )
     }
@@ -132,8 +133,9 @@ fn mcp_memory_fact_resolve<'a>(app: &'a crate::http::App, call: ToolCall<'a>) ->
 /// signal. A refusal answers `resolved: false` with its reason
 /// (`no_contender`, `slot_holds_set`, `direct_write`, `contender_changed`)
 /// and saves nothing; the two an agent can reach over MCP by following a
-/// resolve hint add a `hint` naming the cause and the next call. `memory_fact_resolve` calls it with the neutral inputs; the
-/// quarantine's promotion calls it with its own.
+/// resolve hint add a `hint` naming the cause and the next call.
+/// `memory_fact_resolve` calls it with the neutral inputs; the quarantine's
+/// promotion calls it with its own.
 pub(crate) async fn cortex_resolve(
     svc: &Service,
     ready: &Arc<Ready>,

@@ -66,13 +66,7 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
             .as_ref()
             .map(|s| (s.entity.as_str(), s.attribute.as_str()));
         let parked = answer_contenders(store, served_slot, (&entity, &attribute));
-        // Whether the first contender's own slot holds current members,
-        // where an accept is refused, so the hint offers the set calls
-        // (#2270). The served record's kind cannot tell: an alias read can
-        // serve a scalar while the park sits on a set slot.
-        let parked_at_set = parked
-            .first()
-            .is_some_and(|c| store.members.get(c.key()).is_some_and(|m| !m.is_empty()));
+        let first_parked = parked.first().copied();
         let contenders: Vec<Value> = parked
             .into_iter()
             .map(|r| Value::Object(record_to_dict(r, &knobs.stale_policy, now())))
@@ -106,19 +100,8 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
             out.insert("candidates".into(), Value::Array(candidates));
         }
         if !record.is_null() && !is_empty_set {
-            let mut probe = record.clone();
-            probe["contested"] = json!(contested);
-            // The resolve hint names the slot that holds the first
-            // contender: the served record's own when it is disputed, else
-            // the requested spelling's park. It takes that slot's kind and
-            // the contender's value, so a set slot gets calls that work
-            // there.
-            if let Some(first) = out["contenders"].as_array().and_then(|c| c.first()) {
-                probe["entity"] = first["entity"].clone();
-                probe["attribute"] = first["attribute"].clone();
-                probe["kind"] = json!(if parked_at_set { "set" } else { "scalar" });
-                probe["contender_value"] = first["value"].clone();
-            }
+            let first = out["contenders"].as_array().and_then(|c| c.first());
+            let probe = hint_probe(&record, store, first.zip(first_parked));
             if let Some(cw) = correct_with(&probe) {
                 record["correct_with"] = json!(cw);
                 out.insert("correction_note".into(), json!(CORRECTION_NOTE));
@@ -147,6 +130,35 @@ fn mcp_memory_fact_get<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         out.insert("record".into(), record);
         Ok(Value::Object(out))
     })
+}
+
+/// The fact `correct_with` reads for a served record: the record with
+/// `contested` (whether there is a first contender), and, when there is
+/// one, the slot that holds it (in its served dict's stored spelling: the
+/// served record's own slot when it is disputed, else the requested
+/// spelling's park), that slot's kind and the contender's value, so a set
+/// slot gets calls that work there (#2270). The kind is the contender's
+/// slot's, not the served record's: an alias read can serve a scalar while
+/// the park sits on a set slot. The value is the stored record's, never the
+/// served dict's, which the quarantine stale policy replaces with a warning.
+fn hint_probe(
+    record: &Value,
+    store: &CortexStore,
+    first: Option<(&Value, &CortexRecord)>,
+) -> Value {
+    let mut probe = record.clone();
+    probe["contested"] = json!(first.is_some());
+    if let Some((served, parked)) = first {
+        probe["entity"] = served["entity"].clone();
+        probe["attribute"] = served["attribute"].clone();
+        let at_set = store
+            .members
+            .get(parked.key())
+            .is_some_and(|m| !m.is_empty());
+        probe["kind"] = json!(if at_set { "set" } else { "scalar" });
+        probe["contender_value"] = json!(parked.value);
+    }
+    probe
 }
 
 /// What `cortex_lookup` served, and the slot it came from: a scalar's
@@ -519,6 +531,62 @@ mod tests {
         rs.into_iter()
             .map(|r| (r.entity.clone(), r.value.clone()))
             .collect()
+    }
+
+    /// The resolve hint takes the kind of the contender's own slot and the
+    /// contender's stored value (#2270): a quarantined contender serves a
+    /// warning as its `value`, which must never become the hinted member.
+    #[test]
+    fn the_hint_probe_takes_the_contender_slots_kind_and_stored_value() {
+        use crate::stores::cortex::tests::{rec, store};
+        let mut member = rec("Atlas", "operators", "alice");
+        member.kind = "member".into();
+        let mut parked = contested("Atlas", "operators", "bob");
+        parked.freshness_class = "volatile".into();
+        let s = store(vec![
+            member,
+            parked,
+            rec("Atlas", "region", "eu"),
+            contested("Atlas", "region", "us"),
+        ]);
+        let now = 1000.0 + 50.0 * 86400.0;
+        let served = |i: usize| Value::Object(record_to_dict(&s.records[i], "quarantine", now));
+
+        // The set slot's contender, quarantined as stale.
+        let set_park = served(1);
+        assert_ne!(set_park["value"], json!("bob"), "fixture: not quarantined");
+        let record = json!({"kind": "set", "entity": "Atlas", "attribute": "operators"});
+        let probe = hint_probe(&record, &s, Some((&set_park, &s.records[1])));
+        assert_eq!(
+            (
+                &probe["contested"],
+                &probe["kind"],
+                &probe["contender_value"]
+            ),
+            (&json!(true), &json!("set"), &json!("bob"))
+        );
+        let cw = correct_with(&probe).unwrap();
+        assert!(
+            cw.contains("memory_set_add(entity='Atlas', attribute='operators', member='bob')"),
+            "{cw}"
+        );
+
+        // A scalar slot's contender keeps the accept, whatever the served
+        // record is.
+        let scalar_park = served(3);
+        let probe = hint_probe(&record, &s, Some((&scalar_park, &s.records[3])));
+        assert_eq!(probe["kind"], "scalar");
+        assert!(
+            correct_with(&probe)
+                .unwrap()
+                .contains("accept=<the human's decision>")
+        );
+
+        // No contender: not contested, and the record's own fields stand.
+        let probe = hint_probe(&record, &s, None);
+        assert_eq!(probe["contested"], false);
+        assert_eq!(probe["kind"], "set");
+        assert!(probe.get("contender_value").is_none());
     }
 
     #[test]
