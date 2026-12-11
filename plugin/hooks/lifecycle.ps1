@@ -456,9 +456,12 @@ function Get-PseudolifeConnection {
 # The host must be positively loopback: an IP literal, or a name the URI
 # parser itself classes loopback (localhost) whose every address is one. Any
 # other name is never resolved here. The request must go straight to that
-# host: when .NET's default proxy, which Invoke-WebRequest uses, names a
-# proxy for the URL (HTTP_PROXY, the Windows proxy settings), the request
-# goes to the proxy instead, so a refusal here says nothing about it. Each
+# host: when .NET's default proxy, which Invoke-WebRequest uses, does not
+# bypass the URL and names a proxy for it (HTTP_PROXY without a matching
+# NO_PROXY, the Windows proxy settings), the request goes to the proxy
+# instead, so a refusal here says nothing about it. That is asked in the
+# order .NET's handler asks it, and only once the host is known to be
+# loopback, so a remote name never reaches a proxy script. Each
 # address is connected and closed; no byte is sent and no credential is
 # involved. Every outcome but a refusal on every address (an accept, no
 # answer in time, another error, the option unsupported, anything thrown, a
@@ -466,8 +469,15 @@ function Get-PseudolifeConnection {
 # caller makes its request as before.
 function Test-LoopbackRefused([Uri]$Url) {
     if (-not $IsWindows) { return $false }
+    # How long the whole probe may take before the hook stops asking and
+    # makes its request instead; it only matters when neither an accept nor
+    # a refusal comes. On the same VM under 24 busy processes, a whole probe
+    # in a fresh PowerShell (socket, option, connect, answer) took 18-48 ms
+    # over 40 runs each against an open and a closed port, so this leaves
+    # five times the worst seen.
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $probeMilliseconds = 250
     try {
-        if ($null -ne [Net.Http.HttpClient]::DefaultProxy.GetProxy($Url)) { return $false }
         $literal = $null
         if ([Net.IPAddress]::TryParse($Url.DnsSafeHost, [ref]$literal)) {
             $addresses = @($literal)
@@ -478,19 +488,13 @@ function Test-LoopbackRefused([Uri]$Url) {
         foreach ($address in $addresses) {
             if (-not [Net.IPAddress]::IsLoopback($address)) { return $false }
         }
+        $proxy = [Net.Http.HttpClient]::DefaultProxy
+        if ($proxy -and -not $proxy.IsBypassed($Url) -and $null -ne $proxy.GetProxy($Url)) { return $false }
         # SIO_TCP_INITIAL_RTO = _WSAIOW(IOC_VENDOR, 17); its input is
         # TCP_INITIAL_RTO_PARAMETERS { USHORT Rtt = 0xFFFF (unspecified);
         # UCHAR MaxSynRetransmissions = 0xFE (none); one pad byte }.
         $sioTcpInitialRto = [int]0x98000011
         $noSynRetransmissions = [byte[]](0xFF, 0xFF, 0xFE, 0x00)
-        # How long all the probes together may take before the hook stops
-        # asking and makes its request instead; it only matters when neither
-        # an accept nor a refusal comes. On the same VM under 24 busy
-        # processes, a whole probe in a fresh PowerShell (socket, option,
-        # connect, answer) took 18-48 ms over 40 runs each against an open
-        # and a closed port, so this leaves five times the worst seen.
-        $deadline = [Diagnostics.Stopwatch]::StartNew()
-        $probeMilliseconds = 250
         foreach ($address in $addresses) {
             $left = $probeMilliseconds - $deadline.ElapsedMilliseconds
             if ($left -le 0) { return $false }

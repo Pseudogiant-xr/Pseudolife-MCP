@@ -1101,7 +1101,9 @@ class _HookDaemon:
                 stub.replied_at = time.monotonic()
 
         class Server(ThreadingHTTPServer):
-            daemon_threads = True
+            # close() joins every handler, so what they record is complete
+            # once it returns; the hook has exited by then, so none blocks.
+            daemon_threads = False
 
             def get_request(self):
                 if accept_after and not stub._held:
@@ -1178,6 +1180,22 @@ def test_native_prompt_hook_through_a_proxy_is_not_probed(tmp_path):
         proxy.close()
     assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
     assert [r[1] for r in proxy.requests] == ["/api/hook/memory-changes"]
+
+
+@WINDOWS_ONLY
+def test_native_prompt_hook_that_bypasses_the_proxy_is_probed(tmp_path):
+    """With HTTP_PROXY set and NO_PROXY naming the daemon's host, .NET sends
+    the request straight to the daemon, so the hook probes it as without a
+    proxy: the daemon sees the silent probe and then the request itself.
+    The proxy names a closed port, so a request sent there would fail."""
+    daemon = _HookDaemon()
+    try:
+        _, result = _run_lifecycle("UserPromptSubmit", daemon.url, tmp_path, env_extra={
+            "HTTP_PROXY": f"http://127.0.0.1:{_closed_loopback_port()}", "NO_PROXY": "127.0.0.1"})
+    finally:
+        daemon.close()
+    assert (result.stderr, _context(result.stdout)) == ("", PROBE_NOTE)
+    assert sorted(daemon.first_lines) == [b"", b"GET /api/hook/memory-changes"]
 
 
 @pytest.mark.parametrize("event", PROBED_EVENTS)
