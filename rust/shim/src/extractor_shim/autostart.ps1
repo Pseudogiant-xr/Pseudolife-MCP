@@ -819,6 +819,54 @@ if ($c.Restart) {
     }
     return
 }
+if ($c.Repoint) {
+    # Move a task that runs a numbered runtime directly ($c.Pinned) onto the
+    # stable launcher ($native): only the program its wrapper starts changes.
+    # Its trigger, principal, settings and enabled state stay, its arguments
+    # are kept as registered, nothing is started or stopped and the settings
+    # file is not written; a running shim keeps its runtime until a restart
+    # moves it. The runtime line records the pinned image when the task had
+    # none, so a restart still recognises the shim it started.
+    $pinned = [string]$c.Pinned
+    $task = Get-TaskRegistration $name
+    if (-not $task) { throw "task $name is no longer registered; nothing was changed" }
+    $invocations = @(Get-RegisteredInvocation $task)
+    $wrapper = if (@($task.Actions).Count -eq 1) { [string]$task.Actions[0].Arguments } else { '' }
+    if ($invocations.Count -ne 1 -or -not $invocations[0].Exe -or
+        $wrapper -cnotmatch '^-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand [A-Za-z0-9+/=]+$' -or
+        $invocations[0].Kind -ne $kind -or -not (Test-SamePath $invocations[0].EnvFile $c.EnvFile) -or
+        -not (Test-SamePath $invocations[0].Exe $pinned)) {
+        throw "task $name no longer runs $pinned extractor-shim $kind with $($c.EnvFile); nothing was changed; inspect its action"
+    }
+    $lock = Get-TaskLock $name
+    if ($lock) {
+        $why = if ($lock.Hidden -or $lock.OtherUser -or $lock.Unresolved) { "belongs to another account ($($lock.Owner)), and this run never changes another account's task" }
+               elseif ($lock.Owner -eq 'Administrators') { 'was registered from an elevated PowerShell, so only an elevated shell can change it' }
+               else { "is owned by $($lock.Owner), so this unelevated shell cannot change it" }
+        Stop-TaskLocked "task $name $why; nothing was changed"
+    }
+    $null = $wrapper -match '-EncodedCommand ([A-Za-z0-9+/=]+)$'
+    $code = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+    if ($code -notmatch '(?m)^\$psi\.Arguments = ''((?:[^'']|'''')*)''\r?$') { throw "task $name has no arguments line; nothing was changed" }
+    $arguments = ConvertFrom-QuotedLiteralBody $Matches[1]
+    $runtimeExe = if ($invocations[0].RuntimeExe) { [string]$invocations[0].RuntimeExe } else { $pinned }
+    $inner = Get-NativeTaskCode $native $arguments $runtimeExe
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+    $action = New-ScheduledTaskAction -Execute ([string]$task.Actions[0].Execute) -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
+    $again = Get-TaskRegistration $name
+    if (-not $again -or (Get-TaskOwnership $again) -ne (Get-TaskOwnership $task)) {
+        throw "task $name changed while this update read it; nothing was changed"
+    }
+    try { $null = Set-ScheduledTask -TaskPath '\' -TaskName $name -Action $action -ErrorAction Stop }
+    catch { throw "Task Scheduler refused to change task $name from this shell ($($_.Exception.Message)); nothing was changed" }
+    $after = Get-TaskRegistration $name
+    $moved = @(if ($after) { Get-RegisteredInvocation $after })
+    if ($moved.Count -ne 1 -or -not (Test-SamePath $moved[0].Exe $native) -or [string]$after.Principal.LogonType -ne [string]$task.Principal.LogonType) {
+        throw "task $name does not run $native as registered after the change; inspect its action"
+    }
+    [Console]::Out.WriteLine('repointed')
+    return
+}
 $registered = Get-TaskRegistration $name
 $legacy = if ($name -eq 'Pseudolife Claude Shim') { Get-TaskRegistration 'Pseudolife Sonnet Shim' } else { $null }
 Assert-ShimRegistration $registered

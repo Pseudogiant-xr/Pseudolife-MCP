@@ -16,6 +16,7 @@ use crate::runtime::{self, registrations};
 pub(crate) use command::{NativeRunner, Output, Runner, WindowlessRunner};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -58,7 +59,16 @@ pub fn run_steps(
                 autostart::Query::Unreadable(cause) => Err(cause),
             })
         };
-        report["shim"] = runtime::update_shim(source, repo, reinstall, &autostart);
+        // The runtimes an extractor autostart runs directly, which the
+        // prune keeps until the autostart step moves it onto the launcher.
+        let autostart_runtimes = |layout: &runtime::Layout| -> Result<BTreeSet<PathBuf>, String> {
+            if launcher_overridden(repo) {
+                return Ok(BTreeSet::new());
+            }
+            restart::pinned_runtimes(layout, &autostart_definition)
+        };
+        report["shim"] =
+            runtime::update_shim(source, repo, reinstall, &autostart, &autostart_runtimes);
         if let Some(after_shim) = after_shim
             && let Some(taken) = after_shim(&report["shim"])
         {
@@ -132,6 +142,21 @@ fn query_registration(name: &str) -> autostart::Query {
     }
 }
 
+/// The definition of this user's registration `name`, for the prune's
+/// evidence: on Linux a unit file `install-autostart` wrote is read
+/// directly when `systemctl --user` cannot answer (an update run outside
+/// the login session), since the file is the registration.
+fn autostart_definition(name: &str) -> Result<Option<String>, String> {
+    match query_registration(name) {
+        autostart::Query::Found(output) => Ok(Some(registration_text(&output.bytes))),
+        autostart::Query::Absent => Ok(None),
+        autostart::Query::Unreadable(cause) => restart::unit_file(name)
+            .and_then(|file| fs::read_to_string(file).ok())
+            .map(Some)
+            .ok_or(cause),
+    }
+}
+
 fn autostart_step(repo: Option<&Path>) -> Option<Value> {
     if launcher_overridden(repo) {
         return None;
@@ -149,6 +174,7 @@ fn autostart_step(repo: Option<&Path>) -> Option<Value> {
         query_registration(if cfg!(windows) { task } else { unit })
     };
     let restart = |request: &restart::Request| restart::restart(request);
+    let repoint = |request: &restart::RepointRequest| restart::repoint(request);
     let address = |registration: &restart::NativeRegistration| restart::address(registration).ok();
     let restarts = native
         .as_ref()
@@ -156,6 +182,7 @@ fn autostart_step(repo: Option<&Path>) -> Option<Value> {
         .map(|layout| autostart::Restarts {
             layout,
             restart: &restart,
+            repoint: &repoint,
             address: &address,
         });
     let report =

@@ -494,6 +494,39 @@ pub(crate) fn runs_launcher(
     unknown.map_or(Ok(false), Err)
 }
 
+/// The numbered runtimes of `layout` that this user's native extractor
+/// autostarts of either kind, under their default names, run directly, so
+/// the runtime prune keeps them: a stopped registration pinned to a pruned
+/// runtime never starts again (#2217). A disabled one counts too, since
+/// enabling it starts that runtime. `text` is as for [`runs_launcher`]; an
+/// unanswered question is never read as "none", so the prune removes
+/// nothing.
+pub(crate) fn pinned_runtimes(
+    layout: &Layout,
+    text: &dyn Fn(&str) -> Result<Option<String>, String>,
+) -> Result<std::collections::BTreeSet<PathBuf>, String> {
+    let mut pinned = std::collections::BTreeSet::new();
+    for kind in ["claude", "codex"] {
+        let name = default_name(kind);
+        match text(name) {
+            Ok(Some(text)) => {
+                if let Some(runtime) = native_registration(&text, kind).and_then(|registration| {
+                    runtime::registrations::runtime_path(&registration.launcher, layout)
+                }) {
+                    pinned.insert(runtime);
+                }
+            }
+            Ok(None) => {}
+            Err(cause) => {
+                return Err(format!(
+                    "whether the extractor autostart '{name}' runs an installed runtime is unknown ({cause}); no runtime was removed"
+                ));
+            }
+        }
+    }
+    Ok(pinned)
+}
+
 /// The helper's answer for a registration it was asked to restart.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -536,6 +569,92 @@ impl From<&str> for Failure {
 
 /// The helper's exit code for a failure after it stopped the shim.
 pub(crate) const DOWN_EXIT: i32 = 4;
+
+/// Why a registration pinned to a numbered runtime was not moved onto the
+/// launcher; nothing was changed in either case.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RepointFailure {
+    /// A task this shell may not change (one an elevated shell registered,
+    /// or another account's): its one line.
+    Locked(String),
+    /// Anything else, with its cause.
+    Other(String),
+}
+
+/// One pinned registration's repoint request.
+pub(crate) struct RepointRequest<'a> {
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub registration: &'a NativeRegistration,
+    /// The stable launcher it is to run.
+    pub launcher: &'a Path,
+}
+
+/// Moves `request`'s registration, which runs a numbered runtime directly,
+/// onto the stable launcher through its own service manager or task: the
+/// same name, arguments, settings file, trigger, principal and enabled
+/// state, only the program changed. It starts, stops and writes nothing
+/// else, so a running shim keeps its runtime until a restart moves it.
+pub(crate) fn repoint(request: &RepointRequest) -> Result<(), RepointFailure> {
+    let output = autostart::run_repoint_helper(&autostart::RepointHelper {
+        launcher: request.launcher,
+        pinned: &request.registration.launcher,
+        kind: request.kind,
+        env_file: &request.registration.env_file(),
+        name: request.name,
+        serve: &request.registration.serve,
+    })
+    .map_err(RepointFailure::Other)?;
+    repoint_outcome(output.code, &output.stdout, &output.stderr)
+}
+
+/// The repoint helper's answer: `repointed` as its last stdout line, the
+/// lock exit with its line, or a failure as one line.
+pub(crate) fn repoint_outcome(
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<(), RepointFailure> {
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let out = lines(stdout);
+    let err = lines(stderr);
+    if code == Some(0) && out.last().is_some_and(|l| l == "repointed") {
+        return Ok(());
+    }
+    let cause = err.into_iter().chain(out).collect::<Vec<_>>().join(" ");
+    let cause = if cause.is_empty() {
+        "the repoint helper failed without a message".to_owned()
+    } else {
+        cause
+    };
+    if cfg!(windows) && code == Some(i32::from(autostart::TASK_LOCKED_EXIT)) {
+        Err(RepointFailure::Locked(cause))
+    } else if code == Some(0) {
+        Err(RepointFailure::Other(format!(
+            "the repoint helper answered {cause:?}"
+        )))
+    } else {
+        Err(RepointFailure::Other(cause))
+    }
+}
+
+/// `registration` as it reads once moved onto `launcher`.
+pub(crate) fn on_launcher(
+    registration: &NativeRegistration,
+    launcher: &Path,
+) -> NativeRegistration {
+    NativeRegistration {
+        launcher: launcher.to_owned(),
+        ..registration.clone()
+    }
+}
 
 /// One registration's restart request.
 pub(crate) struct Request<'a> {

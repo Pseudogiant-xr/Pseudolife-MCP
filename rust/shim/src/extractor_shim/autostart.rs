@@ -230,21 +230,38 @@ fn refuse_line_breaks(settings: &[OsString]) -> Result<(), String> {
 /// What a registration runs (`--native-exe`, else a default) and the runtime
 /// image that then serves, which the helper's health check and the task's
 /// runtime metadata name. `current` is this process's executable.
+///
+/// Run by hand, `pseudolife-mcp` is the stable launcher, which starts the
+/// newest numbered runtime, so `current` is that runtime: registering it
+/// would pin the autostart to a runtime a later update prunes (#2217). So
+/// when `current` is an installed runtime and the stable launcher is this
+/// client's, the default is the launcher. A registration on the launcher is
+/// served by the runtime the launcher now starts, which is not `current`
+/// when this process runs an older one. Anything else (a checkout build, a
+/// Python launcher, no layout) registers `current`, as before.
 fn registration_images(
     explicit: Option<PathBuf>,
     current: &std::path::Path,
-    _layout: Option<&crate::runtime::Layout>,
+    layout: Option<&crate::runtime::Layout>,
 ) -> (PathBuf, PathBuf) {
-    (
-        explicit.unwrap_or_else(|| current.to_owned()),
-        current.to_owned(),
-    )
+    use crate::runtime;
+    let installed = layout.filter(|layout| {
+        runtime::runtime_at(current, layout).is_some() && runtime::launcher_is_native(layout)
+    });
+    let native = explicit.unwrap_or_else(|| {
+        installed.map_or_else(|| current.to_owned(), |layout| layout.launcher.clone())
+    });
+    let serving = installed
+        .filter(|layout| runtime::same_path(&native, &layout.launcher))
+        .and_then(runtime::current_runtime)
+        .map(|runtime| runtime.executable());
+    (native, serving.unwrap_or_else(|| current.to_owned()))
 }
 
 pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
     if args.is_empty() || args.iter().any(|a| a == "--help") {
         println!(
-            "usage: pseudolife-mcp extractor-shim install-autostart claude|codex [--env-file PATH] [--repo PATH] [--name NAME] [--native-exe PATH] [--replace-sibling] [--startup-timeout SECONDS] [--task-logon-type Interactive|S4U] [shim settings]\nDefault config: ~/.pseudolife-mcp/extractor-shims.env. Settings include --cli, --model, --host, --port, --prompt-file, --health-ttl and --log. An explicit --repo reads that checkout's ops/.env. Registration requires systemd --user on Linux. On Windows it registers a task for this user only and needs no elevation; a task of the same name registered from an elevated PowerShell is never re-registered: when it already runs this action it is restarted with the new settings, otherwise nothing changes and the error names the one elevated command that removes it. S4U is an explicit local-only task principal for unattended hosts, and Windows lets only an elevated PowerShell register it."
+            "usage: pseudolife-mcp extractor-shim install-autostart claude|codex [--env-file PATH] [--repo PATH] [--name NAME] [--native-exe PATH] [--replace-sibling] [--startup-timeout SECONDS] [--task-logon-type Interactive|S4U] [shim settings]\nDefault config: ~/.pseudolife-mcp/extractor-shims.env. Settings include --cli, --model, --host, --port, --prompt-file, --health-ttl and --log. An explicit --repo reads that checkout's ops/.env. Without --native-exe the registration runs the stable pseudolife-mcp launcher when this client is installed, so it follows updates, and this executable otherwise (a checkout build). Registration requires systemd --user on Linux. On Windows it registers a task for this user only and needs no elevation; a task of the same name registered from an elevated PowerShell is never re-registered: when it already runs this action it is restarted with the new settings, otherwise nothing changes and the error names the one elevated command that removes it. S4U is an explicit local-only task principal for unattended hosts, and Windows lets only an elevated PowerShell register it."
         );
         return Ok(());
     }
@@ -580,6 +597,88 @@ pub(super) fn run_restart_helper(
             limit.as_secs()
         )
         .into(),
+    })
+}
+
+/// What the platform helper's repoint action needs: the registration as the
+/// update read it, the numbered runtime it runs and the launcher to run.
+pub(super) struct RepointHelper<'a> {
+    pub launcher: &'a std::path::Path,
+    pub pinned: &'a std::path::Path,
+    pub kind: &'a str,
+    pub env_file: &'a std::path::Path,
+    pub name: &'a str,
+    /// The registration's serve arguments, `[kind, "--env-file", ...]`.
+    pub serve: &'a [String],
+}
+
+/// How long the repoint helper may take: a task read, a lock read and one
+/// change on Windows, or a unit rewrite and `daemon-reload` on Linux, plus
+/// PowerShell's own start-up. It starts and stops nothing, so a helper
+/// killed at the limit leaves at most the change made or not.
+const REPOINT_LIMIT_SECS: u64 = 90;
+
+/// `autostart.sh`'s arguments for the repoint action. Its serve words are
+/// every word after the program on the unit's `ExecStart` line, as
+/// `install` writes them: `extractor-shim` and then the registration's
+/// own serve arguments.
+fn unit_repoint_args(helper: &RepointHelper, owner_exe: &std::path::Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "repoint".into(),
+        owner_exe.into(),
+        helper.launcher.into(),
+        helper.kind.into(),
+        helper.env_file.into(),
+        helper.name.into(),
+        "no".into(),
+        "0".into(),
+        "".into(),
+        "0".into(),
+        (helper.serve.len() + 1).to_string().into(),
+        "extractor-shim".into(),
+    ];
+    args.extend(helper.serve.iter().map(OsString::from));
+    args.push(helper.pinned.into());
+    args
+}
+
+/// Runs the helper's repoint action: the registration then runs the stable
+/// launcher with the same arguments, and nothing else changes (no settings
+/// write, no enabling, no start, stop or restart). Its last stdout line is
+/// `repointed`; a refusal over a task this shell may not change exits
+/// `TASK_LOCKED_EXIT` with its one line on stderr.
+pub(super) fn run_repoint_helper(helper: &RepointHelper) -> Result<HelperOutput, String> {
+    let owner_exe = config::absolute_path(&std::env::current_exe().map_err(|e| e.to_string())?)?;
+    let mut scratch = Scratch::create(
+        std::env::temp_dir().join(format!("pseudolife-shim-repoint-{}", uuid::Uuid::new_v4())),
+    )?;
+    let mut command = if cfg!(windows) {
+        let script_bytes = include_bytes!("autostart.ps1");
+        let data_bytes = registration_data(
+            json!({"Repoint":true,"Native":helper.launcher,"OwnerExe":owner_exe,"Pinned":helper.pinned,"Kind":helper.kind,"EnvFile":helper.env_file,"Name":helper.name,"Port":0,"Host":"","LockExitCode":TASK_LOCKED_EXIT}),
+        )?;
+        let script = scratch.write("register.ps1", script_bytes)?;
+        let data = scratch.write("registration.json", &data_bytes)?;
+        windows_registration_command(&script, &data, script_bytes, &data_bytes)?
+    } else if cfg!(target_os = "linux") {
+        let script = scratch.write("register.sh", include_bytes!("autostart.sh"))?;
+        let mut command = Command::new("bash");
+        command
+            .arg(script)
+            .args(unit_repoint_args(helper, &owner_exe));
+        command
+    } else {
+        return Err(
+            "native autostart requires Windows Task Scheduler or Linux systemd --user".into(),
+        );
+    };
+    let limit = std::time::Duration::from_secs(REPOINT_LIMIT_SECS);
+    bounded_output(&mut command, limit).map_err(|error| match error {
+        Bounded::Spawn(e) => format!("cannot run the platform repoint helper: {e}"),
+        Bounded::Timeout { .. } => format!(
+            "the repoint helper did not finish within {} seconds, so it was stopped; inspect the registration",
+            limit.as_secs()
+        ),
     })
 }
 
@@ -1173,7 +1272,8 @@ mod launcher_tests {
 
     impl Host {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("autostart-images-{}", uuid::Uuid::new_v4()));
+            let path =
+                std::env::temp_dir().join(format!("autostart-images-{}", uuid::Uuid::new_v4()));
             crate::board::state::private_dir(&path).unwrap();
             let layout = Layout {
                 root: path.join("runtimes"),
@@ -1490,5 +1590,224 @@ if ($urlHost -cne [string]$c.UrlHost) { [Console]::Out.WriteLine("url host diffe
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+}
+
+/// The unit half of `repoint` (#2217), run against a stub `systemctl` that
+/// records what it was asked, so no test touches a real service manager.
+#[cfg(all(test, target_os = "linux"))]
+mod repoint_tests {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+    const NAME: &str = "pseudolife-sonnet-shim.service";
+
+    struct Home {
+        path: std::path::PathBuf,
+    }
+
+    impl Home {
+        /// A config home with a stub `systemctl`; `reload` is its exit for
+        /// `daemon-reload`, `need_reload` its NeedDaemonReload answer.
+        fn new(reload: u8, need_reload: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("repoint-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(path.join("bin")).unwrap();
+            fs::create_dir_all(path.join("config/systemd/user")).unwrap();
+            let unit = path.join("config/systemd/user").join(NAME);
+            let stub = format!(
+                "#!/bin/bash\necho \"$*\" >> '{log}'\ncase \"$*\" in\n  *show-environment*) exit 0 ;;\n  *LoadState*) echo loaded ;;\n  *FragmentPath*) echo '{unit}' ;;\n  *NeedDaemonReload*) echo {need_reload} ;;\n  *daemon-reload*) exit {reload} ;;\n  *) exit 0 ;;\nesac\n",
+                log = path.join("systemctl.log").display(),
+                unit = unit.display(),
+            );
+            fs::write(path.join("bin/systemctl"), stub).unwrap();
+            fs::set_permissions(
+                path.join("bin/systemctl"),
+                fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            Self { path }
+        }
+
+        fn unit(&self) -> std::path::PathBuf {
+            self.path.join("config/systemd/user").join(NAME)
+        }
+
+        fn calls(&self) -> String {
+            fs::read_to_string(self.path.join("systemctl.log")).unwrap_or_default()
+        }
+
+        /// The script's own ExecStart line for `program` and the registration's
+        /// serve arguments `serve`, after `extractor-shim` as `install` writes.
+        fn exec_line(&self, program: &Path, serve: &[&str]) -> String {
+            let script = include_str!("autostart.sh");
+            let start = script.find("unit_quote() {").unwrap();
+            let end = start + script[start..].find("if [ \"$action\" = remove ]").unwrap();
+            let output = Command::new("bash")
+                .arg("-c")
+                .arg(format!(
+                    "set -euo pipefail\nprogram=$1\nshift\nserve=(\"$@\")\n{}exec_line \"$program\"",
+                    &script[start..end]
+                ))
+                .arg("bash")
+                .arg(program)
+                .arg("extractor-shim")
+                .args(serve)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        }
+
+        /// The repoint the update runs for a unit pinned to `pinned` with the
+        /// registration's serve arguments `serve` (`[kind, "--env-file", ..]`).
+        fn repoint(&self, launcher: &Path, pinned: &Path, serve: &[&str]) -> std::process::Output {
+            let script = self.path.join("register.sh");
+            fs::write(&script, include_str!("autostart.sh")).unwrap();
+            let path = format!(
+                "{}:{}",
+                self.path.join("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let serve: Vec<String> = serve.iter().map(|w| w.to_string()).collect();
+            let helper = super::RepointHelper {
+                launcher,
+                pinned,
+                kind: "claude",
+                env_file: Path::new(&serve[2]),
+                name: NAME,
+                serve: &serve,
+            };
+            Command::new("bash")
+                .arg(script)
+                .args(super::unit_repoint_args(
+                    &helper,
+                    Path::new("/owner/runtime"),
+                ))
+                .env("PATH", path)
+                .env("XDG_CONFIG_HOME", self.path.join("config"))
+                .output()
+                .unwrap()
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn tools_present() -> bool {
+        ["ss", "curl", "cmp", "mktemp", "cp", "awk"]
+            .iter()
+            .all(|tool| {
+                Command::new("bash")
+                    .args(["-c", &format!("command -v {tool}")])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            })
+    }
+
+    #[test]
+    fn a_pinned_unit_is_moved_onto_the_launcher_and_nothing_else_changes() {
+        if !tools_present() {
+            eprintln!("skipped: the helper's tools are not installed");
+            return;
+        }
+        let home = Home::new(0, "no");
+        // Every character the unit quoting doubles or escapes.
+        let pinned = home.path.join("data/run times/000003/pseudolife-mcp");
+        let launcher = home.path.join("data/bin %$\"\\x/pseudolife-mcp");
+        let env = home.path.join("my settings.env");
+        let env = env.to_str().unwrap();
+        let serve = ["claude", "--env-file", env, "--repo", "/src/Pseudo life"];
+        let before = format!(
+            "[Unit]\nDescription=Native claude extractor CLI shim\n\n[Service]\n{}\nRestart=on-failure\n",
+            home.exec_line(&pinned, &serve)
+        );
+        fs::write(home.unit(), &before).unwrap();
+        fs::set_permissions(home.unit(), fs::Permissions::from_mode(0o640)).unwrap();
+        // The update repoints what it read from the unit, as it read it.
+        let read = super::super::restart::native_registration(&before, "claude").unwrap();
+        assert_eq!(read.launcher, pinned);
+        let read: Vec<&str> = read.serve.iter().map(String::as_str).collect();
+        let output = home.repoint(&launcher, &pinned, &read);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "repointed");
+        let after = fs::read_to_string(home.unit()).unwrap();
+        assert_eq!(
+            after,
+            before.replace(
+                &home.exec_line(&pinned, &serve),
+                &home.exec_line(&launcher, &serve)
+            )
+        );
+        let registration = super::super::restart::native_registration(&after, "claude").unwrap();
+        assert_eq!(registration.launcher, launcher);
+        assert_eq!(registration.serve, serve.map(String::from));
+        assert_eq!(
+            fs::metadata(home.unit()).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        let calls = home.calls();
+        assert!(calls.contains("daemon-reload"), "{calls}");
+        for never in ["enable", "start", "stop", "restart"] {
+            assert!(
+                !calls
+                    .lines()
+                    .any(|l| l.split_whitespace().any(|w| w == never)),
+                "{never}: {calls}"
+            );
+        }
+        assert_eq!(
+            fs::read_dir(home.unit().parent().unwrap()).unwrap().count(),
+            1,
+            "no staged file is left"
+        );
+    }
+
+    #[test]
+    fn a_unit_not_exactly_as_read_or_not_loaded_from_it_is_left_unchanged() {
+        if !tools_present() {
+            eprintln!("skipped: the helper's tools are not installed");
+            return;
+        }
+        let pinned = Path::new("/data/runtimes/000003/pseudolife-mcp");
+        let launcher = Path::new("/data/bin/pseudolife-mcp");
+        let serve = ["claude", "--env-file", "/x/settings.env"];
+        // Other arguments than the update read, a second ExecStart line, a
+        // definition systemd has not loaded, and a failed reload.
+        for (reload, need, extra, args) in [
+            (0, "no", "", vec!["claude", "--env-file", "/x/other.env"]),
+            (0, "no", "ExecStart=/bin/true\n", serve.to_vec()),
+            (0, "yes", "", serve.to_vec()),
+            (1, "no", "", serve.to_vec()),
+        ] {
+            let home = Home::new(reload, need);
+            let before = format!(
+                "[Service]\n{}\n{extra}Restart=on-failure\n",
+                home.exec_line(pinned, &args)
+            );
+            fs::write(home.unit(), &before).unwrap();
+            let output = home.repoint(launcher, pinned, &serve);
+            assert!(
+                !output.status.success(),
+                "{need} {reload} {extra}: {output:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("nothing was changed"),
+                "{output:?}"
+            );
+            assert_eq!(fs::read_to_string(home.unit()).unwrap(), before);
+        }
+        // A masked unit is a link to /dev/null, never rewritten.
+        let home = Home::new(0, "no");
+        std::os::unix::fs::symlink("/dev/null", home.unit()).unwrap();
+        let output = home.repoint(launcher, pinned, &serve);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            fs::symlink_metadata(home.unit())
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

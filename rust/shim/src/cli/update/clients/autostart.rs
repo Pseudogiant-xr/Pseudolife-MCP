@@ -10,8 +10,19 @@
 //! each registered native shim that runs an older runtime than the launcher
 //! now starts, through the registration's own service manager or task, and
 //! checks that it answers (`crate::extractor_shim::restart`). That restart
-//! is the only change it makes: it writes no settings, registers nothing,
-//! enables nothing and starts nothing that was not running.
+//! is the only change it makes to a registration on the launcher: it writes
+//! no settings, registers nothing, enables nothing and starts nothing that
+//! was not running.
+//!
+//! The one registration edit it makes is to a native registration that
+//! runs a numbered runtime directly (a hand `install-autostart` before
+//! #2217 registered the runtime it ran from), which never follows an update
+//! and stops starting once the prune removes its runtime (the prune keeps
+//! it until then). It is moved onto the launcher: the same name,
+//! arguments, settings file, trigger, principal and enabled state, only
+//! the program changed (`restart::repoint`), then restarted like any other
+//! when its shim runs. Nothing else changes, and one this shell may not
+//! change (a task an elevated shell registered) keeps its note and command.
 //!
 //! A Python-client install registered one that runs `ops/shim_autostart.py
 //! run <kind>` under Python, which an update that moves the machine to the
@@ -219,6 +230,39 @@ pub fn move_command(launcher: &Path, kind: &str, repo: &Path) -> String {
     quoted_command(&words)
 }
 
+/// The note for a registration pinned to `runtime` that could not be moved
+/// onto the launcher, and so was left as it was.
+fn pinned_unmoved(
+    kind: &str,
+    name: &str,
+    runtime: &Path,
+    command: &str,
+    failure: &restart::RepointFailure,
+) -> String {
+    let (cause, command) = match failure {
+        // A task only an elevated shell may change: the same command run
+        // there moves it.
+        restart::RepointFailure::Locked(line) => (
+            line.as_str(),
+            format!(
+                "{command} from Windows PowerShell opened with Run as administrator from the Start menu"
+            ),
+        ),
+        restart::RepointFailure::Other(cause) => (cause.as_str(), command.to_owned()),
+    };
+    if runtime.is_file() {
+        format!(
+            "{kind}: extractor autostart '{name}' runs the numbered runtime {} directly and could not be moved onto the launcher ({cause}), so an update cannot move its shim to a newer runtime; to make it follow updates, run {command}",
+            runtime.display()
+        )
+    } else {
+        format!(
+            "{kind}: extractor autostart '{name}' runs the numbered runtime {}, which is no longer installed, and could not be moved onto the launcher ({cause}), so it will not start again until you run {command}",
+            runtime.display()
+        )
+    }
+}
+
 /// What the step's query found under one registration name.
 pub enum Query {
     /// Nothing is registered under that name.
@@ -235,6 +279,9 @@ pub enum Query {
 pub struct Restarts<'a> {
     pub layout: &'a Layout,
     pub restart: &'a dyn Fn(&restart::Request) -> Result<Outcome, restart::Failure>,
+    /// Moves a registration that runs a numbered runtime directly onto the
+    /// launcher (`restart::repoint`).
+    pub repoint: &'a dyn Fn(&restart::RepointRequest) -> Result<(), restart::RepointFailure>,
     /// The address a registration's shim serves, for the report.
     pub address: &'a dyn Fn(&NativeRegistration) -> Option<(String, u16)>,
 }
@@ -293,7 +340,39 @@ pub fn check_autostart(
             Registered::ModelFlags => notes.push(format!("{kind}: extractor autostart carries model values on its command line; rerun native extractor setup to read current configuration at logon")),
             Registered::Native(native) => {
                 let Some(restarts) = restarts else { continue };
-                match restart::plan(&native, kind, name, restarts.layout) {
+                let mut native = native;
+                let mut plan = restart::plan(&native, kind, name, restarts.layout);
+                // One that runs a numbered runtime directly is moved onto the
+                // launcher first (#2217), when the launcher has a runtime to
+                // start; the restart below then moves a running shim.
+                if let Plan::Pinned { runtime, command } = &plan {
+                    let target = restart::on_launcher(&native, &restarts.layout.launcher);
+                    let after = restart::plan(&target, kind, name, restarts.layout);
+                    if matches!(after, Plan::Restart { .. }) {
+                        let moved = (restarts.repoint)(&restart::RepointRequest {
+                            kind,
+                            name,
+                            registration: &native,
+                            launcher: &restarts.layout.launcher,
+                        });
+                        match moved {
+                            Ok(()) => {
+                                lines.push(format!(
+                                    "{kind}: extractor autostart '{name}' ran the numbered runtime {} directly; it now runs the launcher {}, so it follows updates",
+                                    runtime.display(),
+                                    restarts.layout.launcher.display()
+                                ));
+                                native = target;
+                                plan = after;
+                            }
+                            Err(failure) => {
+                                notes.push(pinned_unmoved(kind, name, runtime, command, &failure));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                match plan {
                     Plan::Restart { expected, version } => {
                         let outcome = (restarts.restart)(&restart::Request {
                             kind,
@@ -319,8 +398,9 @@ pub fn check_autostart(
                             Ok(Outcome::NotRunning | Outcome::Current) => lines.push(line),
                         }
                     }
-                    // A runtime no longer on disk (pruned while this shim was
-                    // stopped) means the registration cannot start again.
+                    // Left pinned only when the launcher has no runtime to
+                    // start. A runtime no longer on disk (removed while this
+                    // shim was stopped) means it cannot start again.
                     Plan::Pinned { runtime, command } if !runtime.is_file() => notes.push(format!(
                         "{kind}: extractor autostart '{name}' runs the numbered runtime {}, which is no longer installed, so it will not start again until you run {command}",
                         runtime.display()
