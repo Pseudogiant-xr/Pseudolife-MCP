@@ -647,6 +647,33 @@ async fn a_forget_that_cannot_save_its_slots_deletes_nothing_and_counts_it() {
     assert_eq!(stored(&ready, "user", "board games").await.len(), 2);
 }
 
+/// Codex's last check: a slot forgotten by hand in the resident cortex
+/// whose save failed holds no resident record, so only PostgreSQL still
+/// names the note there; the forget finds the slot from the stored rows,
+/// saves it first, and a fresh hydration does not bring the fact back.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_slot_only_postgresql_still_ties_to_the_note_is_saved_first() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend.";
+    let a = store_note(&svc, &ready, &caller, note).await;
+    dream(&svc, &ready, note, a, &[add("board games", "Wingspan")]).await;
+    let removed = ready
+        .cortex
+        .write(|c| c.forget("user", Some("board games")));
+    assert_eq!(removed, 1);
+    assert_eq!(stored(&ready, "user", "board games").await.len(), 1);
+
+    let out = forget(&svc, &ready, note).await;
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{out}");
+    assert_eq!(
+        store_live(&rehydrated(&ready).await, "user", "board games"),
+        [],
+        "{out}"
+    );
+}
+
 /// Opus finding 1: a dream claim tied to no entry that confirms a member
 /// leaves it of unknown source, so forgetting the note that first supplied
 /// it keeps it (and names it) instead of retiring what a remaining note

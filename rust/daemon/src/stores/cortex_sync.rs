@@ -44,17 +44,12 @@ async fn entity_id(db: &Client, name: &str) -> Result<Option<i64>> {
     Ok(node["id"].as_i64())
 }
 
-/// The first half of `sync_cortex_slots`: rewrite every dirty slot
-/// (delete, then insert its records in record order, one transaction).
-/// Nothing is cleared here: the caller clears what [`Synced`] names once
-/// this returns, so a failed sync retries on the next save, as Python keeps
-/// its dirty marks.
-pub async fn sync_slot_rows(db: &Client, store: &CortexStore) -> Result<Synced> {
-    sync_slots(db, store, store.dirty_slots.clone()).await
-}
-
-/// [`sync_slot_rows`] for the given slots only (a forget saves the slots it
-/// is about to change, #2377).
+/// The first half of `sync_cortex_slots`: rewrite the given dirty slots
+/// (every one for a save; a forget saves those it is about to change,
+/// #2377): delete, then insert their records in record order, one
+/// transaction. Nothing is cleared here: the caller clears what [`Synced`]
+/// names once this returns, so a failed sync retries on the next save, as
+/// Python keeps its dirty marks.
 pub async fn sync_slots(
     db: &Client,
     store: &CortexStore,

@@ -486,21 +486,29 @@ pub(crate) fn plan_retirement(
     plan
 }
 
-/// The slots whose current or contested `facts` rows name any of `tokens`
-/// (`entry:<id>` of the forgotten entries): what PostgreSQL may hold of
-/// them that the resident cortex has already moved past.
+/// Which of the `dirty` slots have current or contested `facts` rows that
+/// name any of `tokens` (`entry:<id>` of the forgotten entries): what
+/// PostgreSQL may hold of them that the resident cortex has already moved
+/// past (a slot forgotten by hand whose save failed holds no resident
+/// record at all). Looked up by slot, on the slot index.
 async fn stored_slots_naming(
     client: &tokio_postgres::Client,
+    dirty: &[crate::stores::cortex::SlotKey],
     tokens: &[String],
 ) -> Result<Vec<crate::stores::cortex::SlotKey>, tokio_postgres::Error> {
-    if tokens.is_empty() {
+    if tokens.is_empty() || dirty.is_empty() {
         return Ok(Vec::new());
     }
+    let entities: Vec<&str> = dirty.iter().map(|k| k.0.as_str()).collect();
+    let attributes: Vec<&str> = dirty.iter().map(|k| k.1.as_str()).collect();
     crate::txn::with_client(client, |c| async move {
         c.query(
-            "SELECT DISTINCT entity_norm, attribute_norm FROM facts \
-             WHERE status IN ('current', 'contested') AND provenance ?| $1::text[]",
-            &[&tokens],
+            "SELECT DISTINCT f.entity_norm, f.attribute_norm \
+             FROM unnest($1::text[], $2::text[]) AS d(entity_norm, attribute_norm) \
+             JOIN facts f ON f.entity_norm = d.entity_norm \
+             AND f.attribute_norm = d.attribute_norm \
+             WHERE f.status IN ('current', 'contested') AND f.provenance ?| $3::text[]",
+            &[&entities, &attributes, &tokens],
         )
         .await
     })
@@ -673,20 +681,25 @@ async fn forget_entries(
     // lock: a slot where a record, resident or stored, names a forgotten
     // entry. A forget that cannot save them deletes nothing; other slots
     // wait for the next save.
-    let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
-    let mut touched: BTreeSet<crate::stores::cortex::SlotKey> = ready
-        .cortex
-        .snapshot()
-        .records
-        .iter()
-        .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
-        .map(|r| r.key.clone())
-        .collect();
-    touched.extend(
-        stored_slots_naming(client, &tokens)
-            .await
-            .map_err(internal)?,
-    );
+    let (dirty, mut touched): (Vec<_>, BTreeSet<crate::stores::cortex::SlotKey>) = {
+        let snap = ready.cortex.snapshot();
+        let touched = snap
+            .records
+            .iter()
+            .filter(|r| snap.dirty_slots.contains(&r.key))
+            .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
+            .map(|r| r.key.clone())
+            .collect();
+        (snap.dirty_slots.iter().cloned().collect(), touched)
+    };
+    if !dirty.is_empty() {
+        let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
+        touched.extend(
+            stored_slots_naming(client, &dirty, &tokens)
+                .await
+                .map_err(internal)?,
+        );
+    }
     if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
         svc.persist_errors.fetch_add(1, Ordering::Relaxed);
         eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
