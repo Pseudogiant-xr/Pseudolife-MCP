@@ -12,6 +12,7 @@ pub mod gates;
 pub mod judge;
 pub mod judge_agreement;
 pub mod lessons;
+pub mod members_hint;
 pub mod prompts;
 pub mod py_json_error;
 pub mod queue_judges;

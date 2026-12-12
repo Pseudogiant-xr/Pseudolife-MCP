@@ -8,7 +8,7 @@
     "docs/README.md": "b46529c26c0ac1f237feb33905b3b846dc6ab429e5f8dc04331ba9a5b96d0a53",
     "docs/atlas/README.md": "aba3362e46555d1f6c9c6023b1d95ccd2dde66155e5da0f698f24a58987ebef8",
     "docs/atlas/atlas.html": "a6b4c8f505d05c9c176fc7eb24b72e47b186c0c8e172ce61ac07cdf5e4cc94cb",
-    "docs/atlas/atlas.json": "dc6a41460184d8e2f39556e51fc6cd0d78016588e3bf35e4238e7f4dd246dfe2",
+    "docs/atlas/atlas.json": "e57d5bfb31e2f9a1190e2786b4367082ef5784f40e173f401990d3087a76b255",
     "docs/cortex-mcp-spec.md": "43fba1fe5e5cd3710f59d7e99b414f7b78ea15eaa70b620b23716f3fae308d32",
     "docs/dev/ci-budget.md": "64cb931bdcc8ca581ff20818cf41653caf9b156dd5db6b4ed8c07a959587fd58",
     "docs/dev/dev-machines.md": "47eb61eb85f48af851031cde108761d4bfb806aed30b10a2f093bc11caafbc05",
@@ -28,7 +28,7 @@
     "docs/guide/comparison.md": "f175db416ebb7b2a9f57d11f911244437dc9d67ccabed5fbcba70eb9deb71663",
     "docs/guide/configuration.md": "bcb5736ea1fadc8c7a451773d617563ec175633c128e05d2b50f29d417005e34",
     "docs/guide/coordination-recovery.md": "373efcacbd8718cf1ff6c403d162c084377c805ba3a68165a2b3fa54b9729f15",
-    "docs/guide/dreaming.md": "7c42e7fe863179d8b51fbe2c71e02aa2ae0ffce9ab852e20a67d56c510d71582",
+    "docs/guide/dreaming.md": "203ffbe43c3ac7bc91397dce56cca2dd8e077233cf50b45ea9da174e99cea9ca",
     "docs/guide/episodes.md": "d8d17a3661d7a100ecaf3b8a9940f9cedb9a599b50089b713c5705ffc5ebb16b",
     "docs/guide/install-and-move.md": "409b185574ab054f472b80165457e431ef96ead3a0c53293e95e8dbf6ef0d0f7",
     "docs/guide/memory-model.md": "3858935fa903aefbec9332b9457fa28e062af567cfe2080355ae8b3d96c4fd9b",
@@ -339,8 +339,8 @@
     "pseudolife_memory/web/routes.py": "5c40b6df4a1b6db200bf84a93c6a83ab2f3ab1d98e0bed02f0de4f9102793d20",
     "rust/contract-inventory.json": "27555edf13a3f8c27cae2c68fa0cf6e5d11f5695fe3ecb28563a6cb97f1d09cc",
     "rust/shim/src/argv.rs": "0273c36c6b105f38ec77692a9835868bf9695dd31920cdda3b98926f9dfbf5bb",
-    "rust/shim/src/board.rs": "d5ff68543216b671ad34083730cdf6565542b98d875425e50b9de5e1c1ab8641",
-    "rust/shim/src/board/adapter.rs": "a47ae4383f60e40556ce2d748a39799e6562e161e6fa2cd0c35792eb06c1a2df",
+    "rust/shim/src/board.rs": "4fbc533062ff839a29db7bd3be345e618e674e09bc3779ecd9d71665f67d5172",
+    "rust/shim/src/board/adapter.rs": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762",
     "rust/shim/src/board/claim_name.rs": "b02abab0114e281ee82f1c7ec1d52e797b16afec2964ca0d88e41bd06116bab6",
     "rust/shim/src/board/claims.rs": "1a287a8dc7e0a5c73e356174ed921e216e4feb00cb07f6d939cb51f4ddc3ea2b",
     "rust/shim/src/board/delivery.rs": "9607cc730219593fa71a82f66b3f9dd505bfa80963819472c88e9c4beb0d0f25",
@@ -353,7 +353,7 @@
     "rust/shim/src/board/liveness.rs": "32c8a0ebf2573c55465162a77271abd05db1c1fd67335303dc3f8b7efb6af846",
     "rust/shim/src/board/notice.rs": "d00a9bde9899eb9d9379848dc69bf19ff5cdc3222079067a6bfd80186b0d25a5",
     "rust/shim/src/board/policy.rs": "bc54df3280723eb78c441d348d53dc6519cbe91564ca9d2f84ebbcff5b6f9213",
-    "rust/shim/src/board/state.rs": "dc8c8205e49953d098ee5386a8876562fd5584ee8eee6359f0aae5d53bcb0e05",
+    "rust/shim/src/board/state.rs": "955533b358541e8b4dd4e461704a2f5aba9b5c3d33b838d5be0e9872b62a569b",
     "rust/shim/src/board/t3_claims.rs": "19273570a0759223680a83681c83c7a20c5845297aca4039ce0b53d91325f0e3",
     "rust/shim/src/board/t3_exec.rs": "8b051022cdc29dbd1237fa36831da8b0d3efe074dbbff982e4ba785cf6fff3bd",
     "rust/shim/src/board/turns.rs": "761eb0e423157d7495c235dc03dbb18e4fb31f8b96e4c3dd920158a0ffce2ed3",
@@ -617,7 +617,7 @@
     "rust/shim/src/extractor_shim/restart.rs": "8bc2fe5f01f304df1a683595c8b5c26dc03dd778ba0eb0205a16be3f6168c796",
     "rust/shim/src/extractor_shim/tool_preamble.txt": "bf23e1413f76e349563368df84da07a57ce33cc5dbd795218a32a70b489aacdb",
     "rust/shim/src/extractor_shim/tools.rs": "53fa2e0a24cb81bc14b290179a8c5d5a6745cb23a1efe683d37cb7c2fd6bb8d2",
-    "rust/shim/src/lib.rs": "9bfb93375fe81957f38128ffe0a5aaa0e53f7262849b8c551de3acaca3e4c390",
+    "rust/shim/src/lib.rs": "37a390db49b086bfbecced7089bb0c1145e800a2dcd8bb28312e4095f7d9c35b",
     "rust/shim/src/lifecycle.rs": "82da28e2703e8699b73e383c87ded8b50e484d6379a65aebde5bdf64a76a1671",
     "rust/shim/src/lifecycle_executable.rs": "da0f66066d4e12bd383ce4b505c0882425a8897a2ca6c548a2b6e7b3246f6995",
     "rust/shim/src/main.rs": "303ec1344d8184687389ccf969dfb5e662d1430f99ff20535cc007a68bdb6095",
@@ -728,7 +728,7 @@
       "dynamic": "unresolved",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn.",
       "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
-      "actual_sha256": "a47ae4383f60e40556ce2d748a39799e6562e161e6fa2cd0c35792eb06c1a2df"
+      "actual_sha256": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762"
     },
     {
       "path": "rust/shim/src/cli/episode.rs",
@@ -1810,7 +1810,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1033",
+          "location": "docs/guide/dreaming.md:1005",
           "shape": {
             "argv_source": "briefing",
             "channel": "argv",
@@ -1821,7 +1821,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1662",
+          "location": "docs/guide/dreaming.md:1054",
           "shape": {
             "argv_source": "briefing",
             "channel": "argv",
@@ -1832,7 +1832,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:984",
+          "location": "docs/guide/dreaming.md:1683",
           "shape": {
             "argv_source": "briefing",
             "channel": "argv",
@@ -3199,7 +3199,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1034",
+          "location": "docs/guide/dreaming.md:1055",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3210,7 +3210,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1052",
+          "location": "docs/guide/dreaming.md:1073",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -8376,7 +8376,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:315",
+          "location": "docs/guide/dreaming.md:327",
           "shape": {
             "argv_source": "update --reinstall --daemon-only --tag <the running version>",
             "channel": "argv",
@@ -10918,7 +10918,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:577",
+          "location": "docs/guide/dreaming.md:589",
           "shape": {
             "argv_source": "update --reinstall --daemon-only",
             "channel": "argv",
@@ -15150,7 +15150,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1274",
+          "location": "docs/guide/dreaming.md:1295",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15166,7 +15166,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1289",
+          "location": "docs/guide/dreaming.md:1310",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15182,7 +15182,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1652",
+          "location": "docs/guide/dreaming.md:1673",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15198,7 +15198,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1749",
+          "location": "docs/guide/dreaming.md:1770",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15214,7 +15214,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1754",
+          "location": "docs/guide/dreaming.md:1775",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15539,7 +15539,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1274",
+          "location": "docs/guide/dreaming.md:1295",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15699,7 +15699,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1289",
+          "location": "docs/guide/dreaming.md:1310",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15966,7 +15966,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1754",
+          "location": "docs/guide/dreaming.md:1775",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -15987,7 +15987,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1749",
+          "location": "docs/guide/dreaming.md:1770",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16064,7 +16064,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1652",
+          "location": "docs/guide/dreaming.md:1673",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16434,7 +16434,23 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1006",
+          "location": "docs/guide/dreaming.md:1018",
+          "shape": {
+            "channel": "config",
+            "complete": false,
+            "omitted_optional": null,
+            "parameters": {
+              "stall_repeat_hours": {
+                "expression": "field reference"
+              }
+            }
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1027",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16450,7 +16466,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1061",
+          "location": "docs/guide/dreaming.md:1082",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16466,45 +16482,13 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1115",
+          "location": "docs/guide/dreaming.md:1136",
           "shape": {
             "channel": "config",
             "complete": false,
             "omitted_optional": null,
             "parameters": {
               "runs_keep": {
-                "expression": "field reference"
-              }
-            }
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1122",
-          "shape": {
-            "channel": "config",
-            "complete": false,
-            "omitted_optional": null,
-            "parameters": {
-              "quarantine_low_trust": {
-                "expression": "field reference"
-              }
-            }
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1128",
-          "shape": {
-            "channel": "config",
-            "complete": false,
-            "omitted_optional": null,
-            "parameters": {
-              "trusted_sources": {
                 "expression": "field reference"
               }
             }
@@ -16530,7 +16514,39 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1215",
+          "location": "docs/guide/dreaming.md:1143",
+          "shape": {
+            "channel": "config",
+            "complete": false,
+            "omitted_optional": null,
+            "parameters": {
+              "quarantine_low_trust": {
+                "expression": "field reference"
+              }
+            }
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1149",
+          "shape": {
+            "channel": "config",
+            "complete": false,
+            "omitted_optional": null,
+            "parameters": {
+              "trusted_sources": {
+                "expression": "field reference"
+              }
+            }
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1236",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16546,7 +16562,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1256",
+          "location": "docs/guide/dreaming.md:1277",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16578,7 +16594,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1720",
+          "location": "docs/guide/dreaming.md:1741",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16610,7 +16626,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:307",
+          "location": "docs/guide/dreaming.md:319",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16626,7 +16642,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:308",
+          "location": "docs/guide/dreaming.md:320",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16642,7 +16658,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:310",
+          "location": "docs/guide/dreaming.md:322",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16658,7 +16674,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:692",
+          "location": "docs/guide/dreaming.md:704",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -16681,22 +16697,6 @@
             "omitted_optional": null,
             "parameters": {
               "sweep_interval_seconds": {
-                "expression": "field reference"
-              }
-            }
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:997",
-          "shape": {
-            "channel": "config",
-            "complete": false,
-            "omitted_optional": null,
-            "parameters": {
-              "stall_repeat_hours": {
                 "expression": "field reference"
               }
             }
@@ -17770,7 +17770,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1215",
+          "location": "docs/guide/dreaming.md:1236",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -17783,7 +17783,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1256",
+          "location": "docs/guide/dreaming.md:1277",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -17890,7 +17890,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1061",
+          "location": "docs/guide/dreaming.md:1082",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18167,7 +18167,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:307",
+          "location": "docs/guide/dreaming.md:319",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18290,7 +18290,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:310",
+          "location": "docs/guide/dreaming.md:322",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18311,7 +18311,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:692",
+          "location": "docs/guide/dreaming.md:704",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18346,7 +18346,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:308",
+          "location": "docs/guide/dreaming.md:320",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18894,7 +18894,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1122",
+          "location": "docs/guide/dreaming.md:1143",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -18988,7 +18988,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1720",
+          "location": "docs/guide/dreaming.md:1741",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19035,7 +19035,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1115",
+          "location": "docs/guide/dreaming.md:1136",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19090,7 +19090,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1006",
+          "location": "docs/guide/dreaming.md:1027",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19124,7 +19124,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:997",
+          "location": "docs/guide/dreaming.md:1018",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -19192,7 +19192,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1128",
+          "location": "docs/guide/dreaming.md:1149",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -20788,7 +20788,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:712",
+          "location": "docs/guide/dreaming.md:724",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -21968,7 +21968,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:712",
+          "location": "docs/guide/dreaming.md:724",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -26193,54 +26193,6 @@
       "parameter_source": "pseudolife_memory/coordination.py:35",
       "producers": [
         {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:1574",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:1597",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:903",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:936",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
           "evidence": "static",
           "location": "rust/shim/src/cli/lease/board.rs:277",
           "shape": {
@@ -26273,28 +26225,7 @@
         "message_id"
       ],
       "parameter_source": "pseudolife_memory/coordination.py:35",
-      "producers": [
-        {
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:2367",
-          "shape": {
-            "channel": "body",
-            "complete": true,
-            "omitted_optional": [],
-            "parameters": {
-              "attachment_id": {
-                "expression": "self.attachment"
-              },
-              "generation": {
-                "expression": "generation"
-              },
-              "message_id": {
-                "expression": "id"
-              }
-            }
-          }
-        }
-      ]
+      "producers": []
     },
     {
       "id": "coordination:context",
@@ -26327,7 +26258,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:463",
+          "location": "rust/shim/src/board/adapter.rs:694",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -26375,23 +26306,6 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:2196",
-          "shape": {
-            "channel": "body",
-            "complete": true,
-            "omitted_optional": [],
-            "parameters": {
-              "attachment_id": {
-                "expression": "self.attachment"
-              },
-              "generation": {
-                "expression": "mailbox.generation"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "static",
           "location": "rust/shim/src/cli/lease/board.rs:301",
           "shape": {
             "channel": "body",
@@ -26427,18 +26341,6 @@
       ],
       "parameter_source": "pseudolife_memory/coordination.py:35",
       "producers": [
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:1243",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
         {
           "evidence": "static",
           "location": "rust/shim/src/cli/lease/board.rs:290",
@@ -26911,18 +26813,6 @@
         },
         {
           "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:2300",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
           "evidence": "unverified",
           "forwarded_from_tool": "memory_message",
           "location": "ops/install-hook-native.sh:81",
@@ -27022,54 +26912,6 @@
       ],
       "parameter_source": "pseudolife_memory/coordination.py:35",
       "producers": [
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:1699",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:1714",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "body",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:784",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "registration",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:802",
-          "shape": {
-            "channel": "body",
-            "complete": false,
-            "expression": "registration",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
         {
           "dynamic": "unresolved",
           "evidence": "static",
@@ -27998,7 +27840,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:136",
+          "location": "rust/shim/src/board.rs:172",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28324,7 +28166,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:518",
+          "location": "rust/shim/src/board.rs:594",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28389,7 +28231,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:143",
+          "location": "rust/shim/src/board.rs:179",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28436,7 +28278,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:145",
+          "location": "rust/shim/src/board.rs:181",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28561,7 +28403,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:129",
+          "location": "rust/shim/src/board.rs:165",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28574,7 +28416,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:323",
+          "location": "rust/shim/src/board.rs:359",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28686,7 +28528,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:116",
+          "location": "rust/shim/src/board.rs:152",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28699,7 +28541,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:323",
+          "location": "rust/shim/src/board.rs:359",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28819,7 +28661,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:146",
+          "location": "rust/shim/src/board.rs:182",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28866,7 +28708,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:147",
+          "location": "rust/shim/src/board.rs:183",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30178,7 +30020,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:524",
+          "location": "docs/guide/dreaming.md:536",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30399,7 +30241,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:151",
+          "location": "rust/shim/src/board.rs:187",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30412,7 +30254,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:489",
+          "location": "rust/shim/src/board.rs:565",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30425,7 +30267,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:492",
+          "location": "rust/shim/src/board.rs:568",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30526,7 +30368,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:150",
+          "location": "rust/shim/src/board.rs:186",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30539,7 +30381,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:512",
+          "location": "rust/shim/src/board.rs:588",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30552,7 +30394,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:521",
+          "location": "rust/shim/src/board.rs:597",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32458,7 +32300,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:149",
+          "location": "rust/shim/src/board.rs:185",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32479,7 +32321,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:148",
+          "location": "rust/shim/src/board.rs:184",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33288,7 +33130,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:125",
+          "location": "rust/shim/src/board.rs:161",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33590,7 +33432,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:383",
+          "location": "docs/guide/dreaming.md:395",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33603,7 +33445,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:595",
+          "location": "docs/guide/dreaming.md:607",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33860,7 +33702,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:373",
+          "location": "docs/guide/dreaming.md:1010",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33873,7 +33715,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:606",
+          "location": "docs/guide/dreaming.md:385",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33886,7 +33728,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:989",
+          "location": "docs/guide/dreaming.md:618",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34158,7 +34000,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:324",
+          "location": "docs/guide/dreaming.md:336",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34173,7 +34015,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:568",
+          "location": "docs/guide/dreaming.md:580",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34188,7 +34030,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:658",
+          "location": "docs/guide/dreaming.md:670",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34482,7 +34324,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:575",
+          "location": "docs/guide/dreaming.md:587",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34598,7 +34440,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:572",
+          "location": "docs/guide/dreaming.md:584",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -34847,7 +34689,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:597",
+          "location": "docs/guide/dreaming.md:609",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34907,7 +34749,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:592",
+          "location": "docs/guide/dreaming.md:604",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34920,7 +34762,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:607",
+          "location": "docs/guide/dreaming.md:619",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34933,7 +34775,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:921",
+          "location": "docs/guide/dreaming.md:942",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35101,7 +34943,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:570",
+          "location": "docs/guide/dreaming.md:582",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35367,7 +35209,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:571",
+          "location": "docs/guide/dreaming.md:583",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35646,7 +35488,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:330",
+          "location": "docs/guide/dreaming.md:342",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35659,7 +35501,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:374",
+          "location": "docs/guide/dreaming.md:386",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35853,7 +35695,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:325",
+          "location": "docs/guide/dreaming.md:337",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -35868,7 +35710,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:569",
+          "location": "docs/guide/dreaming.md:581",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36160,7 +36002,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:278",
+          "location": "docs/guide/dreaming.md:290",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36377,7 +36219,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:271",
+          "location": "docs/guide/dreaming.md:283",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36880,7 +36722,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1292",
+          "location": "docs/guide/dreaming.md:1313",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36940,7 +36782,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1341",
+          "location": "docs/guide/dreaming.md:1362",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43751,7 +43593,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:107",
+          "location": "rust/shim/src/board.rs:143",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45878,7 +45720,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:417",
+          "location": "rust/shim/src/board.rs:493",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51587,7 +51429,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:554",
+          "location": "docs/guide/dreaming.md:566",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51647,7 +51489,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:554",
+          "location": "docs/guide/dreaming.md:566",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -56131,7 +55973,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1661",
+          "location": "docs/guide/dreaming.md:1682",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -56691,7 +56533,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:735",
+          "location": "docs/guide/dreaming.md:747",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -58314,7 +58156,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1548",
+          "location": "docs/guide/dreaming.md:1569",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -58730,7 +58572,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:596",
+          "location": "rust/shim/src/board.rs:672",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59311,7 +59153,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:736",
+          "location": "docs/guide/dreaming.md:748",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -60688,7 +60530,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:718",
+          "location": "docs/guide/dreaming.md:730",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -62382,7 +62224,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1543",
+          "location": "docs/guide/dreaming.md:1564",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64154,7 +63996,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1778",
+          "location": "docs/guide/dreaming.md:1799",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64233,7 +64075,7 @@
       "producers": [
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1775",
+          "location": "docs/guide/dreaming.md:1796",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64682,7 +64524,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1034",
+          "location": "docs/guide/dreaming.md:1001",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64703,7 +64545,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1094",
+          "location": "docs/guide/dreaming.md:1007",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64717,7 +64559,49 @@
             ],
             "parameters": {
               "action": {
-                "literal": "runs"
+                "literal": "status"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1014",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "apply",
+              "commit_token",
+              "cursor",
+              "limit",
+              "run_id",
+              "snippets"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "status"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1055",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "apply",
+              "commit_token",
+              "cursor",
+              "limit",
+              "run_id",
+              "snippets"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "status"
               }
             }
           }
@@ -64745,7 +64629,28 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1100",
+          "location": "docs/guide/dreaming.md:1115",
+          "shape": {
+            "channel": "parameters",
+            "complete": true,
+            "omitted_optional": [
+              "apply",
+              "commit_token",
+              "cursor",
+              "limit",
+              "run_id",
+              "snippets"
+            ],
+            "parameters": {
+              "action": {
+                "literal": "runs"
+              }
+            }
+          }
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/dreaming.md:1121",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64766,7 +64671,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1152",
+          "location": "docs/guide/dreaming.md:1173",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64788,7 +64693,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1237",
+          "location": "docs/guide/dreaming.md:1258",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64809,7 +64714,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1265",
+          "location": "docs/guide/dreaming.md:1286",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64830,7 +64735,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1575",
+          "location": "docs/guide/dreaming.md:1596",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64851,7 +64756,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1728",
+          "location": "docs/guide/dreaming.md:1749",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64893,7 +64798,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:580",
+          "location": "docs/guide/dreaming.md:592",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64935,7 +64840,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:715",
+          "location": "docs/guide/dreaming.md:727",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64956,7 +64861,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:717",
+          "location": "docs/guide/dreaming.md:729",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -64977,7 +64882,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:735",
+          "location": "docs/guide/dreaming.md:747",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65019,7 +64924,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:808",
+          "location": "docs/guide/dreaming.md:829",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65040,7 +64945,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:864",
+          "location": "docs/guide/dreaming.md:885",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65061,7 +64966,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:868",
+          "location": "docs/guide/dreaming.md:889",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65082,7 +64987,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:958",
+          "location": "docs/guide/dreaming.md:979",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65103,70 +65008,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:976",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "apply",
-              "commit_token",
-              "cursor",
-              "limit",
-              "run_id",
-              "snippets"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "status"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:980",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "apply",
-              "commit_token",
-              "cursor",
-              "limit",
-              "run_id",
-              "snippets"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "status"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:986",
-          "shape": {
-            "channel": "parameters",
-            "complete": true,
-            "omitted_optional": [
-              "apply",
-              "commit_token",
-              "cursor",
-              "limit",
-              "run_id",
-              "snippets"
-            ],
-            "parameters": {
-              "action": {
-                "literal": "status"
-              }
-            }
-          }
-        },
-        {
-          "evidence": "documented",
-          "location": "docs/guide/dreaming.md:993",
+          "location": "docs/guide/dreaming.md:997",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66288,7 +66130,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1134",
+          "location": "docs/guide/dreaming.md:1155",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -67492,7 +67334,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1713",
+          "location": "docs/guide/dreaming.md:1734",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -67714,7 +67556,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1696",
+          "location": "docs/guide/dreaming.md:1717",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -67737,7 +67579,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1700",
+          "location": "docs/guide/dreaming.md:1721",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -68670,7 +68512,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1110",
+          "location": "docs/guide/dreaming.md:1131",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -70388,7 +70230,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1803",
+          "location": "docs/guide/dreaming.md:1824",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -71840,7 +71682,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/dreaming.md:1109",
+          "location": "docs/guide/dreaming.md:1130",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -72460,7 +72302,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/dreaming.md:518",
+      "location": "docs/guide/dreaming.md:530",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim claude --env-file <checkout>/ops/.env",
@@ -73390,7 +73232,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/dreaming.md:1363",
+      "location": "docs/guide/dreaming.md:1384",
       "name": "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
       "shape": {
         "channel": "environment",
@@ -75941,6 +75783,20 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
+      "location": "rust/shim/src/board.rs:478",
+      "name": "status",
+      "shape": {
+        "argv_source": "status ), then restart the session.\",",
+        "channel": "argv",
+        "complete": false,
+        "expression": "), then restart the session.\",",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "cli",
       "location": "rust/shim/src/cli/conductor_watch/help.txt:1",
       "name": "conductor-watch",
       "shape": {
@@ -77781,19 +77637,6 @@
         "parameters": {}
       },
       "usage": "reference"
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "static",
-      "kind": "coordination",
-      "location": "rust/shim/src/board/adapter.rs:1432",
-      "name": "host_report",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "body",
-        "parameters": {}
-      }
     },
     {
       "dynamic": "unresolved",
@@ -81887,7 +81730,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/board/adapter.rs:384",
+      "location": "rust/shim/src/board/adapter.rs:593",
       "method": "POST",
       "name": "/api/coordination/{action}",
       "shape": {
@@ -82809,7 +82652,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:1014",
+      "location": "docs/guide/dreaming.md:1002",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82823,7 +82666,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:1031",
+      "location": "docs/guide/dreaming.md:1035",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82837,7 +82680,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:1049",
+      "location": "docs/guide/dreaming.md:1052",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82851,7 +82694,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:1053",
+      "location": "docs/guide/dreaming.md:1070",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82865,7 +82708,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:262",
+      "location": "docs/guide/dreaming.md:1074",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82879,7 +82722,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:276",
+      "location": "docs/guide/dreaming.md:274",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82893,7 +82736,21 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:648",
+      "location": "docs/guide/dreaming.md:288",
+      "method": null,
+      "name": "/health",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "Request helper, URL suffix or body requires resolution at this location.",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "unverified",
+      "kind": "route",
+      "location": "docs/guide/dreaming.md:660",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82921,7 +82778,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:835",
+      "location": "docs/guide/dreaming.md:856",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82935,7 +82792,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:871",
+      "location": "docs/guide/dreaming.md:892",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82949,7 +82806,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:872",
+      "location": "docs/guide/dreaming.md:893",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82963,7 +82820,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:885",
+      "location": "docs/guide/dreaming.md:906",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82977,7 +82834,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:900",
+      "location": "docs/guide/dreaming.md:921",
       "method": null,
       "name": "/health",
       "shape": {
@@ -82991,7 +82848,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:904",
+      "location": "docs/guide/dreaming.md:925",
       "method": null,
       "name": "/health",
       "shape": {
@@ -83005,7 +82862,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:907",
+      "location": "docs/guide/dreaming.md:928",
       "method": null,
       "name": "/health",
       "shape": {
@@ -83019,7 +82876,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:912",
+      "location": "docs/guide/dreaming.md:933",
       "method": null,
       "name": "/health",
       "shape": {
@@ -83033,7 +82890,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:922",
+      "location": "docs/guide/dreaming.md:943",
       "method": null,
       "name": "/health",
       "shape": {
@@ -83047,7 +82904,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:964",
+      "location": "docs/guide/dreaming.md:985",
       "method": null,
       "name": "/health",
       "shape": {
@@ -83061,21 +82918,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/dreaming.md:967",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
-      "location": "docs/guide/dreaming.md:981",
+      "location": "docs/guide/dreaming.md:988",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87048,7 +86891,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/dreaming.md:467",
+      "location": "docs/guide/dreaming.md:479",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim",
@@ -87060,7 +86903,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/dreaming.md:613",
+      "location": "docs/guide/dreaming.md:625",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim codex",
@@ -87072,7 +86915,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/dreaming.md:654",
+      "location": "docs/guide/dreaming.md:666",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim codex --repo .    # --model gpt-5.6-sol / gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol to change the default",
@@ -91677,6 +91520,7 @@
     "config:ScopesConfig",
     "config:ScopesConfig.exclude",
     "config:ScopesConfig.rollup",
+    "coordination:attempt",
     "environment:PSEUDOLIFE_MODELS_DIR",
     "environment:PSEUDOLIFE_SHIM_PYTHON",
     "environment:PSEUDOLIFE_TEST_EMBEDDER",
@@ -91701,6 +91545,14 @@
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
+      "actual_sha256": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762",
+      "dynamic": "unresolved",
+      "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
+      "location": "rust/shim/src/board/adapter.rs:1",
+      "path": "rust/shim/src/board/adapter.rs",
+      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
+    },
+    {
       "actual_sha256": "5eeb3937046668fc785e9c03773f3ac6d955322527c5e198f6ad8eecb55860b2",
       "dynamic": "unresolved",
       "expected_sha256": "dd4b3363c862443c89e613887c551179f76b874a1f8098002730532c6da30463",
@@ -91722,14 +91574,6 @@
       "expected_sha256": "d98b867a79d74049802aee8a6457708c0c28844b11a679bb198d90b2c2d2e798",
       "location": "plugin/hooks/session-start.sh:1",
       "path": "plugin/hooks/session-start.sh",
-      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
-    },
-    {
-      "actual_sha256": "a47ae4383f60e40556ce2d748a39799e6562e161e6fa2cd0c35792eb06c1a2df",
-      "dynamic": "unresolved",
-      "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
-      "location": "rust/shim/src/board/adapter.rs:1",
-      "path": "rust/shim/src/board/adapter.rs",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
@@ -95922,37 +95766,59 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1006",
+      "location": "docs/guide/dreaming.md:1001",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1002",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1010",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1015",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1018",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1006",
+      "location": "docs/guide/dreaming.md:1018",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig.stall_repeat_hours"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1027",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1027",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.stall_notice"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1014",
+      "location": "docs/guide/dreaming.md:1035",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1031",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1049",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1053",
+      "location": "docs/guide/dreaming.md:1052",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
@@ -95964,15 +95830,15 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1061",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig"
+      "location": "docs/guide/dreaming.md:1070",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1061",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig.digest_enabled"
+      "location": "docs/guide/dreaming.md:1074",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
@@ -95982,49 +95848,32 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1100",
-      "reason": "forwarded parameters"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1115",
+      "location": "docs/guide/dreaming.md:1082",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1115",
+      "location": "docs/guide/dreaming.md:1082",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig.digest_enabled"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1121",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1136",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1136",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.runs_keep"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1122",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1122",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig.quarantine_low_trust"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1128",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1128",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig.trusted_sources"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1134",
-      "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
@@ -96040,84 +95889,113 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1215",
+      "location": "docs/guide/dreaming.md:1143",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1215",
+      "location": "docs/guide/dreaming.md:1143",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig.chronicle"
+      "surface": "config:DreamConfig.quarantine_low_trust"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1240",
+      "location": "docs/guide/dreaming.md:1149",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1149",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig.trusted_sources"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1155",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1256",
+      "location": "docs/guide/dreaming.md:1236",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1256",
+      "location": "docs/guide/dreaming.md:1236",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.chronicle"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1274",
+      "location": "docs/guide/dreaming.md:1261",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1277",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1277",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:DreamConfig.chronicle"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:1295",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1274",
+      "location": "docs/guide/dreaming.md:1295",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.auto_min_new_entities"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1289",
+      "location": "docs/guide/dreaming.md:1310",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1289",
+      "location": "docs/guide/dreaming.md:1310",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.judge_mode"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1292",
+      "location": "docs/guide/dreaming.md:1313",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_JUDGE_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1341",
+      "location": "docs/guide/dreaming.md:1362",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_JUDGE_SECOND_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1363",
+      "location": "docs/guide/dreaming.md:1384",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_JUDGE_THIRD_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1543",
+      "location": "docs/guide/dreaming.md:1564",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/graph/rejudge"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1548",
+      "location": "docs/guide/dreaming.md:1569",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/graph/proposal-evidence"
     },
@@ -96135,67 +96013,67 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1652",
+      "location": "docs/guide/dreaming.md:1673",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1652",
+      "location": "docs/guide/dreaming.md:1673",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.review_queue_alert_pending"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1661",
+      "location": "docs/guide/dreaming.md:1682",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/briefing"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1713",
+      "location": "docs/guide/dreaming.md:1734",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_graph_review"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1720",
+      "location": "docs/guide/dreaming.md:1741",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1720",
+      "location": "docs/guide/dreaming.md:1741",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.retype_quarantined_max"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1749",
+      "location": "docs/guide/dreaming.md:1770",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1749",
+      "location": "docs/guide/dreaming.md:1770",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.max_support_overlap"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1754",
+      "location": "docs/guide/dreaming.md:1775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1754",
+      "location": "docs/guide/dreaming.md:1775",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DeepDreamConfig.max_fallback_mentions"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:1803",
+      "location": "docs/guide/dreaming.md:1824",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_search"
     },
@@ -96219,25 +96097,25 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:262",
+      "location": "docs/guide/dreaming.md:274",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:271",
+      "location": "docs/guide/dreaming.md:283",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_EXTRACTOR_SLEEP_IDLE_SECONDS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:276",
+      "location": "docs/guide/dreaming.md:288",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:278",
+      "location": "docs/guide/dreaming.md:290",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS"
     },
@@ -96249,117 +96127,99 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:307",
+      "location": "docs/guide/dreaming.md:319",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:307",
+      "location": "docs/guide/dreaming.md:319",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.extractor_api_key"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:308",
+      "location": "docs/guide/dreaming.md:320",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:308",
+      "location": "docs/guide/dreaming.md:320",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.fallback_api_key"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:310",
+      "location": "docs/guide/dreaming.md:322",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:310",
+      "location": "docs/guide/dreaming.md:322",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.extractor_model_override"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:315",
+      "location": "docs/guide/dreaming.md:327",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:330",
+      "location": "docs/guide/dreaming.md:342",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:373",
+      "location": "docs/guide/dreaming.md:385",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:374",
+      "location": "docs/guide/dreaming.md:386",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:383",
+      "location": "docs/guide/dreaming.md:395",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:518",
+      "location": "docs/guide/dreaming.md:530",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:extractor-shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:524",
+      "location": "docs/guide/dreaming.md:536",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CLAUDE_SHIM_MODEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:554",
+      "location": "docs/guide/dreaming.md:566",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SHIM_CLAUDE_CLI"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:554",
+      "location": "docs/guide/dreaming.md:566",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_SHIM_CODEX_CLI"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:575",
+      "location": "docs/guide/dreaming.md:587",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_EXTRACTOR_MODE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:592",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:595",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:597",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_API_KEY"
     },
     {
       "dynamic": "unresolved",
@@ -96368,13 +96228,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:606",
+      "location": "docs/guide/dreaming.md:604",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:607",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:609",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_API_KEY"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:618",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:607",
+      "location": "docs/guide/dreaming.md:619",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
     },
@@ -96385,59 +96263,59 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:648",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "docs/guide/dreaming.md:66",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:663",
+      "location": "docs/guide/dreaming.md:660",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:675",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:692",
+      "location": "docs/guide/dreaming.md:704",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:692",
+      "location": "docs/guide/dreaming.md:704",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:DreamConfig.extractor_reasoning_effort"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:712",
+      "location": "docs/guide/dreaming.md:724",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:712",
+      "location": "docs/guide/dreaming.md:724",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:MemoryConfig.dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:718",
+      "location": "docs/guide/dreaming.md:730",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/dream/run"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:735",
+      "location": "docs/guide/dreaming.md:747",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/dream/status"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:736",
+      "location": "docs/guide/dreaming.md:748",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/overview"
     },
@@ -96449,66 +96327,66 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:835",
+      "location": "docs/guide/dreaming.md:856",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:871",
+      "location": "docs/guide/dreaming.md:892",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:872",
+      "location": "docs/guide/dreaming.md:893",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:876",
+      "location": "docs/guide/dreaming.md:897",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:885",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:900",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:904",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:907",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:912",
+      "location": "docs/guide/dreaming.md:906",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/dreaming.md:921",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:925",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:928",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:933",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/dreaming.md:942",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:922",
+      "location": "docs/guide/dreaming.md:943",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
@@ -96526,54 +96404,20 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:964",
+      "location": "docs/guide/dreaming.md:985",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:967",
+      "location": "docs/guide/dreaming.md:988",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:980",
-      "reason": "forwarded parameters"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:981",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:989",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/dreaming.md:99",
       "reason": "forwarded parameters"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:994",
-      "reason": "forwarded parameters"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:997",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/dreaming.md:997",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "config:DreamConfig.stall_repeat_hours"
     },
     {
       "dynamic": "unresolved",
@@ -114849,217 +114693,157 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:107",
+      "location": "rust/shim/src/board.rs:143",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_SHARED_HOST"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:116",
+      "location": "rust/shim/src/board.rs:152",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:125",
+      "location": "rust/shim/src/board.rs:161",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DIGEST_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:129",
+      "location": "rust/shim/src/board.rs:165",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:136",
+      "location": "rust/shim/src/board.rs:172",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_COORDINATION"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:143",
+      "location": "rust/shim/src/board.rs:179",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_LABEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:145",
+      "location": "rust/shim/src/board.rs:181",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_PROJECT"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:146",
+      "location": "rust/shim/src/board.rs:182",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_TASK"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:147",
+      "location": "rust/shim/src/board.rs:183",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_WAKE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:148",
+      "location": "rust/shim/src/board.rs:184",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_SERVER_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:149",
+      "location": "rust/shim/src/board.rs:185",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_SERVER_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:150",
+      "location": "rust/shim/src/board.rs:186",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_DOORBELL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:151",
+      "location": "rust/shim/src/board.rs:187",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_BIN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:323",
+      "location": "rust/shim/src/board.rs:359",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:323",
+      "location": "rust/shim/src/board.rs:359",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:417",
+      "location": "rust/shim/src/board.rs:478",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:cli:status"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "rust/shim/src/board.rs:493",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:489",
+      "location": "rust/shim/src/board.rs:565",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_BIN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:492",
+      "location": "rust/shim/src/board.rs:568",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_BIN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:512",
+      "location": "rust/shim/src/board.rs:588",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_DOORBELL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:521",
+      "location": "rust/shim/src/board.rs:597",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_DOORBELL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:596",
+      "location": "rust/shim/src/board.rs:672",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/coordination-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:596",
+      "location": "rust/shim/src/board.rs:672",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1243",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:heartbeat"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1432",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:coordination:host_report"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1574",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:attach"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1597",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:attach"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1699",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:register"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:1714",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:register"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:2300",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:receive"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:384",
+      "location": "rust/shim/src/board/adapter.rs:593",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination/{action}"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:384",
+      "location": "rust/shim/src/board/adapter.rs:593",
       "reason": "built URL, forwarded request action/body"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:463",
+      "location": "rust/shim/src/board/adapter.rs:694",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:context"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:784",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:register"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:802",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:register"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:903",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:attach"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:936",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "coordination:attach"
     },
     {
       "dynamic": "unresolved",

@@ -467,7 +467,7 @@ async fn a_timeout_after_connecting_on_a_real_socket_never_closes_on_a_probe() {
         }
     });
     let compat = crate::dream::extractor::Compat::new(&base, "m", None, 7, 0.5, None);
-    let Err(e) = compat.extract(&["n".to_string()], &[], None).await else {
+    let Err(e) = compat.extract(&["n".to_string()], &[], None, &[]).await else {
         panic!("a listener that never answers gave a reply");
     };
     assert!(

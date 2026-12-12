@@ -1908,6 +1908,7 @@ mod tests {
                     support: x["support"].as_str().map(str::to_string),
                     provenance: strings(&x["provenance"]),
                     dream,
+                    confirm_only: false,
                 };
                 let got = s.add_member(&mw);
                 (got.action, got.record, count(s))

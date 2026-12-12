@@ -27,7 +27,7 @@ fn fixture_dsn() -> String {
     dsn
 }
 
-async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
+pub(super) async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -61,7 +61,7 @@ async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
     (service, ready)
 }
 
-fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim {
+pub(super) fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim {
     Claim {
         entity: entity.into(),
         attribute: attribute.into(),
@@ -77,7 +77,7 @@ fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim 
     }
 }
 
-fn pass<'a>(
+pub(super) fn pass<'a>(
     svc: &'a Arc<Service>,
     ready: &'a Arc<Ready>,
     caller: &'a Caller,
