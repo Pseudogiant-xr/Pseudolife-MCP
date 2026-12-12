@@ -200,9 +200,11 @@ base a tracked Dockerfile builds from, each image a job's `services:` or
 `container:` starts, each image a `docker run`, `compose` or `buildx`
 command starts, and the BuildKit image `docker/setup-buildx-action` runs the
 release builds in (its `driver-opts`). The guard also accepts an image this
-repository publishes, one an earlier step of the same job built, and in a
-Dockerfile `scratch`, an earlier stage, or a build argument whose default
-is one of those or a local tag `LOCAL_IMAGES` lists.
+repository publishes, one an earlier step of the same job built and loaded,
+and in a Dockerfile `scratch`, an earlier stage, or a build argument whose
+default is one of those or a local tag `LOCAL_IMAGES` lists. A build is read
+from its Dockerfile in the checkout, whatever the file is called, with the
+build arguments it passes, and one the guard cannot read is refused.
 `tests/test_image_supply_chain_pins.py` scans the tracked tree for the
 third-party repositories it lists, so an image named inside a test's code
 carries its digest too, and one `repository:tag` names one digest
@@ -217,9 +219,10 @@ python rust/ci/workflow_pins.py check                      # offline: the guard 
 ```
 
 `report` asks each registry by an anonymous HEAD request, which is not a
-pull and spends no credential; `write` resolves every digest, and refuses
-one that names a single platform's manifest rather than an index, before it
-writes any file, then prints each change. A moved PostgreSQL base
+pull and spends no credential, and names a pin it cannot resolve and goes
+on; `write` resolves every digest, and refuses one that names a single
+platform's manifest rather than an index, before it writes any file (with
+`--refresh-actions` too, before any action pin), then prints each change. A moved PostgreSQL base
 still meets the release workflow's collation check
 (`rust/ci/pg_image_identity.py` against `ops/pg-image-identity.json`), which
 refuses a PostgreSQL image whose OS release, C or ICU library or major

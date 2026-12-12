@@ -223,7 +223,7 @@ def docker_stub(cleanup, monkeypatch, images: list[str]) -> list[tuple[str, ...]
 def test_docker_spares_the_pinned_image(cleanup, tmp_path, monkeypatch, floor, removed):
     stamp = lambda days: time.strftime("%Y-%m-%d %H:%M:%S +0000 UTC", time.gmtime(time.time() - days * 86400))
     calls = docker_stub(cleanup, monkeypatch, [
-        f"pin1 pseudolife-pg:18 {stamp(30)}", f"old1 pgvector/pgvector:0.8.7-pg18-bookworm {stamp(30)}",
+        f"pin1 pseudolife-pg:18 {stamp(30)}", f"old1 example/stand-in:1 {stamp(30)}",
         f"new1 other:latest {stamp(1)}"])
     run(cleanup, "--shared", "--temp", str(tmp_path / "none"), "--disk", str(tmp_path),
         "--log", str(tmp_path / "log"), "--floor-gb", floor)
