@@ -1927,13 +1927,14 @@ pub(super) enum Reading {
     /// Both readings as [`pass_reply`] documents them, as every
     /// non-destructive call takes them.
     Tolerant,
-    /// Only a reply that is wholly its answer. The bare-list reading is
-    /// taken only when the list is the whole reply ([`whole_reply`]), and
-    /// the first-object reading never: a reply reaches that reading only
-    /// when its cut failed or carried no key, and the cut runs to the last
-    /// `}`, so the text after its first object always holds another brace
-    /// there, and an answer followed by more text is never wholly the
-    /// answer. Anything else keeps the cut's result or error.
+    /// Only a reply that is wholly its answer. The cut is taken only when
+    /// it is the whole reply ([`whole_reply`]), as is the bare-list
+    /// reading, and the first-object reading never: a reply reaches that
+    /// reading only when its cut failed or carried no key, and the cut runs
+    /// to the last `}`, so the text after its first object always holds
+    /// another brace there, and an answer followed by more text is never
+    /// wholly the answer. A cut that decodes but is not the whole reply is
+    /// refused with an error; a cut that fails keeps its error.
     Whole,
 }
 
@@ -1941,14 +1942,15 @@ pub(super) enum Reading {
 /// under `verdicts`, a reading taken only when the judge's own row parser
 /// `parse` keeps at least one verdict from it without failing; a
 /// destructive judge reads only a reply that is wholly its answer,
-/// [`Reading::Whole`]: never an answer followed by more text, and a bare
-/// list only when it is the whole reply), its `verdicts` list (empty for
+/// [`Reading::Whole`]: never an object or list with text around it, which
+/// is refused with an error naming the judge's settings), its `verdicts` list (empty for
 /// any other shape) read by `parse`. A decode failure is
 /// `<label> failed: <cause>`.
 ///
 /// The cost of that refusal: a model that always follows its answer with a
-/// quoted example stalls destructive judging with a visible error (the tick
-/// answers judged 0 with it and tries again) instead of applying a verdict.
+/// quoted example, or wraps it in any other text, stalls destructive judging
+/// with a visible error (the tick answers judged 0 with it, writes no
+/// verdict, and asks the same rows again) instead of applying a verdict.
 pub(super) fn judge_reply<T>(
     content: &str,
     label: &str,
@@ -1963,12 +1965,52 @@ pub(super) fn judge_reply<T>(
         JudgeEffect::Destructive => Reading::Whole,
         JudgeEffect::Additive => Reading::Tolerant,
     };
-    let parsed = read_reply(content, &["verdicts"], yields, reading)
-        .map_err(|e| e.label(label, false).message)?;
+    let parsed = read_reply(content, &["verdicts"], yields, reading).map_err(|e| {
+        let refused = e.cause == Cause::Other(NOT_WHOLE.into());
+        let mut message = e.label(label, false).message;
+        if refused {
+            message.push_str(&not_whole_next_step(label));
+        }
+        message
+    })?;
     match parsed.get("verdicts") {
         Some(Value::Array(items)) => parse(items),
         _ => parse(&[]),
     }
+}
+
+/// The cause [`read_reply`] gives a reply it refuses under
+/// [`Reading::Whole`]: one whose cut parses but is not the whole reply.
+const NOT_WHOLE: &str = "NotWholeReply";
+
+/// What a refused reply's error says of the cause.
+const NOT_WHOLE_TEXT: &str = "the reply has text around its JSON, so its answer cannot be told \
+     from an example; a merge, junk or slot judge reads only a reply that is wholly its JSON \
+     answer (whitespace or one code fence around it), so nothing was applied and these rows \
+     are asked again on a later tick";
+
+/// The next step a refused reply's error names: the settings of the judge
+/// `label` names. The reading does not depend on the judge's mode, so
+/// shadow mode refuses the same reply.
+fn not_whole_next_step(label: &str) -> String {
+    let (models, mode) = match label {
+        "judge_merges" => (
+            "memory.deep_dream.judge_model, judge_second_model and judge_third_model",
+            "judge_mode",
+        ),
+        "judge_junk" => ("memory.deep_dream.judge_model", "junk_judge_mode"),
+        "judge_slot_pairs" => ("memory.deep_dream.judge_model", "curation_judge_mode"),
+        _ => ("memory.deep_dream.judge_model", "judges_enabled"),
+    };
+    let off = if mode == "judges_enabled" {
+        "false"
+    } else {
+        "off"
+    };
+    format!(
+        ". Use a judge model that answers with JSON only ({models}), or set \
+         memory.deep_dream.{mode} to {off}; shadow mode reads replies the same way"
+    )
 }
 
 /// The claims pass's reading of a reply's content (`extract`'s `try`):
@@ -2070,21 +2112,37 @@ pub(super) fn pass_reply(
     read_reply(content, keys, yields, Reading::Tolerant)
 }
 
-/// [`pass_reply`] under [`Reading::Tolerant`]; under [`Reading::Whole`], the
-/// cut, or a bare list that is the whole reply.
+/// [`pass_reply`] under [`Reading::Tolerant`]. Under [`Reading::Whole`],
+/// in order:
+///
+/// 1. the cut, when it is an object carrying one of `keys` and the whole
+///    reply ([`whole_cut`] of the text before and after it);
+/// 2. a bare list that is the whole reply (so `[{...}]` and
+///    `[{...}, {...}]`, whose cut is an item or fails to decode, still read);
+/// 3. a cut that fails to decode keeps its decode error;
+/// 4. a cut that decodes but is not the whole reply is refused
+///    ([`NOT_WHOLE`]): what it holds may be an example, a quoted prompt or a
+///    draft the model revised, and only an error, never an empty reading,
+///    leaves the rows unjudged;
+/// 5. anything else (a whole reply with no key, such as `{}` or
+///    `[{"foo": 1}]`) keeps the cut's result.
 fn read_reply(
     content: &str,
     keys: &[&str],
     yields: impl Fn(&Value) -> bool,
     reading: Reading,
 ) -> Result<Value, Raised> {
-    let cut = match (content.find('{'), content.rfind('}')) {
-        (Some(s), Some(e)) if e > s => &content[s..=e],
-        _ => content,
+    let span = match (content.find('{'), content.rfind('}')) {
+        (Some(s), Some(e)) if e > s => Some((s, e)),
+        _ => None,
     };
+    let cut = span.map_or(content, |(s, e)| &content[s..=e]);
+    // With no span the cut is the whole content.
+    let whole = span.is_none_or(|(s, e)| whole_cut(&content[..s], &content[e + 1..]));
     let parsed = loads(cut);
     if let Ok(Value::Object(m)) = &parsed
         && carries(m, keys)
+        && (reading == Reading::Tolerant || whole)
     {
         return parsed;
     }
@@ -2105,6 +2163,9 @@ fn read_reply(
         && !answer_may_follow(rest, keys, &yields)
     {
         return Ok(first);
+    }
+    if reading == Reading::Whole && parsed.is_ok() && !whole {
+        return Err(Raised::other(NOT_WHOLE, NOT_WHOLE_TEXT));
     }
     parsed
 }
@@ -2291,6 +2352,24 @@ fn whole_reply(before: &str, after: &str) -> bool {
         .strip_suffix("```")
         .is_some_and(|gap| gap.contains('\n') && gap.trim_start_matches(SPACE).is_empty());
     opened && closed
+}
+
+/// Whether `before` and `after`, the text around a reply's cut, leave the
+/// cut the whole reply: [`whole_reply`] of them, or of them with one list's
+/// `[` and `]` (and JSON whitespace inside them) taken off, as a one-item
+/// list holding the cut is wholly that one value.
+fn whole_cut(before: &str, after: &str) -> bool {
+    const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
+    if whole_reply(before, after) {
+        return true;
+    }
+    match (
+        before.trim_end_matches(SPACE).strip_suffix('['),
+        after.trim_start_matches(SPACE).strip_prefix(']'),
+    ) {
+        (Some(b), Some(a)) => whole_reply(b, a),
+        _ => false,
+    }
 }
 
 /// The items of `content`'s outermost list, as [`pass_reply`] reads it,
