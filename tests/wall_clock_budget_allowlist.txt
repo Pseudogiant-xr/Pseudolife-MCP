@@ -39,8 +39,6 @@ rust/shim/tests/auth_lifecycle_updates.rs | two_stale_attempts_racing_still_laun
 
 rust/shim/tests/auth_windows_security.rs | test_windows_transient_permission_error_is_retried | std::thread::sleep(Duration::from_millis(40)); | debt: the lock must clear inside the product's 20x5 ms retry; needs an attempt-count hook
 
-rust/shim/tests/board_bridge_contract.rs | board_bridge_page_credential_rotation_is_fenced_before_attempt | tokio::time::sleep(Duration::from_millis(110)).await; | negative: then asserts the stale page was never attempted after rotation
-
 rust/shim/tests/board_doorbell.rs | board_doorbell_definite_prelaunch_failure_rolls_back_exact_reservation | tokio::time::sleep(Duration::from_millis(100)).await; | negative: then asserts the failed prelaunch left no pending notice
 
 rust/shim/tests/board_renewal.rs | board_identity_rejection_pauses_background_instance_requests | tokio::time::sleep(std::time::Duration::from_millis(350)).await; | negative: after the identity rejection, asserts no further instance requests
