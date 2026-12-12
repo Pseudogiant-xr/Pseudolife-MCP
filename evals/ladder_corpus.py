@@ -296,9 +296,9 @@ SET_PROBES = [
      # Retiring either one is a lost member, a stale one is not.
      "items": [
          {"item": "road bike", "expect": "kept", "slot": "bikes owned",
-          "forms": ["road bike", "the road bike", "road bicycle"]},
+          "forms": ["road bike", "road", "the road bike", "road bicycle"]},
          {"item": "gravel bike", "expect": "kept", "slot": "bikes owned",
-          "forms": ["gravel bike", "the gravel bike", "gravel bicycle"]},
+          "forms": ["gravel bike", "gravel", "the gravel", "the gravel bike", "gravel bicycle"]},
      ]},
     {"name": "boardgames-partial-list", "case": "a slot with more members than a hint shows",
      "slots": [{"entity": "user", "attribute": "board games owned", "seed": _BOARD_GAMES}],

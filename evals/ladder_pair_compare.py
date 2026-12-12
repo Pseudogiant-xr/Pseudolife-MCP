@@ -76,6 +76,11 @@ TIMING = ("extract_seconds", "search_latency_ms")
 # Only members_lost gates; the rest are reported beside the control.
 SET_METRICS = ("members_lost", "duplicate_members", "stale_members",
                "misfiled_members", "details_lost")
+# What a probe scored, apart from the dream's own counters and tallies: the
+# fields two arms or two repeats must agree on. A held pass that was retried
+# changes the counters (two pulls for one) without changing a single member.
+PROBE_SCORES = ("name", "lost_items", "stale_items", "duplicates", "out_of_slot",
+                "misfiled_members", "unmapped", "detail_retrievable", "detail_matches")
 # evals/README.md, "Reading the verdict": a rung clears if it reads no more
 # than 60% of naive-RAG's tokens per query. Not a tuning constant of this
 # tool — it is the ladder's published rule, restated here so the verdict
@@ -159,11 +164,12 @@ def compare_rung(pre: dict, post: dict) -> dict:
     for k in (*SET_METRICS, "unmapped"):
         if spre[k] != spost[k]:
             diffs[f"set_probe.{k}"] = {"pre": spre[k], "post": spost[k]}
-    ipre, ipost = set_probe_items(pre), set_probe_items(post)
-    if ipre != ipost:
-        # Equal totals can hide different losses: one arm losing "wrench
-        # set" and the other "Pepper" both report members_lost 1.
-        diffs["set_probe.items"] = {"pre": ipre, "post": ipost}
+    ppre, ppost = probe_scores(pre), probe_scores(post)
+    if ppre != ppost:
+        # Equal totals can hide different contents: one arm losing "wrench
+        # set" and the other "Pepper" both report members_lost 1, and an
+        # unmapped "kitten" counts the same as an unmapped "spanner kit".
+        diffs["set_probe.probes"] = {"pre": ppre, "post": ppost}
     if set_probe_digest(pre) != set_probe_digest(post):
         diffs["set_probe.digest"] = {"pre": set_probe_digest(pre), "post": set_probe_digest(post)}
     return {
@@ -205,18 +211,34 @@ def set_probe_metrics(r: dict) -> dict:
             "unmapped": len(unmapped) if isinstance(unmapped, list) else None}
 
 
-def set_probe_items(r: dict):
-    """Per probe, which gold items it lost, left stale, duplicated or found
-    outside their slot; None when the arm carries no per-probe results."""
-    probe = r.get("set_probe")
-    probes = probe.get("probes") if isinstance(probe, dict) else None
-    if not isinstance(probes, list):
-        return None
-    return {p.get("name"): {
-        "lost": p.get("lost_items"), "stale": p.get("stale_items"),
-        "duplicated": [d.get("item") for d in p.get("duplicates") or []],
-        "out_of_slot": [o.get("item") for o in p.get("out_of_slot") or []],
-    } for p in probes if isinstance(p, dict)}
+def _unordered(value):
+    """`value` with every list inside it sorted: the order the dream wrote
+    its claims in is not something a probe scored."""
+    if isinstance(value, dict):
+        return {key: _unordered(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return sorted((_unordered(item) for item in value),
+                      key=lambda item: json.dumps(item, sort_keys=True))
+    return value
+
+
+def set_probe_scores(measured):
+    """What the set probe scored: its totals and, per probe in run order,
+    `PROBE_SCORES` with their lists sorted. The one definition identity mode
+    and the sweep's repeat check both compare."""
+    if not isinstance(measured, dict):
+        return measured
+    probes = measured.get("probes")
+    return {**{key: measured.get(key) for key in SET_METRICS},
+            "probes": [{key: _unordered(probe.get(key)) for key in PROBE_SCORES}
+                       for probe in probes if isinstance(probe, dict)]
+            if isinstance(probes, list) else None}
+
+
+def probe_scores(r: dict):
+    """An arm's per-probe scores; None when it carries no per-probe results."""
+    scores = set_probe_scores(r.get("set_probe"))
+    return scores["probes"] if isinstance(scores, dict) else None
 
 
 def set_probe_digest(r: dict):
@@ -226,10 +248,11 @@ def set_probe_digest(r: dict):
 
 
 def members_lost(r: dict):
-    """The arm's ``members_lost`` when it is a count (an int, never a bool or
-    a float), else None: one test for the gate and for comparability."""
+    """The arm's ``members_lost`` when it is a count (a non-negative int,
+    never a bool or a float), else None: one test for the gate and for
+    comparability."""
     lost = set_probe_metrics(r)["members_lost"]
-    return lost if type(lost) is int else None
+    return lost if type(lost) is int and lost >= 0 else None
 
 
 def set_probe_comparable(pre: dict, post: dict) -> bool:
@@ -238,7 +261,7 @@ def set_probe_comparable(pre: dict, post: dict) -> bool:
     digest, say nothing about the change."""
     digests = [set_probe_digest(arm) for arm in (pre, post)]
     return (all(members_lost(arm) is not None for arm in (pre, post))
-            and all(isinstance(d, str) for d in digests) and digests[0] == digests[1])
+            and all(isinstance(d, str) and d for d in digests) and digests[0] == digests[1])
 
 
 def clears_ladder(r: dict, naive: dict) -> list[str]:
@@ -248,7 +271,8 @@ def clears_ladder(r: dict, naive: dict) -> list[str]:
     The set probe's ``members_lost`` must be exactly 0: a member the dream
     lost is a lost fact. A rung that carries no probe result fails the check,
     because an artifact that never ran the probe cannot show it lost nothing.
-    Duplicates, stale members and lost details are reported, not gated."""
+    Duplicates, stale and misfiled members and lost details are reported, not
+    gated."""
     failed = []
     if not r.get("stale_leak", 1.0) < naive["stale_leak"]:
         failed.append("stale_leak")
@@ -370,7 +394,7 @@ def main() -> int:
         "post": arm_provenance(a.post, revs["post"]),
         "compared": (list(METRICS) + [f"consolidation.{k}" for k in TALLY]
                      + [f"set_probe.{k}" for k in SET_METRICS]
-                     + ["set_probe.unmapped", "set_probe.items", "set_probe.digest"]),
+                     + ["set_probe.unmapped", "set_probe.probes", "set_probe.digest"]),
         "not_compared": list(TIMING),
         "rungs": rungs,
         "gate": gate,

@@ -487,8 +487,8 @@ scores the members:
 - **`duplicate_members`**: a gold item matched by more than one current
   member, in any slot.
 - **`stale_members`**: a removed gold item still current in its own slot.
-- **`misfiled_members`**: a new item kept under the right entity but outside
-  the slot it names ("wrench set" under "tools" instead of "tools in
+- **`misfiled_members`**: current members that keep a new item under the
+  right entity but outside the slot the item names ("wrench set" under "tools" instead of "tools in
   toolbox"). It is reported, not gated: whether it should fail the ladder is
   decided after the first authorised run shows how often a rung drifts an
   attribute name.
@@ -522,11 +522,14 @@ details and the unmapped count appear beside the control arm in
 only when both name the probes they ran by the same digest
 (`set_probes_sha256`); different digests, or a missing one, fail the
 regression gate instead of passing it. Identity mode also compares, probe by
-probe, which items each arm lost, left stale, duplicated or misfiled, so equal
-totals over different losses are not identical. Repeats (`--replicates`) must
-agree on what the probe scored; the dream's own counters may differ, since a
-held pass that was retried pulls twice for the same members, and held passes
-are left out of those counters.
+probe, everything the probe scored: the items each arm lost or left stale, its
+duplicates, its matches outside their slot, its misfiled count, its unmapped
+members and its detail matches, by value, so equal totals over different
+contents are not identical. Repeats (`--replicates`) must agree on the same
+fields; the dream's own counters may differ, since a held pass that was
+retried pulls twice for the same members, and held passes are left out of
+those counters. Both comparisons sort the lists inside those fields, so the
+order the dream wrote its claims in never counts.
 
 The instrument fingerprints the probes apart from the scalar corpus, so
 adding them leaves the naive control's contexts unchanged. An artifact

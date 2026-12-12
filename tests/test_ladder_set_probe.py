@@ -13,7 +13,7 @@ import pytest
 
 from evals import ladder_sweep as ladder
 from evals.ladder_corpus import SET_PROBES
-from evals.ladder_pair_compare import clears_ladder
+from evals.ladder_pair_compare import PROBE_SCORES, clears_ladder, compare_rung
 from evals.retained_daemon import BenchError
 
 NAIVE = {"gold_recoverable": 0.7, "stale_leak": 0.3, "tokens_per_query": 58.3}
@@ -83,6 +83,23 @@ def test_every_seeded_member_is_a_form_of_one_gold_item():
         assert len({seed.strip().casefold() for seed in seeds}) == len(seeds), p["name"]
         assert {item["expect"] for item in p["items"]} <= {"kept", "removed", "either"}
         assert p["notes"] and all(slot["entity"] and slot["attribute"] for slot in p["slots"])
+
+
+def test_probe_names_are_unique():
+    """Arms are compared probe by probe, and a report lists unmapped members
+    by probe name, so two probes under one name would be read as one."""
+    names = [p["name"] for p in SET_PROBES]
+    assert len(set(names)) == len(names)
+
+
+def test_every_removed_item_is_listed():
+    """A new item is kept by a member anywhere under the probe's entities, so a
+    removed item that was never seeded would read stale from another slot."""
+    for p in SET_PROBES:
+        seeds = {ladder.member_key(v) for slot in p["slots"] for v in slot["seed"]}
+        for item in p["items"]:
+            if item["expect"] == "removed":
+                assert seeds & {ladder.member_key(f) for f in item["forms"]}, (p["name"], item["item"])
 
 
 def test_the_probe_holds_slots_larger_and_more_numerous_than_a_hint_shows():
@@ -317,10 +334,12 @@ def test_the_detail_lists_the_records_it_matched():
     shown: a different book by Harari reads as the detail kept."""
     attribute = "books read this year"
     listed = [member(v, attribute) for v in ("Sapiens", "Dune", "Educated")]
-    result = score("books-added-detail", listed + [member("Homo Deus by Harari", attribute)])
+    result = score("books-added-detail", listed + [member("Homo Deus by Harari", attribute),
+                                                   scalar("Sapiens", "author", "Yuval Noah Harari")])
     assert result["detail_retrievable"] is True
-    assert result["detail_matches"] == [{"entity": "user", "attribute": attribute,
-                                         "value": "Homo Deus by Harari"}]
+    assert result["detail_matches"] == [
+        {"entity": "user", "attribute": attribute, "value": "Homo Deus by Harari"},
+        {"entity": "Sapiens", "attribute": "author", "value": "Yuval Noah Harari"}]
 
 
 def test_a_probe_without_a_detail_reports_none():
@@ -360,10 +379,10 @@ def test_duplicates_and_stale_members_are_reported_never_excused_and_not_gated()
     assert clears_ladder(rung(duplicate_members=3, stale_members=2, misfiled_members=4), NAIVE) == []
 
 
-@pytest.mark.parametrize("lost", [False, 0.0, None, "0"])
+@pytest.mark.parametrize("lost", [False, 0.0, None, "0", -1])
 def test_only_an_integer_zero_clears(lost):
-    """The gate and the comparability check read one int test, so a bool or a
-    float zero is not a count of lost members."""
+    """The gate and the comparability check read one int test, so a bool, a
+    float zero or a negative number is not a count of lost members."""
     assert clears_ladder(rung(members_lost=lost), NAIVE) == ["set_probe.members_lost"]
 
 
@@ -506,6 +525,61 @@ def test_repeats_must_agree_on_what_the_set_probe_scored():
     assert not ladder.same_quality([cell(), cell(lost_items=["wrench set"])])
     assert not ladder.same_quality([cell(), cell(out_of_slot=[{"item": "wrench set"}])])
     assert not ladder.same_quality([cell(), {**cell(), "set_probe": None}])
+
+
+def _row(value, attribute="pets"):
+    return {"entity": "user", "attribute": attribute, "value": value}
+
+
+# One case per scored field: the same shape on both sides, different values.
+# A field left out of the comparison, or compared by name or count alone,
+# turns its case red.
+SCORE_CHANGES = [
+    ("name", "p", "q"),
+    ("lost_items", ["wrench set"], ["Pepper"]),
+    ("stale_items", ["road bike"], ["fixie"]),
+    ("duplicates", [{"item": "x", "members": ["x", "the x"]}], [{"item": "x", "members": ["x", "an x"]}]),
+    ("out_of_slot", [{"item": "x", **_row("x", "tools")}], [{"item": "x", **_row("x", "toolbox")}]),
+    ("misfiled_members", 1, 2),
+    ("unmapped", [_row("kitten")], [_row("spanner kit")]),
+    ("detail_retrievable", True, False),
+    ("detail_matches", [_row("Harari", "author")], [_row("Homo Deus by Harari", "books")]),
+]
+
+
+def test_the_score_changes_cover_every_scored_field():
+    assert [field for field, _, _ in SCORE_CHANGES] == list(PROBE_SCORES)
+
+
+def _probe_rung(**probe):
+    return {"set_probe": cell(**probe)["set_probe"]}
+
+
+@pytest.mark.parametrize("field,before,after", SCORE_CHANGES, ids=[c[0] for c in SCORE_CHANGES])
+def test_repeats_and_arms_differ_on_any_scored_value(field, before, after):
+    """Identity mode and the repeat check read one projection, by value."""
+    assert not ladder.same_quality([cell(**{field: before}), cell(**{field: after})])
+    diff = compare_rung(_probe_rung(**{field: before}), _probe_rung(**{field: after}))["differences"]
+    assert list(diff) == ["set_probe.probes"]
+
+
+def test_the_order_claims_were_written_in_never_counts():
+    """The same members written in another order: the bank agrees, so a
+    repeat and an arm must agree too."""
+    lists = {"lost_items": ["a", "b"], "stale_items": ["c", "d"],
+             "duplicates": [{"item": "x", "members": ["x", "the x"]}, {"item": "y", "members": ["y", "a y"]}],
+             "out_of_slot": [{"item": "x", **_row("x", "tools")}, {"item": "y", **_row("y", "tools")}],
+             "unmapped": [_row("kitten"), _row("spanner kit")],
+             "detail_matches": [_row("Harari", "author"), _row("Homo Deus by Harari", "books")]}
+    def reversed_lists(value):
+        if isinstance(value, list):
+            return [reversed_lists(v) for v in reversed(value)]
+        if isinstance(value, dict):
+            return {k: reversed_lists(v) for k, v in value.items()}
+        return value
+    flipped = reversed_lists(lists)
+    assert ladder.same_quality([cell(**lists), cell(**flipped)])
+    assert compare_rung(_probe_rung(**lists), _probe_rung(**flipped))["differences"] == {}
 
 
 def test_repeats_may_differ_in_the_dream_counters_alone():

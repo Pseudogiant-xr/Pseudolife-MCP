@@ -423,7 +423,7 @@ def test_duplicates_are_reported_beside_the_pre_arm_and_not_gated(
     assert r["set_probe"]["details_lost"] == {"pre": 0, "post": 1}
     assert (r["cleared"], v["gate"], rc) == (True, "PASS", 0)
     assert {"set_probe.duplicate_members", "set_probe.misfiled_members", "set_probe.unmapped",
-            "set_probe.items", "set_probe.digest"} <= set(v["compared"])
+            "set_probe.probes", "set_probe.digest"} <= set(v["compared"])
 
 
 def test_an_arm_without_a_set_probe_does_not_clear(monkeypatch, tmp_path):
@@ -437,6 +437,15 @@ def test_an_arm_without_a_set_probe_does_not_clear(monkeypatch, tmp_path):
     assert r["failed_checks"] == ["post.set_probe.members_lost",
                                   "set_probe.not_comparable"]
     assert (v["gate"], v["no_regression_gate"]) == ("FAIL", "FAIL")
+
+
+@pytest.mark.parametrize("lost", [-1, True, 0.0])
+def test_a_count_that_is_not_one_makes_the_pair_not_comparable(lost):
+    """A negative, bool or float members_lost is not a count of lost members,
+    so an arm carrying one is compared with nothing."""
+    odd = _rung(set_probe={**SET_PROBE, "members_lost": lost})
+    assert LPC.members_lost(odd) is None
+    assert not LPC.set_probe_comparable(odd, _rung())
 
 
 def test_a_pre_arm_without_a_set_probe_never_passes_the_regression_gate(
@@ -495,7 +504,7 @@ def test_identity_mode_compares_the_set_probe_too(monkeypatch, tmp_path):
     assert v["gate"] == "FAIL"
 
 
-@pytest.mark.parametrize("instrument", [{}, {"set_probes_sha256": None}, None])
+@pytest.mark.parametrize("instrument", [{}, {"set_probes_sha256": None}, {"set_probes_sha256": ""}, None])
 def test_arms_without_a_probe_digest_are_not_comparable(monkeypatch, tmp_path,
                                                         instrument):
     """Two missing digests are not two equal ones: neither arm says which
@@ -524,9 +533,27 @@ def test_identity_mode_compares_the_items_each_probe_lost(monkeypatch, tmp_path)
                     **lost, "probes": _probes(toolbox=[], pets=["Pepper"])})},
                 "--rungs", "qwen-27b")
     diff = v["rungs"]["qwen-27b"]["differences"]
-    assert list(diff) == ["set_probe.items"]
-    assert diff["set_probe.items"]["pre"]["toolbox"]["lost"] == ["wrench set"]
-    assert diff["set_probe.items"]["post"]["pets"]["lost"] == ["Pepper"]
+    assert list(diff) == ["set_probe.probes"]
+    pre = {p["name"]: p for p in diff["set_probe.probes"]["pre"]}
+    post = {p["name"]: p for p in diff["set_probe.probes"]["post"]}
+    assert (pre["toolbox"]["lost_items"], post["pets"]["lost_items"]) == (["wrench set"], ["Pepper"])
+    assert v["gate"] == "FAIL"
+
+
+def test_identity_mode_compares_unmapped_members_by_value(monkeypatch, tmp_path):
+    """One unmapped member each, but not the same one: "kitten" in one arm and
+    "spanner kit" in the other is a difference a count hides."""
+    def arm(value):
+        row = {"entity": "user", "attribute": "pets", "value": value}
+        return {**SET_PROBE, "unmapped": [{"probe": "pets", **row}],
+                "probes": [{**_probes(pets=[])[0], "unmapped": [row]}]}
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung(set_probe=arm("kitten"))},
+                {"qwen-27b-t-post.json": _rung(set_probe=arm("spanner kit"))},
+                "--rungs", "qwen-27b")
+    diff = v["rungs"]["qwen-27b"]["differences"]
+    assert list(diff) == ["set_probe.probes"]
+    assert diff["set_probe.probes"]["post"][0]["unmapped"][0]["value"] == "spanner kit"
     assert v["gate"] == "FAIL"
 
 

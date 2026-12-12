@@ -13,7 +13,7 @@ if not __package__:
 
 from evals.ladder_corpus import (DISTRACTORS, NO_MERGE, PAIRS, SET_PROBES, TOP_K, UNANSWERABLE, approx_tokens,
                                  value_present)
-from evals.ladder_pair_compare import clears_ladder
+from evals.ladder_pair_compare import SET_METRICS, clears_ladder, set_probe_scores
 from evals.retained_artifacts import fingerprint, read_json, record
 from evals.retained_daemon import (
     BenchError, add_daemon_arguments, add_endpoint_arguments, bench_config, daemon_setup,
@@ -120,12 +120,6 @@ def supersession(open_bank, extractor, options):
 # drifted slot key is still found and listed. A probe bank holds a few dozen
 # records; a listing the daemon truncated would hide members, so it stops the run.
 FACTS_LIMIT = 500
-SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "misfiled_members", "details_lost")
-# What a probe scored, apart from the dream's own counters and tallies: the
-# fields a repeat must reproduce. A held pass that was retried changes the
-# counters (two pulls for one) without changing a single member.
-PROBE_SCORES = ("name", "lost_items", "stale_items", "duplicates", "out_of_slot", "misfiled_members",
-                "unmapped", "detail_retrievable", "detail_matches")
 
 
 def instrument_inputs():
@@ -280,14 +274,6 @@ def set_probes(open_bank, config, extractor):
         with open_bank(config, extractor) as bank:
             results.append(run_set_probe(bank, probe))
     return set_measure(results)
-
-
-def set_probe_scores(measured):
-    """The probe's scoring fields: its totals and, per probe, `PROBE_SCORES`."""
-    if not isinstance(measured, dict):
-        return measured
-    return {**{key: measured.get(key) for key in SET_METRICS},
-            "probes": [{key: probe.get(key) for key in PROBE_SCORES} for probe in measured.get("probes", [])]}
 
 
 def same_quality(cells):
