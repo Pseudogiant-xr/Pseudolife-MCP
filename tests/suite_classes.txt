@@ -105,6 +105,7 @@ live test_installer_unattended_native.py
 live test_integrate_script.py
 live test_integrate_snapshot_admission.py
 live test_ladder_pair_compare.py
+live test_ladder_set_probe.py
 live test_leak_check.py
 live test_lease_cli.py
 live test_linux_pool_health.py
