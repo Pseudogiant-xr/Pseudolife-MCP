@@ -103,6 +103,21 @@ if (-not $env:PSEUDOLIFE_MCP_TOKEN -and $env:PSEUDOLIFE_MCP_TOKEN_FILE) {
     $paths = @('PSEUDOLIFE_MCP_TOKEN_FILE/p')
 }
 $copy = @{}
+# The board episode of the session that started this run, so the run's
+# `lease hold` does not mail that session about its own run (#2390). The
+# rule is `lease hold`'s own: PSEUDOLIFE_LEASE_LAUNCHER, else the one host
+# session id this process has; with none, or both, nothing goes over and the
+# notice goes to everyone it concerns, as before.
+$launcher = "$env:PSEUDOLIFE_LEASE_LAUNCHER".Trim()
+if (-not $launcher) {
+    $claudeSession = "$env:CLAUDE_CODE_SESSION_ID".Trim()
+    $codexThread = "$env:CODEX_THREAD_ID".Trim()
+    if ([bool]$claudeSession -ne [bool]$codexThread) { $launcher = "$claudeSession$codexThread" }
+}
+if ($launcher) {
+    $copy['PSEUDOLIFE_LEASE_LAUNCHER'] = $launcher
+    $forward += @('PSEUDOLIFE_LEASE_LAUNCHER')
+}
 # Whether a full run may use this PC (the header): while
 # PSEUDOLIFE_SUITE_PC_UNAVAILABLE carries the reason, ops/wsl-suite.sh refuses
 # the default full run and tests/conftest.py any other full one.

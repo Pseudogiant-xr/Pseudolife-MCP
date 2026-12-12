@@ -268,6 +268,18 @@ if ($target -eq 'local') {
     $lines.Add('dev_tmp_preflight remote-suite || exit 3')
     if ($env:PSEUDOLIFE_MCP_TOKEN) { $lines.Add('export PSEUDOLIFE_MCP_TOKEN=' + (Quote $env:PSEUDOLIFE_MCP_TOKEN)) }
     if ($cfg['daemon_url']) { $lines.Add('export PSEUDOLIFE_MCP_DAEMON_URL=' + (Quote $cfg['daemon_url'])) }
+    # The board episode of the session that started this run, so the run's
+    # `lease hold` there does not mail that session about its own run
+    # (#2390). The rule is `lease hold`'s own: PSEUDOLIFE_LEASE_LAUNCHER, else
+    # the one host session id this process has; with none, or both, nothing
+    # goes over and the notice goes to everyone it concerns, as before.
+    $launcher = "$env:PSEUDOLIFE_LEASE_LAUNCHER".Trim()
+    if (-not $launcher) {
+        $claudeSession = "$env:CLAUDE_CODE_SESSION_ID".Trim()
+        $codexThread = "$env:CODEX_THREAD_ID".Trim()
+        if ([bool]$claudeSession -ne [bool]$codexThread) { $launcher = "$claudeSession$codexThread" }
+    }
+    if ($launcher) { $lines.Add('export PSEUDOLIFE_LEASE_LAUNCHER=' + (Quote $launcher)) }
     $lines.Add('repo="' + $cfg['repo'].Replace('~', '$HOME') + '"')
     $lines.Add('sha=' + (Quote $sha))
     $lines.Add('name=' + (Quote $name))

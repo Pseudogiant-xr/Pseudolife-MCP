@@ -74,7 +74,33 @@ fn park_field<'a>(agent: &'a Value, field: &str) -> &'a Value {
         flat
     }
 }
-fn concerned(agent: &Value, name: &str, project: &str, now: f64) -> bool {
+/// The board episode of the session that started this hold, from an identity
+/// the launcher already has: `PSEUDOLIFE_LEASE_LAUNCHER` (set by a launcher
+/// that crosses SSH or WSL), else the one host session id this process
+/// inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). Both host ids
+/// present means a session of one host started inside the other, so which
+/// one launched the run is unknown and nobody is identified.
+fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let given = |key: &str| {
+        lookup(key)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(explicit) = given("PSEUDOLIFE_LEASE_LAUNCHER") {
+        return Some(explicit);
+    }
+    match (given("CLAUDE_CODE_SESSION_ID"), given("CODEX_THREAD_ID")) {
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        _ => None,
+    }
+}
+fn concerned(
+    agent: &Value,
+    name: &str,
+    project: &str,
+    launcher: Option<&str>,
+    now: f64,
+) -> bool {
     if agent["lifecycle"] == "revoked"
         || (!project.is_empty()
             && agent["project"].as_str().unwrap_or("").to_lowercase() != project.to_lowercase())
@@ -94,6 +120,12 @@ fn concerned(agent: &Value, name: &str, project: &str, now: f64) -> bool {
         {
             return true;
         }
+    }
+    // The session that started the run shows the resource in its status
+    // because of this very run, so the status match does not mail it; a park
+    // naming the lease (above) is a wake it asked for and still counts.
+    if launcher.is_some_and(|id| agent["episode"].as_str() == Some(id)) {
+        return false;
     }
     if !agent["lifecycle"].is_null()
         && !matches!(agent["lifecycle"].as_str(), Some("attached" | "registered"))
@@ -129,8 +161,25 @@ fn concerned(agent: &Value, name: &str, project: &str, now: f64) -> bool {
     }
     false
 }
+/// The peers one notice goes to: never this holder, at most 20.
+fn recipients<'a>(
+    peers: &'a [Value],
+    own: &str,
+    name: &str,
+    project: &str,
+    launcher: Option<&str>,
+    now: f64,
+) -> impl Iterator<Item = &'a Value> {
+    peers
+        .iter()
+        .filter(move |agent| {
+            agent["agent_id"] != own && concerned(agent, name, project, launcher, now)
+        })
+        .take(20)
+}
 struct Notice {
     name: String,
+    launcher: Option<String>,
     project: String,
     worktree: String,
     pid: u32,
@@ -201,13 +250,14 @@ impl Notice {
             .take(40)
             .collect();
         let mut failed = Vec::new();
-        for agent in peers
-            .iter()
-            .filter(|agent| {
-                agent["agent_id"] != own && concerned(agent, &self.name, &self.project, now)
-            })
-            .take(20)
-        {
+        for agent in recipients(
+            &peers,
+            &own,
+            &self.name,
+            &self.project,
+            self.launcher.as_deref(),
+            now,
+        ) {
             if Instant::now() >= deadline || (event == "acquired" && stopped.borrow().is_some()) {
                 break;
             }
@@ -259,6 +309,11 @@ impl Mirror {
         };
         let notice = Notice {
             name: args.name.clone().unwrap_or_default(),
+            launcher: launcher(|key| {
+                args.environment
+                    .lookup(key)
+                    .and_then(|value| value.into_string().ok())
+            }),
             project: view::printable(
                 &std::env::var("PSEUDOLIFE_AGENT_PROJECT").unwrap_or_default(),
             ),
@@ -518,6 +573,7 @@ mod tests {
                 &json!({"project":"PROJECT","status":status}),
                 "resource",
                 "project",
+                None,
                 100.0
             ));
         }
@@ -527,15 +583,102 @@ mod tests {
             "suite=done",
             "agpu=busy",
         ] {
-            assert!(!concerned(&json!({"status":status}), "resource", "", 100.0));
+            assert!(!concerned(
+                &json!({"status":status}),
+                "resource",
+                "",
+                None,
+                100.0
+            ));
         }
         let mut parked = json!({"project":"project","lifecycle":"detached","park":{"reason":"needs_resource","clear_by":["resource"],"expires":101}});
-        assert!(concerned(&parked, "resource", "project", 100.0));
+        assert!(concerned(&parked, "resource", "project", None, 100.0));
         parked["park"]["expires"] = json!(100);
-        assert!(!concerned(&parked, "resource", "project", 100.0));
+        assert!(!concerned(&parked, "resource", "project", None, 100.0));
         parked["lifecycle"] = json!("revoked");
         parked["park"]["expires"] = json!(101);
-        assert!(!concerned(&parked, "resource", "project", 100.0));
+        assert!(!concerned(&parked, "resource", "project", None, 100.0));
+    }
+    #[test]
+    fn the_launching_session_is_not_told_about_its_own_run() {
+        use super::super::json::json;
+        // #2390: (a) the session that started the run and (b) another
+        // session both show suite=running; only (b) is told.
+        let peers = [
+            json!({"agent_id":"launcher-row","episode":"session-a","project":"p","status":"suite=running"}),
+            json!({"agent_id":"peer-row","episode":"session-b","project":"p","status":"suite=running"}),
+            json!({"agent_id":"holder-row","episode":"","project":"p","status":"suite=running"}),
+        ];
+        let told = |launcher: Option<&str>| -> Vec<String> {
+            recipients(&peers, "holder-row", "full-suite", "p", launcher, 100.0)
+                .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(told(Some("session-a")), ["peer-row"]);
+        // Near-miss: no launcher known, so both are told, as before.
+        assert_eq!(told(None), ["launcher-row", "peer-row"]);
+        // An identity that matches no row silences nobody.
+        assert_eq!(told(Some("session-x")), ["launcher-row", "peer-row"]);
+        // The launcher takes none of the 20 places.
+        let mut crowd = vec![peers[0].clone()];
+        for n in 0..25 {
+            crowd.push(json!({"agent_id":format!("peer-{n}"),"episode":format!("e-{n}"),"status":"gpu=held"}));
+        }
+        let told: Vec<_> = recipients(&crowd, "holder-row", "gpu", "", Some("session-a"), 100.0)
+            .map(|agent| agent["agent_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(told.len(), 20);
+        assert_eq!(told[0], "peer-0");
+    }
+    #[test]
+    fn a_launcher_parked_on_its_own_lease_is_still_told() {
+        use super::super::json::json;
+        let mut launcher = json!({"agent_id":"launcher-row","episode":"session-a","project":"p","status":"suite=running","park":{"reason":"waiting_peer","clear_by":"full-suite","expires":101}});
+        assert!(concerned(&launcher, "full-suite", "p", Some("session-a"), 100.0));
+        // Once that park has expired only the status rule is left, which
+        // does not mail the launcher.
+        launcher["park"]["expires"] = json!(100);
+        assert!(!concerned(&launcher, "full-suite", "p", Some("session-a"), 100.0));
+        assert!(concerned(&launcher, "full-suite", "p", None, 100.0));
+    }
+    #[test]
+    fn the_launcher_comes_from_one_unambiguous_identity() {
+        let from = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+            launcher(move |key| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.clone())
+            })
+        };
+        assert_eq!(from(&[]), None);
+        assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", " c ")]).as_deref(), Some("c"));
+        assert_eq!(from(&[("CODEX_THREAD_ID", "x")]).as_deref(), Some("x"));
+        // A session of one host started inside the other: unknown.
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CODEX_THREAD_ID", "x")]),
+            None
+        );
+        assert_eq!(
+            from(&[
+                ("PSEUDOLIFE_LEASE_LAUNCHER", "e"),
+                ("CLAUDE_CODE_SESSION_ID", "c"),
+                ("CODEX_THREAD_ID", "x")
+            ])
+            .as_deref(),
+            Some("e")
+        );
+        assert_eq!(
+            from(&[
+                ("PSEUDOLIFE_LEASE_LAUNCHER", " "),
+                ("CLAUDE_CODE_SESSION_ID", "\t")
+            ]),
+            None
+        );
     }
     #[test]
     fn probe_current_process_is_read_only() {

@@ -7330,6 +7330,19 @@ peers are told per event; one refused send does not stop the rest. The
 notices are automatic and need no reply; they replace hand-written
 SUITE-START/SUITE-END notes.
 
+The session that started the run is not told about it by its status: its
+status shows `suite=running` or `gpu=` because of this very run. A hold
+knows that session by the board `episode` its row carries, from
+`PSEUDOLIFE_LEASE_LAUNCHER` when set, else from the one host session id
+the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
+`ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
+into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
+own variables. When the hold has neither, or both host ids (a session of
+one host started inside the other), or no row carries the id, everyone the
+lease concerns is told, as before. A launching session parked with
+`park_clear_by` naming the lease asked for the release notice and still
+gets both.
+
 `lease list` shows each board lease (holder, purpose, age, expected end,
 queue) beside the local lock files, each probed held or free, and whether the
 test suite's own lock (`full-suite.lock`, which leases never take) is held.
