@@ -34,6 +34,10 @@ pub(crate) struct ResolveArgs {
     pub dream: bool,
     pub expect_value: Option<String>,
     pub before_write: Option<BeforeWrite>,
+    /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
+    /// Console bindings, the claim's entry for the quarantine's promotion,
+    /// none for a rollback.
+    pub source: crate::stores::sources::Source,
 }
 
 impl ResolveArgs {
@@ -48,16 +52,19 @@ impl ResolveArgs {
             dream: false,
             expect_value: None,
             before_write: None,
+            source: Default::default(),
         }
     }
 
     fn bind(a: &Map<String, Value>) -> ResolveArgs {
         let text = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        ResolveArgs::new(
+        let mut r = ResolveArgs::new(
             &text("entity"),
             &text("attribute"),
             a.get("accept").and_then(Value::as_bool).unwrap_or(false),
-        )
+        );
+        r.source = crate::stores::sources::Source::Hand;
+        r
     }
 
     /// `{"resolved": False, "reason", "entity", "attribute"}` with the raw
@@ -159,6 +166,7 @@ pub(crate) async fn cortex_resolve(
             hlc,
             a.dream,
             a.expect_value.as_deref(),
+            &a.source,
         )
     });
     let Some(res) = res else {
@@ -204,6 +212,13 @@ mod tests {
         assert!(a.accept);
         assert_eq!(a.support, "user");
         assert!(!a.dream && a.expect_value.is_none());
+        // A deliberate resolve (#2377): the hand mark; the dream's and a
+        // rollback's `ResolveArgs::new` get none.
+        assert_eq!(a.source, crate::stores::sources::Source::Hand);
+        assert_eq!(
+            ResolveArgs::new("Dev Box", "OS", true).source,
+            crate::stores::sources::Source::None
+        );
         let v = a.unresolved("no_contender");
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["resolved", "reason", "entity", "attribute"]);

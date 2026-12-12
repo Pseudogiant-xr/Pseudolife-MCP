@@ -7,4 +7,5 @@ pub mod cortex_rollback;
 pub mod cortex_sync;
 pub mod cortex_write;
 pub mod lessons;
+pub mod sources;
 pub mod world;

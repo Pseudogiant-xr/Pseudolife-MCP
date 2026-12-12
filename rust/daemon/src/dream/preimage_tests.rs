@@ -248,3 +248,253 @@ async fn each_claim_writer_journals_the_slot_it_found() {
         ]
     );
 }
+
+/// The current values of a slot in PostgreSQL, sorted: what the forget's SQL
+/// half left current, beside the resident cortex.
+async fn pg_current(ready: &Ready, entity: &str, attribute: &str) -> Vec<String> {
+    let (e, a) = (
+        crate::stores::cortex::norm_key(entity),
+        crate::stores::cortex::norm_key(attribute),
+    );
+    let mut values: Vec<String> = crate::txn::with_client(ready.storage.client(), |c| {
+        let (e, a) = (&e, &a);
+        async move {
+            c.query(
+                "SELECT value FROM facts WHERE entity_norm = $1 AND attribute_norm = $2 \
+                 AND status = 'current'",
+                &[e, a],
+            )
+            .await
+        }
+    })
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| r.get(0))
+    .collect();
+    values.sort();
+    values
+}
+
+/// Stores `note` and returns its entry id.
+async fn store_note(svc: &Arc<Service>, ready: &Arc<Ready>, caller: &Caller, note: &str) -> i64 {
+    let mut args = Map::new();
+    args.insert("text".into(), json!(note));
+    crate::store::memory_store(svc, ready, &svc.config.memory, caller, "fixture", &args)
+        .await
+        .unwrap();
+    let bank = ready.bank.read().expect("bank lock");
+    bank.entries
+        .iter()
+        .find(|e| e.text == note)
+        .map(|e| e.id)
+        .expect("the note was stored")
+}
+
+/// Forgetting the one note a dream traced to a list retires only what that
+/// note supplied: members added by hand, which no note supplied, stay
+/// current.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn forgetting_a_traced_note_keeps_the_members_it_never_supplied() {
+    let (svc, ready) = fixture_service().await;
+    let caller = Caller {
+        header_session: None,
+        transport_session: None,
+    };
+    assert!(svc.config.memory.traces_enabled);
+    for m in ["Catan", "Azul"] {
+        // `memory_set_add`, as its MCP binding passes it: a hand write.
+        let mut a = crate::set_members::SetAddArgs::new("user", "board games", m);
+        a.source = crate::stores::sources::Source::Hand;
+        let out = crate::set_members::set_add(&svc, &ready, &caller, "fixture".into(), a)
+            .await
+            .unwrap();
+        assert_eq!(out["action"], "member_added", "{out}");
+    }
+    let note = "Bought Wingspan at the weekend and played it twice.";
+    let mut args = Map::new();
+    args.insert("text".into(), json!(note));
+    crate::store::memory_store(&svc, &ready, &svc.config.memory, &caller, "fixture", &args)
+        .await
+        .unwrap();
+    let src = {
+        let bank = ready.bank.read().expect("bank lock");
+        bank.entries
+            .iter()
+            .find(|e| e.text == note)
+            .map(|e| e.id)
+            .expect("the note was stored")
+    };
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim("user", "board games", "Wingspan", Some("add")),
+        Some(src),
+        None,
+        &known,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.c.traces, 1, "the dream traced the note to the list");
+
+    let mut forget = Map::new();
+    forget.insert("text".into(), json!(note));
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
+        .await
+        .unwrap();
+    let current: Vec<String> = ready
+        .cortex
+        .snapshot()
+        .members("user", "board games")
+        .iter()
+        .map(|r| r.value.clone())
+        .collect();
+    let stored = pg_current(&ready, "user", "board games").await;
+    for kept in ["Catan", "Azul"] {
+        assert!(
+            current.iter().any(|v| v == kept) && stored.iter().any(|v| v == kept),
+            "forgetting the Wingspan note retired {kept}, which it never supplied: \
+             current {current:?}; PostgreSQL current {stored:?}; delete answered {out}"
+        );
+    }
+}
+
+/// The near-miss partner: a list whose members the dream wrote, all from
+/// the one forgotten note, is left with none of them current, as
+/// `memory_forget` promises for facts the forget leaves unsupported.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn forgetting_the_only_source_of_dreamed_members_retires_them() {
+    let (svc, ready) = fixture_service().await;
+    let caller = Caller {
+        header_session: None,
+        transport_session: None,
+    };
+    let note = "Bought Wingspan and Gloomhaven at the weekend.";
+    let src = store_note(&svc, &ready, &caller, note).await;
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    for m in ["Wingspan", "Gloomhaven"] {
+        pass.claim(
+            &claim("user", "board games", m, Some("add")),
+            Some(src),
+            None,
+            &known,
+            &mut new_entities,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(pass.c.traces, 1, "the dream traced the note to the list");
+    let before = pg_current(&ready, "user", "board games").await;
+    assert_eq!(
+        before,
+        ["Gloomhaven", "Wingspan"],
+        "the dream wrote both members"
+    );
+
+    let mut forget = Map::new();
+    forget.insert("text".into(), json!(note));
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
+        .await
+        .unwrap();
+    let current: Vec<String> = ready
+        .cortex
+        .snapshot()
+        .members("user", "board games")
+        .iter()
+        .map(|r| r.value.clone())
+        .collect();
+    let stored = pg_current(&ready, "user", "board games").await;
+    assert!(
+        current.is_empty() && stored.is_empty(),
+        "members only the forgotten note supplied stayed current: resident {current:?}, \
+         PostgreSQL {stored:?}; delete answered {out}"
+    );
+}
+
+/// A scalar slot the dream traced to a note, then rewritten by hand: the
+/// hand-written value is no note's, so forgetting the old note keeps it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand() {
+    let (svc, ready) = fixture_service().await;
+    let caller = Caller {
+        header_session: None,
+        transport_session: None,
+    };
+    let note = "My favourite game these days is Wingspan.";
+    let src = store_note(&svc, &ready, &caller, note).await;
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim("user", "favourite game", "Wingspan", None),
+        Some(src),
+        None,
+        &known,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.c.traces, 1, "the dream traced the note to the slot");
+
+    // `memory_fact_set(origin="user", confidence=0.95)`: the user's own
+    // tier, more confident than the dreamed value, replaces it (at the
+    // default 0.7 it would only contend with the dreamed 0.9).
+    let mut hand = CortexWriteArgs::new("user", "favourite game", "Azul");
+    hand.support = Some("user".into());
+    hand.confidence = 0.95;
+    hand.source = crate::stores::sources::Source::Hand;
+    let wrote = crate::fact_set::cortex_write(&svc, &ready, &caller, "fixture".into(), hand)
+        .await
+        .unwrap();
+    assert_eq!(
+        pg_current(&ready, "user", "favourite game").await,
+        ["Azul"],
+        "the hand write replaced the dreamed value: {wrote}"
+    );
+
+    let mut forget = Map::new();
+    forget.insert("text".into(), json!(note));
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
+        .await
+        .unwrap();
+    let current = ready
+        .cortex
+        .snapshot()
+        .lookup("user", "favourite game")
+        .map(|r| r.value.clone());
+    let stored = pg_current(&ready, "user", "favourite game").await;
+    assert_eq!(
+        (current.as_deref(), stored.as_slice()),
+        (Some("Azul"), ["Azul".to_string()].as_slice()),
+        "forgetting the Wingspan note retired the hand-written value: delete answered {out}"
+    );
+    // The hand supersede started a fresh source set: the hand mark alone,
+    // nothing inherited from the dreamed value it replaced.
+    let snap = ready.cortex.snapshot();
+    let azul = snap.lookup("user", "favourite game").unwrap();
+    assert_eq!(
+        crate::stores::sources::attribution(&azul.provenance),
+        crate::stores::sources::Attribution::Known {
+            entries: Default::default(),
+            hand: true
+        },
+        "{:?}",
+        azul.provenance
+    );
+}
+
+#[path = "forget_source_tests.rs"]
+mod forget_sources;

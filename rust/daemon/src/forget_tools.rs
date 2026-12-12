@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
 
-use crate::config::MemoryConfig;
 use crate::episodes::{self, WriteState};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::{Ready, Service};
@@ -89,9 +88,8 @@ async fn forget(
     scope: &str,
     a: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.memory;
     let mut out = match scope {
-        "memory" => delete(ready, cfg, a).await?,
+        "memory" => delete(svc, ready, a).await?,
         _ => {
             let entity = opt_str(a, "entity").unwrap_or("");
             let attribute = opt_str(a, "attribute");
@@ -131,10 +129,11 @@ struct Doomed {
 /// `service.delete` (`service.py:3325-3396`) over `CMS.delete_entries`
 /// (`cms.py:2618-2707`).
 pub(crate) async fn delete(
+    svc: &Service,
     ready: &Arc<Ready>,
-    cfg: &MemoryConfig,
     a: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
+    let cfg = &svc.config.memory;
     validate_delete_filters(a)?;
     let threshold = cfg.delete_confirm_threshold;
     let confirm = a
@@ -214,10 +213,10 @@ pub(crate) async fn delete(
             "hint": "pass confirm_bulk=true to remove them",
         }));
     }
-    let (retained, lessons_retired) = if matches.is_empty() {
-        (HashSet::new(), false)
+    let (retained, lessons_retired, facts_retired, kept_unattributed) = if matches.is_empty() {
+        (HashSet::new(), false, Vec::new(), Vec::new())
     } else {
-        forget_entries(ready, &ws, &matches).await?
+        forget_entries(svc, ready, &ws, &matches).await?
     };
     let removed: Vec<&Doomed> = matches
         .iter()
@@ -242,8 +241,34 @@ pub(crate) async fn delete(
         }
     }
     let texts: Vec<&str> = removed.iter().take(20).map(|d| d.text.as_str()).collect();
-    Ok(json!({"deleted_count": removed.len(), "deleted_texts": texts}))
+    let mut out = json!({"deleted_count": removed.len(), "deleted_texts": texts});
+    // The facts the forget left without a source and retired (#2377), named
+    // so the caller sees what left its lists and slots; absent when none.
+    if !facts_retired.is_empty() {
+        out["facts_retired_count"] = json!(facts_retired.len());
+        out["facts_retired"] = json!(facts_retired.iter().take(20).collect::<Vec<_>>());
+    }
+    // Facts recorded before records named their sources are never retired
+    // by a forget (#2377): the ones it touched are named instead, with the
+    // calls that remove them by hand; absent when none.
+    if !kept_unattributed.is_empty() {
+        out["facts_kept_unattributed_count"] = json!(kept_unattributed.len());
+        out["facts_kept_unattributed"] =
+            json!(kept_unattributed.iter().take(20).collect::<Vec<_>>());
+        out["facts_kept_unattributed_hint"] = json!(KEPT_UNATTRIBUTED_HINT);
+    }
+    Ok(out)
 }
+
+/// The hint beside `facts_kept_unattributed`: the calls that remove such a
+/// fact by hand.
+pub(crate) const KEPT_UNATTRIBUTED_HINT: &str = "These facts were recorded before \
+    Pseudolife tracked which note supplied a fact, so forgetting a note never retires \
+    them, and some may not come from the forgotten note at all. To remove one: \
+    memory_set_remove(entity, attribute, member) for a list member, or \
+    memory_fact_set(entity, attribute, value) to replace a single value (history kept), \
+    or memory_forget(scope=\"fact\", entity, attribute) to delete that slot with its \
+    history.";
 
 /// `_load_digest_cursor` (`service_dream.py:3197-3210`) and the cascade's
 /// `regenerate` union: the cursor the forget writes back.
@@ -311,10 +336,236 @@ fn digest_cursor(raw: Option<Value>, regenerate: &BTreeSet<String>) -> Result<Va
 
 /// What the forget transaction changed.
 struct Forgotten {
-    /// The slots it retired, `(entity_norm, attribute_norm)`.
-    slots: Vec<(String, String)>,
     /// Whether any lesson retired (`_lesson_source_refresh`).
     lessons_retired: bool,
+}
+
+/// What forget knows about records of unknown source (#2377): one written
+/// before records named their sources, or one merged with such a record
+/// (`stores::sources`). The slots whose every live trace is a forgotten
+/// entry, named by the smallest, as the slot cascade before #2377 found
+/// them to retire.
+#[derive(Default)]
+pub(crate) struct OldContext {
+    pub traced_only: HashMap<(String, String), i64>,
+}
+
+/// The old-record rule, the maintainer's choice for #2377: a record of
+/// unknown source is never retired by a forget, whatever traces or tokens
+/// say. A current one the forgotten entries touched (its slot traced only
+/// by them, the record the slot cascade would have retired, or a token
+/// naming one of them) is named in the answer instead, so the caller can
+/// remove it by hand; `entry:<id>` tokens on such a record never make its
+/// source set known, and only `stores::sources` reads them.
+pub(crate) fn old_record_touched(
+    rec: &crate::stores::cortex::CortexRecord,
+    forgotten: &BTreeSet<i64>,
+    ctx: &OldContext,
+) -> bool {
+    rec.status == "current"
+        && (ctx
+            .traced_only
+            .contains_key(&(rec.key.0.clone(), rec.key.1.clone()))
+            || crate::stores::sources::names_any(&rec.provenance, forgotten))
+}
+
+/// One record a forget retires, by the identity both halves share: a
+/// scalar or contender is unique per slot and status, a member by its
+/// normalised value: `cortex_sync` writes `value_norm` as `norm_value` does
+/// today, and a row an older build wrote keeps the form it hydrated with,
+/// so both are matched.
+#[derive(Clone, Debug)]
+pub(crate) struct RecordId {
+    pub index: usize,
+    pub entity_norm: String,
+    pub attribute_norm: String,
+    pub kind: String,
+    pub status: String,
+    pub value_norm: Option<Vec<String>>,
+}
+
+/// The forget's fact plan, computed once from the resident cortex and
+/// applied to both halves.
+#[derive(Default)]
+pub(crate) struct Plan {
+    /// Each retiring record, with the forgotten entry its reason names.
+    pub retire: Vec<(RecordId, i64)>,
+    /// Records kept that name a forgotten entry: the token is removed.
+    pub strip: Vec<RecordId>,
+    /// The forgotten entries' `entry:<id>` tokens.
+    pub tokens: Vec<String>,
+    /// `{entity, attribute, value}` of each retiring record, for the answer.
+    pub named: Vec<Value>,
+    /// The same for each current record of unknown source the forget
+    /// touched and kept ([`old_record_touched`]).
+    pub kept_unattributed: Vec<Value>,
+}
+
+fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
+    let r = &s.records[i];
+    let kind = if r.kind.is_empty() {
+        "scalar"
+    } else {
+        r.kind.as_str()
+    };
+    RecordId {
+        index: i,
+        entity_norm: r.key.0.clone(),
+        attribute_norm: r.key.1.clone(),
+        kind: kind.to_string(),
+        status: r.status.clone(),
+        value_norm: (kind == "member").then(|| {
+            let mut forms = vec![crate::stores::cortex_write::norm_value(&r.value)];
+            if let Some(stored) = r.value_norm.as_ref().filter(|v| !v.is_empty())
+                && !forms.contains(stored)
+            {
+                forms.push(stored.clone());
+            }
+            forms
+        }),
+    }
+}
+
+/// The plan for forgetting `forgotten` (the deleted entries and the
+/// digests this forget retires): each current or contested record with a
+/// known source set follows the token rule (`stores::sources::verdict`);
+/// each of unknown source is kept, and named when the forget touched it.
+/// `live(id)` answers whether an entry outside `forgotten` still exists
+/// unsuperseded.
+pub(crate) fn plan_retirement(
+    s: &crate::stores::cortex::CortexStore,
+    forgotten: &BTreeSet<i64>,
+    live: impl Fn(i64) -> bool,
+    ctx: &OldContext,
+) -> Plan {
+    use crate::stores::sources::{Verdict, forgotten_tokens, names_any, verdict};
+    let mut plan = Plan {
+        tokens: forgotten_tokens(forgotten),
+        ..Plan::default()
+    };
+    let whole_slot = crate::mutants::active("mcp-forget-retire-whole-slot");
+    for (i, r) in s.records.iter().enumerate() {
+        if !matches!(r.status.as_str(), "current" | "contested") {
+            continue;
+        }
+        let mut old = false;
+        let retire = if whole_slot {
+            // The behaviour before #2377: every current record of a slot
+            // whose only live traces are forgotten.
+            (r.status == "current")
+                .then(|| {
+                    ctx.traced_only
+                        .get(&(r.key.0.clone(), r.key.1.clone()))
+                        .copied()
+                })
+                .flatten()
+        } else {
+            match verdict(&r.provenance, forgotten, &live) {
+                Verdict::Retire(source) => Some(source),
+                Verdict::Keep => None,
+                Verdict::Old => {
+                    old = true;
+                    None
+                }
+            }
+        };
+        let name = || json!({"entity": r.entity, "attribute": r.attribute, "value": r.value});
+        if old && old_record_touched(r, forgotten, ctx) {
+            plan.kept_unattributed.push(name());
+        }
+        match retire {
+            Some(source) => {
+                plan.retire.push((record_id(s, i), source));
+                plan.named.push(name());
+            }
+            None if names_any(&r.provenance, forgotten) => plan.strip.push(record_id(s, i)),
+            None => {}
+        }
+    }
+    plan
+}
+
+/// Which of the `dirty` slots have current or contested `facts` rows that
+/// name any of `tokens` (`entry:<id>` of the forgotten entries): what
+/// PostgreSQL may hold of them that the resident cortex has already moved
+/// past (a slot forgotten by hand whose save failed holds no resident
+/// record at all). Looked up by slot, on the slot index.
+async fn stored_slots_naming(
+    client: &tokio_postgres::Client,
+    dirty: &[crate::stores::cortex::SlotKey],
+    tokens: &[String],
+) -> Result<Vec<crate::stores::cortex::SlotKey>, tokio_postgres::Error> {
+    if tokens.is_empty() || dirty.is_empty() {
+        return Ok(Vec::new());
+    }
+    let entities: Vec<&str> = dirty.iter().map(|k| k.0.as_str()).collect();
+    let attributes: Vec<&str> = dirty.iter().map(|k| k.1.as_str()).collect();
+    crate::txn::with_client(client, |c| async move {
+        c.query(
+            "SELECT DISTINCT f.entity_norm, f.attribute_norm \
+             FROM unnest($1::text[], $2::text[]) AS d(entity_norm, attribute_norm) \
+             JOIN facts f ON f.entity_norm = d.entity_norm \
+             AND f.attribute_norm = d.attribute_norm \
+             WHERE f.status IN ('current', 'contested') AND f.provenance ?| $3::text[]",
+            &[&entities, &attributes, &tokens],
+        )
+        .await
+    })
+    .await
+    .map(|rows| rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+}
+
+/// Which of `ids` are entries that exist and are not superseded.
+async fn live_entries(
+    client: &tokio_postgres::Client,
+    ids: &[i64],
+) -> Result<HashSet<i64>, tokio_postgres::Error> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    crate::txn::with_client(client, |c| async move {
+        Ok(c.query(
+            "SELECT id FROM entries WHERE id = ANY($1) AND superseded_at IS NULL",
+            &[&ids],
+        )
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
+    })
+    .await
+}
+
+/// The old-record context: every slot whose live traces are all forgotten
+/// (named by its smallest forgotten trace, as the SQL half always named
+/// it).
+async fn old_context(
+    client: &tokio_postgres::Client,
+    forgotten: &[i64],
+) -> Result<OldContext, tokio_postgres::Error> {
+    crate::txn::with_client(client, |c| async move {
+        let mut ctx = OldContext::default();
+        for row in c
+            .query(
+                "SELECT t.entity_norm, t.attribute_norm, MIN(t.entry_id) \
+                 FROM memory_traces t WHERE t.entry_id = ANY($1) \
+                 AND NOT EXISTS ( \
+                  SELECT 1 FROM memory_traces s \
+                  JOIN entries e ON e.id = s.entry_id \
+                  WHERE s.entity_norm = t.entity_norm \
+                  AND s.attribute_norm = t.attribute_norm \
+                  AND NOT (s.entry_id = ANY($1)) \
+                  AND e.superseded_at IS NULL) \
+                 GROUP BY t.entity_norm, t.attribute_norm",
+                &[&forgotten],
+            )
+            .await?
+        {
+            ctx.traced_only.insert((row.get(0), row.get(1)), row.get(2));
+        }
+        Ok(ctx)
+    })
+    .await
 }
 
 enum Fail {
@@ -331,12 +582,14 @@ impl From<tokio_postgres::Error> for Fail {
 
 /// `_forget_entries_locked` (`service.py:3264-3323`): the synchronous
 /// cascade before the resident delete. Returns the matched digests kept as
-/// retired history.
+/// retired history, whether lessons retired, and the facts it retired and
+/// the facts of unknown source it kept (#2377).
 async fn forget_entries(
+    svc: &Service,
     ready: &Arc<Ready>,
     ws: &WriteState,
     matches: &[Doomed],
-) -> Result<(HashSet<i64>, bool), ToolError> {
+) -> Result<(HashSet<i64>, bool, Vec<Value>, Vec<Value>), ToolError> {
     let root_of = |episode_id: Option<&str>| -> Option<String> {
         let mut ep = episode_id.and_then(|id| ws.log.get(id))?;
         let mut seen = HashSet::new();
@@ -373,28 +626,9 @@ async fn forget_entries(
         .map(|d| d.id)
         .collect();
     if ids.is_empty() {
-        return Ok((HashSet::new(), false));
+        return Ok((HashSet::new(), false, Vec::new(), Vec::new()));
     }
     let client = ready.storage.client();
-    // `slots_for_entries(ids)`: the last row per slot names it (the largest
-    // source id), as the resident retirement reads it.
-    let trace_rows = {
-        let ids = &ids;
-        crate::txn::with_client(client, |c| async move {
-            c.query(
-                "SELECT entity_norm, attribute_norm, entry_id FROM memory_traces \
-                 WHERE entry_id = ANY($1) ORDER BY entity_norm, attribute_norm, entry_id",
-                &[ids],
-            )
-            .await
-        })
-        .await
-        .map_err(internal)?
-    };
-    let mut source_for_slot: HashMap<(String, String), i64> = HashMap::new();
-    for r in &trace_rows {
-        source_for_slot.insert((r.get(0), r.get(1)), r.get(2));
-    }
     let matched: HashSet<i64> = matches.iter().map(|d| d.id).collect();
     let (surviving_roots, digests): (BTreeSet<String>, Vec<i64>) = {
         let bank = ready.bank.read().expect("bank lock");
@@ -430,7 +664,69 @@ async fn forget_entries(
     let regenerate: BTreeSet<String> = roots.intersection(&surviving_roots).cloned().collect();
     let cursor = digest_cursor(raw_cursor, &regenerate).map_err(ToolError::Invalid)?;
     let now = episodes::now();
-    let changed = forget_entry_ids(client, &ids, &digests, &cursor, now)
+    // The facts plan (#2377), once, from the resident cortex: the next save
+    // persists it, and it holds records whose own save failed. The write
+    // lock is held from here to the publication below, so nothing moves.
+    // The digests this forget retires are forgotten with the entries: they
+    // no longer support anything afterwards.
+    let forgotten: BTreeSet<i64> = ids.iter().chain(digests.iter()).copied().collect();
+    let forgotten_ids: Vec<i64> = forgotten.iter().copied().collect();
+    let ctx = old_context(client, &forgotten_ids)
+        .await
+        .map_err(internal)?;
+    // The plan names records by identity in PostgreSQL, so each slot this
+    // forget can change that the resident cortex holds ahead of it (a write
+    // whose save is pending or failed) is saved first, under this forget's
+    // lock: a slot where a record, resident or stored, names a forgotten
+    // entry. A forget that cannot save them deletes nothing; other slots
+    // wait for the next save.
+    let (dirty, mut touched): (Vec<_>, BTreeSet<crate::stores::cortex::SlotKey>) = {
+        let snap = ready.cortex.snapshot();
+        let touched = snap
+            .records
+            .iter()
+            .filter(|r| snap.dirty_slots.contains(&r.key))
+            .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
+            .map(|r| r.key.clone())
+            .collect();
+        (snap.dirty_slots.iter().cloned().collect(), touched)
+    };
+    if !dirty.is_empty() {
+        let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
+        touched.extend(
+            stored_slots_naming(client, &dirty, &tokens)
+                .await
+                .map_err(internal)?,
+        );
+    }
+    if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
+        svc.persist_errors.fetch_add(1, Ordering::Relaxed);
+        eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
+        return Err(internal(format!(
+            "memory_forget deleted nothing: facts it would change could not be saved \
+             first ({e:#}); retry once the database accepts writes again"
+        )));
+    }
+    // Liveness from PostgreSQL, as the slot cascade read it: every other
+    // entry a record naming a forgotten one names, still there and not
+    // superseded.
+    let snap = ready.cortex.snapshot();
+    let named: Vec<i64> = snap
+        .records
+        .iter()
+        .filter(|r| matches!(r.status.as_str(), "current" | "contested"))
+        .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
+        .flat_map(|r| crate::stores::sources::named_entries(&r.provenance))
+        .filter(|e| !forgotten.contains(e))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let live = live_entries(client, &named).await.map_err(internal)?;
+    let plan = plan_retirement(&snap, &forgotten, |e| live.contains(&e), &ctx);
+    // The plan owns what it needs; a snapshot kept past here would make the
+    // resident write below clone the whole cortex.
+    drop(snap);
+    let changed = forget_entry_ids(client, &ids, &digests, &cursor, &plan, now)
         .await
         .map_err(|e| match e {
             Fail::Db(e) => internal(e),
@@ -441,10 +737,23 @@ async fn forget_entries(
     // the lessons the cascade retired.
     if !crate::mutants::active("mcp-forget-cortex-stale") {
         ready.cortex.write(|c| {
-            for key in &changed.slots {
-                let source = source_for_slot.get(key).copied().unwrap_or_default();
-                c.retire_unsupported(&key.0, &key.1, source, now);
+            if crate::mutants::active("mcp-forget-resident-slot-sweep") {
+                // The resident half sweeps whole slots, as before #2377.
+                let slots: BTreeSet<(String, String, i64)> = plan
+                    .retire
+                    .iter()
+                    .map(|(r, s)| (r.entity_norm.clone(), r.attribute_norm.clone(), *s))
+                    .collect();
+                for (e, a, s) in slots {
+                    c.retire_unsupported(&e, &a, s, now);
+                }
+            } else {
+                let retire: Vec<(usize, i64)> =
+                    plan.retire.iter().map(|(r, s)| (r.index, *s)).collect();
+                c.retire_records(&retire, now);
             }
+            let strip: Vec<usize> = plan.strip.iter().map(|r| r.index).collect();
+            c.strip_tokens(&strip, &plan.tokens);
         });
     }
     {
@@ -456,7 +765,12 @@ async fn forget_entries(
             e.superseded_by_text = Some(by_text.clone());
         }
     }
-    Ok((retained, changed.lessons_retired))
+    Ok((
+        retained,
+        changed.lessons_retired,
+        plan.named,
+        plan.kept_unattributed,
+    ))
 }
 
 /// `PostgresStorage.forget_entry_ids` (`storage/postgres.py:1225-1314`) with
@@ -466,6 +780,7 @@ async fn forget_entry_ids(
     ids: &[i64],
     digest_ids: &[i64],
     cursor: &Value,
+    plan: &Plan,
     now: f64,
 ) -> Result<Forgotten, Fail> {
     let ids: Vec<i64> = ids
@@ -511,24 +826,6 @@ async fn forget_entry_ids(
             } else {
                 retire_lessons_for_entries(c, ids, now).await?
             };
-            let slots: Vec<(String, String)> = c
-                .query(
-                    "SELECT DISTINCT t.entity_norm, t.attribute_norm \
-                     FROM memory_traces t WHERE t.entry_id = ANY($1) \
-                     AND NOT EXISTS ( \
-                      SELECT 1 FROM memory_traces s \
-                      JOIN entries e ON e.id = s.entry_id \
-                      WHERE s.entity_norm = t.entity_norm \
-                      AND s.attribute_norm = t.attribute_norm \
-                      AND NOT (s.entry_id = ANY($1)) \
-                      AND e.superseded_at IS NULL) \
-                     ORDER BY t.entity_norm, t.attribute_norm",
-                    &[ids],
-                )
-                .await?
-                .iter()
-                .map(|r| (r.get(0), r.get(1)))
-                .collect();
             let edge_ids: Vec<i64> = c
                 .query(
                     "SELECT DISTINCT ev.edge_id FROM edge_evidence ev \
@@ -546,30 +843,56 @@ async fn forget_entry_ids(
                 .iter()
                 .map(|r| r.get(0))
                 .collect();
-            for (entity, attribute) in &slots {
-                let source: i64 = c
-                    .query_one(
-                        "SELECT entry_id FROM memory_traces WHERE entity_norm = $1 \
-                         AND attribute_norm = $2 AND entry_id = ANY($3) \
-                         ORDER BY entry_id LIMIT 1",
-                        &[entity, attribute, ids],
-                    )
-                    .await?
-                    .get(0);
-                if !crate::mutants::active("mcp-forget-facts-kept") {
-                    c.execute(
-                        "UPDATE facts SET status = 'retired', superseded_at = $1, \
-                         superseded_by_value = $2 WHERE entity_norm = $3 \
-                         AND attribute_norm = $4 AND status = 'current'",
-                        &[
-                            &now,
-                            &format!("forgotten source entry {source}"),
-                            entity,
-                            attribute,
-                        ],
-                    )
-                    .await?;
+            // The facts plan, by record identity (#2377): the resident
+            // half applies the same plan after commit. Every slot was saved
+            // under this lock before the plan, so each retiring record is
+            // exactly one row; anything else is a record the plan did not
+            // name, and the forget rolls back.
+            const WHERE_RECORD: &str = "entity_norm = $1 AND attribute_norm = $2 \
+                AND COALESCE(NULLIF(kind, ''), 'scalar') = $3 AND status = $4 \
+                AND ($5::text[] IS NULL OR value_norm = ANY($5))";
+            if !crate::mutants::active("mcp-forget-facts-kept") {
+                for (r, source) in &plan.retire {
+                    let n = c
+                        .execute(
+                            &format!(
+                                "UPDATE facts SET status = 'retired', superseded_at = $6, \
+                                 superseded_by_value = $7 WHERE {WHERE_RECORD}"
+                            ),
+                            &[
+                                &r.entity_norm,
+                                &r.attribute_norm,
+                                &r.kind,
+                                &r.status,
+                                &r.value_norm,
+                                &now,
+                                &format!("forgotten source entry {source}"),
+                            ],
+                        )
+                        .await?;
+                    if n != 1 {
+                        return Err(Fail::Runtime(
+                            "forget fact retirement did not match exactly its record",
+                        ));
+                    }
                 }
+            }
+            for r in &plan.strip {
+                c.execute(
+                    &format!(
+                        "UPDATE facts SET provenance = provenance - $6::text[] \
+                         WHERE {WHERE_RECORD}"
+                    ),
+                    &[
+                        &r.entity_norm,
+                        &r.attribute_norm,
+                        &r.kind,
+                        &r.status,
+                        &r.value_norm,
+                        &plan.tokens,
+                    ],
+                )
+                .await?;
             }
             if !edge_ids.is_empty() && !crate::mutants::active("mcp-forget-edges-kept") {
                 c.execute(
@@ -610,10 +933,7 @@ async fn forget_entry_ids(
             if deleted != ids.len() as u64 {
                 return Err(Fail::Runtime("forget entry delete was incomplete"));
             }
-            Ok(Forgotten {
-                slots,
-                lessons_retired,
-            })
+            Ok(Forgotten { lessons_retired })
         }
     })
     .await
@@ -991,6 +1311,167 @@ mod tests {
                 validate_delete_filters(&args).unwrap();
             }
         }
+    }
+
+    /// A store of records `(kind, status, value, provenance)` at one slot.
+    fn store(records: &[(&str, &str, &str, &[&str])]) -> crate::stores::cortex::CortexStore {
+        let mut s = crate::stores::cortex::CortexStore {
+            records: records
+                .iter()
+                .map(|(kind, status, value, prov)| {
+                    let mut r = crate::stores::cortex::tests::rec("user", "games", value);
+                    r.kind = kind.to_string();
+                    r.status = status.to_string();
+                    r.provenance = prov.iter().map(|t| t.to_string()).collect();
+                    r.refresh_derived();
+                    r
+                })
+                .collect(),
+            ..Default::default()
+        };
+        s.reindex();
+        s.dirty_slots.clear();
+        s
+    }
+
+    fn ids(v: &[i64]) -> BTreeSet<i64> {
+        v.iter().copied().collect()
+    }
+
+    fn retired(p: &Plan) -> Vec<(usize, i64)> {
+        p.retire.iter().map(|(r, s)| (r.index, *s)).collect()
+    }
+
+    fn stripped(p: &Plan) -> Vec<usize> {
+        p.strip.iter().map(|r| r.index).collect()
+    }
+
+    /// The slot cascade's context: the test slot traced only by entry 1.
+    fn traced_only() -> OldContext {
+        OldContext {
+            traced_only: [(("user".into(), "games".into()), 1)].into(),
+        }
+    }
+
+    #[test]
+    fn the_plan_retires_only_records_the_forgotten_entries_alone_supplied() {
+        let s = store(&[
+            ("member", "current", "Wingspan", &["entry:1"]),
+            ("member", "current", "Catan", &["hand"]),
+            ("member", "current", "Azul", &["entry:2"]),
+            ("member", "current", "Root", &["entry:1", "entry:2"]),
+            ("member", "current", "Splendor", &["entry:1", "hand"]),
+        ]);
+        // These are all known records: a slot traced only by the forgotten
+        // entry changes nothing, and none is named as kept.
+        for ctx in [OldContext::default(), traced_only()] {
+            let plan = plan_retirement(&s, &ids(&[1]), |_| true, &ctx);
+            assert_eq!(retired(&plan), [(0, 1)]);
+            // Kept records that named the forgotten entry lose its token.
+            assert_eq!(stripped(&plan), [3, 4]);
+            assert_eq!(plan.tokens, ["entry:1"]);
+            assert_eq!(plan.named.len(), 1);
+            assert_eq!(plan.named[0]["value"], "Wingspan");
+            assert!(plan.kept_unattributed.is_empty());
+        }
+        // M4's other half: the second source no longer live retires Root.
+        let plan = plan_retirement(&s, &ids(&[1]), |e| e != 2, &Default::default());
+        assert_eq!(retired(&plan), [(0, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn a_digest_forgotten_with_its_entry_counts_as_forgotten() {
+        // The record names the deleted entry 1 and the digest 9 this
+        // forget retires; the digest is still live in the bank until the
+        // forget commits, so only its place in `forgotten` retires it.
+        let s = store(&[("member", "current", "Wingspan", &["entry:1", "entry:9"])]);
+        let plan = plan_retirement(&s, &ids(&[1, 9]), |_| true, &Default::default());
+        assert_eq!(retired(&plan), [(0, 1)]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        assert!(retired(&plan).is_empty());
+    }
+
+    #[test]
+    fn contested_records_retire_only_with_a_known_source() {
+        let s = store(&[
+            ("scalar", "current", "Azul", &["hand"]),
+            ("scalar", "contested", "Catan", &["entry:1"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        assert_eq!(retired(&plan), [(1, 1)]);
+        assert_eq!(plan.retire[0].0.status, "contested");
+        // An unknown contender stays parked and is not named; the unknown
+        // current record of the slot the forgotten entry alone traced is
+        // kept and named.
+        let s = store(&[
+            ("scalar", "current", "Azul", &[]),
+            ("scalar", "contested", "Catan", &["user"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &traced_only());
+        assert!(retired(&plan).is_empty());
+        assert_eq!(
+            plan.kept_unattributed,
+            [json!({"entity": "user", "attribute": "games", "value": "Azul"})]
+        );
+    }
+
+    #[test]
+    fn unknown_records_are_never_retired_and_are_named_when_touched() {
+        // Written before the fix (markerless), and one later confirmed by
+        // the dream from entry 1 (unknown, carrying its token).
+        let s = store(&[
+            ("member", "current", "Catan", &["unattributed", "entry:1"]),
+            ("member", "current", "Azul", &[]),
+        ]);
+        // A token names the record touched; a slot trace names every
+        // unknown current record of the slot. Neither retires anything, and
+        // the token goes.
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        assert!(retired(&plan).is_empty());
+        assert_eq!(stripped(&plan), [0]);
+        assert_eq!(plan.kept_unattributed.len(), 1);
+        assert_eq!(plan.kept_unattributed[0]["value"], "Catan");
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &traced_only());
+        assert!(retired(&plan).is_empty());
+        let named: Vec<&Value> = plan.kept_unattributed.iter().map(|v| &v["value"]).collect();
+        assert_eq!(named, ["Catan", "Azul"]);
+        // A forget that touched neither names nothing.
+        let plan = plan_retirement(&s, &ids(&[7]), |_| true, &Default::default());
+        assert!(plan.kept_unattributed.is_empty() && plan.strip.is_empty());
+        // A hand mark keeps an unknown record as known-kept: not named.
+        let s = store(&[(
+            "member",
+            "current",
+            "Catan",
+            &["unattributed", "hand", "entry:1"],
+        )]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &traced_only());
+        assert!(retired(&plan).is_empty() && plan.kept_unattributed.is_empty());
+    }
+
+    #[test]
+    fn record_identity_names_members_by_value() {
+        let mut s = store(&[
+            ("member", "current", "Wingspan", &["entry:1"]),
+            ("scalar", "contested", "Azul", &["entry:1"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        let (m, c) = (&plan.retire[0].0, &plan.retire[1].0);
+        assert_eq!(
+            (m.kind.as_str(), m.status.as_str(), m.value_norm.clone()),
+            ("member", "current", Some(vec!["wingspan".to_string()]))
+        );
+        assert_eq!((c.kind.as_str(), c.value_norm.is_none()), ("scalar", true));
+        // A member hydrated from a row an older build wrote: both forms.
+        s.records[0].value_norm = Some("wingspan (older form)".into());
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        assert_eq!(
+            plan.retire[0].0.value_norm,
+            Some(vec![
+                "wingspan".to_string(),
+                "wingspan (older form)".to_string()
+            ])
+        );
     }
 
     #[test]

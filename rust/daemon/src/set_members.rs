@@ -79,7 +79,9 @@ impl Args {
     /// `memory_set_add`'s service call: `service.set_add(entity,
     /// attribute, member)` with every other input at its default.
     fn add(self) -> SetAddArgs {
-        SetAddArgs::new(&self.entity, &self.attribute, &self.member)
+        let mut a = SetAddArgs::new(&self.entity, &self.attribute, &self.member);
+        a.source = crate::stores::sources::Source::Hand;
+        a
     }
 
     /// `memory_set_remove`'s service call, likewise.
@@ -131,6 +133,8 @@ pub(crate) struct SetAddArgs {
     pub attribute: String,
     pub member: String,
     pub provenance: Vec<String>,
+    /// Who the add speaks for (#2377), as for `CortexWriteArgs::source`.
+    pub source: crate::stores::sources::Source,
     /// As passed; the store normalises it for its guards.
     pub origin: Option<String>,
     pub confidence: f64,
@@ -147,6 +151,7 @@ impl SetAddArgs {
             attribute: attribute.into(),
             member: member.into(),
             provenance: Vec::new(),
+            source: Default::default(),
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
@@ -256,6 +261,7 @@ pub(crate) async fn set_add(
         session_id: session,
         support: a.origin.clone(),
         provenance: a.provenance.clone(),
+        source: a.source.clone(),
         dream: a.dream,
     };
     let outcome = ready.cortex.write(|s| {
@@ -355,6 +361,13 @@ mod tests {
         let add = bound().add();
         assert_eq!(add.confidence, SET_ADD_CONFIDENCE);
         assert!(add.origin.is_none() && add.provenance.is_empty() && !add.dream);
+        // A deliberate add (#2377): the hand mark, which no other caller
+        // of `SetAddArgs::new` (the dream, a rollback replay) gets.
+        assert_eq!(add.source, crate::stores::sources::Source::Hand);
+        assert_eq!(
+            SetAddArgs::new("Box", "tags", "x").source,
+            crate::stores::sources::Source::None
+        );
         let remove = bound().remove();
         assert!(remove.origin.is_none() && !remove.dream);
         // The service answer carries no note; the MCP tool adds it, as

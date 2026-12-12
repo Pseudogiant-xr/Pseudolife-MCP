@@ -76,6 +76,8 @@ pub struct MemberWrite<'a> {
     pub support: Option<String>,
     /// The incoming provenance as passed (`_clean_prov` runs at each use).
     pub provenance: Vec<String>,
+    /// Who the add speaks for (#2377), as for [`FactWrite::source`].
+    pub source: super::sources::Source,
     /// A dream member op.
     pub dream: bool,
 }
@@ -108,6 +110,7 @@ impl MemberWrite<'_> {
             authority: Resolved::Inherit,
             distortion_tolerance: Resolved::Inherit,
             provenance: clean_prov(&self.provenance),
+            source: self.source.clone(),
             stance: None,
             force_contend: false,
             dream: self.dream,
@@ -266,6 +269,7 @@ impl CortexStore {
         let cur = &mut self.records[idx];
         cur.last_confirmed = w.now;
         union_prov(cur, &w.provenance);
+        super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = w.sup() {
             mark_tier(cur, sup, w.dream);
             add_unique(&mut cur.support, sup);
@@ -348,6 +352,7 @@ impl CortexStore {
                 let m = &mut self.records[i];
                 m.last_confirmed = w.now;
                 union_prov(m, &w.provenance);
+                super::sources::merge(&mut m.provenance, &w.source);
                 // The confirming tier accumulates; an assistant
                 // corroboration never does.
                 if let Some(sup) = sup.filter(|s| *s != "assistant") {
@@ -411,6 +416,7 @@ impl CortexStore {
         rec.writer_id = w.writer_id.clone();
         rec.session_id = w.session_id.clone();
         rec.provenance = clean_prov(&w.provenance);
+        super::sources::stamp_new(&mut rec.provenance, &w.source);
         if let Some(raw) = w.support.as_ref().filter(|s| !s.is_empty()) {
             rec.support = vec![raw.clone()];
         }
@@ -538,6 +544,7 @@ mod tests {
             session_id: None,
             support: None,
             provenance: Vec::new(),
+            source: Default::default(),
             dream: false,
         }
     }

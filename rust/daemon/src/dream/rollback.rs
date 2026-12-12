@@ -21,6 +21,7 @@ use crate::service::{Ready, Service};
 use crate::set_members::{SetAddArgs, SetRemoveArgs, set_add, set_remove};
 use crate::stores::cortex::CortexRecord;
 use crate::stores::cortex_write::norm_value;
+use crate::stores::sources::Source;
 
 /// `_DIRECT_TIERS` (`cortex.py:210`).
 const DIRECT_TIERS: [&str; 2] = ["user", "action"];
@@ -229,21 +230,24 @@ impl Replay<'_> {
         })
     }
 
-    /// `_prev_tiers(row)`, the caller holding the lock: the support and
-    /// dream marks of the record this run displaced, with any direct
-    /// backing that arrived since; None when audit history was compacted.
-    fn prev_tiers(&self, row: &Slot) -> Option<Tiers> {
+    /// The slot's records holding the journal row's previous value, of its
+    /// previous kind or contested.
+    fn same_value<'r>(&self, row: &Slot, all: &'r [CortexRecord]) -> Vec<&'r CortexRecord> {
         let want = norm_value(row.prev());
         let kind = if row.prev_kind.as_deref() == Some("set") {
             "member"
         } else {
             "scalar"
         };
-        let all = self.records(row);
-        let recs: Vec<&CortexRecord> = all
-            .iter()
+        all.iter()
             .filter(|r| (r.kind == kind || r.status == "contested") && norm_value(&r.value) == want)
-            .collect();
+            .collect()
+    }
+
+    /// The record this run displaced from the row's previous value: the
+    /// newest superseded or removed one in the run's window; None when
+    /// audit history was compacted.
+    fn displaced<'r>(&self, row: &Slot, recs: &[&'r CortexRecord]) -> Option<&'r CortexRecord> {
         let lo = self.window.started_at;
         let hi = self
             .window
@@ -261,10 +265,34 @@ impl Replay<'_> {
                 || norm_value(r.superseded_by_value.as_deref().unwrap_or(""))
                     == norm_value(row.written())
         };
-        let prev =
-            newest(recs.iter().copied().filter(|r| {
-                matches!(r.status.as_str(), "superseded" | "removed") && displaced(r)
-            }))?;
+        newest(
+            recs.iter()
+                .copied()
+                .filter(|r| matches!(r.status.as_str(), "superseded" | "removed") && displaced(r)),
+        )
+    }
+
+    /// The source the restored value is written with (#2377): the
+    /// displaced record's source tokens, carried as they were; with its
+    /// history compacted, an unknown source. Never the hand mark: a
+    /// rollback is not a hand write.
+    fn prev_sources(&self, row: &Slot) -> Source {
+        let all = self.records(row);
+        let recs = self.same_value(row, &all);
+        Source::Carry(
+            self.displaced(row, &recs)
+                .map(|r| crate::stores::sources::source_tokens(&r.provenance))
+                .unwrap_or_default(),
+        )
+    }
+
+    /// `_prev_tiers(row)`, the caller holding the lock: the support and
+    /// dream marks of the record this run displaced, with any direct
+    /// backing that arrived since; None when audit history was compacted.
+    fn prev_tiers(&self, row: &Slot) -> Option<Tiers> {
+        let all = self.records(row);
+        let recs = self.same_value(row, &all);
+        let prev = self.displaced(row, &recs)?;
         let mut support = set_of(&prev.support);
         let mut marks: BTreeSet<String> = prev
             .provenance
@@ -413,9 +441,9 @@ impl Replay<'_> {
     /// `_rewrite_prev(row)`: rewrite the previous value through the normal
     /// write path (resolving a contest it raises), then its tiers.
     async fn rewrite_prev(&self, row: &Slot) -> Result<String, ToolError> {
-        let tiers = {
+        let (tiers, carried) = {
             let _ws = self.ready.write.lock().await;
-            self.prev_tiers(row)
+            (self.prev_tiers(row), self.prev_sources(row))
         };
         let stance = self.prev_stance(row).await;
         let authority = self.prev_label(row, true).await;
@@ -426,6 +454,7 @@ impl Replay<'_> {
         a.stance = stance;
         a.authority = LabelArg::Requested(authority);
         a.distortion_tolerance = LabelArg::Requested(distortion);
+        a.source = carried;
         let res = cortex_write(
             self.svc,
             self.ready,
@@ -659,13 +688,14 @@ impl Replay<'_> {
             restored = self.restore_contender(row).await;
             o
         } else if row.action == "member_removed" {
-            let tiers = {
+            let (tiers, carried) = {
                 let _ws = self.ready.write.lock().await;
-                self.prev_tiers(row)
+                (self.prev_tiers(row), self.prev_sources(row))
             };
             let mut a = SetAddArgs::new(&row.entity, &row.attribute, row.prev());
             a.confidence = row.prev_confidence_or();
             a.origin = Some(row.prev_support_or_agent());
+            a.source = carried;
             let res = set_add(
                 self.svc,
                 self.ready,

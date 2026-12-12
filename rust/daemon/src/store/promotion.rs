@@ -111,7 +111,11 @@ pub(super) async fn promote(
                 .distortion
                 .clone()
                 .map_or(Resolved::Inherit, |s| Resolved::Set(Some(s))),
+            // The caller's `source` string passes `clean_prov`, which drops
+            // a reserved token; the record is a deliberate write, so forget
+            // never retires it, as before #2377.
             provenance: provenance.clone(),
+            source: crate::stores::sources::Source::Hand,
             stance: None,
             force_contend: false,
             dream: false,
