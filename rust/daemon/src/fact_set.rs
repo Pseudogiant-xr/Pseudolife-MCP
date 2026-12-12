@@ -246,6 +246,56 @@ async fn embed_now(
     Ok(Arc::from(row))
 }
 
+/// Settles a write's source (`stores::sources::settle`) against the
+/// entries PostgreSQL holds now. The caller holds the write lock, which
+/// every forget holds from its first read to its last write, so an entry
+/// a forget removed is gone here and one it did not is not (#2377): a
+/// token read before the lock is never stamped for an entry forgotten
+/// since. Only a source naming entries (a dream claim, a rollback carry)
+/// reads anything.
+pub(crate) async fn settle_source(
+    ready: &Ready,
+    source: crate::stores::sources::Source,
+) -> Result<crate::stores::sources::Settled, ToolError> {
+    use crate::stores::sources::{EntryState, entries_named, settle};
+    let ids = entries_named(&source);
+    if ids.is_empty() {
+        return Ok(crate::stores::sources::Settled::Write(source));
+    }
+    let found: HashMap<i64, bool> = crate::txn::with_client(ready.storage.client(), |c| {
+        let ids = &ids;
+        async move {
+            c.query(
+                "SELECT id, superseded_at IS NOT NULL FROM entries WHERE id = ANY($1)",
+                &[ids],
+            )
+            .await
+        }
+    })
+    .await
+    .map_err(internal)?
+    .iter()
+    .map(|r| (r.get(0), r.get(1)))
+    .collect();
+    Ok(settle(source, |id| match found.get(&id) {
+        None => EntryState::Gone,
+        Some(true) => EntryState::Superseded,
+        Some(false) => EntryState::Live,
+    }))
+}
+
+/// The answer of a dream write whose note a forget removed before the
+/// write lock was taken: nothing was written (the pass counts it).
+pub(crate) fn source_forgotten(entity: &str, attribute: &str, value: &str, entry: i64) -> Value {
+    json!({
+        "action": "source_forgotten",
+        "entity": entity,
+        "attribute": attribute,
+        "value": value,
+        "source_entry_id": entry,
+    })
+}
+
 /// `service.cortex_write` (`service.py:3916-4040`): the label resolution and
 /// both embeddings (which depend on the arguments alone) before the write
 /// lock, then under it (the Python service lock) from the freshness lookup
@@ -288,6 +338,12 @@ pub(crate) async fn cortex_write(
     let slot_embedding = embed(ready, slot_text).await?;
     let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
+    let source = match settle_source(ready, a.source.clone()).await? {
+        crate::stores::sources::Settled::Write(s) => s,
+        crate::stores::sources::Settled::Forgotten(id) => {
+            return Ok(source_forgotten(&a.entity, &a.attribute, &a.value, id));
+        }
+    };
     let freshness_class = if a.freshness_class == "auto" {
         let kind = entity_kind(&mut ws, db, &a.entity).await?;
         crate::freshness::resolve_class(kind.as_deref(), &norm_key(&a.attribute)).to_string()
@@ -322,7 +378,7 @@ pub(crate) async fn cortex_write(
         authority,
         distortion_tolerance: distortion,
         provenance: a.provenance.clone(),
-        source: a.source.clone(),
+        source,
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,

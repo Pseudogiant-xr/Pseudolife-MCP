@@ -345,8 +345,108 @@ fn a_record_left_with_no_live_source_is_marked_and_stays_unknown() {
     stamp_new(&mut restored, &Source::Carry(m.clone()));
     assert!(sources_forgotten(&restored));
     assert_eq!(attribution(&restored), Attribution::Unknown);
-    // A source joining later stamps it unattributed, and the mark stays.
+    // A source joining this markerless record stamps it unattributed, and
+    // the mark (its own history) stays.
     merge(&mut m, &Source::Entry(5));
     assert!(sources_forgotten(&m) && m.contains(&"unattributed".to_string()));
     assert_eq!(attribution(&m), Attribution::Unknown);
+}
+
+#[test]
+fn a_marked_record_that_still_names_a_superseded_entry_stays_known() {
+    // [entry:1, entry:5]: 5 superseded, 1 forgotten. Left with no live
+    // source, so marked; but entry:5 is still a marker, so the record is
+    // known, and a later source joins without stamping `unattributed`.
+    let forgotten: BTreeSet<i64> = [1].into();
+    let mut p: Vec<String> = ["entry:1", "entry:5"].map(String::from).to_vec();
+    assert!(left_unsourced(&p, &forgotten, |_| false));
+    p.retain(|t| t != "entry:1");
+    assert!(mark_sources_forgotten(&mut p));
+    assert_eq!(p, ["entry:5", "sources_forgotten"]);
+    assert_eq!(
+        attribution(&p),
+        Attribution::Known {
+            entries: [5].into(),
+            hand: false
+        }
+    );
+    merge(&mut p, &Source::Entry(7));
+    assert_eq!(p, ["entry:5", "sources_forgotten", "entry:7"]);
+}
+
+#[test]
+fn a_carried_mark_lands_only_on_the_record_a_rollback_creates() {
+    let carried = Source::Carry(["sources_forgotten"].map(String::from).to_vec());
+    // A record the rollback creates takes the mark.
+    let mut created = Vec::new();
+    stamp_new(&mut created, &carried);
+    assert_eq!(created, ["sources_forgotten"]);
+    // An existing record a live note backs never does: the carried record
+    // is of unknown source, so it stamps `unattributed`, nothing more.
+    let mut existing: Vec<String> = ["entry:7"].map(String::from).to_vec();
+    merge(&mut existing, &carried);
+    assert_eq!(existing, ["entry:7", "unattributed"]);
+    assert!(!sources_forgotten(&existing));
+    let mut joined: Vec<String> = ["entry:7"].map(String::from).to_vec();
+    merge(
+        &mut joined,
+        &Source::Carry(["entry:8", "sources_forgotten"].map(String::from).to_vec()),
+    );
+    assert_eq!(joined, ["entry:7", "entry:8"]);
+}
+
+#[test]
+fn a_write_settles_its_source_against_the_entries_still_there() {
+    let state = |id: i64| match id {
+        1 => EntryState::Gone,
+        5 => EntryState::Superseded,
+        _ => EntryState::Live,
+    };
+    let carry = |t: &[&str]| Source::Carry(t.iter().map(|t| t.to_string()).collect());
+    // A dream claim from a forgotten note writes nothing; from a live or a
+    // superseded one, as before.
+    assert_eq!(settle(Source::Entry(1), state), Settled::Forgotten(1));
+    for id in [2, 5] {
+        assert_eq!(
+            settle(Source::Entry(id), state),
+            Settled::Write(Source::Entry(id))
+        );
+    }
+    // Sources naming no entry are never looked up or changed.
+    for s in [Source::None, Source::Hand, Source::Unknown] {
+        assert!(entries_named(&s).is_empty());
+        assert_eq!(settle(s.clone(), state), Settled::Write(s));
+    }
+    // A carry loses a gone entry's token; left with no live source it is
+    // marked, as the forget would have left it.
+    assert_eq!(
+        settle(carry(&["user", "entry:1"]), state),
+        Settled::Write(carry(&["user", "sources_forgotten"]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:1", "entry:5"]), state),
+        Settled::Write(carry(&["entry:5", "sources_forgotten"]))
+    );
+    // Near misses: another live entry, a hand mark, an unknown set, or no
+    // gone entry at all: only the gone token leaves.
+    assert_eq!(
+        settle(carry(&["entry:1", "entry:2"]), state),
+        Settled::Write(carry(&["entry:2"]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:1", "hand"]), state),
+        Settled::Write(carry(&["hand"]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:1", "unattributed"]), state),
+        Settled::Write(carry(&["unattributed"]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:5", "entry:2"]), state),
+        Settled::Write(carry(&["entry:5", "entry:2"]))
+    );
+    assert_eq!(
+        entries_named(&carry(&["entry:1", "hand", "entry:5"])),
+        [1, 5]
+    );
 }

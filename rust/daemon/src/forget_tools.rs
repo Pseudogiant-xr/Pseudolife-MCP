@@ -773,6 +773,17 @@ async fn forget_entries(
     ))
 }
 
+/// The PostgreSQL half of `Plan::strip` and `Plan::mark` (#2377): `$1` the
+/// forgotten entries' tokens, `$2` the plan's live entry tokens, `$3`
+/// `hand`, `$4` `unattributed`, `$5` `sources_forgotten`.
+pub(crate) const STRIP_SQL: &str = "UPDATE facts SET provenance = (provenance - $1::text[]) || \
+     CASE WHEN NOT provenance ? $3 AND NOT provenance ? $4 \
+     AND NOT provenance ? $5 AND NOT EXISTS ( \
+      SELECT 1 FROM jsonb_array_elements_text(provenance) AS t(token) \
+      WHERE t.token = ANY($2::text[])) \
+     THEN jsonb_build_array($5::text) ELSE '[]'::jsonb END \
+     WHERE provenance ?| $1::text[]";
+
 /// `PostgresStorage.forget_entry_ids` (`storage/postgres.py:1225-1314`) with
 /// `retire_lessons_for_entries` (`:1332-1389`), one transaction.
 async fn forget_entry_ids(
@@ -878,23 +889,22 @@ async fn forget_entry_ids(
                 }
             }
             // Every row naming a forgotten entry loses its token, whatever
-            // its status, rows the resident cortex no longer holds included:
-            // the PostgreSQL half of `Plan::strip`. A row left with no live
-            // source (no hand mark, no `unattributed`, no other entry among
-            // the plan's live ones) gains `sources_forgotten`: the half of
-            // `Plan::mark`, by the same rule (`sources::left_unsourced`).
+            // its status: the PostgreSQL half of `Plan::strip`. A row left
+            // with no live source (no hand mark, no `unattributed`, no other
+            // entry among the plan's live ones) gains `sources_forgotten`:
+            // the half of `Plan::mark`, by the same rule
+            // (`sources::left_unsourced`). Liveness is read only for the
+            // entries resident records name, so a row only PostgreSQL still
+            // holds (in a slot whose pending save rewrites it from the
+            // resident records) is judged by the same live tokens.
             // `facts.provenance` has no index, so this reads the whole table
-            // once per forget.
+            // once per forget, under the write lock. Measured 13 December
+            // 2026 on a Linux dev box's test PostgreSQL: 12-16 ms over
+            // 100,001 rows (568 MB), matching 10 or none (round-2 review).
             if !plan.tokens.is_empty() {
                 use crate::stores::sources::{HAND, SOURCES_FORGOTTEN, UNATTRIBUTED};
                 c.execute(
-                    "UPDATE facts SET provenance = (provenance - $1::text[]) || \
-                     CASE WHEN NOT provenance ? $3 AND NOT provenance ? $4 \
-                     AND NOT provenance ? $5 AND NOT EXISTS ( \
-                      SELECT 1 FROM jsonb_array_elements_text(provenance) AS t(token) \
-                      WHERE t.token = ANY($2::text[])) \
-                     THEN jsonb_build_array($5::text) ELSE '[]'::jsonb END \
-                     WHERE provenance ?| $1::text[]",
+                    STRIP_SQL,
                     &[
                         &plan.tokens,
                         &plan.live_tokens,

@@ -9,12 +9,20 @@
 //! - `unattributed`: the record's source set is not known to be complete,
 //!   because it was written before these tokens existed (it then carries no
 //!   marker at all) or something of unknown source was merged into it.
-//! - `sources_forgotten`: a forget removed the last source this record
-//!   had: every entry it named was forgotten or no longer live, and no hand
-//!   write backs it. It is not a marker, so the record's source set reads
-//!   as unknown, exactly as without it; it records why, so a record whose
-//!   every note was forgotten can be told from one written before the
-//!   tokens existed. Nothing removes it, and a rollback carries it.
+//! - `sources_forgotten`: a forget left this record with no live source:
+//!   every entry it named was forgotten or no longer live, and no hand
+//!   write backs it. It is not a marker and changes no attribution: the
+//!   record is judged by its other tokens exactly as without it (unknown
+//!   when no marker is left; still known when it names an entry that is
+//!   superseded but not forgotten). It records why, so a record whose every
+//!   note was forgotten can be told from one written before the tokens
+//!   existed. Nothing removes it. A rollback carries it onto the record it
+//!   creates, never into an existing record, so it never reaches a record a
+//!   live source backs.
+//!
+//! A writer settles its source under the write lock ([`settle`]), the lock
+//! every forget holds throughout: a token naming an entry a forget has
+//! removed is never stamped, whatever was read before the lock.
 //!
 //! A record's source set is **known** when it carries at least one marker
 //! (`entry:<id>` or `hand`) and no `unattributed`; otherwise it is
@@ -124,7 +132,12 @@ impl Source {
             Source::None | Source::Unknown => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
-            Source::Carry(tokens) => source_tokens(tokens),
+            // The mark is the carried record's own history, not a source:
+            // `stamp_new` alone puts it on the record a rollback creates.
+            Source::Carry(tokens) => source_tokens(tokens)
+                .into_iter()
+                .filter(|t| t != SOURCES_FORGOTTEN)
+                .collect(),
         }
     }
 
@@ -142,10 +155,16 @@ impl Source {
 
 /// The sources of a record created by this write: the write's own tokens.
 /// `Source::None`, `Source::Unknown` and a carried record with no marker
-/// leave it markerless (unknown).
+/// leave it markerless (unknown). A carried record's `sources_forgotten`
+/// comes with it onto the record a rollback creates.
 pub fn stamp_new(provenance: &mut Vec<String>, source: &Source) {
     for t in source.tokens() {
         add_unique(provenance, &t);
+    }
+    if let Source::Carry(carried) = source
+        && sources_forgotten(carried)
+    {
+        mark_sources_forgotten(provenance);
     }
 }
 
@@ -153,7 +172,9 @@ pub fn stamp_new(provenance: &mut Vec<String>, source: &Source) {
 /// if the record has no marker (written before the tokens existed), or the
 /// incoming source set is unknown, the record first becomes `unattributed`;
 /// then the incoming tokens join. `Source::None` changes nothing, and nor
-/// does an unknown source on a markerless record (both unknown).
+/// does an unknown source on a markerless record (both unknown). A carried
+/// `sources_forgotten` never joins: it describes the carried record, not
+/// this one.
 pub fn merge(provenance: &mut Vec<String>, source: &Source) {
     let incoming = source.tokens();
     let has_marker = provenance.iter().any(|t| is_marker(t));
@@ -233,6 +254,66 @@ pub fn verdict(
                 Verdict::Keep
             }
         }
+    }
+}
+
+/// What a writer found, under the write lock, of an entry its source names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryState {
+    /// Present and not superseded.
+    Live,
+    /// Present but superseded: no longer a live source, never stripped.
+    Superseded,
+    /// Gone from the bank: a forget (or a delete) removed it.
+    Gone,
+}
+
+/// What a write may stamp once its source is checked under the write lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    /// Write with this source.
+    Write(Source),
+    /// A dream claim whose note is gone: write nothing.
+    Forgotten(i64),
+}
+
+/// The entries `source` names: those a writer checks before stamping.
+pub fn entries_named(source: &Source) -> Vec<i64> {
+    match source {
+        Source::Entry(id) => vec![*id],
+        Source::Carry(tokens) => named_entries(tokens).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Settles a write's source against what the bank holds now, under the
+/// write lock (`state` answers for each of [`entries_named`]): a claim from
+/// an entry that is gone writes nothing; a carried record loses the tokens
+/// of gone entries and, when that leaves it with no live source by the
+/// forget's own rule ([`left_unsourced`]), gains `sources_forgotten`, as
+/// the forget would have left it. Any other source is written as it is.
+pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
+    match source {
+        Source::Entry(id) if state(id) == EntryState::Gone => Settled::Forgotten(id),
+        Source::Carry(tokens) => {
+            let gone: BTreeSet<i64> = named_entries(&tokens)
+                .into_iter()
+                .filter(|&e| state(e) == EntryState::Gone)
+                .collect();
+            if gone.is_empty() {
+                return Settled::Write(Source::Carry(tokens));
+            }
+            let unsourced = left_unsourced(&tokens, &gone, |e| state(e) == EntryState::Live);
+            let mut kept: Vec<String> = tokens
+                .into_iter()
+                .filter(|t| !entry_id(t).is_some_and(|e| gone.contains(&e)))
+                .collect();
+            if unsourced {
+                mark_sources_forgotten(&mut kept);
+            }
+            Settled::Write(Source::Carry(kept))
+        }
+        other => Settled::Write(other),
     }
 }
 

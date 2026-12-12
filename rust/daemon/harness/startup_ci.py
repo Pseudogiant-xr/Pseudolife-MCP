@@ -85,6 +85,9 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_hand_confirm_of_a_contender_keeps_it_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_promoted_confirm_keeps_a_dreamed_value_through_a_forget",
     "dream::run::preimage_tests::forget_sources::forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone",
+    "dream::run::preimage_tests::forget_sources::a_forget_between_a_rollbacks_read_and_its_write_never_restores_the_token",
+    "dream::run::preimage_tests::forget_sources::a_forget_between_a_member_replays_read_and_its_write_never_restores_the_token",
+    "dream::run::preimage_tests::forget_sources::a_claim_whose_note_was_forgotten_mid_pass_writes_nothing_and_is_counted",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",

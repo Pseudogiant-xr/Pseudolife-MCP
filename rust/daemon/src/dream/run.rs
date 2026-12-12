@@ -42,11 +42,14 @@ const MAX_BATCH_FAILURES: u32 = 3;
 /// `_dream_hints`' `vocab_limit`.
 const VOCAB_LIMIT: usize = 120;
 /// Actions that stored nothing: no journal row, not a carrier.
-const NOTHING_STORED: [&str; 4] = [
+/// `source_forgotten`: the claim's note was forgotten while the pass ran,
+/// so the writer wrote nothing (#2377).
+const NOTHING_STORED: [&str; 5] = [
     "member_invalid",
     "member_capped",
     "member_not_found",
     "member_remove_refused",
+    "source_forgotten",
 ];
 
 pub(super) fn internal(e: impl std::fmt::Display) -> ToolError {
@@ -2137,11 +2140,14 @@ impl Pass<'_> {
             self.c.run_seq += 1;
         }
         let skip = if crate::mutants::active("mcp-dream-run-trace-contested") {
-            matches!(action.as_str(), "member_invalid" | "member_capped")
+            matches!(
+                action.as_str(),
+                "member_invalid" | "member_capped" | "source_forgotten"
+            )
         } else {
             matches!(
                 action.as_str(),
-                "member_invalid" | "member_capped" | "contested"
+                "member_invalid" | "member_capped" | "contested" | "source_forgotten"
             )
         };
         if skip {

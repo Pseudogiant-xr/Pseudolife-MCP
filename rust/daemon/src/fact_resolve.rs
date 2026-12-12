@@ -149,6 +149,12 @@ pub(crate) async fn cortex_resolve(
     a: ResolveArgs,
 ) -> Result<Value, ToolError> {
     let ws = ready.write.lock().await;
+    let source = match crate::fact_set::settle_source(ready, a.source.clone()).await? {
+        crate::stores::sources::Settled::Write(s) => s,
+        crate::stores::sources::Settled::Forgotten(_) => {
+            return Ok(a.unresolved("source_forgotten"));
+        }
+    };
     // The clock ticks only on accept, before the store is consulted, so an
     // accept that finds no contender or is refused still advances it.
     let hlc = a.accept.then(|| ready.tick_hlc());
@@ -166,7 +172,7 @@ pub(crate) async fn cortex_resolve(
             hlc,
             a.dream,
             a.expect_value.as_deref(),
-            &a.source,
+            &source,
         )
     });
     let Some(res) = res else {

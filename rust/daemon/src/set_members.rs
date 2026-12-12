@@ -245,6 +245,17 @@ pub(crate) async fn set_add(
     let embedding = embed(ready, claim).await?;
     let db = ready.storage.client();
     let ws = ready.write.lock().await;
+    let source = match crate::fact_set::settle_source(ready, a.source.clone()).await? {
+        crate::stores::sources::Settled::Write(s) => s,
+        crate::stores::sources::Settled::Forgotten(id) => {
+            return Ok(crate::fact_set::source_forgotten(
+                &a.entity,
+                &a.attribute,
+                &a.member,
+                id,
+            ));
+        }
+    };
     let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
     // Ticked before the write, so an invalid or capped add still advances
     // the clock.
@@ -261,7 +272,7 @@ pub(crate) async fn set_add(
         session_id: session,
         support: a.origin.clone(),
         provenance: a.provenance.clone(),
-        source: a.source.clone(),
+        source,
         dream: a.dream,
     };
     let outcome = ready.cortex.write(|s| {

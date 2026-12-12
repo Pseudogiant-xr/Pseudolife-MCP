@@ -445,6 +445,8 @@ impl Replay<'_> {
             let _ws = self.ready.write.lock().await;
             (self.prev_tiers(row), self.prev_sources(row))
         };
+        #[cfg(test)]
+        gap::pause().await;
         let stance = self.prev_stance(row).await;
         let authority = self.prev_label(row, true).await;
         let distortion = self.prev_label(row, false).await;
@@ -692,6 +694,8 @@ impl Replay<'_> {
                 let _ws = self.ready.write.lock().await;
                 (self.prev_tiers(row), self.prev_sources(row))
             };
+            #[cfg(test)]
+            gap::pause().await;
             let mut a = SetAddArgs::new(&row.entity, &row.attribute, row.prev());
             a.confidence = row.prev_confidence_or();
             a.origin = Some(row.prev_support_or_agent());
@@ -878,5 +882,33 @@ mod error_tests {
         assert_eq!(pg_errors::class(Some("P9999")), "ProgrammingError");
         assert_eq!(pg_errors::class(Some("ZZZZZ")), "DatabaseError");
         assert_eq!(pg_errors::class(None), "OperationalError");
+    }
+}
+
+/// A test seam between a rollback's read of a displaced record's sources
+/// and its write (#2377): a test installs it, waits for `reached`, runs a
+/// forget while the rollback holds no lock, then lets it go on. It fires
+/// once, then is gone; nothing else ever installs it.
+#[cfg(test)]
+pub(crate) mod gap {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::sync::Notify;
+
+    static HOOK: Mutex<Option<(Arc<Notify>, Arc<Notify>)>> = Mutex::new(None);
+
+    /// Arms the seam: `(reached, go)`.
+    pub(crate) fn install() -> (Arc<Notify>, Arc<Notify>) {
+        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *HOOK.lock().expect("gap hook") = Some(pair.clone());
+        pair
+    }
+
+    pub(super) async fn pause() {
+        let hook = HOOK.lock().expect("gap hook").take();
+        if let Some((reached, go)) = hook {
+            reached.notify_one();
+            go.notified().await;
+        }
     }
 }

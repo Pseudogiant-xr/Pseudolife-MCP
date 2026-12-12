@@ -327,8 +327,9 @@ pub fn direct_backed(rec: Option<&CortexRecord>) -> bool {
 
 /// `_clean_prov` (`cortex.py:220`): incoming provenance without empty
 /// entries or `dream:*` tokens (only the `dream` flag adds a mark), as a
-/// set (first occurrence kept). The source tokens (`entry:*`, `hand`,
-/// `unattributed`) are dropped too: only a writer's typed
+/// set (first occurrence kept). The reserved source tokens
+/// ([`is_reserved`](super::sources::is_reserved): `entry:*`, `hand`,
+/// `unattributed`, `sources_forgotten`) are dropped too: only a writer's typed
 /// [`Source`](super::sources::Source) sets them (#2377), so caller text can
 /// never make a record retirable or unretirable.
 pub(super) fn clean_prov(provenance: &[String]) -> Vec<String> {
