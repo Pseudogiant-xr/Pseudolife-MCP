@@ -465,6 +465,8 @@ fn atomic_replace(
         {
             std::thread::sleep(tests::WRITE_DELAY);
         }
+        #[cfg(test)]
+        slow_disk::wrote(path);
         opened
             .file
             .write_all(bytes)
@@ -1065,6 +1067,45 @@ impl Drop for Reservation {
         }
     }
 }
+/// A slow disk under test: every atomic write below a registered folder
+/// sleeps for that folder's delay before its first fsync, and is counted.
+/// Keyed by folder, not thread, because jobs run on the blocking pool; each
+/// test registers its own folder, so tests running in parallel do not slow
+/// one another.
+#[cfg(test)]
+pub(crate) mod slow_disk {
+    use super::*;
+    static SLOW: LazyLock<StdMutex<Vec<(PathBuf, Duration)>>> = LazyLock::new(Default::default);
+    static WRITES: LazyLock<StdMutex<HashMap<PathBuf, usize>>> = LazyLock::new(Default::default);
+    /// Slows `folder` until the guard is dropped.
+    pub(crate) struct Slow(PathBuf);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            SLOW.lock().unwrap().retain(|(folder, _)| folder != &self.0);
+        }
+    }
+    pub(crate) fn slow(folder: &Path, delay: Duration) -> Slow {
+        SLOW.lock().unwrap().push((folder.to_owned(), delay));
+        Slow(folder.to_owned())
+    }
+    pub(super) fn wrote(path: &Path) {
+        let delay = SLOW
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(folder, _)| path.starts_with(folder))
+            .map(|(_, delay)| *delay);
+        if let Some(delay) = delay {
+            *WRITES.lock().unwrap().entry(path.to_owned()).or_default() += 1;
+            std::thread::sleep(delay);
+        }
+    }
+    /// How many atomic writes of `path` started below a slowed folder.
+    pub(crate) fn writes(path: &Path) -> usize {
+        WRITES.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

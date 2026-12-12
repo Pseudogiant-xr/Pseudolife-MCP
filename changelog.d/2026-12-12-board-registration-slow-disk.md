@@ -1,0 +1,6 @@
+### Fixed (2026-12-12 — a slow disk no longer stops board registration) [#2362]
+- A Codex thread on a slow disk no longer reports "Board registration stopped (timeout)" after the daemon has accepted its registration, and a Claude Code session no longer falls back to a background retry for the same reason. The 3 s startup budget now covers only requests to the daemon. Each local file step (the private state save, the digest and the hooks' marker files) has its own 10 s bound. A state save over that bound stops registration as a failed save does and names the file. A digest or marker write over it is reported once and retried, as a failed write is.
+- When registration stops on a timeout, the message now names the step that ran out, either the daemon request or the file being written, and one next step. It no longer gives generic advice.
+- After an outage, "live coordination delivery restored" is now printed in the same step that clears the failure, so a session closing at that moment no longer loses the line.
+- When a session closes, pending writes to its digest files finish (each bounded) before close returns. They can no longer land after close has cleaned up.
+- This is a shim change: it reaches a host with the client step (`pseudolife-mcp update`), and running sessions keep their current shim until they restart.
